@@ -2,7 +2,8 @@
 # =============================================================================
 # run.sh : 패키지 관련 통합 테스트를 AL2023 systemd 컨테이너에서 실행 (개발 PC 에서 실행)
 #
-#   sh test/linux/run.sh pkgmgr      DnfProvider: 서명 저장소, 설치·업데이트·다운그레이드, 계열 충돌
+#   sh test/linux/run.sh pkgmgr       DnfProvider: 서명 저장소, 설치·업데이트·다운그레이드, 계열 충돌
+#   sh test/linux/run.sh agentupdate  rpm 으로 설치한 controller·agent 에서 dbactl 로 agent_update
 #
 # docker 와 go 가 필요하다. 컨테이너 이름: dbaagent-linux-test (끝나면 지움, KEEP=1 이면 남김)
 # =============================================================================
@@ -42,5 +43,16 @@ case "${1:-}" in
       MODE=unsigned repo.sh fake unsigned0 unsigned-pkg 1.0'
     docker exec -e DBA_TEST_DNF_BASE=http://127.0.0.1:8080 "$NAME" \
       pkgmgr.test -test.run 'Integration' -test.v ;;
-  *) sed -n '3,9p' "$0"; exit 1 ;;
+  agentupdate)
+    # release tarballs for two versions, then rpms built in the container from packaging/rpm
+    for v in 0.1.0 0.1.1; do (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null); done
+    docker exec "$NAME" mkdir -p /root/rpmbuild/SOURCES /root/specs
+    for f in "$ROOT"/dist/dba-agent-0.1.[01].linux-amd64.tar.gz "$ROOT"/dist/dba-controller-0.1.0.linux-amd64.tar.gz; do
+      put "$f" "/root/rpmbuild/SOURCES/$(basename "$f")"
+    done
+    put "$ROOT/packaging/rpm/dba-agent0/dba-agent0.spec" /root/specs/dba-agent0.spec
+    put "$ROOT/packaging/rpm/dba-controller0/dba-controller0.spec" /root/specs/dba-controller0.spec
+    put "$ROOT/test/linux/agentupdate.sh" /usr/local/bin/agentupdate.sh
+    docker exec "$NAME" agentupdate.sh ;;
+  *) sed -n '3,10p' "$0"; exit 1 ;;
 esac

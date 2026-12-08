@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.8 (2026-12-08)
+- 상태: 초안 v0.5.9 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.9 | agent 자체 업데이트(`agent_update`) 절차(6.6): transient unit에서 dnf 실행, 재시작 후 Job 이어받기 |
 | v0.5.8 | DnfProvider 구현 세부(6.1): OS 저장소는 켜 두고 다른 DBA 저장소만 끔, 저장소 파일 검증, 조회 전용 reposdir. 백업 도구 호환표(6.3)를 rpmbuilder 실제 구성(`mysqlsh` 단일 저장소)에 맞춤. 6.4 저장소 ID 갱신 |
 | v0.5.7 | 로그 수집 방식(Q12)을 추후 작업으로 등록 |
 | v0.5.6 | controller·agent rpm 패키징(6.5)과 controller 배포 절차(`docs/deploy-controller.md`) |
@@ -320,7 +321,7 @@ PENDING ─(not_before 도달, agent가 수령)→ ACCEPTED → PRECHECK → RUN
 PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 ```
 
-- **멱등성**: agent는 로컬 상태(bbolt)에 job_id를 기록한다. 재시작 후 같은 Job을 다시 받으면 마지막 단계부터 재개하거나, 재개할 수 없는 단계면 FAILED로 보고한다.
+- **멱등성**: agent는 로컬 상태(bbolt)에 job_id를 기록한다. 재시작 후에는 이어받을 수 있게 만든 Job(현재 `agent_update`, 6.6)만 이어서 실행하고, 나머지는 FAILED로 보고한다.
 - **인스턴스 lock**: 인스턴스마다 배타 lock을 하나 둔다(`backup`, `update`, `restore`, `install`, `config_apply`가 공유). binlog·oplog 수집은 lock 없이 계속 돈다. 단 update와 restore 중에는 잠시 멈춘다. lock을 얻지 못하면 `not_after`까지 대기하고, 그래도 못 얻으면 EXPIRED 처리한다.
 - **예약**:
   - 1회성 예약은 `jobs.not_before/not_after`로 처리한다.
@@ -417,6 +418,27 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 | 계정 | controller rpm `%pre`가 `dba-controller` 서비스 계정과 `dba-controller`·`dba-operators` 그룹을 만든다. agent는 root로 돈다 |
 | 서비스 | 설치 시 enable하지 않는다(설정이 먼저). 업데이트 시 `try-restart`, 제거 시 `disable --now` |
 | 설정 오류 | 재시도해도 소용없는 오류는 exit 78로 끝나고 unit의 `RestartPreventExitStatus=78`로 재시작 반복을 막는다 |
+
+### 6.6 agent 자체 업데이트 (`agent_update`)
+- params: `{"version": "0.2.0"}`(`0.2.0-1.DBA`, `2:0.2.0-1.DBA`도 가능; 생략하면 `dba-agent0`의 최신). 현재보다 낮은 버전은 `"allow_downgrade": true`가 있어야 한다. 권한은 operator, prod는 confirm(3.6). 여러 대는 schedule(5.3, `max_parallel`, 실패 시 중단)로 롤아웃한다.
+- 문제: rpm의 `%postun`이 dnf 실행 중에 `systemctl try-restart dba-agent`를 부른다.
+  - dnf가 agent의 자식이면 agent가 죽을 때 출력 파이프가 끊긴다. 그러면 dnf가 트랜잭션 도중에 실패할 수 있다.
+  - agent unit은 `KillMode=process`라 dnf 프로세스 자체는 남지만, 파이프 문제는 그대로다.
+- 절차
+  1. 사전 확인: systemd 서비스로 실행 중인지(`INVOCATION_ID`), 대상 빌드가 저장소에 있는지, 다운그레이드인지.
+  2. 저장소 파일을 맞추고 dnf 명령(6.1)을 만든 뒤, **Job을 bbolt에 checkpoint**한다(from, to, unit 이름).
+  3. `systemd-run --unit=dba-agent-update-<job id>`로 dnf를 **agent cgroup 밖의 transient unit**에서 실행한다.
+  4. 패키지가 바뀌면 rpm이 agent를 재시작한다. 이전 agent는 Job을 보고하지 않고 넘긴다(handoff). controller에서는 RUNNING으로 남는다.
+  5. 새 agent는 heartbeat를 시작한 뒤 checkpoint를 읽는다. transient unit이 끝날 때까지 기다린 다음 두 가지를 확인하고 POSTCHECK → SUCCEEDED로 보고한다.
+     - `rpm -q dba-agent`가 목표 빌드인지
+     - 자기 버전이 목표 버전인지
+  6. dnf가 끝났는데 재시작되지 않았다면(같은 빌드가 이미 설치된 경우 등) agent가 `systemctl --no-block restart`로 스스로 재시작한다. 재시작 요청은 최대 2번까지 한다.
+- transient unit이 실패하면 unit의 journal 마지막 20줄을 Job 메시지에 넣고 `reset-failed`한다. 성공한 transient unit은 systemd가 자동으로 정리한다.
+- **이 기능이 없는 agent(M1 이전 빌드)는 처음 한 번만** 서버에서 `dnf install dba-agent-<버전>`으로 올린다.
+- 검증: `sh test/linux/run.sh agentupdate`가 AL2023 systemd 컨테이너에서 다음을 확인한다.
+  - rpm으로 설치한 controller와 agent에서 `dbactl job create --type agent_update`가 0.1.0 → 0.1.1 → 0.1.0(allow_downgrade)으로 동작한다.
+  - 다운그레이드 거부도 확인한다.
+  - 0.1.0 → 0.1.1은 5초 안에 끝났다.
 
 ---
 

@@ -194,6 +194,14 @@ dnf update dba-controller
 
 controller가 돌고 있으면 rpm이 재시작한다. 메타DB 마이그레이션은 기동 시 자동으로 적용된다. 재시작하는 동안 agent는 재시도하고, agent의 반복 백업은 계속 돈다. `controller.yaml`은 업데이트해도 보존된다(`%config(noreplace)`).
 
+dba-agent는 서버에 접속하지 않고 controller에서 올린다(DESIGN 6.6). agent_update 기능이 없는 이전 빌드는 처음 한 번만 그 서버에서 `dnf install dba-agent-<버전>`으로 올린다.
+
+```bash
+dbactl pkg versions --host db-dev-01 --repo dba-agent0                  # 올릴 수 있는 빌드
+dbactl job create --host db-dev-01 --type agent_update --wait           # 최신으로
+dbactl schedule create agent-rollout-dev --at +5m --type agent_update --env dev --max-parallel 2   # env 전체
+```
+
 ## 12. 문제 해결
 
 | 증상 | 확인 |

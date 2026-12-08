@@ -27,6 +27,38 @@ type Handler interface {
 	Postcheck(ctx context.Context, j api.Job, p Progress) error
 }
 
+// Resumer is a handler whose job survives an agent restart in RUNNING: agent_update replaces
+// the agent itself. Run saves its state with Checkpoint and returns ErrHandoff when the process
+// is about to be replaced; the next agent calls Resume with that state.
+type Resumer interface {
+	Handler
+	Resume(ctx context.Context, j api.Job, state json.RawMessage, p Progress) (json.RawMessage, error)
+}
+
+// ErrHandoff tells the runner that the job continues in the next agent process: the record is
+// kept and nothing is reported.
+var ErrHandoff = errors.New("job continues after the agent restarts")
+
+type checkpointKey struct{}
+
+type checkpointer struct {
+	r   *Runner
+	job api.Job
+}
+
+// Checkpoint saves v as the resumable state of the job running in ctx.
+func Checkpoint(ctx context.Context, v any) error {
+	cp, ok := ctx.Value(checkpointKey{}).(checkpointer)
+	if !ok {
+		return errors.New("checkpoint outside a job")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return cp.r.saveErr(record{ID: cp.job.ID, Type: cp.job.Type, Phase: api.JobRunning, StartedAt: time.Now(), Job: &cp.job, State: b})
+}
+
 // Reporter sends job events to the controller (implemented by *client.Client).
 type Reporter interface {
 	Report(ctx context.Context, jobID string, ev api.JobEvent) (api.Job, error)
@@ -35,10 +67,12 @@ type Reporter interface {
 var bucket = []byte("jobs")
 
 type record struct {
-	ID        string       `json:"id"`
-	Type      string       `json:"type"`
-	Phase     api.JobState `json:"phase"`
-	StartedAt time.Time    `json:"started_at"`
+	ID        string          `json:"id"`
+	Type      string          `json:"type"`
+	Phase     api.JobState    `json:"phase"`
+	StartedAt time.Time       `json:"started_at"`
+	Job       *api.Job        `json:"job,omitempty"`   // kept for resumable jobs
+	State     json.RawMessage `json:"state,omitempty"` // Checkpoint data
 }
 
 // Runner executes jobs one at a time.
@@ -82,8 +116,8 @@ func (r *Runner) Running() []string {
 	return ids
 }
 
-// Recover reports every job left in the state database by a previous run as FAILED.
-// Resuming from the last phase is engine-specific and comes with the engine handlers.
+// Recover finishes the jobs a previous agent process left behind: a job that checkpointed
+// for a handoff is resumed, every other one is reported FAILED (DESIGN 5.2).
 func (r *Runner) Recover(ctx context.Context) {
 	var recs []record
 	_ = r.db.View(func(tx *bolt.Tx) error {
@@ -96,6 +130,10 @@ func (r *Runner) Recover(ctx context.Context) {
 		})
 	})
 	for _, rec := range recs {
+		if h, ok := r.handlers[rec.Type].(Resumer); ok && rec.Job != nil && rec.State != nil && rec.Phase == api.JobRunning {
+			r.resume(ctx, h, rec)
+			continue
+		}
 		msg := fmt.Sprintf("agent restarted while the job was in %s", rec.Phase)
 		_, err := r.rep.Report(ctx, rec.ID, api.JobEvent{State: api.JobFailed, Message: msg, Time: time.Now()})
 		if err != nil && !errors.Is(err, client.ErrConflict) {
@@ -105,6 +143,44 @@ func (r *Runner) Recover(ctx context.Context) {
 		r.log.Warn("reported interrupted job as failed", "job", rec.ID, "phase", rec.Phase)
 		r.forget(rec.ID)
 	}
+}
+
+// resume continues a handed-off job in this process.
+func (r *Runner) resume(parent context.Context, h Resumer, rec record) {
+	j := *rec.Job
+	ctx, cancel := context.WithCancel(context.WithValue(parent, checkpointKey{}, checkpointer{r: r, job: j}))
+	defer cancel()
+	r.mu.Lock()
+	r.running[j.ID] = cancel
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.running, j.ID)
+		r.mu.Unlock()
+	}()
+	log := r.log.With("job", j.ID, "type", j.Type)
+	log.Info("resuming job after restart")
+	progress := func(msg string, frac float64) {
+		_ = r.report(ctx, j.ID, api.JobEvent{Message: msg, Progress: frac})
+	}
+	result, err := func() (res json.RawMessage, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("handler panic: %v", p)
+			}
+		}()
+		if res, err = h.Resume(ctx, j, rec.State, progress); err != nil {
+			return nil, err
+		}
+		if err := r.enter(ctx, j, api.JobPostcheck); err != nil {
+			return nil, err
+		}
+		if err := h.Postcheck(ctx, j, progress); err != nil {
+			return nil, fmt.Errorf("postcheck: %w", err)
+		}
+		return res, nil
+	}()
+	r.finish(ctx, log, j, result, err)
 }
 
 // errAbort means the controller no longer wants this job (e.g. canceled); stop silently.
@@ -127,8 +203,16 @@ func (r *Runner) Execute(parent context.Context, j api.Job) {
 	log.Info("job started")
 	r.save(record{ID: j.ID, Type: j.Type, Phase: api.JobAccepted, StartedAt: time.Now()})
 
-	result, err := r.phases(ctx, j)
+	result, err := r.phases(context.WithValue(ctx, checkpointKey{}, checkpointer{r: r, job: j}), j)
+	r.finish(ctx, log, j, result, err)
+}
+
+// finish reports the outcome and forgets the job, unless it is handed off or the report failed.
+func (r *Runner) finish(ctx context.Context, log *slog.Logger, j api.Job, result json.RawMessage, err error) {
 	switch {
+	case errors.Is(err, ErrHandoff):
+		log.Info("job handed off to the next agent process")
+		return // keep the record
 	case errors.Is(err, errAbort):
 		log.Warn("job abandoned at the controller's request")
 	case err != nil:
@@ -215,10 +299,27 @@ func (r *Runner) report(ctx context.Context, id string, ev api.JobEvent) error {
 }
 
 func (r *Runner) save(rec record) {
-	b, _ := json.Marshal(rec)
-	if err := r.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucket).Put([]byte(rec.ID), b) }); err != nil {
+	if err := r.saveErr(rec); err != nil {
 		r.log.Error("state db write failed", "job", rec.ID, "err", err)
 	}
+}
+
+// saveErr writes rec, keeping the job and checkpoint state of an earlier record.
+func (r *Runner) saveErr(rec record) error {
+	return r.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucket)
+		if rec.State == nil {
+			var old record
+			if v := b.Get([]byte(rec.ID)); v != nil && json.Unmarshal(v, &old) == nil {
+				rec.Job, rec.State = old.Job, old.State
+			}
+		}
+		v, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(rec.ID), v)
+	})
 }
 
 func (r *Runner) forget(id string) {

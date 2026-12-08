@@ -26,6 +26,10 @@ const outageLogEvery = 10 * time.Minute
 type Options struct {
 	// Packages is the package manager; nil uses dnf on Linux and none elsewhere.
 	Packages pkgmgr.Provider
+	// System is the service manager; nil uses systemd on Linux and none elsewhere.
+	System pkgjobs.System
+	// Version replaces buildinfo.Version (tests that simulate an agent update).
+	Version string
 }
 
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
@@ -54,14 +58,25 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	defer runner.Close()
 	runner.Register("noop", jobrunner.Noop{})
-	pkg := opt.Packages
-	if pkg == nil && runtime.GOOS == "linux" {
-		pkg = pkgmgr.NewDnf(cfg.RepoBaseURL, filepath.Join(cfg.StateDir, "tmp"))
+	version := buildinfo.Version
+	if opt.Version != "" {
+		version = opt.Version
+	}
+	pkg, sys := opt.Packages, opt.System
+	if runtime.GOOS == "linux" {
+		if pkg == nil {
+			pkg = pkgmgr.NewDnf(cfg.RepoBaseURL, filepath.Join(cfg.StateDir, "tmp"))
+		}
+		if sys == nil {
+			sys = pkgjobs.Systemd{Service: "dba-agent.service"}
+		}
 	}
 	if pkg != nil {
 		runner.Register("pkg_versions", pkgjobs.PkgVersions{Pkg: pkg, Compat: c})
+		if cmd, ok := pkg.(pkgjobs.InstallCommander); ok && sys != nil {
+			runner.Register("agent_update", pkgjobs.AgentUpdate{Pkg: pkg, Cmd: cmd, Sys: sys, Running: version})
+		}
 	}
-	runner.Recover(ctx)
 
 	// When polling stops for good (certificate revoked or superseded) the heartbeat must stop
 	// too; otherwise Run would wait for it forever and the agent would hang without working.
@@ -69,8 +84,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	defer cancel()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, cfg.HeartbeatInterval, out, log) }()
+	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()
 	go func() { defer wg.Done(); renewLoop(ctx, c, cfg.CertRenewCheck, out, log) }()
+	// after the heartbeat starts: a resumed agent_update may wait for dnf to finish
+	runner.Recover(ctx)
 	err = pollLoop(ctx, c, runner, cfg.PollWait, out)
 	cancel()
 	wg.Wait()
@@ -100,10 +117,10 @@ func enroll(ctx context.Context, cfg config.Config, out *outage, log *slog.Logge
 	}
 }
 
-func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, every time.Duration, out *outage, log *slog.Logger) {
+func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, version string, every time.Duration, out *outage, log *slog.Logger) {
 	send := func() {
 		resp, err := c.Heartbeat(ctx, api.HeartbeatRequest{
-			AgentVersion: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, RunningJobs: r.Running(),
+			AgentVersion: version, OS: runtime.GOOS, Arch: runtime.GOARCH, RunningJobs: r.Running(),
 		})
 		switch {
 		case err == nil:

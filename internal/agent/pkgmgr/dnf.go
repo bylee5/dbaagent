@@ -273,17 +273,35 @@ func (d *Dnf) Downgrade(ctx context.Context, id string, pkgs ...NEVRA) error {
 // OS repositories stay enabled for dependencies (libaio, python3 ...). Package signatures are
 // always checked.
 func (d *Dnf) transact(ctx context.Context, verb, id string, pkgs []NEVRA) error {
-	if len(pkgs) == 0 {
-		return errors.New("no packages given")
-	}
-	if err := d.EnsureRepo(ctx, id); err != nil {
-		return err
-	}
-	have, err := d.dbaRepos()
+	args, err := d.command(ctx, verb, id, pkgs)
 	if err != nil {
 		return err
 	}
-	args := []string{"-y", "--setopt=install_weak_deps=False", "--setopt=" + id + ".gpgcheck=1"}
+	if _, err := d.Run(ctx, args[0], args[1:]...); err != nil {
+		return err
+	}
+	return d.verify(ctx, verb, pkgs)
+}
+
+// InstallCommand prepares the repository and returns the dnf command line that would install
+// pkgs, for a caller that must run it outside the agent (agent_update: the package replaces
+// and restarts the agent while dnf runs).
+func (d *Dnf) InstallCommand(ctx context.Context, id string, pkgs ...NEVRA) ([]string, error) {
+	return d.command(ctx, "install", id, pkgs)
+}
+
+func (d *Dnf) command(ctx context.Context, verb, id string, pkgs []NEVRA) ([]string, error) {
+	if len(pkgs) == 0 {
+		return nil, errors.New("no packages given")
+	}
+	if err := d.EnsureRepo(ctx, id); err != nil {
+		return nil, err
+	}
+	have, err := d.dbaRepos()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"dnf", "-y", "--setopt=install_weak_deps=False", "--setopt=" + id + ".gpgcheck=1"}
 	others := make([]string, 0, len(have))
 	for other := range have {
 		if other != id {
@@ -297,13 +315,15 @@ func (d *Dnf) transact(ctx context.Context, verb, id string, pkgs []NEVRA) error
 	args = append(args, "--enablerepo="+id, verb)
 	for _, p := range pkgs {
 		if err := validName(p.Name); err != nil {
-			return err
+			return nil, err
 		}
 		args = append(args, p.String())
 	}
-	if _, err := d.Run(ctx, "dnf", args...); err != nil {
-		return err
-	}
+	return args, nil
+}
+
+// verify checks that dnf left exactly the requested builds installed.
+func (d *Dnf) verify(ctx context.Context, verb string, pkgs []NEVRA) error {
 	for _, p := range pkgs {
 		got, err := d.Installed(ctx, p.Name)
 		if err != nil {
