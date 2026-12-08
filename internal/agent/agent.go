@@ -94,7 +94,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe})
 		}
 	}
+	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
 	var engines []func(context.Context) *api.Instance
+	var ship *mysqleng.Shipper
 	bucket := &bucketOpener{cfg: cfg.Backup}
 	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), c.PutBackup, log)
 	if err != nil {
@@ -111,14 +113,20 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 		my := &mysqleng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: paths, TmpDir: tmp, Lock: &sync.Mutex{}}
 		runner.Register("install", engine.ByEngine{api.EngineMySQL: mysqleng.Install{Engine: my}})
-		runner.Register("update", engine.ByEngine{api.EngineMySQL: mysqleng.Update{Engine: my}})
+		ship = &mysqleng.Shipper{Engine: my, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
+			StateFile: filepath.Join(cfg.StateDir, "binlog-shipped.json"), Log: log}
+		runner.Register("update", engine.ByEngine{api.EngineMySQL: mysqleng.Update{Engine: my, Pause: ship.Pause}})
 		runner.Register("backup", engine.ByEngine{api.EngineMySQL: mysqleng.Backup{Engine: my, Bucket: bucket.open,
 			Env: cfg.Env, Host: cfg.Hostname, Record: box.Record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}})
+		runner.Register("restore", engine.ByEngine{api.EngineMySQL: mysqleng.Restore{Engine: my, Bucket: bucket.open,
+			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}})
 		engines = append(engines, my.Detect)
 	}
 
-	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
 	out.onState = m.Contact
+	if ship != nil {
+		m.PITRLag(ship.Lag)
+	}
 	metricsPort := 0
 	var metricsLn net.Listener
 	if cfg.MetricsListen != "" {
@@ -151,6 +159,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	wg.Add(4)
 	go func() { defer wg.Done(); box.loop(ctx, time.Minute) }()
+	if ship != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); ship.Run(ctx, 30*time.Second) }()
+	}
 	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
 	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()
 	go func() { defer wg.Done(); renewLoop(ctx, c, cfg.CertRenewCheck, out, log) }()

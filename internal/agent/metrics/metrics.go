@@ -14,8 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Metrics are the agent's own metrics. Backup and PITR metrics join them with the engine
-// handlers (M3).
+// Metrics are the agent's own metrics, with the backup and PITR metrics of the engines it
+// manages (DESIGN 9.2).
 type Metrics struct {
 	reg         *prometheus.Registry
 	jobs        *prometheus.CounterVec
@@ -55,6 +55,28 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 
 // JobDone counts a finished job.
 func (m *Metrics) JobDone(jobType, state string) { m.jobs.WithLabelValues(jobType, state).Inc() }
+
+// PITRLag exports dba_pitr_lag_seconds from lag; nothing is exported while ok is false (no
+// binlog shipping on this host), so the alert does not fire for hosts without PITR.
+func (m *Metrics) PITRLag(lag func() (time.Duration, bool)) {
+	m.reg.MustRegister(optionalGauge{
+		desc: prometheus.NewDesc("dba_pitr_lag_seconds",
+			"Seconds since the backup bucket last held every binary log event the server had written.", nil, nil),
+		value: func() (float64, bool) { d, ok := lag(); return d.Seconds(), ok },
+	})
+}
+
+type optionalGauge struct {
+	desc  *prometheus.Desc
+	value func() (float64, bool)
+}
+
+func (g optionalGauge) Describe(ch chan<- *prometheus.Desc) { ch <- g.desc }
+func (g optionalGauge) Collect(ch chan<- prometheus.Metric) {
+	if v, ok := g.value(); ok {
+		ch <- prometheus.MustNewConstMetric(g.desc, prometheus.GaugeValue, v)
+	}
+}
 
 // Contact records the outcome of a controller call.
 func (m *Metrics) Contact(ok bool) {

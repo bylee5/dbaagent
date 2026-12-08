@@ -583,3 +583,39 @@ type BackupParams struct {
 	// time. Refused in prod (DESIGN 7.4).
 	Inconsistent bool `json:"inconsistent,omitempty"`
 }
+
+// Restore modes (DESIGN 7.5).
+const (
+	RestoreNewHost = "new-host" // the target holds no application schemas
+	RestoreInPlace = "in-place" // replace the target's data (the old data directory is kept aside)
+	RestorePartial = "partial"  // load some schemas or tables into the running server
+)
+
+// RestoreParams are the params of a restore job.
+type RestoreParams struct {
+	Engine     string `json:"engine"`
+	Mode       string `json:"mode"`
+	BackupID   string `json:"backup_id"`
+	SourceHost string `json:"source_host,omitempty"` // host the backup was taken on; default the target
+	SourceEnv  Env    `json:"source_env,omitempty"`  // its env; default the target's (policy checks it)
+	// Until replays the source's binary logs up to this time (PITR): events at or after it
+	// are not applied. nil restores the backup point.
+	Until *time.Time `json:"until,omitempty"`
+	// Include lists schemas ("app") or tables ("app.t") for partial.
+	Include []string `json:"include,omitempty"`
+	Threads int      `json:"threads,omitempty"` // default 4
+}
+
+// RestoreResult is the result of a restore job.
+type RestoreResult struct {
+	Engine       string     `json:"engine"`
+	Mode         string     `json:"mode"`
+	BackupID     string     `json:"backup_id"`
+	Source       string     `json:"source"` // s3://bucket/prefix
+	Until        *time.Time `json:"until,omitempty"`
+	Binlogs      int        `json:"binlogs,omitempty"`     // binary log files replayed
+	OldDatadir   string     `json:"old_datadir,omitempty"` // the replaced data, to delete when no longer needed
+	GTIDExecuted string     `json:"gtid_executed,omitempty"`
+	Schemas      int        `json:"schemas"` // application schemas after the restore
+}
+

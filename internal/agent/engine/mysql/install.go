@@ -174,12 +174,7 @@ func (h Install) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	}
 
 	prog("creating accounts", 0.5)
-	stmts := fmt.Sprintf(`ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';
-CREATE USER '%s'@'localhost' IDENTIFIED BY '%s';
-GRANT ALL PRIVILEGES ON *.* TO '%s'@'localhost' WITH GRANT OPTION;
-CREATE USER '%s'@'localhost' IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS 3;
-GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO '%s'@'localhost';
-`, pw[userRoot], userAgent, pw[userAgent], userAgent, userExporter, pw[userExporter], userExporter)
+	stmts := accountSQL(pw)
 	if _, err := h.cli(ctx, "root", temp, socket, []string{"--connect-expired-password", "--batch"}, stmts); err != nil {
 		return nil, fmt.Errorf("%s (passwords are escrowed; the root password is %s)", redact(err.Error(), pw[userRoot], pw[userAgent], pw[userExporter]), SecretName(userRoot))
 	}
@@ -241,6 +236,17 @@ func (h Install) Postcheck(ctx context.Context, j api.Job, prog jobrunner.Progre
 	}
 	prog("mysqld_exporter reports mysql_up 1", 1)
 	return nil
+}
+
+// accountSQL sets the root password and creates the agent's accounts on a freshly
+// initialized server (install, and restore's re-initialization with the same passwords).
+func accountSQL(pw map[string]string) string {
+	return fmt.Sprintf(`ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';
+CREATE USER '%s'@'localhost' IDENTIFIED BY '%s';
+GRANT ALL PRIVILEGES ON *.* TO '%s'@'localhost' WITH GRANT OPTION;
+CREATE USER '%s'@'localhost' IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS 3;
+GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO '%s'@'localhost';
+`, pw[userRoot], userAgent, pw[userAgent], userAgent, userExporter, pw[userExporter], userExporter)
 }
 
 // writeKeepingOwner rewrites a file a package installed, keeping its owner and mode

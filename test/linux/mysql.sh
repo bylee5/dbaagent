@@ -56,6 +56,7 @@ grep -q 'allow_downgrade' /tmp/job.out
 
 step "backup (mysqlsh → S3, manifest last)"
 q "INSERT INTO app.t VALUES (3,'c')"
+q "CREATE USER 'app'@'%' IDENTIFIED BY 'app-pw-1'; GRANT SELECT ON app.* TO 'app'@'%'"
 as_alice "dbactl backup run --host db1 --wait" | tee /tmp/backup.out
 id=$(awk '/^backup /{sub(":", "", $2); print $2}' /tmp/backup.out)
 [ -n "$id" ]
@@ -68,5 +69,49 @@ grep -q '"consistent": true' /tmp/b.json
 
 step "an inconsistent dump is allowed in dev and recorded as such"
 as_alice "dbactl backup run --host db1 --inconsistent --threads 2 --wait"
+
+step "binlog shipping: a rotated file reaches the bucket whole"
+q "INSERT INTO app.t VALUES (4,'d')"
+cur=$(q "SHOW BINARY LOG STATUS" | awk '{print $1}')
+q "FLUSH BINARY LOGS"
+uuid=$(q "SELECT @@server_uuid")
+# SeaweedFS filer (port 8888) serves the bucket objects by path
+obj="http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/binlog/$uuid/$cur"
+for _ in $(seq 90); do curl -sf -o /tmp/shipped "$obj" && cmp -s /tmp/shipped "/data/mysql/binlog/$cur" && break; sleep 1; done
+cmp /tmp/shipped "/data/mysql/binlog/$cur"  # the shipper runs every 30s
+curl -sf "http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/binlog/$uuid/?pretty=y" | grep -o "mysql-bin.[0-9]*" | sort -u || true
+wait_for "dba_pitr_lag_seconds" "curl -sf http://127.0.0.1:9900/metrics | grep -q '^dba_pitr_lag_seconds '"
+curl -sf http://127.0.0.1:9900/metrics | grep '^dba_pitr_lag_seconds '
+
+step "PITR target: rows 4 and 5 before it, row 6 after"
+q "INSERT INTO app.t VALUES (5,'e')"
+sleep 2; until=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
+q "INSERT INTO app.t VALUES (6,'f')"
+cur=$(q "SHOW BINARY LOG STATUS" | awk '{print $1}')
+q "FLUSH BINARY LOGS"
+for _ in $(seq 90); do curl -sf -o /tmp/shipped "http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/binlog/$uuid/$cur" && cmp -s /tmp/shipped "/data/mysql/binlog/$cur" && break; sleep 1; done
+cmp /tmp/shipped "/data/mysql/binlog/$cur"
+
+step "new-host is refused on a server with application schemas"
+as_alice "dbactl restore run --host db1 --backup $id --mode new-host --wait" 2>&1 | tee /tmp/r.out || true
+grep -q 'use in-place' /tmp/r.out
+
+step "in-place needs --confirm"
+as_alice "dbactl restore run --host db1 --backup $id --mode in-place --until $until" 2>&1 | tee /tmp/r.out || true
+grep -q 'requires --confirm db1' /tmp/r.out
+
+step "in-place restore of $id, PITR until $until"
+as_alice "dbactl restore run --host db1 --backup $id --mode in-place --until $until --confirm db1 --wait" 2>&1 | tee /tmp/r.out || true
+grep -q '^restored ' /tmp/r.out || { journalctl -u dba-agent -n 40 --no-pager; tail -30 /data/mysql/logs/error.log; exit 1; }
+[ "$(q 'SELECT GROUP_CONCAT(id ORDER BY id) FROM app.t')" = "1,2,3,4,5" ]
+[ "$(q "SELECT COUNT(*) FROM mysql.user WHERE user='app'")" = 1 ]
+ls -d /data/mysql/data.before-restore-* /data/mysql/binlog.before-restore-*
+[ "$(q 'SELECT @@server_uuid')" != "$uuid" ]   # a new server: its binlogs ship under a new prefix
+curl -sf localhost:9104/metrics | grep '^mysql_up 1'
+
+step "partial: one table back from the backup"
+q "DROP TABLE app.t"
+as_alice "dbactl restore run --host db1 --backup $id --mode partial --include app.t --wait"
+[ "$(q 'SELECT GROUP_CONCAT(id ORDER BY id) FROM app.t')" = "1,2,3" ]
 
 echo; echo "mysql: OK"
