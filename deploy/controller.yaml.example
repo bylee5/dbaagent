@@ -23,7 +23,8 @@ master_key_file: /etc/dba-controller/keys/master.key
 #   user=dba_controller
 #   password=...
 #   socket=/data/mysql/tmp/mysql.sock
-# Grant: ALL ON dba_controller.* TO dba_controller@localhost  (schema is migrated at startup)
+# Grant: ALL ON dba_controller.* TO dba_controller@localhost  (schema is migrated at startup;
+# see docs/deploy-controller.md)
 store:
   type: mysql
   mysql_cnf: /etc/dba-controller/secrets/mysql.cnf
@@ -33,11 +34,12 @@ store:
 admins:
   - dba-admin1
 
-# Controller events to Slack (DESIGN 9.6). The file holds incoming webhook URLs and must be
-# 0600, e.g.:
+# Controller events to Slack (DESIGN 9.6). Uncomment once the file exists: the controller
+# refuses to start if it is set but missing. The file holds incoming webhook URLs, 0600
+# dba-controller, e.g.:
 #   default: https://hooks.slack.com/services/...
 #   prod:    https://hooks.slack.com/services/...
-slack:
-  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml
+#slack:
+#  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml
 offline_after: 5m       # no heartbeat for this long -> agent offline alert
 monitor_interval: 30s

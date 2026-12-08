@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.5 (2026-12-08)
+- 상태: 초안 v0.5.6 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.6 | controller·agent rpm 패키징(6.5)과 controller 배포 절차(`docs/deploy-controller.md`) |
 | v0.5.5 | controller Slack 알림과 오프라인 agent 감지(9.6) |
 | v0.5.4 | vault 구현 세부(3.5.6): key_id, 비밀 버전, rekey 중단 복구, 키 백업 형식과 복원 명령 |
 | v0.5.3 | controller 예약(schedules) 구체화: env 단위 대상, max_parallel, 실패 시 중단, misfire, 실행 시 권한 재확인(5.3) |
@@ -83,6 +84,7 @@
 | 보안 그룹 | 8443: agent 서브넷 대역. 9443(`/sd`): Prometheus EC2만. 22(SSH): 운영자 대역. **운영자 API 포트는 열지 않는다**(3.3) |
 | 고가용성 | 1차에는 단일 인스턴스. controller가 멈춰도 **agent의 반복 백업은 계속 돈다**(D5). 1회성 Job과 보존 주기 삭제만 지연된다 |
 | controller 자체 백업 | ① 메타DB: 일반 서버와 같은 mysqlsh 백업 정책. ② **CA 개인키, vault master key, 메타DB 접속 파일은 메타DB 백업과 따로** 보관한다(3.5.5) |
+| 구축 절차 | `docs/deploy-controller.md` (설치, 메타DB 계정, 운영자 계정, 첫 기동, 키 백업, 재구축) |
 
 ---
 
@@ -366,6 +368,21 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 | `windows/windows-exporter`, `windows/sql-exporter`, `windows/mssql2019`, `windows/mssql2022` | msi/zip | 2차 |
 
 - catalog의 `pxb84` 항목은 이 프로젝트에서는 필요 없다.
+
+### 6.5 dba-agent, dba-controller rpm
+
+rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rpm/`에 두고 rpmbuilder의 `packages/dba/`로 복사해서 빌드한다.
+
+| 항목 | 내용 |
+|---|---|
+| Source0 | `VERSION=x.y.z sh packaging/dist.sh`가 만드는 `dist/<이름>-<버전>.linux-<arch>.tar.gz` (GitHub release 자산). 바이너리는 `CGO_ENABLED=0`, `-trimpath`, 버전은 ldflags로 주입 |
+| 버전 | Epoch 2, Release `N.DBA` |
+| 경로 | 바이너리 `/opt/<이름>/`, 명령 `/usr/local/bin/` 심볼릭 링크, unit `/usr/lib/systemd/system/` |
+| 설정 | `%config(noreplace)`. agent.yaml은 root 0600(토큰 포함), controller.yaml은 root:dba-controller 0640 |
+| 비밀 디렉터리 | agent `/etc/dba-agent/secrets` root 0700. controller `secrets/`, `keys/` dba-controller 0700. **`keys/`는 rpm -e로 지워지지 않게 한다**(master key) |
+| 계정 | controller rpm `%pre`가 `dba-controller` 서비스 계정과 `dba-controller`·`dba-operators` 그룹을 만든다. agent는 root로 돈다 |
+| 서비스 | 설치 시 enable하지 않는다(설정이 먼저). 업데이트 시 `try-restart`, 제거 시 `disable --now` |
+| 설정 오류 | 재시도해도 소용없는 오류는 exit 78로 끝나고 unit의 `RestartPreventExitStatus=78`로 재시작 반복을 막는다 |
 
 ---
 
