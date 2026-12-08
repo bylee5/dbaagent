@@ -168,8 +168,13 @@ type Agent struct {
 	Arch         string    `json:"arch,omitempty"`
 	AgentVersion string    `json:"agent_version,omitempty"`
 	CertSerial   string    `json:"cert_serial"`
-	EnrolledAt   time.Time `json:"enrolled_at"`
-	LastSeen     time.Time `json:"last_seen,omitempty"`
+	CertNotAfter time.Time `json:"cert_not_after"`
+	// PendingSerial is a renewed certificate the agent has not used yet. Until it does,
+	// the current one stays valid, so a renewal lost in transit cannot lock the agent out.
+	PendingSerial   string    `json:"pending_cert_serial,omitempty"`
+	PendingNotAfter time.Time `json:"-"`
+	EnrolledAt      time.Time `json:"enrolled_at"`
+	LastSeen        time.Time `json:"last_seen,omitempty"`
 }
 
 // CreateJobRequest creates a job for one host.
@@ -215,4 +220,16 @@ type UserRole struct {
 type WhoAmI struct {
 	User  string     `json:"user"`
 	Roles []UserRole `json:"roles"`
+}
+
+// RenewCertRequest asks for a new client certificate for a fresh key.
+type RenewCertRequest struct {
+	CSRPEM string `json:"csr_pem"`
+}
+
+// RenewCertResponse carries the renewed certificate.
+type RenewCertResponse struct {
+	CertPEM   string    `json:"cert_pem"`
+	CACertPEM string    `json:"ca_cert_pem"`
+	NotAfter  time.Time `json:"not_after"`
 }

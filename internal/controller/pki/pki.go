@@ -141,19 +141,26 @@ func (c *CA) ServerCert(names []string, validity time.Duration) (tls.Certificate
 	return tls.Certificate{Certificate: [][]byte{der, c.Cert.Raw}, PrivateKey: key, Leaf: leaf}, nil
 }
 
+// Issued is a signed agent certificate.
+type Issued struct {
+	CertPEM  []byte
+	Serial   string // hex, as SerialHex
+	NotAfter time.Time
+}
+
 // SignAgentCSR issues a client certificate: CN = agent ID, OU = env.
 // The CSR's own subject is ignored; only its public key is used.
-func (c *CA) SignAgentCSR(csrPEM []byte, agentID, env string, validity time.Duration) (certPEM []byte, serial string, err error) {
+func (c *CA) SignAgentCSR(csrPEM []byte, agentID, env string, validity time.Duration) (Issued, error) {
 	b, _ := pem.Decode(csrPEM)
 	if b == nil || b.Type != "CERTIFICATE REQUEST" {
-		return nil, "", errors.New("csr: no CERTIFICATE REQUEST block")
+		return Issued{}, errors.New("csr: no CERTIFICATE REQUEST block")
 	}
 	csr, err := x509.ParseCertificateRequest(b.Bytes)
 	if err != nil {
-		return nil, "", fmt.Errorf("csr: %w", err)
+		return Issued{}, fmt.Errorf("csr: %w", err)
 	}
 	if err := csr.CheckSignature(); err != nil {
-		return nil, "", fmt.Errorf("csr signature: %w", err)
+		return Issued{}, fmt.Errorf("csr signature: %w", err)
 	}
 	now := time.Now()
 	sn := newSerial()
@@ -167,9 +174,13 @@ func (c *CA) SignAgentCSR(csrPEM []byte, agentID, env string, validity time.Dura
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.Cert, csr.PublicKey, c.key)
 	if err != nil {
-		return nil, "", err
+		return Issued{}, err
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), sn.Text(16), nil
+	return Issued{
+		CertPEM:  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		Serial:   sn.Text(16),
+		NotAfter: tmpl.NotAfter,
+	}, nil
 }
 
 // Pool returns a cert pool holding only this CA.

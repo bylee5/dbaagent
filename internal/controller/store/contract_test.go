@@ -360,3 +360,52 @@ func TestContractEventsRolesAudit(t *testing.T) {
 		}
 	})
 }
+
+func TestContractCertRenewal(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		a := mustAgent(t, s, "a1", "db-a") // CertSerial "s-a1"
+		exp := t0.Add(90 * 24 * time.Hour)
+		if err := s.SetPendingCert(ctx, "a1", "stale", "p1", exp); !errors.Is(err, ErrConflict) {
+			t.Fatalf("renewal with a non-current serial: %v", err)
+		}
+		if err := s.SetPendingCert(ctx, "ghost", "x", "p1", exp); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("renewal of unknown agent: %v", err)
+		}
+		// a retried renewal replaces the earlier pending certificate
+		for _, p := range []string{"p1", "p2"} {
+			if err := s.SetPendingCert(ctx, "a1", a.CertSerial, p, exp); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, _ := s.GetAgent(ctx, "a1")
+		if got.CertSerial != a.CertSerial || got.PendingSerial != "p2" {
+			t.Fatalf("pending not recorded: %+v", got)
+		}
+		for _, bad := range []string{"p1", ""} {
+			if err := s.PromoteCert(ctx, "a1", bad); !errors.Is(err, ErrConflict) {
+				t.Fatalf("promote %q: %v", bad, err)
+			}
+		}
+		if err := s.PromoteCert(ctx, "a1", "p2"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ = s.GetAgent(ctx, "a1")
+		if got.CertSerial != "p2" || got.PendingSerial != "" || !got.CertNotAfter.Equal(exp.Truncate(time.Microsecond)) {
+			t.Fatalf("not promoted: %+v", got)
+		}
+		if err := s.PromoteCert(ctx, "a1", "p2"); !errors.Is(err, ErrConflict) {
+			t.Fatalf("second promote: %v", err)
+		}
+		// re-enrollment (UpsertAgent) clears a pending renewal
+		if err := s.SetPendingCert(ctx, "a1", "p2", "p3", exp); err != nil {
+			t.Fatal(err)
+		}
+		got.CertSerial, got.PendingSerial, got.PendingNotAfter = "enrolled", "", time.Time{}
+		if err := s.UpsertAgent(ctx, got); err != nil {
+			t.Fatal(err)
+		}
+		if g, _ := s.GetAgent(ctx, "a1"); g.PendingSerial != "" || g.CertSerial != "enrolled" {
+			t.Fatalf("%+v", g)
+		}
+	})
+}

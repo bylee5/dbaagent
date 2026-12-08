@@ -10,6 +10,9 @@ StateDirectory=dba-agent
 StateDirectoryMode=0700
 Restart=always
 RestartSec=10
+# exit 78: needs a human (bad config, used token, revoked certificate); restarting cannot help.
+# Network outages do not exit: the agent retries in-process with backoff.
+RestartPreventExitStatus=78
 # do not kill DB tools started by a running job when the agent restarts
 KillMode=process
 

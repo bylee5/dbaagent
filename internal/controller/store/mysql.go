@@ -158,6 +158,20 @@ func nullJSON(b json.RawMessage) any {
 	return []byte(b)
 }
 
+func zeroTime(n sql.NullTime) time.Time {
+	if !n.Valid {
+		return time.Time{}
+	}
+	return n.Time
+}
+
+func nullZero(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return ut(t)
+}
+
 func ptrTime(n sql.NullTime) *time.Time {
 	if !n.Valid {
 		return nil
@@ -252,17 +266,17 @@ func (m *MySQL) ConsumeEnrollToken(ctx context.Context, hash string, at time.Tim
 
 // ---------- agents ----------
 
-const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, enrolled_at, last_seen`
+const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, cert_not_after,
+	pending_serial, pending_not_after, enrolled_at, last_seen`
 
 type scanner interface{ Scan(...any) error }
 
 func scanAgent(s scanner) (api.Agent, error) {
 	var a api.Agent
-	var seen sql.NullTime
-	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &a.EnrolledAt, &seen)
-	if seen.Valid {
-		a.LastSeen = seen.Time
-	}
+	var seen, notAfter, pendNotAfter sql.NullTime
+	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &notAfter,
+		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen)
+	a.LastSeen, a.CertNotAfter, a.PendingNotAfter = zeroTime(seen), zeroTime(notAfter), zeroTime(pendNotAfter)
 	return a, mapErr(err)
 }
 
@@ -276,15 +290,13 @@ func (m *MySQL) UpsertAgent(ctx context.Context, a api.Agent) error {
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		var seen any
-		if !a.LastSeen.IsZero() {
-			seen = ut(a.LastSeen)
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO agents (`+agentCols+`) VALUES (?,?,?,?,?,?,?,?,?)
+		_, err = tx.ExecContext(ctx, `INSERT INTO agents (`+agentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 			ON DUPLICATE KEY UPDATE hostname=VALUES(hostname), env=VALUES(env), os=VALUES(os), arch=VALUES(arch),
-			  agent_version=VALUES(agent_version), cert_serial=VALUES(cert_serial), enrolled_at=VALUES(enrolled_at),
-			  last_seen=VALUES(last_seen)`,
-			a.ID, a.Hostname, a.Env, a.OS, a.Arch, a.AgentVersion, a.CertSerial, ut(a.EnrolledAt), seen)
+			  agent_version=VALUES(agent_version), cert_serial=VALUES(cert_serial), cert_not_after=VALUES(cert_not_after),
+			  pending_serial=VALUES(pending_serial), pending_not_after=VALUES(pending_not_after),
+			  enrolled_at=VALUES(enrolled_at), last_seen=VALUES(last_seen)`,
+			a.ID, a.Hostname, a.Env, a.OS, a.Arch, a.AgentVersion, a.CertSerial, nullZero(a.CertNotAfter),
+			a.PendingSerial, nullZero(a.PendingNotAfter), ut(a.EnrolledAt), nullZero(a.LastSeen))
 		return mapErr(err)
 	})
 }
@@ -324,6 +336,36 @@ func (m *MySQL) TouchAgent(ctx context.Context, id string, hb api.HeartbeatReque
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (m *MySQL) SetPendingCert(ctx context.Context, id, cur, serial string, notAfter time.Time) error {
+	res, err := m.db.ExecContext(ctx, `UPDATE agents SET pending_serial=?, pending_not_after=? WHERE id=? AND cert_serial=?`,
+		serial, ut(notAfter), id, cur)
+	if err != nil {
+		return mapErr(err)
+	}
+	return m.agentCondErr(ctx, res, id, "certificate "+cur+" is no longer current")
+}
+
+func (m *MySQL) PromoteCert(ctx context.Context, id, serial string) error {
+	res, err := m.db.ExecContext(ctx, `UPDATE agents SET cert_serial=pending_serial, cert_not_after=pending_not_after,
+		pending_serial='', pending_not_after=NULL WHERE id=? AND pending_serial=? AND pending_serial<>''`, id, serial)
+	if err != nil {
+		return mapErr(err)
+	}
+	return m.agentCondErr(ctx, res, id, serial+" is not the pending certificate")
+}
+
+// agentCondErr turns "no row matched a conditional update" into ErrNotFound or ErrConflict.
+// The DSN sets clientFoundRows, so a matched but unchanged row still counts.
+func (m *MySQL) agentCondErr(ctx context.Context, res sql.Result, id, why string) error {
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	if _, err := m.GetAgent(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s", ErrConflict, why)
 }
 
 // ---------- jobs ----------

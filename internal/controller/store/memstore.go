@@ -111,6 +111,37 @@ func (m *Mem) TouchAgent(_ context.Context, id string, hb api.HeartbeatRequest, 
 	return nil
 }
 
+func (m *Mem) SetPendingCert(_ context.Context, id, cur, serial string, notAfter time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[id]
+	switch {
+	case !ok:
+		return ErrNotFound
+	case a.CertSerial != cur:
+		return fmt.Errorf("%w: certificate %s is no longer current", ErrConflict, cur)
+	}
+	a.PendingSerial, a.PendingNotAfter = serial, notAfter
+	m.agents[id] = a
+	return nil
+}
+
+func (m *Mem) PromoteCert(_ context.Context, id, serial string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[id]
+	switch {
+	case !ok:
+		return ErrNotFound
+	case serial == "" || a.PendingSerial != serial:
+		return fmt.Errorf("%w: %s is not the pending certificate", ErrConflict, serial)
+	}
+	a.CertSerial, a.CertNotAfter = a.PendingSerial, a.PendingNotAfter
+	a.PendingSerial, a.PendingNotAfter = "", time.Time{}
+	m.agents[id] = a
+	return nil
+}
+
 func (m *Mem) CreateJob(_ context.Context, j api.Job) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -68,6 +68,13 @@ type Store interface {
 	GetAgentByHostname(ctx context.Context, hostname string) (api.Agent, error)
 	ListAgents(ctx context.Context) ([]api.Agent, error)
 	TouchAgent(ctx context.Context, id string, hb api.HeartbeatRequest, now time.Time) error
+	// SetPendingCert records a renewed certificate, provided cur is still the agent's current
+	// serial (ErrConflict otherwise, e.g. the host was re-enrolled meanwhile). It replaces any
+	// earlier pending one.
+	SetPendingCert(ctx context.Context, id, cur, serial string, notAfter time.Time) error
+	// PromoteCert makes the pending certificate current once the agent has used it.
+	// ErrConflict if serial is not the pending one.
+	PromoteCert(ctx context.Context, id, serial string) error
 
 	CreateJob(ctx context.Context, j api.Job) error
 	GetJob(ctx context.Context, id string) (api.Job, error)

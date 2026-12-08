@@ -32,6 +32,9 @@ type Config struct {
 	HeartbeatInterval time.Duration `yaml:"heartbeat_interval"`
 	// PollWait is the long-poll duration for jobs/next.
 	PollWait time.Duration `yaml:"poll_wait"`
+	// CertRenewCheck is how often the client certificate's remaining lifetime is checked;
+	// it is renewed once less than a third of its lifetime is left (DESIGN 3.1).
+	CertRenewCheck time.Duration `yaml:"cert_renew_check"`
 }
 
 // Default returns production defaults.
@@ -40,6 +43,7 @@ func Default() Config {
 		StateDir:          "/var/lib/dba-agent",
 		HeartbeatInterval: 30 * time.Second,
 		PollWait:          30 * time.Second,
+		CertRenewCheck:    time.Hour,
 	}
 }
 
@@ -79,8 +83,8 @@ func (c *Config) Validate() error {
 	if c.StateDir == "" || c.Hostname == "" {
 		return errors.New("state_dir and hostname are required")
 	}
-	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 {
-		return errors.New("heartbeat_interval and poll_wait must be positive")
+	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 {
+		return errors.New("heartbeat_interval, poll_wait and cert_renew_check must be positive")
 	}
 	return nil
 }

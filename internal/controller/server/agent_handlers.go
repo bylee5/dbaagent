@@ -18,6 +18,7 @@ import (
 func (s *Server) AgentHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/agents/enroll", s.handleEnroll)
+	mux.Handle("POST /v1/agents/{id}/cert/renew", s.requireAgent(s.handleRenew))
 	mux.Handle("POST /v1/agents/{id}/heartbeat", s.requireAgent(s.handleHeartbeat))
 	mux.Handle("GET /v1/agents/{id}/jobs/next", s.requireAgent(s.handleNextJob))
 	mux.Handle("POST /v1/jobs/{job_id}/events", s.requireAgent(s.handleJobEvent))
@@ -28,7 +29,8 @@ type agentCtxKey struct{}
 
 // requireAgent authenticates the client certificate: it must be signed by our CA (checked by TLS),
 // belong to a registered agent, carry that agent's current serial (older certs are revoked on
-// re-enrollment), and match the {id} in the path if present.
+// re-enrollment), and match the {id} in the path if present. The first request made with a
+// renewed (pending) certificate makes it current, which retires the previous one.
 func (s *Server) requireAgent(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
@@ -41,9 +43,22 @@ func (s *Server) requireAgent(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "unknown agent")
 			return
 		}
-		if a.CertSerial != pki.SerialHex(leaf) {
+		serial := pki.SerialHex(leaf)
+		if serial != a.CertSerial && (a.PendingSerial == "" || serial != a.PendingSerial) {
 			writeErr(w, http.StatusUnauthorized, "certificate superseded; re-enroll")
 			return
+		}
+		if serial == a.PendingSerial {
+			switch err := s.store.PromoteCert(r.Context(), a.ID, serial); {
+			case err == nil:
+				s.audit(r.Context(), "agent:"+a.Hostname, "cert.promote", a.ID, a.Env,
+					map[string]string{"serial": serial, "previous": a.CertSerial})
+			case errors.Is(err, store.ErrConflict): // a concurrent request promoted it first
+			default:
+				s.storeErr(w, err)
+				return
+			}
+			a.CertSerial, a.CertNotAfter, a.PendingSerial = serial, a.PendingNotAfter, ""
 		}
 		if id := r.PathValue("id"); id != "" && id != a.ID {
 			writeErr(w, http.StatusForbidden, "certificate does not belong to this agent")
@@ -96,19 +111,49 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Env = tok.Env // a host moved between envs gets the env of its newest token
 
-	certPEM, serial, err := s.ca.SignAgentCSR([]byte(req.CSRPEM), a.ID, string(a.Env), time.Duration(s.cfg.AgentCertValidity))
+	iss, err := s.ca.SignAgentCSR([]byte(req.CSRPEM), a.ID, string(a.Env), time.Duration(s.cfg.AgentCertValidity))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	a.CertSerial, a.EnrolledAt = serial, now
+	serial := iss.Serial
+	a.CertSerial, a.CertNotAfter, a.EnrolledAt = serial, iss.NotAfter, now
+	a.PendingSerial, a.PendingNotAfter = "", time.Time{}
 	if err := s.store.UpsertAgent(ctx, a); err != nil {
 		s.storeErr(w, err)
 		return
 	}
 	s.audit(ctx, "agent:"+a.Hostname, "enroll", a.ID, a.Env, map[string]string{"serial": serial, "token_by": tok.CreatedBy})
 	s.log.Info("agent enrolled", "agent", a.ID, "host", a.Hostname, "env", a.Env)
-	writeJSON(w, http.StatusOK, api.EnrollResponse{AgentID: a.ID, CertPEM: string(certPEM), CACertPEM: string(s.ca.CertPEM)})
+	writeJSON(w, http.StatusOK, api.EnrollResponse{AgentID: a.ID, CertPEM: string(iss.CertPEM), CACertPEM: string(s.ca.CertPEM)})
+}
+
+// handleRenew issues a certificate for a new key. It is recorded as pending: the current
+// certificate keeps working until the agent makes a request with the new one (requireAgent),
+// so a response lost in transit or a crash before the agent saves it cannot lock it out.
+// Env comes from the agent record, never from the request.
+func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
+	var req api.RenewCertRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	a := agentFrom(r)
+	cur := pki.SerialHex(r.TLS.VerifiedChains[0][0])
+	iss, err := s.ca.SignAgentCSR([]byte(req.CSRPEM), a.ID, string(a.Env), time.Duration(s.cfg.AgentCertValidity))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.store.SetPendingCert(r.Context(), a.ID, cur, iss.Serial, iss.NotAfter); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(r.Context(), "agent:"+a.Hostname, "cert.renew", a.ID, a.Env,
+		map[string]string{"serial": iss.Serial, "previous": cur, "not_after": iss.NotAfter.UTC().Format(time.RFC3339)})
+	s.log.Info("agent certificate renewed", "agent", a.ID, "host", a.Hostname, "not_after", iss.NotAfter)
+	writeJSON(w, http.StatusOK, api.RenewCertResponse{
+		CertPEM: string(iss.CertPEM), CACertPEM: string(s.ca.CertPEM), NotAfter: iss.NotAfter,
+	})
 }
 
 func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {

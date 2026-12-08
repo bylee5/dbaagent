@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.1 (2026-12-08)
+- 상태: 초안 v0.5.2 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.2 | agent 인증서 자동 갱신 절차(3.1.1). 통신 장애 시 agent 동작(3.1.2) |
 | v0.5.1 | `dbactl`은 관리 서버(controller EC2)에만 설치. 운영자 API는 네트워크에 열지 않고 로컬 unix socket으로만 제공(3.3) |
 | v0.5 | **물리 백업과 EBS snapshot을 제거하고 논리 백업만 사용**: MySQL은 MySQL Shell(`util.dumpInstance`/`util.loadDump`), MongoDB는 mongodump/mongorestore. pxb 제거. RTO 목표 재조정(8.1). 환경 이름 규칙 `prod`/`stg`/`dev` 확정(3.6) |
 | v0.4 | RPO/RTO 기본 목표. binlog·oplog 보관 기본 on. 백업 도구 호환 확인(D15). Datadog 중복 수집(9.5). KMS 없이 master key 운영(3.5.5). rpmbuilder `mongod.conf`에 replica set과 keyFile 기본 포함(7.6) |
@@ -89,6 +90,24 @@
 2. agent가 키쌍을 만들고 `POST /v1/agents/enroll`로 CSR과 token을 보낸다.
 3. controller가 내부 CA로 클라이언트 인증서를 발급한다(유효기간 90일, 자동 갱신). CN = agent_id, OU = env.
 4. 이후 모든 요청은 mTLS로 보낸다. agent는 controller CA를 고정(pin)한다.
+
+#### 3.1.1 인증서 자동 갱신
+- agent는 1시간마다(`cert_renew_check`) 인증서를 확인하고, **남은 기간이 전체의 1/3 미만**이면 갱신한다. 90일 인증서는 30일 남았을 때 갱신하므로 controller가 몇 주 동안 멈춰도 견딘다.
+- 갱신 순서:
+  1. agent가 새 키를 만들어 `agent.key.next`로 저장한다.
+  2. 기존 인증서로 `POST /v1/agents/{id}/cert/renew`에 CSR을 보낸다. env는 요청이 아니라 controller의 agent 기록에서 가져온다.
+  3. controller는 새 serial을 `pending_serial`로만 기록한다. **기존 인증서는 계속 유효하다.**
+  4. agent는 받은 인증서가 고정한 CA로 발급됐는지, 새 키와 짝인지 확인하고 `agent.crt.next`로 저장한 뒤 key, cert 순서로 교체한다.
+  5. agent가 새 인증서로 처음 요청하면 controller가 그것을 현재 serial로 올리고(`cert.promote` 감사 로그), 그때부터 기존 인증서는 거부된다.
+- 응답이 중간에 사라지거나 agent가 어느 단계에서 죽어도 쓸 수 있는 인증서가 하나는 남는다. 시작할 때 남은 `.next` 파일을 보고 갱신을 마무리하거나 버린다.
+- 갱신이 계속 실패해 남은 기간이 7일 미만이면 매번 ERROR 로그를 남긴다. **만료되면 새 bootstrap token으로 다시 등록해야 한다.** `dbactl agent list`의 `CERT EXPIRES`로 확인한다.
+
+#### 3.1.2 통신 장애 시 agent 동작
+- controller에 닿지 않으면 agent는 **프로세스 안에서** 재시도한다. 재시도 간격은 지수 증가 + jitter(등록 5초~5분, Job 조회 1초~1분)라서 복구 순간 agent들이 한꺼번에 몰리지 않는다.
+- TCP 연결과 TLS handshake는 각각 10초 안에 실패로 처리한다.
+- 로그: 장애 시작 1줄, 계속되면 10분마다 요약 1줄, 복구 시 1줄.
+- 사람이 고쳐야 하는 실패(설정 오류, 이미 쓴 token, 폐기된 인증서, CA 지문 불일치)는 **종료 코드 78**로 끝낸다. systemd unit은 `RestartPreventExitStatus=78`로 이를 재시작하지 않는다.
+- 측정(2026-12-08, controller 중지·연결 거부·네트워크 차단 각 240초): CPU 합계 10~30ms, RSS 증가 2MB 이내, 스레드·fd 증가 없음.
 
 ### 3.2 agent → controller API (v1)
 
@@ -231,7 +250,7 @@ socket=/data/mysql/tmp/mysql.sock
 ## 4. 데이터 모델 (controller 메타DB)
 
 ```
-agents(id, hostname, env[prod|stg|dev], os, arch, agent_version, last_seen, cert_serial, labels JSON)
+agents(id, hostname, env[prod|stg|dev], os, arch, agent_version, last_seen, cert_serial, cert_not_after, pending_serial, pending_not_after, labels JSON)
 instances(id, agent_id, engine[mysql|mongodb|mssql|postgresql], major, version_nevra,
           port, datadir, role[standalone|primary|replica], cluster_id NULL, status)
 jobs(id, type, target_instance_id|agent_id, params JSON, state, schedule_id NULL,

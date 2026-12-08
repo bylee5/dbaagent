@@ -146,9 +146,10 @@ func agentCmd() *cobra.Command {
 				return orJSON(as, err)
 			}
 			w := table()
-			fmt.Fprintln(w, "HOST\tENV\tID\tVERSION\tOS\tLAST SEEN")
+			fmt.Fprintln(w, "HOST\tENV\tID\tVERSION\tOS\tLAST SEEN\tCERT EXPIRES")
 			for _, a := range as {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s/%s\t%s\n", a.Hostname, a.Env, a.ID, a.AgentVersion, a.OS, a.Arch, ts(&a.LastSeen))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s/%s\t%s\t%s\n", a.Hostname, a.Env, a.ID, a.AgentVersion, a.OS, a.Arch,
+					ts(&a.LastSeen), ts(&a.CertNotAfter))
 			}
 			return w.Flush()
 		},

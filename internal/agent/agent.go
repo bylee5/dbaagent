@@ -17,20 +17,23 @@ import (
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 )
 
+// outageLogEvery is how often a lasting controller outage is summarized in the log.
+const outageLogEvery = 10 * time.Minute
+
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
 func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	out := newOutage(log, outageLogEvery)
 	if !client.Enrolled(cfg.StateDir) {
-		log.Info("not enrolled; enrolling", "controller", cfg.ControllerURL, "host", cfg.Hostname, "env", cfg.Env)
-		if err := client.Enroll(ctx, cfg); err != nil {
+		if err := enroll(ctx, cfg, out, log); err != nil {
 			return err
 		}
-		log.Info("enrolled; bootstrap_token is no longer needed and can be removed from agent.yaml")
 	}
 	c, err := client.Load(cfg)
 	if err != nil {
 		return err
 	}
 	log = log.With("agent", c.AgentID)
+	out.log = log
 
 	runner, err := jobrunner.New(c, filepath.Join(cfg.StateDir, "state.db"), log)
 	if err != nil {
@@ -40,25 +43,61 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	runner.Register("noop", jobrunner.Noop{})
 	runner.Recover(ctx)
 
+	// When polling stops for good (certificate revoked or superseded) the heartbeat must stop
+	// too; otherwise Run would wait for it forever and the agent would hang without working.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, cfg.HeartbeatInterval, log) }()
-	err = pollLoop(ctx, c, runner, cfg.PollWait, log)
+	wg.Add(2)
+	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, cfg.HeartbeatInterval, out, log) }()
+	go func() { defer wg.Done(); renewLoop(ctx, c, cfg.CertRenewCheck, out, log) }()
+	err = pollLoop(ctx, c, runner, cfg.PollWait, out)
+	cancel()
 	wg.Wait()
 	return err
 }
 
-func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, every time.Duration, log *slog.Logger) {
+// enroll retries inside the process while the controller is unreachable, instead of exiting
+// and letting systemd restart the agent every few seconds. A refusal by the controller
+// (used token, wrong hostname/env, CA mismatch) is final and is returned.
+func enroll(ctx context.Context, cfg config.Config, out *outage, log *slog.Logger) error {
+	log.Info("not enrolled; enrolling", "controller", cfg.ControllerURL, "host", cfg.Hostname, "env", cfg.Env)
+	b := newBackoff(5*time.Second, 5*time.Minute)
+	for {
+		err := client.Enroll(ctx, cfg)
+		if err == nil {
+			out.ok()
+			log.Info("enrolled; bootstrap_token is no longer needed and can be removed from agent.yaml")
+			return nil
+		}
+		if errors.Is(err, client.ErrEnrollRejected) || ctx.Err() != nil {
+			return err
+		}
+		out.fail("enroll", err)
+		if !sleep(ctx, b.next()) {
+			return ctx.Err()
+		}
+	}
+}
+
+func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, every time.Duration, out *outage, log *slog.Logger) {
 	send := func() {
 		resp, err := c.Heartbeat(ctx, api.HeartbeatRequest{
 			AgentVersion: buildinfo.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, RunningJobs: r.Running(),
 		})
-		if err != nil {
-			if ctx.Err() == nil {
-				log.Warn("heartbeat failed", "err", err)
-			}
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
+			return
+		case errors.Is(err, client.ErrUnauthorized):
+			// not an outage: the controller answered. pollLoop sees the same answer and stops Run.
+			log.Error("controller rejected the agent certificate", "err", err)
+			return
+		default:
+			out.fail("heartbeat", err)
 			return
 		}
+		out.ok()
 		if skew := time.Since(resp.ServerTime); skew > time.Minute || skew < -time.Minute {
 			log.Warn("clock skew with controller", "skew", skew.Round(time.Second).String())
 		}
@@ -77,8 +116,8 @@ func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, e
 }
 
 // pollLoop runs one job at a time. Per-instance locking (DESIGN 5.2) comes with engine handlers.
-func pollLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, wait time.Duration, log *slog.Logger) error {
-	backoff := time.Second
+func pollLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, wait time.Duration, out *outage) error {
+	b := newBackoff(time.Second, time.Minute)
 	for ctx.Err() == nil {
 		j, err := c.NextJob(ctx, wait)
 		if err != nil {
@@ -88,18 +127,58 @@ func pollLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, wait t
 			if errors.Is(err, client.ErrUnauthorized) {
 				return err // revoked or superseded certificate: a human must re-enroll
 			}
-			log.Warn("polling jobs failed", "err", err, "retry_in", backoff.String())
-			select {
-			case <-time.After(backoff):
-			case <-ctx.Done():
-			}
-			backoff = min(backoff*2, time.Minute)
+			out.fail("poll", err)
+			sleep(ctx, b.next())
 			continue
 		}
-		backoff = time.Second
+		b.reset()
+		out.ok()
 		if j != nil {
 			r.Execute(ctx, *j)
 		}
 	}
 	return ctx.Err()
+}
+
+// renewWarnLeft is the remaining lifetime below which a failed renewal is logged every time:
+// an agent whose certificate expires must be re-enrolled with a new bootstrap token.
+const renewWarnLeft = 7 * 24 * time.Hour
+
+// needsRenewal reports whether less than a third of the certificate's lifetime is left.
+func needsRenewal(notBefore, notAfter, now time.Time) bool {
+	return notAfter.Sub(now) < notAfter.Sub(notBefore)/3
+}
+
+// renewLoop renews the client certificate before it expires (DESIGN 3.1). With the default
+// 90-day certificate it renews when 30 days are left, so an outage of weeks is survived.
+func renewLoop(ctx context.Context, c *client.Client, every time.Duration, out *outage, log *slog.Logger) {
+	b := newBackoff(time.Minute, every)
+	wait := time.Duration(0)
+	for sleep(ctx, wait) {
+		wait = every
+		leaf := c.Certificate()
+		if !needsRenewal(leaf.NotBefore, leaf.NotAfter, time.Now()) {
+			b.reset()
+			continue
+		}
+		err := c.Renew(ctx)
+		switch {
+		case err == nil:
+			b.reset()
+			log.Info("client certificate renewed", "not_after", c.Certificate().NotAfter)
+			continue
+		case ctx.Err() != nil:
+			return
+		case errors.Is(err, client.ErrUnauthorized):
+			return // pollLoop stops the agent
+		}
+		left := time.Until(leaf.NotAfter)
+		if left < renewWarnLeft {
+			log.Error("client certificate renewal failed; it expires soon and the agent will then need a new bootstrap token",
+				"err", err, "expires_in", left.Round(time.Minute).String())
+		} else {
+			out.fail("cert renew", err)
+		}
+		wait = min(b.next(), every)
+	}
 }

@@ -9,3 +9,4 @@ bootstrap_token: ""      # used once; remove after the first start
 state_dir: /var/lib/dba-agent
 heartbeat_interval: 30s
 poll_wait: 30s
+cert_renew_check: 1h     # the certificate is renewed when less than 1/3 of its lifetime is left

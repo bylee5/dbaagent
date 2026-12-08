@@ -50,7 +50,7 @@ func logger() *slog.Logger {
 }
 
 // startController starts a controller on 127.0.0.1 and returns an operator client.
-func startController(t *testing.T) *env {
+func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	t.Helper()
 	dir := t.TempDir()
 	// unix socket paths are limited to ~108 bytes; keep it short
@@ -71,6 +71,9 @@ func startController(t *testing.T) *env {
 	cfg.OperatorGroup = ""
 	cfg.InsecureDevOperator = "tester" // used on non-Linux; Linux uses SO_PEERCRED → me.Username
 	cfg.Admins = []string{"tester", me.Username}
+	for _, o := range opts {
+		o(&cfg)
+	}
 
 	ca, err := pki.LoadOrCreate(cfg.StateDir)
 	if err != nil {
@@ -115,7 +118,7 @@ func (e *env) agentConfig(t *testing.T, host string, envName api.Env) agentcfg.C
 	c.ControllerURL, c.Env, c.Hostname = e.url, envName, host
 	c.BootstrapToken, c.CAFingerprint = tok.Token, tok.CAFingerprint
 	c.StateDir = filepath.Join(e.stateDir, "agent-"+host)
-	c.HeartbeatInterval, c.PollWait = 200*time.Millisecond, 2*time.Second
+	c.HeartbeatInterval, c.PollWait, c.CertRenewCheck = 200*time.Millisecond, 2*time.Second, 300*time.Millisecond
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -334,6 +337,54 @@ func TestEnrollment(t *testing.T) {
 			t.Fatalf("new certificate rejected: %v", err)
 		}
 	})
+
+	t.Run("running agent stops when its certificate is superseded", func(t *testing.T) {
+		cfg := e.agentConfig(t, "db-s", api.EnvDev)
+		done := make(chan error, 1)
+		go func() { done <- agent.Run(e.ctx, cfg, logger()) }()
+		waitFor(t, func() bool { return client.Enrolled(cfg.StateDir) })
+		cfg2 := e.agentConfig(t, "db-s", api.EnvDev)
+		cfg2.StateDir += "-2"
+		if err := client.Enroll(e.ctx, cfg2); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, client.ErrUnauthorized) {
+				t.Fatalf("want ErrUnauthorized, got %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("agent kept running with a superseded certificate")
+		}
+	})
+
+	t.Run("refused token ends Run; unreachable controller is retried", func(t *testing.T) {
+		cfg := e.agentConfig(t, "db-r", api.EnvDev)
+		cfg.Env = api.EnvStg // binding mismatch: refused and burned
+		if err := agent.Run(e.ctx, cfg, logger()); !errors.Is(err, client.ErrEnrollRejected) {
+			t.Fatalf("want ErrEnrollRejected, got %v", err)
+		}
+
+		cfg = e.agentConfig(t, "db-u", api.EnvDev)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ControllerURL = "https://" + ln.Addr().String() // nothing answers once closed
+		ln.Close()
+		ctx, cancel := context.WithCancel(e.ctx)
+		done := make(chan error, 1)
+		go func() { done <- agent.Run(ctx, cfg, logger()) }()
+		select {
+		case err := <-done:
+			t.Fatalf("agent gave up on an unreachable controller: %v", err)
+		case <-time.After(2 * time.Second):
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("want context.Canceled, got %v", err)
+		}
+	})
 }
 
 func (e *env) fingerprint(t *testing.T) string {
@@ -391,4 +442,15 @@ func newStore(t *testing.T) store.Store {
 	t.Cleanup(func() { m.Close() })
 	t.Logf("using MySQL store %s", name)
 	return m
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met in time")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
