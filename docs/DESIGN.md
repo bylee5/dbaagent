@@ -568,7 +568,7 @@ dbaagent/
 │  │  ├─ sd/                    Prometheus http_sd
 │  │  └─ notify/                Slack
 │  └─ platform/                 linux/windows 서비스 제어, 경로, 파일 권한(ACL)
-├─ migrations/                  controller DB 스키마
+├─ internal/controller/store/migrations/  controller DB 스키마 (바이너리에 내장, 기동 시 적용)
 ├─ deploy/                      systemd unit, agent.yaml 예시, IAM 정책 예시, prometheus 설정 예시
 ├─ test/e2e/                    AL2023 컨테이너 + MinIO
 └─ docs/

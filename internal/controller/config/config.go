@@ -52,6 +52,18 @@ type Config struct {
 	// InsecureDevOperator, if set, is used as the caller's identity on platforms without
 	// SO_PEERCRED (Windows/macOS development). It is ignored on Linux.
 	InsecureDevOperator string `yaml:"insecure_dev_operator"`
+	// Store selects the metadata store.
+	Store StoreConfig `yaml:"store"`
+}
+
+// StoreConfig selects and locates the metadata store (DESIGN 2.1).
+type StoreConfig struct {
+	// Type is "mysql" (production) or "memory" (development only: everything is lost on restart).
+	Type string `yaml:"type"`
+	// MySQLCnf is a [client] option file with the metadata DB credentials (DESIGN 3.5.2).
+	MySQLCnf string `yaml:"mysql_cnf"`
+	// Database overrides the database named in MySQLCnf.
+	Database string `yaml:"database"`
 }
 
 // Default returns the production defaults.
@@ -62,6 +74,11 @@ func Default() Config {
 		OperatorGroup:     "dba-operators",
 		StateDir:          "/var/lib/dba-controller",
 		AgentCertValidity: Duration(90 * 24 * time.Hour),
+		Store: StoreConfig{
+			Type:     "mysql",
+			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
+			Database: "dba_controller",
+		},
 	}
 }
 
@@ -91,6 +108,10 @@ func (c Config) Validate() error {
 		return errors.New("state_dir is required")
 	case c.AgentCertValidity <= 0:
 		return errors.New("agent_cert_validity must be positive")
+	case c.Store.Type != "mysql" && c.Store.Type != "memory":
+		return fmt.Errorf("store.type must be mysql or memory (got %q)", c.Store.Type)
+	case c.Store.Type == "mysql" && c.Store.MySQLCnf == "":
+		return errors.New("store.mysql_cnf is required for store.type mysql")
 	}
 	return nil
 }

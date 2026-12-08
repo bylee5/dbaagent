@@ -5,8 +5,10 @@ package e2e
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -17,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/bylee5/dbaagent/internal/agent"
 	"github.com/bylee5/dbaagent/internal/agent/client"
@@ -34,7 +38,7 @@ type env struct {
 	url      string
 	ctx      context.Context
 	cancel   context.CancelFunc
-	store    *store.Mem
+	store    store.Store
 	stateDir string
 }
 
@@ -72,7 +76,7 @@ func startController(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := store.NewMem()
+	st := newStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	srv, err := server.New(ctx, cfg, st, ca, logger())
 	if err != nil {
@@ -356,4 +360,35 @@ func equal(a, b []api.JobState) bool {
 		}
 	}
 	return true
+}
+
+// newStore returns the MySQL store on a throwaway database when DBA_TEST_MYSQL_DSN is set
+// (e.g. root:testpw@tcp(127.0.0.1:33306)/), otherwise the in-memory store.
+func newStore(t *testing.T) store.Store {
+	t.Helper()
+	dsn := os.Getenv("DBA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		return store.NewMem()
+	}
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("e2e_%d", time.Now().UnixNano())
+	admin, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE " + name); admin.Close() })
+	cfg.DBName, cfg.ParseTime, cfg.Loc, cfg.ClientFoundRows = name, true, time.UTC, true
+	m, err := store.OpenMySQL(context.Background(), cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	t.Logf("using MySQL store %s", name)
+	return m
 }

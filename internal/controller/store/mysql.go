@@ -1,0 +1,519 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+//go:embed migrations/*.sql
+var migrationFS embed.FS
+
+// MySQL is the production Store on the controller's metadata DB (DESIGN 2.1, 4).
+type MySQL struct{ db *sql.DB }
+
+var _ Store = (*MySQL)(nil)
+
+// OpenMySQL connects, waits for the server and applies pending migrations.
+func OpenMySQL(ctx context.Context, dsn string) (*MySQL, error) {
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(20)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("metadata DB: %w", err)
+	}
+	m := &MySQL{db: db}
+	if err := m.migrate(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return m, nil
+}
+
+// Close closes the connection pool.
+func (m *MySQL) Close() error { return m.db.Close() }
+
+// migrate applies migrations/NNNN_*.sql in order, once each, under a named lock so that
+// two controllers starting together do not race.
+func (m *MySQL) migrate(ctx context.Context) error {
+	conn, err := m.db.Conn(ctx) // GET_LOCK is per session
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var got sql.NullInt64
+	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK('dba_controller_migrate', 60)").Scan(&got); err != nil {
+		return err
+	}
+	if got.Int64 != 1 {
+		return errors.New("could not get the migration lock")
+	}
+	defer conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('dba_controller_migrate')")
+
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INT NOT NULL PRIMARY KEY, name VARCHAR(255) NOT NULL, applied_at DATETIME(6) NOT NULL
+	) ENGINE=InnoDB`); err != nil {
+		return err
+	}
+	applied := map[int]bool{}
+	rows, err := conn.QueryContext(ctx, "SELECT version FROM schema_migrations")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return err
+		}
+		applied[v] = true
+	}
+	rows.Close()
+
+	files, err := fs.Glob(migrationFS, "migrations/*.sql")
+	if err != nil {
+		return err
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		name := strings.TrimPrefix(f, "migrations/")
+		v, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
+		if err != nil {
+			return fmt.Errorf("%s: name must start with a number", name)
+		}
+		if applied[v] {
+			continue
+		}
+		body, err := migrationFS.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		// DDL commits implicitly in MySQL, so a migration is not atomic: keep each statement
+		// idempotent-safe and small. A failed migration stops startup with the statement shown.
+		for _, stmt := range splitSQL(string(body)) {
+			if _, err := conn.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("%s: %w\n%s", name, err, stmt)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, "INSERT INTO schema_migrations VALUES (?, ?, ?)", v, name, now()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// splitSQL splits on ';' at line ends and drops comment-only chunks.
+// Migrations must not contain ';' inside string literals at the end of a line.
+func splitSQL(s string) []string {
+	var out []string
+	for _, chunk := range strings.Split(s, ";\n") {
+		var keep []string
+		for _, line := range strings.Split(chunk, "\n") {
+			if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "--") {
+				keep = append(keep, line)
+			}
+		}
+		if stmt := strings.TrimSuffix(strings.TrimSpace(strings.Join(keep, "\n")), ";"); stmt != "" {
+			out = append(out, stmt)
+		}
+	}
+	return out
+}
+
+// ---------- value helpers ----------
+
+// DATETIME(6) keeps microseconds; store UTC truncated so values round-trip exactly.
+func ut(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
+
+func now() time.Time { return ut(time.Now()) }
+
+func nullTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return ut(*t)
+}
+
+func nullJSON(b json.RawMessage) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return []byte(b)
+}
+
+func ptrTime(n sql.NullTime) *time.Time {
+	if !n.Valid {
+		return nil
+	}
+	t := n.Time
+	return &t
+}
+
+// mapErr turns MySQL errors into store errors.
+func mapErr(err error) error {
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		switch me.Number {
+		case 1062: // duplicate key
+			return fmt.Errorf("%w: %s", ErrConflict, me.Message)
+		case 1452: // foreign key: parent row missing
+			return fmt.Errorf("%w: %s", ErrNotFound, me.Message)
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// tx runs fn in a READ COMMITTED transaction and retries it on deadlock or lock-wait timeout.
+// READ COMMITTED avoids gap locks, so concurrent claims of the same agent do not deadlock
+// on the (agent_id, state) range; the conditional UPDATEs keep every change race-free.
+func (m *MySQL) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	const attempts = 5
+	for i := 1; ; i++ {
+		err := m.tx1(ctx, fn)
+		if err == nil || i == attempts || !retryable(err) {
+			return err
+		}
+		select {
+		case <-time.After(time.Duration(i*i) * 10 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (m *MySQL) tx1(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func retryable(err error) bool {
+	var me *mysql.MySQLError
+	return errors.As(err, &me) && (me.Number == 1213 || me.Number == 1205) // deadlock, lock wait timeout
+}
+
+// ---------- tokens ----------
+
+func (m *MySQL) CreateEnrollToken(ctx context.Context, t EnrollToken) error {
+	_, err := m.db.ExecContext(ctx,
+		`INSERT INTO enroll_tokens (hash, hostname, env, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)`,
+		t.Hash, t.Hostname, t.Env, t.CreatedBy, ut(t.CreatedAt), ut(t.ExpiresAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) ConsumeEnrollToken(ctx context.Context, hash string, at time.Time) (EnrollToken, error) {
+	var t EnrollToken
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		// single conditional UPDATE: two agents racing with one token cannot both win
+		res, err := tx.ExecContext(ctx,
+			`UPDATE enroll_tokens SET used_at = ? WHERE hash = ? AND used_at IS NULL AND expires_at > ?`,
+			ut(at), hash, ut(at))
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrTokenInval
+		}
+		var used sql.NullTime
+		err = tx.QueryRowContext(ctx,
+			`SELECT hash, hostname, env, created_by, created_at, expires_at, used_at FROM enroll_tokens WHERE hash = ?`, hash).
+			Scan(&t.Hash, &t.Hostname, &t.Env, &t.CreatedBy, &t.CreatedAt, &t.ExpiresAt, &used)
+		t.UsedAt = ptrTime(used)
+		return err
+	})
+	return t, err
+}
+
+// ---------- agents ----------
+
+const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, enrolled_at, last_seen`
+
+type scanner interface{ Scan(...any) error }
+
+func scanAgent(s scanner) (api.Agent, error) {
+	var a api.Agent
+	var seen sql.NullTime
+	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &a.EnrolledAt, &seen)
+	if seen.Valid {
+		a.LastSeen = seen.Time
+	}
+	return a, mapErr(err)
+}
+
+func (m *MySQL) UpsertAgent(ctx context.Context, a api.Agent) error {
+	return m.tx(ctx, func(tx *sql.Tx) error {
+		var other string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM agents WHERE hostname = ? FOR UPDATE`, a.Hostname).Scan(&other)
+		switch {
+		case err == nil && other != a.ID:
+			return fmt.Errorf("%w: hostname %s already registered as %s", ErrConflict, a.Hostname, other)
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		var seen any
+		if !a.LastSeen.IsZero() {
+			seen = ut(a.LastSeen)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO agents (`+agentCols+`) VALUES (?,?,?,?,?,?,?,?,?)
+			ON DUPLICATE KEY UPDATE hostname=VALUES(hostname), env=VALUES(env), os=VALUES(os), arch=VALUES(arch),
+			  agent_version=VALUES(agent_version), cert_serial=VALUES(cert_serial), enrolled_at=VALUES(enrolled_at),
+			  last_seen=VALUES(last_seen)`,
+			a.ID, a.Hostname, a.Env, a.OS, a.Arch, a.AgentVersion, a.CertSerial, ut(a.EnrolledAt), seen)
+		return mapErr(err)
+	})
+}
+
+func (m *MySQL) GetAgent(ctx context.Context, id string) (api.Agent, error) {
+	return scanAgent(m.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))
+}
+
+func (m *MySQL) GetAgentByHostname(ctx context.Context, hostname string) (api.Agent, error) {
+	return scanAgent(m.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE hostname = ?`, hostname))
+}
+
+func (m *MySQL) ListAgents(ctx context.Context) ([]api.Agent, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT `+agentCols+` FROM agents ORDER BY hostname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.Agent{}
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) TouchAgent(ctx context.Context, id string, hb api.HeartbeatRequest, at time.Time) error {
+	res, err := m.db.ExecContext(ctx, `UPDATE agents SET last_seen=?, agent_version=?, os=?, arch=? WHERE id=?`,
+		ut(at), hb.AgentVersion, hb.OS, hb.Arch, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---------- jobs ----------
+
+const jobCols = `id, type, agent_id, hostname, env, params, state, message, result, created_by, created_at,
+	not_before, not_after, started_at, finished_at`
+
+func scanJob(s scanner) (api.Job, error) {
+	var j api.Job
+	var params, result []byte
+	var msg sql.NullString
+	var nb, na, st, fin sql.NullTime
+	err := s.Scan(&j.ID, &j.Type, &j.AgentID, &j.Hostname, &j.Env, &params, &j.State, &msg, &result,
+		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin)
+	if err != nil {
+		return j, mapErr(err)
+	}
+	if len(params) > 0 {
+		j.Params = json.RawMessage(params)
+	}
+	if len(result) > 0 {
+		j.Result = json.RawMessage(result)
+	}
+	j.Message = msg.String
+	j.NotBefore, j.NotAfter, j.StartedAt, j.FinishedAt = ptrTime(nb), ptrTime(na), ptrTime(st), ptrTime(fin)
+	return j, nil
+}
+
+func (m *MySQL) CreateJob(ctx context.Context, j api.Job) error {
+	_, err := m.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		j.ID, j.Type, j.AgentID, j.Hostname, j.Env, nullJSON(j.Params), j.State, j.Message, nullJSON(j.Result),
+		j.CreatedBy, ut(j.CreatedAt), nullTime(j.NotBefore), nullTime(j.NotAfter), nullTime(j.StartedAt), nullTime(j.FinishedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) GetJob(ctx context.Context, id string) (api.Job, error) {
+	return scanJob(m.db.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE id = ?`, id))
+}
+
+func (m *MySQL) ListJobs(ctx context.Context, f JobFilter) ([]api.Job, error) {
+	q := `SELECT ` + jobCols + ` FROM jobs WHERE 1=1`
+	var args []any
+	if f.AgentID != "" {
+		q += ` AND agent_id = ?`
+		args = append(args, f.AgentID)
+	}
+	if f.State != "" {
+		q += ` AND state = ?`
+		args = append(args, f.State)
+	}
+	q += ` ORDER BY created_at DESC, id DESC`
+	if f.Limit > 0 {
+		q += ` LIMIT ` + strconv.Itoa(f.Limit)
+	}
+	rows, err := m.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) ClaimNextJob(ctx context.Context, agentID string, at time.Time) (*api.Job, error) {
+	var claimed *api.Job
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		at := ut(at)
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, message=?, finished_at=?
+			WHERE agent_id=? AND state=? AND not_after IS NOT NULL AND not_after < ?`,
+			api.JobExpired, "not_after passed before the agent picked it up", at, agentID, api.JobPending, at); err != nil {
+			return err
+		}
+		// SKIP LOCKED: concurrent polls of the same agent never hand out the same job twice
+		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs
+			WHERE agent_id=? AND state=? AND (not_before IS NULL OR not_before <= ?)
+			ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, agentID, api.JobPending, at))
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, started_at=? WHERE id=?`, api.JobAccepted, at, j.ID); err != nil {
+			return err
+		}
+		j.State, j.StartedAt = api.JobAccepted, &at
+		claimed = &j
+		return nil
+	})
+	return claimed, err
+}
+
+func (m *MySQL) UpdateJob(ctx context.Context, id string, u JobUpdate) (api.Job, error) {
+	var out api.Job
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE id=? FOR UPDATE`, id))
+		if err != nil {
+			return err
+		}
+		out = j
+		if j.State != u.From {
+			return fmt.Errorf("%w: job %s is %s, not %s", ErrConflict, id, j.State, u.From)
+		}
+		if !api.CanTransition(u.From, u.To) {
+			return fmt.Errorf("%w: %s -> %s not allowed", ErrConflict, u.From, u.To)
+		}
+		j.State = u.To
+		if u.Message != "" {
+			j.Message = u.Message
+		}
+		if u.Result != nil {
+			j.Result = u.Result
+		}
+		if u.To.Terminal() {
+			t := ut(u.Time)
+			j.FinishedAt = &t
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, message=?, result=?, finished_at=? WHERE id=?`,
+			j.State, j.Message, nullJSON(j.Result), nullTime(j.FinishedAt), id); err != nil {
+			return err
+		}
+		out = j
+		return nil
+	})
+	return out, err
+}
+
+func (m *MySQL) AppendJobEvent(ctx context.Context, id string, e api.JobEvent) error {
+	_, err := m.db.ExecContext(ctx, `INSERT INTO job_events (job_id, ts, state, message, progress, result) VALUES (?,?,?,?,?,?)`,
+		id, ut(e.Time), e.State, e.Message, e.Progress, nullJSON(e.Result))
+	return mapErr(err)
+}
+
+func (m *MySQL) ListJobEvents(ctx context.Context, id string) ([]api.JobEvent, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT ts, state, message, progress, result FROM job_events WHERE job_id=? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.JobEvent
+	for rows.Next() {
+		var e api.JobEvent
+		var msg sql.NullString
+		var res []byte
+		if err := rows.Scan(&e.Time, &e.State, &msg, &e.Progress, &res); err != nil {
+			return nil, err
+		}
+		e.Message = msg.String
+		if len(res) > 0 {
+			e.Result = json.RawMessage(res)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ---------- roles, audit ----------
+
+func (m *MySQL) ListUserRoles(ctx context.Context, user string) ([]api.UserRole, error) {
+	rows, err := m.db.QueryContext(ctx, "SELECT `user`, env, role FROM user_roles WHERE `user`=? ORDER BY CAST(env AS CHAR)", user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.UserRole
+	for rows.Next() {
+		var r api.UserRole
+		if err := rows.Scan(&r.User, &r.Env, &r.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) SetUserRole(ctx context.Context, r api.UserRole) error {
+	_, err := m.db.ExecContext(ctx, "INSERT INTO user_roles (`user`, env, role) VALUES (?,?,?) ON DUPLICATE KEY UPDATE role=VALUES(role)",
+		r.User, r.Env, r.Role)
+	return mapErr(err)
+}
+
+func (m *MySQL) AppendAudit(ctx context.Context, e AuditEntry) error {
+	_, err := m.db.ExecContext(ctx, `INSERT INTO audit_log (ts, actor, action, target, env, params) VALUES (?,?,?,?,?,?)`,
+		ut(e.Time), e.Actor, e.Action, e.Target, e.Env, nullJSON(e.Params))
+	return mapErr(err)
+}

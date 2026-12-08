@@ -13,6 +13,18 @@ operator_group: dba-operators
 state_dir: /var/lib/dba-controller
 agent_cert_validity: 90d
 
+# Metadata DB (MySQL 8.4 on this server). The cnf file is a [client] option file, 0600,
+# owned by dba-controller, e.g.:
+#   [client]
+#   user=dba_controller
+#   password=...
+#   socket=/data/mysql/tmp/mysql.sock
+# Grant: ALL ON dba_controller.* TO dba_controller@localhost  (schema is migrated at startup)
+store:
+  type: mysql
+  mysql_cnf: /etc/dba-controller/secrets/mysql.cnf
+  database: dba_controller
+
 # OS users of this server granted admin in prod, stg and dev at startup
 admins:
   - dba-admin1

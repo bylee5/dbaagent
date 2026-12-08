@@ -117,6 +117,9 @@ func (m *Mem) CreateJob(_ context.Context, j api.Job) error {
 	if _, ok := m.jobs[j.ID]; ok {
 		return ErrConflict
 	}
+	if _, ok := m.agents[j.AgentID]; !ok { // same as the MySQL foreign key
+		return fmt.Errorf("%w: agent %s", ErrNotFound, j.AgentID)
+	}
 	m.jobs[j.ID] = &j
 	return nil
 }
@@ -140,7 +143,12 @@ func (m *Mem) ListJobs(_ context.Context, f JobFilter) ([]api.Job, error) {
 			out = append(out, *j)
 		}
 	}
-	sort.Slice(out, func(i, k int) bool { return out[i].CreatedAt.After(out[k].CreatedAt) })
+	sort.Slice(out, func(i, k int) bool {
+		if !out[i].CreatedAt.Equal(out[k].CreatedAt) {
+			return out[i].CreatedAt.After(out[k].CreatedAt)
+		}
+		return out[i].ID > out[k].ID
+	})
 	if f.Limit > 0 && len(out) > f.Limit {
 		out = out[:f.Limit]
 	}
@@ -166,7 +174,12 @@ func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*a
 	if len(due) == 0 {
 		return nil, nil
 	}
-	sort.Slice(due, func(i, k int) bool { return due[i].CreatedAt.Before(due[k].CreatedAt) })
+	sort.Slice(due, func(i, k int) bool {
+		if !due[i].CreatedAt.Equal(due[k].CreatedAt) {
+			return due[i].CreatedAt.Before(due[k].CreatedAt)
+		}
+		return due[i].ID < due[k].ID
+	})
 	j := due[0]
 	j.State = api.JobAccepted
 	j.StartedAt = &now

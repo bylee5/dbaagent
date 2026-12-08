@@ -1,0 +1,362 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// Every Store implementation must pass the same contract.
+// MySQL runs only when DBA_TEST_MYSQL_DSN is set, e.g.
+//
+//	DBA_TEST_MYSQL_DSN='root:testpw@tcp(127.0.0.1:33306)/'
+func implementations(t *testing.T) map[string]func(t *testing.T) Store {
+	impls := map[string]func(t *testing.T) Store{
+		"mem": func(*testing.T) Store { return NewMem() },
+	}
+	if dsn := os.Getenv("DBA_TEST_MYSQL_DSN"); dsn != "" {
+		impls["mysql"] = func(t *testing.T) Store { return newTestMySQL(t, dsn) }
+	} else {
+		t.Log("DBA_TEST_MYSQL_DSN not set: MySQL store not tested")
+	}
+	return impls
+}
+
+// newTestMySQL creates a throwaway database, migrates it and drops it after the test.
+func newTestMySQL(t *testing.T, rootDSN string) *MySQL {
+	t.Helper()
+	cfg, err := mysql.ParseDSN(rootDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	name := "dbt_" + hex.EncodeToString(b)
+	admin, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE " + name); admin.Close() })
+
+	cfg.DBName, cfg.ParseTime, cfg.Loc, cfg.ClientFoundRows = name, true, time.UTC, true
+	cfg.Params = map[string]string{"time_zone": "'+00:00'"}
+	m, err := OpenMySQL(context.Background(), cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	// a second open must find nothing to migrate
+	m2, err := OpenMySQL(context.Background(), cfg.FormatDSN())
+	if err != nil {
+		t.Fatalf("re-open: %v", err)
+	}
+	m2.Close()
+	return m
+}
+
+func forEach(t *testing.T, fn func(t *testing.T, s Store)) {
+	for name, mk := range implementations(t) {
+		t.Run(name, func(t *testing.T) { fn(t, mk(t)) })
+	}
+}
+
+var (
+	ctx = context.Background()
+	t0  = time.Date(2026, 12, 8, 3, 0, 0, 123456000, time.UTC)
+)
+
+func mustAgent(t *testing.T, s Store, id, host string) api.Agent {
+	t.Helper()
+	a := api.Agent{ID: id, Hostname: host, Env: api.EnvDev, CertSerial: "s-" + id, EnrolledAt: t0}
+	if err := s.UpsertAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func mustJob(t *testing.T, s Store, id, agentID string, created time.Time, mod func(*api.Job)) api.Job {
+	t.Helper()
+	j := api.Job{ID: id, Type: "noop", AgentID: agentID, Hostname: "h", Env: api.EnvDev,
+		State: api.JobPending, CreatedBy: "tester", CreatedAt: created}
+	if mod != nil {
+		mod(&j)
+	}
+	if err := s.CreateJob(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func TestContractTokens(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		tok := EnrollToken{Hash: "h1", Hostname: "db1", Env: api.EnvProd, CreatedBy: "ben", CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)}
+		if err := s.CreateEnrollToken(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateEnrollToken(ctx, tok); !errors.Is(err, ErrConflict) {
+			t.Fatalf("duplicate token: %v", err)
+		}
+		if _, err := s.ConsumeEnrollToken(ctx, "nope", t0); !errors.Is(err, ErrTokenInval) {
+			t.Fatalf("unknown token: %v", err)
+		}
+		if _, err := s.ConsumeEnrollToken(ctx, "h1", t0.Add(2*time.Hour)); !errors.Is(err, ErrTokenInval) {
+			t.Fatalf("expired token: %v", err)
+		}
+		got, err := s.ConsumeEnrollToken(ctx, "h1", t0.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Hostname != "db1" || got.Env != api.EnvProd || got.CreatedBy != "ben" || got.UsedAt == nil {
+			t.Fatalf("%+v", got)
+		}
+		if _, err := s.ConsumeEnrollToken(ctx, "h1", t0.Add(2*time.Minute)); !errors.Is(err, ErrTokenInval) {
+			t.Fatalf("token reused: %v", err)
+		}
+	})
+}
+
+func TestContractTokenRace(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		_ = s.CreateEnrollToken(ctx, EnrollToken{Hash: "race", Hostname: "x", Env: api.EnvDev, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)})
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		wins := 0
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := s.ConsumeEnrollToken(ctx, "race", t0); err == nil {
+					mu.Lock()
+					wins++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if wins != 1 {
+			t.Fatalf("token consumed %d times", wins)
+		}
+	})
+}
+
+func TestContractAgents(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mustAgent(t, s, "a2", "db-b")
+		a := mustAgent(t, s, "a1", "db-a")
+		if err := s.UpsertAgent(ctx, api.Agent{ID: "a3", Hostname: "db-a", Env: api.EnvDev, CertSerial: "x", EnrolledAt: t0}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("hostname taken by another id: %v", err)
+		}
+		a.CertSerial, a.Env = "new", api.EnvStg
+		if err := s.UpsertAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetAgentByHostname(ctx, "db-a")
+		if err != nil || got.CertSerial != "new" || got.Env != api.EnvStg || !got.EnrolledAt.Equal(t0.Truncate(time.Microsecond)) {
+			t.Fatalf("%+v %v", got, err)
+		}
+		if err := s.TouchAgent(ctx, "a1", api.HeartbeatRequest{AgentVersion: "1.0", OS: "linux", Arch: "amd64"}, t0.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.TouchAgent(ctx, "ghost", api.HeartbeatRequest{}, t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("touch unknown: %v", err)
+		}
+		got, _ = s.GetAgent(ctx, "a1")
+		if got.AgentVersion != "1.0" || got.OS != "linux" || !got.LastSeen.Equal(t0.Add(time.Minute).Truncate(time.Microsecond)) {
+			t.Fatalf("%+v", got)
+		}
+		if _, err := s.GetAgent(ctx, "ghost"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("get unknown: %v", err)
+		}
+		list, _ := s.ListAgents(ctx)
+		if len(list) != 2 || list[0].Hostname != "db-a" || list[1].Hostname != "db-b" {
+			t.Fatalf("list %+v", list)
+		}
+	})
+}
+
+func TestContractJobs(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mustAgent(t, s, "a1", "db1")
+		mustAgent(t, s, "a2", "db2")
+
+		if j, err := s.ClaimNextJob(ctx, "a1", t0); err != nil || j != nil {
+			t.Fatalf("empty claim: %v %v", j, err)
+		}
+		mustJob(t, s, "j1", "a1", t0, func(j *api.Job) { j.Params = json.RawMessage(`{"sleep":"1s"}`) })
+		mustJob(t, s, "j2", "a1", t0.Add(time.Second), nil)
+		later := t0.Add(time.Hour)
+		mustJob(t, s, "j3", "a1", t0.Add(-time.Hour), func(j *api.Job) { j.NotBefore = &later })
+		closed := t0.Add(-time.Minute)
+		mustJob(t, s, "j4", "a1", t0.Add(-2*time.Hour), func(j *api.Job) { j.NotAfter = &closed })
+		mustJob(t, s, "j5", "a2", t0.Add(-3*time.Hour), nil)
+		dup := api.Job{ID: "j1", Type: "noop", AgentID: "a1", Hostname: "h", Env: api.EnvDev, State: api.JobPending, CreatedBy: "x", CreatedAt: t0}
+		if err := s.CreateJob(ctx, dup); !errors.Is(err, ErrConflict) {
+			t.Fatalf("duplicate job: %v", err)
+		}
+		orphan := dup
+		orphan.ID, orphan.AgentID = "jx", "ghost"
+		if err := s.CreateJob(ctx, orphan); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("job for unknown agent: %v", err)
+		}
+
+		// oldest due job first; j3 is not due, j4 expires, j5 belongs to another agent
+		j, err := s.ClaimNextJob(ctx, "a1", t0)
+		if err != nil || j == nil || j.ID != "j1" || j.State != api.JobAccepted || j.StartedAt == nil || string(j.Params) != `{"sleep": "1s"}` && string(j.Params) != `{"sleep":"1s"}` {
+			t.Fatalf("claim 1: %+v %v", j, err)
+		}
+		if j4, _ := s.GetJob(ctx, "j4"); j4.State != api.JobExpired || j4.FinishedAt == nil {
+			t.Fatalf("j4 not expired: %+v", j4)
+		}
+		if j, _ := s.ClaimNextJob(ctx, "a1", t0); j == nil || j.ID != "j2" {
+			t.Fatalf("claim 2: %+v", j)
+		}
+		if j, _ := s.ClaimNextJob(ctx, "a1", t0); j != nil {
+			t.Fatalf("claimed a job that is not due: %+v", j)
+		}
+		if j, _ := s.ClaimNextJob(ctx, "a1", later); j == nil || j.ID != "j3" {
+			t.Fatalf("claim at not_before: %+v", j)
+		}
+
+		// transitions
+		if _, err := s.UpdateJob(ctx, "j1", JobUpdate{From: api.JobPending, To: api.JobPrecheck, Time: t0}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("stale From accepted: %v", err)
+		}
+		if _, err := s.UpdateJob(ctx, "j1", JobUpdate{From: api.JobAccepted, To: api.JobSucceeded, Time: t0}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("skipping phases accepted: %v", err)
+		}
+		for _, st := range []api.JobState{api.JobPrecheck, api.JobRunning, api.JobPostcheck} {
+			prev, _ := s.GetJob(ctx, "j1")
+			if _, err := s.UpdateJob(ctx, "j1", JobUpdate{From: prev.State, To: st, Time: t0}); err != nil {
+				t.Fatalf("-> %s: %v", st, err)
+			}
+		}
+		done, err := s.UpdateJob(ctx, "j1", JobUpdate{From: api.JobPostcheck, To: api.JobSucceeded, Message: "ok", Result: json.RawMessage(`{"n":1}`), Time: t0.Add(time.Minute)})
+		if err != nil || done.State != api.JobSucceeded || done.FinishedAt == nil || done.Message != "ok" {
+			t.Fatalf("finish: %+v %v", done, err)
+		}
+		got, _ := s.GetJob(ctx, "j1")
+		if got.State != api.JobSucceeded || len(got.Result) == 0 || got.FinishedAt == nil {
+			t.Fatalf("persisted: %+v", got)
+		}
+		if _, err := s.UpdateJob(ctx, "nope", JobUpdate{From: api.JobPending, To: api.JobCanceled}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("update unknown: %v", err)
+		}
+
+		// listing: newest first, filters, limit
+		all, _ := s.ListJobs(ctx, JobFilter{})
+		if len(all) != 5 || all[0].ID != "j2" || all[4].ID != "j5" {
+			ids := []string{}
+			for _, j := range all {
+				ids = append(ids, j.ID)
+			}
+			t.Fatalf("order %v", ids)
+		}
+		if l, _ := s.ListJobs(ctx, JobFilter{AgentID: "a2"}); len(l) != 1 || l[0].ID != "j5" {
+			t.Fatalf("agent filter %+v", l)
+		}
+		if l, _ := s.ListJobs(ctx, JobFilter{State: api.JobExpired}); len(l) != 1 || l[0].ID != "j4" {
+			t.Fatalf("state filter %+v", l)
+		}
+		if l, _ := s.ListJobs(ctx, JobFilter{Limit: 2}); len(l) != 2 {
+			t.Fatalf("limit %d", len(l))
+		}
+	})
+}
+
+func TestContractConcurrentClaim(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mustAgent(t, s, "a1", "db1")
+		const n = 10
+		for i := range n {
+			mustJob(t, s, "j"+string(rune('a'+i)), "a1", t0.Add(time.Duration(i)*time.Second), nil)
+		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		seen := map[string]int{}
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					j, err := s.ClaimNextJob(ctx, "a1", t0.Add(time.Hour))
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if j == nil {
+						return
+					}
+					mu.Lock()
+					seen[j.ID]++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if len(seen) != n {
+			t.Fatalf("claimed %d distinct jobs, want %d", len(seen), n)
+		}
+		for id, c := range seen {
+			if c != 1 {
+				t.Fatalf("job %s handed out %d times", id, c)
+			}
+		}
+	})
+}
+
+func TestContractEventsRolesAudit(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mustAgent(t, s, "a1", "db1")
+		mustJob(t, s, "j1", "a1", t0, nil)
+		for i, st := range []api.JobState{api.JobPrecheck, "", api.JobRunning} {
+			if err := s.AppendJobEvent(ctx, "j1", api.JobEvent{State: st, Message: "m", Progress: float64(i) / 2, Time: t0.Add(time.Duration(i) * time.Second)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.AppendJobEvent(ctx, "ghost", api.JobEvent{Time: t0}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("event for unknown job: %v", err)
+		}
+		ev, err := s.ListJobEvents(ctx, "j1")
+		if err != nil || len(ev) != 3 || ev[0].State != api.JobPrecheck || ev[1].State != "" || ev[2].Progress != 1 {
+			t.Fatalf("events %+v %v", ev, err)
+		}
+
+		if r, _ := s.ListUserRoles(ctx, "ben"); len(r) != 0 {
+			t.Fatalf("roles before grant: %+v", r)
+		}
+		for _, r := range []api.UserRole{
+			{User: "ben", Env: api.EnvProd, Role: api.RoleViewer},
+			{User: "ben", Env: api.EnvDev, Role: api.RoleOperator},
+			{User: "ben", Env: api.EnvProd, Role: api.RoleAdmin}, // overwrite
+		} {
+			if err := s.SetUserRole(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, _ := s.ListUserRoles(ctx, "ben")
+		if len(r) != 2 || r[0].Env != api.EnvDev || r[1].Env != api.EnvProd || r[1].Role != api.RoleAdmin {
+			t.Fatalf("roles %+v", r)
+		}
+
+		if err := s.AppendAudit(ctx, AuditEntry{Time: t0, Actor: "ben", Action: "job.create", Target: "j1", Env: api.EnvDev, Params: json.RawMessage(`{"a":1}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendAudit(ctx, AuditEntry{Time: t0, Actor: "ben", Action: "x"}); err != nil {
+			t.Fatalf("audit without params/env: %v", err)
+		}
+	})
+}
