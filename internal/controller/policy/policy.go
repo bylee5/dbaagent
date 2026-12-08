@@ -113,3 +113,16 @@ func RoleIn(roles []api.UserRole, env api.Env) api.Role {
 
 // Allows reports whether have satisfies want.
 func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && want.Rank() > 0 }
+
+// Schedulable reports whether jobType may run from a schedule. Restore and major upgrade
+// change data or engines irreversibly and are always created per host, with confirm.
+func Schedulable(jobType string) error {
+	switch jobType {
+	case JobRestore, JobMajorUpgrade:
+		return fmt.Errorf("%s cannot be scheduled; create a job per host (not_before can delay it)", jobType)
+	}
+	if !knownTypes[jobType] {
+		return fmt.Errorf("unknown job type %q", jobType)
+	}
+	return nil
+}

@@ -158,6 +158,13 @@ func nullJSON(b json.RawMessage) any {
 	return []byte(b)
 }
 
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
 func zeroTime(n sql.NullTime) time.Time {
 	if !n.Valid {
 		return time.Time{}
@@ -371,15 +378,16 @@ func (m *MySQL) agentCondErr(ctx context.Context, res sql.Result, id, why string
 // ---------- jobs ----------
 
 const jobCols = `id, type, agent_id, hostname, env, params, state, message, result, created_by, created_at,
-	not_before, not_after, started_at, finished_at`
+	not_before, not_after, started_at, finished_at, schedule_id, run_id`
 
 func scanJob(s scanner) (api.Job, error) {
 	var j api.Job
 	var params, result []byte
 	var msg sql.NullString
 	var nb, na, st, fin sql.NullTime
+	var schedID, runID sql.NullString
 	err := s.Scan(&j.ID, &j.Type, &j.AgentID, &j.Hostname, &j.Env, &params, &j.State, &msg, &result,
-		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin)
+		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin, &schedID, &runID)
 	if err != nil {
 		return j, mapErr(err)
 	}
@@ -389,17 +397,24 @@ func scanJob(s scanner) (api.Job, error) {
 	if len(result) > 0 {
 		j.Result = json.RawMessage(result)
 	}
-	j.Message = msg.String
+	j.Message, j.ScheduleID, j.RunID = msg.String, schedID.String, runID.String
 	j.NotBefore, j.NotAfter, j.StartedAt, j.FinishedAt = ptrTime(nb), ptrTime(na), ptrTime(st), ptrTime(fin)
 	return j, nil
 }
 
-func (m *MySQL) CreateJob(ctx context.Context, j api.Job) error {
-	_, err := m.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertJob(ctx context.Context, db execer, j api.Job) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, j.Type, j.AgentID, j.Hostname, j.Env, nullJSON(j.Params), j.State, j.Message, nullJSON(j.Result),
-		j.CreatedBy, ut(j.CreatedAt), nullTime(j.NotBefore), nullTime(j.NotAfter), nullTime(j.StartedAt), nullTime(j.FinishedAt))
+		j.CreatedBy, ut(j.CreatedAt), nullTime(j.NotBefore), nullTime(j.NotAfter), nullTime(j.StartedAt), nullTime(j.FinishedAt),
+		nullStr(j.ScheduleID), nullStr(j.RunID))
 	return mapErr(err)
 }
+
+func (m *MySQL) CreateJob(ctx context.Context, j api.Job) error { return insertJob(ctx, m.db, j) }
 
 func (m *MySQL) GetJob(ctx context.Context, id string) (api.Job, error) {
 	return scanJob(m.db.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE id = ?`, id))
@@ -415,6 +430,10 @@ func (m *MySQL) ListJobs(ctx context.Context, f JobFilter) ([]api.Job, error) {
 	if f.State != "" {
 		q += ` AND state = ?`
 		args = append(args, f.State)
+	}
+	if f.RunID != "" {
+		q += ` AND run_id = ?`
+		args = append(args, f.RunID)
 	}
 	q += ` ORDER BY created_at DESC, id DESC`
 	if f.Limit > 0 {
@@ -446,20 +465,48 @@ func (m *MySQL) ClaimNextJob(ctx context.Context, agentID string, at time.Time) 
 			return err
 		}
 		// SKIP LOCKED: concurrent polls of the same agent never hand out the same job twice
-		j, err := scanJob(tx.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs
+		rows, err := tx.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs
 			WHERE agent_id=? AND state=? AND (not_before IS NULL OR not_before <= ?)
-			ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, agentID, api.JobPending, at))
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
+			ORDER BY created_at, id LIMIT 20 FOR UPDATE SKIP LOCKED`, agentID, api.JobPending, at)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, started_at=? WHERE id=?`, api.JobAccepted, at, j.ID); err != nil {
+		var cands []api.Job
+		for rows.Next() {
+			j, err := scanJob(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			cands = append(cands, j)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return err
 		}
-		j.State, j.StartedAt = api.JobAccepted, &at
-		claimed = &j
+		for _, j := range cands {
+			if j.RunID != "" {
+				// the run row serializes claims of the run's jobs across agents
+				var maxp int
+				if err := tx.QueryRowContext(ctx, `SELECT max_parallel FROM schedule_runs WHERE id=? FOR UPDATE`, j.RunID).Scan(&maxp); err != nil {
+					return mapErr(err)
+				}
+				var active int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE run_id=? AND state IN (?,?,?,?)`,
+					j.RunID, api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck).Scan(&active); err != nil {
+					return err
+				}
+				if active >= maxp {
+					continue
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, started_at=? WHERE id=?`, api.JobAccepted, at, j.ID); err != nil {
+				return err
+			}
+			j.State, j.StartedAt = api.JobAccepted, &at
+			claimed = &j
+			return nil
+		}
 		return nil
 	})
 	return claimed, err
@@ -558,4 +605,163 @@ func (m *MySQL) AppendAudit(ctx context.Context, e AuditEntry) error {
 	_, err := m.db.ExecContext(ctx, `INSERT INTO audit_log (ts, actor, action, target, env, params) VALUES (?,?,?,?,?,?)`,
 		ut(e.Time), e.Actor, e.Action, e.Target, e.Env, nullJSON(e.Params))
 	return mapErr(err)
+}
+
+// ---------- schedules ----------
+
+const schedCols = `id, name, kind, cron_expr, run_at, tz, job_type, params, target, max_parallel, window_ns,
+	halt_on_failure, misfire, enabled, created_by, created_at, next_run_at, last_run_at`
+
+func scanSchedule(s scanner) (api.Schedule, error) {
+	var sc api.Schedule
+	var runAt, next, last sql.NullTime
+	var params, target []byte
+	var window int64
+	err := s.Scan(&sc.ID, &sc.Name, &sc.Kind, &sc.Cron, &runAt, &sc.TZ, &sc.JobType, &params, &target,
+		&sc.MaxParallel, &window, &sc.HaltOnFailure, &sc.Misfire, &sc.Enabled, &sc.CreatedBy, &sc.CreatedAt, &next, &last)
+	if err != nil {
+		return sc, mapErr(err)
+	}
+	if len(params) > 0 {
+		sc.Params = json.RawMessage(params)
+	}
+	if err := json.Unmarshal(target, &sc.Target); err != nil {
+		return sc, fmt.Errorf("schedule %s target: %w", sc.ID, err)
+	}
+	sc.Window = time.Duration(window)
+	sc.RunAt, sc.NextRunAt, sc.LastRunAt = ptrTime(runAt), ptrTime(next), ptrTime(last)
+	return sc, nil
+}
+
+func (m *MySQL) CreateSchedule(ctx context.Context, sc api.Schedule) error {
+	target, err := json.Marshal(sc.Target)
+	if err != nil {
+		return err
+	}
+	_, err = m.db.ExecContext(ctx, `INSERT INTO schedules (`+schedCols+`, env) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		sc.ID, sc.Name, sc.Kind, sc.Cron, nullTime(sc.RunAt), sc.TZ, sc.JobType, nullJSON(sc.Params), target,
+		sc.MaxParallel, int64(sc.Window), sc.HaltOnFailure, sc.Misfire, sc.Enabled, sc.CreatedBy, ut(sc.CreatedAt),
+		nullTime(sc.NextRunAt), nullTime(sc.LastRunAt), sc.Target.Env)
+	return mapErr(err)
+}
+
+func (m *MySQL) GetSchedule(ctx context.Context, key string) (api.Schedule, error) {
+	return scanSchedule(m.db.QueryRowContext(ctx, `SELECT `+schedCols+` FROM schedules WHERE id=? OR name=?
+		ORDER BY id=? DESC LIMIT 1`, key, key, key))
+}
+
+func (m *MySQL) listSchedules(ctx context.Context, where string, args ...any) ([]api.Schedule, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT `+schedCols+` FROM schedules `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.Schedule{}
+	for rows.Next() {
+		sc, err := scanSchedule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) ListSchedules(ctx context.Context) ([]api.Schedule, error) {
+	return m.listSchedules(ctx, `ORDER BY name`)
+}
+
+func (m *MySQL) DueSchedules(ctx context.Context, now time.Time) ([]api.Schedule, error) {
+	return m.listSchedules(ctx, `WHERE enabled AND next_run_at <= ? ORDER BY next_run_at`, ut(now))
+}
+
+func (m *MySQL) SetScheduleEnabled(ctx context.Context, id string, enabled bool, next *time.Time) error {
+	res, err := m.db.ExecContext(ctx, `UPDATE schedules SET enabled=?, next_run_at=? WHERE id=?`, enabled, nullTime(next), id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *MySQL) FireSchedule(ctx context.Context, f Fire) error {
+	return m.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE schedules SET next_run_at=?, last_run_at=? WHERE id=? AND next_run_at=?`,
+			nullTime(f.NewNext), ut(f.Run.FiredAt), f.ScheduleID, ut(f.ExpectedNext))
+		if err != nil {
+			return mapErr(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var one int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM schedules WHERE id=?`, f.ScheduleID).Scan(&one); err != nil {
+				return mapErr(err)
+			}
+			return fmt.Errorf("%w: schedule %s already fired", ErrConflict, f.ScheduleID)
+		}
+		r := f.Run
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schedule_runs (id, schedule_id, run_at, fired_at, status, message,
+			max_parallel, halt_on_failure, jobs) VALUES (?,?,?,?,?,?,?,?,?)`,
+			r.ID, f.ScheduleID, ut(r.RunAt), ut(r.FiredAt), r.Status, r.Message, r.MaxParallel, r.HaltOnFailure, len(f.Jobs)); err != nil {
+			return mapErr(err)
+		}
+		for _, j := range f.Jobs {
+			if err := insertJob(ctx, tx, j); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (m *MySQL) ListScheduleRuns(ctx context.Context, scheduleID string, limit int) ([]api.ScheduleRun, error) {
+	q := `SELECT id, schedule_id, run_at, fired_at, status, message, max_parallel, halt_on_failure, jobs
+		FROM schedule_runs WHERE schedule_id=? ORDER BY run_at DESC`
+	if limit > 0 {
+		q += ` LIMIT ` + strconv.Itoa(limit)
+	}
+	rows, err := m.db.QueryContext(ctx, q, scheduleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.ScheduleRun{}
+	for rows.Next() {
+		var r api.ScheduleRun
+		var msg sql.NullString
+		if err := rows.Scan(&r.ID, &r.ScheduleID, &r.RunAt, &r.FiredAt, &r.Status, &msg, &r.MaxParallel, &r.HaltOnFailure, &r.Jobs); err != nil {
+			return nil, err
+		}
+		r.Message = msg.String
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) HaltRun(ctx context.Context, runID, message string, at time.Time) (int, error) {
+	var n int64
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		var halt bool
+		var status string
+		if err := tx.QueryRowContext(ctx, `SELECT halt_on_failure, status FROM schedule_runs WHERE id=? FOR UPDATE`, runID).
+			Scan(&halt, &status); err != nil {
+			return mapErr(err)
+		}
+		if !halt || status != api.RunStarted {
+			n = 0
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE schedule_runs SET status=?, message=? WHERE id=?`, api.RunHalted, message, runID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, message=?, finished_at=? WHERE run_id=? AND state=?`,
+			api.JobCanceled, message, ut(at), runID, api.JobPending)
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return int(n), err
 }

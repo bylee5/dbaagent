@@ -34,7 +34,7 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&socketPath, "socket", "/run/dba-controller/api.sock", "controller operator socket")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
-	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), roleCmd())
+	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), roleCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		var e *opclient.Error
@@ -208,13 +208,14 @@ func jobCmd() *cobra.Command {
 	_ = create.MarkFlagRequired("host")
 	_ = create.MarkFlagRequired("type")
 
-	var lhost, lstate string
+	var lhost, lstate, lrun string
 	var limit int
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List recent jobs",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			js, err := cl().ListJobs(cmd.Context(), lhost, api.JobState(strings.ToUpper(lstate)), limit)
+			js, err := cl().ListJobs(cmd.Context(), opclient.JobQuery{
+				Host: lhost, State: api.JobState(strings.ToUpper(lstate)), Run: lrun, Limit: limit})
 			if err != nil || asJSON {
 				return orJSON(js, err)
 			}
@@ -228,6 +229,7 @@ func jobCmd() *cobra.Command {
 	}
 	list.Flags().StringVar(&lhost, "host", "", "only this host")
 	list.Flags().StringVar(&lstate, "state", "", "only this state")
+	list.Flags().StringVar(&lrun, "run", "", "only jobs of this schedule run")
 	list.Flags().IntVar(&limit, "limit", 50, "maximum rows")
 
 	get := &cobra.Command{

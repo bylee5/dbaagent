@@ -19,11 +19,15 @@ type Mem struct {
 	events map[string][]api.JobEvent
 	roles  map[string]map[api.Env]api.Role
 	audit  []AuditEntry
+	scheds map[string]*api.Schedule
+	runs   map[string]*api.ScheduleRun
 }
 
 // NewMem returns an empty in-memory store.
 func NewMem() *Mem {
 	return &Mem{
+		scheds: map[string]*api.Schedule{},
+		runs:   map[string]*api.ScheduleRun{},
 		tokens: map[string]*EnrollToken{},
 		agents: map[string]api.Agent{},
 		jobs:   map[string]*api.Job{},
@@ -170,7 +174,8 @@ func (m *Mem) ListJobs(_ context.Context, f JobFilter) ([]api.Job, error) {
 	defer m.mu.Unlock()
 	var out []api.Job
 	for _, j := range m.jobs {
-		if (f.AgentID == "" || j.AgentID == f.AgentID) && (f.State == "" || j.State == f.State) {
+		if (f.AgentID == "" || j.AgentID == f.AgentID) && (f.State == "" || j.State == f.State) &&
+			(f.RunID == "" || j.RunID == f.RunID) {
 			out = append(out, *j)
 		}
 	}
@@ -189,6 +194,12 @@ func (m *Mem) ListJobs(_ context.Context, f JobFilter) ([]api.Job, error) {
 func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*api.Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	active := map[string]int{} // run ID -> active jobs
+	for _, j := range m.jobs {
+		if j.RunID != "" && activeState(j.State) {
+			active[j.RunID]++
+		}
+	}
 	var due []*api.Job
 	for _, j := range m.jobs {
 		if j.AgentID != agentID || j.State != api.JobPending {
@@ -196,6 +207,9 @@ func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*a
 		}
 		if j.NotAfter != nil && now.After(*j.NotAfter) {
 			j.State, j.Message, j.FinishedAt = api.JobExpired, "not_after passed before the agent picked it up", &now
+			continue
+		}
+		if r := m.runs[j.RunID]; r != nil && active[j.RunID] >= r.MaxParallel {
 			continue
 		}
 		if j.NotBefore == nil || !now.Before(*j.NotBefore) {
@@ -294,4 +308,148 @@ func (m *Mem) Audit() []AuditEntry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]AuditEntry(nil), m.audit...)
+}
+
+// activeState: claimed and not finished; counts against a run's max_parallel.
+func activeState(s api.JobState) bool {
+	switch s {
+	case api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck:
+		return true
+	}
+	return false
+}
+
+func cloneSchedule(sc *api.Schedule) api.Schedule {
+	c := *sc
+	c.Target.Hosts = append([]string(nil), sc.Target.Hosts...)
+	return c
+}
+
+func (m *Mem) CreateSchedule(_ context.Context, sc api.Schedule) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, o := range m.scheds {
+		if o.ID == sc.ID || o.Name == sc.Name {
+			return fmt.Errorf("%w: schedule %s exists", ErrConflict, sc.Name)
+		}
+	}
+	c := cloneSchedule(&sc)
+	m.scheds[sc.ID] = &c
+	return nil
+}
+
+func (m *Mem) GetSchedule(_ context.Context, key string) (api.Schedule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, sc := range m.scheds {
+		if sc.ID == key || sc.Name == key {
+			return cloneSchedule(sc), nil
+		}
+	}
+	return api.Schedule{}, ErrNotFound
+}
+
+func (m *Mem) ListSchedules(_ context.Context) ([]api.Schedule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.Schedule{}
+	for _, sc := range m.scheds {
+		out = append(out, cloneSchedule(sc))
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].Name < out[k].Name })
+	return out, nil
+}
+
+func (m *Mem) SetScheduleEnabled(_ context.Context, id string, enabled bool, next *time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sc, ok := m.scheds[id]
+	if !ok {
+		return ErrNotFound
+	}
+	sc.Enabled, sc.NextRunAt = enabled, next
+	return nil
+}
+
+func (m *Mem) DueSchedules(_ context.Context, now time.Time) ([]api.Schedule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Schedule
+	for _, sc := range m.scheds {
+		if sc.Enabled && sc.NextRunAt != nil && !sc.NextRunAt.After(now) {
+			out = append(out, cloneSchedule(sc))
+		}
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].NextRunAt.Before(*out[k].NextRunAt) })
+	return out, nil
+}
+
+func (m *Mem) FireSchedule(_ context.Context, f Fire) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sc, ok := m.scheds[f.ScheduleID]
+	switch {
+	case !ok:
+		return ErrNotFound
+	case sc.NextRunAt == nil || !sc.NextRunAt.Equal(f.ExpectedNext):
+		return fmt.Errorf("%w: schedule %s already fired", ErrConflict, sc.Name)
+	}
+	for _, r := range m.runs {
+		if r.ScheduleID == f.ScheduleID && r.RunAt.Equal(f.Run.RunAt) {
+			return fmt.Errorf("%w: run for %s exists", ErrConflict, f.Run.RunAt)
+		}
+	}
+	for _, j := range f.Jobs {
+		if _, ok := m.agents[j.AgentID]; !ok {
+			return fmt.Errorf("%w: agent %s", ErrNotFound, j.AgentID)
+		}
+	}
+	run := f.Run
+	run.Jobs = len(f.Jobs)
+	m.runs[run.ID] = &run
+	for _, j := range f.Jobs {
+		j := j
+		m.jobs[j.ID] = &j
+	}
+	fired := f.Run.FiredAt
+	sc.NextRunAt, sc.LastRunAt = f.NewNext, &fired
+	return nil
+}
+
+func (m *Mem) ListScheduleRuns(_ context.Context, scheduleID string, limit int) ([]api.ScheduleRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.ScheduleRun{}
+	for _, r := range m.runs {
+		if r.ScheduleID == scheduleID {
+			out = append(out, *r)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].RunAt.After(out[k].RunAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *Mem) HaltRun(_ context.Context, runID, message string, at time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[runID]
+	if !ok {
+		return 0, ErrNotFound
+	}
+	if !r.HaltOnFailure || r.Status != api.RunStarted {
+		return 0, nil
+	}
+	r.Status, r.Message = api.RunHalted, message
+	n := 0
+	for _, j := range m.jobs {
+		if j.RunID == runID && j.State == api.JobPending {
+			t := at
+			j.State, j.Message, j.FinishedAt = api.JobCanceled, message, &t
+			n++
+		}
+	}
+	return n, nil
 }

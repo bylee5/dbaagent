@@ -242,10 +242,30 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Info("job state", "job", id, "state", j.State, "msg", ev.Message)
+		if j.RunID != "" && j.State == api.JobFailed {
+			s.haltRun(ctx, j)
+		}
 	}
 	if err := s.store.AppendJobEvent(ctx, id, ev); err != nil {
 		s.storeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, j)
+}
+
+// haltRun stops a halt_on_failure run after one of its jobs failed: its PENDING jobs are
+// canceled, so a bad update does not roll on to the remaining hosts. Errors are logged:
+// the job event itself was stored and must be acknowledged.
+func (s *Server) haltRun(ctx context.Context, failed api.Job) {
+	msg := "halted: job " + failed.ID + " on " + failed.Hostname + " failed"
+	n, err := s.store.HaltRun(ctx, failed.RunID, msg, s.now())
+	if err != nil {
+		s.log.Error("halting schedule run", "run", failed.RunID, "err", err)
+		return
+	}
+	if n > 0 {
+		s.log.Info("schedule run halted", "run", failed.RunID, "canceled", n, "failed_job", failed.ID)
+		s.audit(ctx, "scheduler", "run.halt", failed.RunID, failed.Env,
+			map[string]any{"failed_job": failed.ID, "host": failed.Hostname, "canceled": n})
+	}
 }

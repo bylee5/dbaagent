@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -406,6 +407,205 @@ func TestContractCertRenewal(t *testing.T) {
 		}
 		if g, _ := s.GetAgent(ctx, "a1"); g.PendingSerial != "" || g.CertSerial != "enrolled" {
 			t.Fatalf("%+v", g)
+		}
+	})
+}
+
+func testSchedule(id, name string, next time.Time) api.Schedule {
+	return api.Schedule{
+		ID: id, Name: name, Kind: api.ScheduleCron, Cron: "0 3 * * *", TZ: "Asia/Seoul", JobType: "noop",
+		Params: json.RawMessage(`{"sleep":"1s"}`), Target: api.Target{Env: api.EnvDev, Hosts: []string{"db-a", "db-b"}},
+		MaxParallel: 1, Window: 4 * time.Hour, HaltOnFailure: true, Misfire: api.MisfireSkip, Enabled: true,
+		CreatedBy: "tester", CreatedAt: t0, NextRunAt: &next,
+	}
+}
+
+func TestContractSchedules(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		next := t0.Add(time.Hour)
+		if err := s.CreateSchedule(ctx, testSchedule("s1", "nightly", next)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateSchedule(ctx, testSchedule("s2", "nightly", next)); !errors.Is(err, ErrConflict) {
+			t.Fatalf("duplicate name: %v", err)
+		}
+		other := testSchedule("s3", "later", t0.Add(2*time.Hour))
+		other.Enabled = false
+		if err := s.CreateSchedule(ctx, other); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"s1", "nightly"} {
+			got, err := s.GetSchedule(ctx, key)
+			if err != nil || got.ID != "s1" || got.Window != 4*time.Hour || len(got.Target.Hosts) != 2 ||
+				!got.NextRunAt.Equal(next.Truncate(time.Microsecond)) || !got.HaltOnFailure {
+				t.Fatalf("get %s: %+v %v", key, got, err)
+			}
+		}
+		if _, err := s.GetSchedule(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("get unknown: %v", err)
+		}
+		if l, _ := s.ListSchedules(ctx); len(l) != 2 || l[0].Name != "later" {
+			t.Fatalf("list: %+v", l)
+		}
+		if d, _ := s.DueSchedules(ctx, t0); len(d) != 0 {
+			t.Fatalf("nothing due yet: %+v", d)
+		}
+		// disabled schedules are never due
+		if d, _ := s.DueSchedules(ctx, t0.Add(3*time.Hour)); len(d) != 1 || d[0].ID != "s1" {
+			t.Fatalf("due: %+v", d)
+		}
+		if err := s.SetScheduleEnabled(ctx, "s3", true, &next); err != nil {
+			t.Fatal(err)
+		}
+		if d, _ := s.DueSchedules(ctx, next); len(d) != 2 {
+			t.Fatalf("enabled schedule not due: %+v", d)
+		}
+		if err := s.SetScheduleEnabled(ctx, "ghost", true, nil); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("enable unknown: %v", err)
+		}
+	})
+}
+
+func fireTwoJobs(t *testing.T, s Store, maxParallel int, halt bool) {
+	t.Helper()
+	mustAgent(t, s, "a1", "db-a")
+	mustAgent(t, s, "a2", "db-b")
+	mustAgent(t, s, "a3", "db-c")
+	next := t0.Add(time.Hour)
+	if err := s.CreateSchedule(ctx, testSchedule("s1", "nightly", next)); err != nil {
+		t.Fatal(err)
+	}
+	var jobs []api.Job
+	for i, a := range []string{"a1", "a2", "a3"} {
+		nb := next
+		jobs = append(jobs, api.Job{ID: "sj" + strconv.Itoa(i), Type: "noop", AgentID: a, Hostname: "h", Env: api.EnvDev,
+			State: api.JobPending, CreatedBy: "tester", CreatedAt: next.Add(time.Duration(i) * time.Microsecond),
+			NotBefore: &nb, ScheduleID: "s1", RunID: "r1"})
+	}
+	later := next.Add(24 * time.Hour)
+	f := Fire{ScheduleID: "s1", ExpectedNext: next, NewNext: &later, Jobs: jobs, Run: api.ScheduleRun{
+		ID: "r1", ScheduleID: "s1", RunAt: next, FiredAt: next, Status: api.RunStarted, MaxParallel: maxParallel, HaltOnFailure: halt}}
+	if err := s.FireSchedule(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	f.Run.ID = "r1b"
+	if err := s.FireSchedule(ctx, f); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second fire of the same slot: %v", err)
+	}
+}
+
+func TestContractFireAndParallel(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		fireTwoJobs(t, s, 2, true)
+		sc, _ := s.GetSchedule(ctx, "s1")
+		if sc.NextRunAt == nil || !sc.NextRunAt.Equal(t0.Add(25*time.Hour).Truncate(time.Microsecond)) || sc.LastRunAt == nil {
+			t.Fatalf("schedule not advanced: %+v", sc)
+		}
+		runs, _ := s.ListScheduleRuns(ctx, "s1", 10)
+		if len(runs) != 1 || runs[0].Jobs != 3 || runs[0].MaxParallel != 2 {
+			t.Fatalf("runs: %+v", runs)
+		}
+		if l, _ := s.ListJobs(ctx, JobFilter{RunID: "r1"}); len(l) != 3 || l[0].ScheduleID != "s1" {
+			t.Fatalf("jobs of run: %+v", l)
+		}
+		at := t0.Add(2 * time.Hour)
+		claim := func(agent string) *api.Job {
+			j, err := s.ClaimNextJob(ctx, agent, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return j
+		}
+		if claim("a1") == nil || claim("a2") == nil {
+			t.Fatal("first two jobs of the run must be claimable")
+		}
+		if j := claim("a3"); j != nil {
+			t.Fatalf("max_parallel 2 exceeded: %s claimed", j.ID)
+		}
+		if _, err := s.UpdateJob(ctx, "sj0", JobUpdate{From: api.JobAccepted, To: api.JobFailed, Time: at}); err != nil {
+			t.Fatal(err)
+		}
+		if j := claim("a3"); j == nil {
+			t.Fatal("a finished job must free a slot")
+		}
+	})
+}
+
+func TestContractHaltRun(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		fireTwoJobs(t, s, 1, true)
+		if j, _ := s.ClaimNextJob(ctx, "a1", t0.Add(2*time.Hour)); j == nil {
+			t.Fatal("claim")
+		}
+		n, err := s.HaltRun(ctx, "r1", "sj0 failed", t0.Add(3*time.Hour))
+		if err != nil || n != 2 {
+			t.Fatalf("halt canceled %d: %v", n, err)
+		}
+		if n, _ := s.HaltRun(ctx, "r1", "again", t0); n != 0 {
+			t.Fatalf("halted twice: %d", n)
+		}
+		runs, _ := s.ListScheduleRuns(ctx, "s1", 0)
+		if runs[0].Status != api.RunHalted || runs[0].Message != "sj0 failed" {
+			t.Fatalf("%+v", runs[0])
+		}
+		for id, want := range map[string]api.JobState{"sj0": api.JobAccepted, "sj1": api.JobCanceled, "sj2": api.JobCanceled} {
+			if j, _ := s.GetJob(ctx, id); j.State != want {
+				t.Fatalf("%s is %s, want %s", id, j.State, want)
+			}
+		}
+		if _, err := s.HaltRun(ctx, "ghost", "", t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("halt unknown: %v", err)
+		}
+	})
+	forEach(t, func(t *testing.T, s Store) {
+		fireTwoJobs(t, s, 1, false) // halt_on_failure off
+		if n, err := s.HaltRun(ctx, "r1", "x", t0); n != 0 || err != nil {
+			t.Fatalf("run without halt_on_failure halted: %d %v", n, err)
+		}
+	})
+}
+
+func TestContractParallelLimitUnderConcurrency(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		next := t0.Add(time.Hour)
+		if err := s.CreateSchedule(ctx, testSchedule("s1", "wide", next)); err != nil {
+			t.Fatal(err)
+		}
+		var jobs []api.Job
+		var agents []string
+		for i := range 8 {
+			id := "a" + strconv.Itoa(i)
+			mustAgent(t, s, id, "db-"+id)
+			agents = append(agents, id)
+			jobs = append(jobs, api.Job{ID: "pj" + strconv.Itoa(i), Type: "noop", AgentID: id, Hostname: "h", Env: api.EnvDev,
+				State: api.JobPending, CreatedBy: "tester", CreatedAt: next, ScheduleID: "s1", RunID: "r1"})
+		}
+		if err := s.FireSchedule(ctx, Fire{ScheduleID: "s1", ExpectedNext: next, Jobs: jobs, Run: api.ScheduleRun{
+			ID: "r1", ScheduleID: "s1", RunAt: next, FiredAt: next, Status: api.RunStarted, MaxParallel: 3}}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		claimed := 0
+		for _, a := range agents {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				j, err := s.ClaimNextJob(ctx, a, next)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if j != nil {
+					mu.Lock()
+					claimed++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if claimed != 3 {
+			t.Fatalf("max_parallel 3, but %d jobs were claimed concurrently", claimed)
 		}
 	})
 }

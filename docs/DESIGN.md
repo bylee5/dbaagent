@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.2 (2026-12-08)
+- 상태: 초안 v0.5.3 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.3 | controller 예약(schedules) 구체화: env 단위 대상, max_parallel, 실패 시 중단, misfire, 실행 시 권한 재확인(5.3) |
 | v0.5.2 | agent 인증서 자동 갱신 절차(3.1.1). 통신 장애 시 agent 동작(3.1.2) |
 | v0.5.1 | `dbactl`은 관리 서버(controller EC2)에만 설치. 운영자 API는 네트워크에 열지 않고 로컬 unix socket으로만 제공(3.3) |
 | v0.5 | **물리 백업과 EBS snapshot을 제거하고 논리 백업만 사용**: MySQL은 MySQL Shell(`util.dumpInstance`/`util.loadDump`), MongoDB는 mongodump/mongorestore. pxb 제거. RTO 목표 재조정(8.1). 환경 이름 규칙 `prod`/`stg`/`dev` 확정(3.6) |
@@ -253,11 +254,14 @@ socket=/data/mysql/tmp/mysql.sock
 agents(id, hostname, env[prod|stg|dev], os, arch, agent_version, last_seen, cert_serial, cert_not_after, pending_serial, pending_not_after, labels JSON)
 instances(id, agent_id, engine[mysql|mongodb|mssql|postgresql], major, version_nevra,
           port, datadir, role[standalone|primary|replica], cluster_id NULL, status)
-jobs(id, type, target_instance_id|agent_id, params JSON, state, schedule_id NULL,
+jobs(id, type, target_instance_id|agent_id, params JSON, state, schedule_id NULL, run_id NULL,
      created_by, created_at, not_before, not_after, started_at, finished_at, result JSON, idempotency_key)
 job_events(job_id, seq, ts, state, message, progress)
-schedules(id, kind[cron|once], cron_expr, run_at, tz='Asia/Seoul', job_template JSON,
-          target_selector JSON, max_parallel, misfire_policy[skip|run_once], enabled)
+schedules(id, name UNIQUE, kind[cron|once], cron_expr, run_at, tz='Asia/Seoul', job_type, params JSON,
+          target JSON{env, hosts[]}, max_parallel, window, halt_on_failure, misfire[skip|run_once],
+          enabled, created_by, next_run_at, last_run_at)
+schedule_runs(id, schedule_id, run_at, fired_at, status[started|skipped|denied|halted], message,
+              max_parallel, halt_on_failure, jobs)  -- UNIQUE(schedule_id, run_at)
 backup_policies(id, selector JSON, engine, cron_expr, retention{daily:7,weekly:4,monthly:12},
                 pitr_enabled, threads, compression)
 backups(id, instance_id, env, started_at, finished_at, size_bytes, s3_prefix,
@@ -306,6 +310,18 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
   - 1회성 예약은 `jobs.not_before/not_after`로 처리한다.
   - 반복 예약(update 롤아웃 등)은 `schedules`에서 Job을 만든다. `max_parallel`로 동시 실행 대수를 제한한다.
   - 반복 백업만 agent 로컬 스케줄러가 실행한다(D5).
+
+### 5.3 controller 예약 (schedules)
+- schedule 하나는 **env 하나**를 대상으로 한다. 호스트를 지정하지 않으면 실행 시점에 그 env에 등록된 모든 agent가 대상이다. 지정한 호스트에 agent가 없으면 run 메시지에 남긴다.
+- 실행 시각이 되면 controller가 run을 하나 만들고 대상 호스트마다 Job을 만든다. Job은 `not_before = 실행 시각`, `not_after = 실행 시각 + window`(기본 4h)를 갖는다.
+- **max_parallel**(기본 1): agent가 Job을 가져갈 때(claim) 같은 run에서 진행 중(ACCEPTED~POSTCHECK)인 Job 수를 센다. MySQL은 run 행을 잠가 동시 claim을 직렬화한다.
+- **halt_on_failure**(기본 on): run의 Job 하나가 FAILED가 되면 run을 `halted`로 바꾸고 남은 PENDING Job을 취소한다. update 롤아웃이 다음 호스트로 번지지 않게 한다.
+- **misfire**: controller가 멈춰 실행 시각을 window보다 오래 놓치면 `skip`(기본, run을 skipped로 기록) 또는 `run_once`(지금 한 번 실행). 놓친 cron 시각이 여러 개여도 한 번으로 합친다.
+- **권한**: 만들 때 해당 env에서 Job 타입의 권한이 있어야 하고, prod처럼 confirm이 필요한 타입은 `--confirm <schedule 이름>`이 필요하다. **실행할 때마다 만든 사람의 권한을 다시 확인**하고, 권한이 없으면 run을 `denied`로 남기고 schedule을 끈다. 다시 켜려면(enable) 만들 때와 같은 권한이 필요하다.
+- `restore`, `major_upgrade`는 예약할 수 없다. 호스트별 Job과 `not_before`를 쓴다.
+- cron은 tz(기본 Asia/Seoul) 기준이며 초 필드(6필드)와 `@daily` 같은 표기도 받는다.
+- 여러 controller가 떠 있어도 `next_run_at` 조건부 갱신으로 한 슬롯은 한 번만 실행된다.
+- dbactl: `schedule create|list|get|enable|disable`, `job list --run <run-id>`.
 
 ---
 

@@ -109,6 +109,7 @@ func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
 	errc := make(chan error, 2)
 	go func() { errc <- agentSrv.Serve(agentLn) }()
 	go func() { errc <- opSrv.Serve(opLn) }()
+	go s.runScheduler(ctx)
 	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
 
 	select {

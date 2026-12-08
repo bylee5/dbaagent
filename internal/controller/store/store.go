@@ -32,6 +32,7 @@ type EnrollToken struct {
 // JobFilter narrows ListJobs. Zero values mean "any".
 type JobFilter struct {
 	AgentID string
+	RunID   string
 	State   api.JobState
 	Limit   int
 }
@@ -43,6 +44,15 @@ type JobUpdate struct {
 	Message string
 	Result  json.RawMessage
 	Time    time.Time
+}
+
+// Fire is one firing of a schedule, applied atomically by FireSchedule.
+type Fire struct {
+	ScheduleID   string
+	ExpectedNext time.Time  // the schedule's next_run_at as read; ErrConflict if it changed
+	NewNext      *time.Time // nil: nothing further (a once schedule)
+	Run          api.ScheduleRun
+	Jobs         []api.Job
 }
 
 // AuditEntry records who did what (DESIGN 4, audit_log).
@@ -81,7 +91,8 @@ type Store interface {
 	ListJobs(ctx context.Context, f JobFilter) ([]api.Job, error)
 	// ClaimNextJob moves the oldest due PENDING job of the agent to ACCEPTED and returns it.
 	// PENDING jobs whose not_after has passed are moved to EXPIRED on the way.
-	// It returns (nil, nil) when nothing is due.
+	// It returns (nil, nil) when nothing is due. A job of a schedule run is skipped while
+	// max_parallel jobs of that run are active (ACCEPTED through POSTCHECK).
 	ClaimNextJob(ctx context.Context, agentID string, now time.Time) (*api.Job, error)
 	UpdateJob(ctx context.Context, id string, u JobUpdate) (api.Job, error)
 	AppendJobEvent(ctx context.Context, id string, e api.JobEvent) error
@@ -91,4 +102,19 @@ type Store interface {
 	SetUserRole(ctx context.Context, r api.UserRole) error
 
 	AppendAudit(ctx context.Context, e AuditEntry) error
+
+	CreateSchedule(ctx context.Context, sc api.Schedule) error // ErrConflict on a taken name
+	// GetSchedule finds a schedule by ID or by name.
+	GetSchedule(ctx context.Context, key string) (api.Schedule, error)
+	ListSchedules(ctx context.Context) ([]api.Schedule, error)
+	SetScheduleEnabled(ctx context.Context, id string, enabled bool, next *time.Time) error
+	// DueSchedules lists enabled schedules whose next_run_at is at or before now.
+	DueSchedules(ctx context.Context, now time.Time) ([]api.Schedule, error)
+	// FireSchedule advances the schedule, records the run and creates its jobs in one
+	// transaction. ErrConflict if another controller fired it first.
+	FireSchedule(ctx context.Context, f Fire) error
+	ListScheduleRuns(ctx context.Context, scheduleID string, limit int) ([]api.ScheduleRun, error)
+	// HaltRun marks a started run with halt_on_failure as halted and cancels its PENDING jobs.
+	// It returns how many jobs were canceled; (0, nil) if the run does not halt.
+	HaltRun(ctx context.Context, runID, message string, at time.Time) (int, error)
 }

@@ -125,6 +125,9 @@ type Job struct {
 	NotAfter   *time.Time      `json:"not_after,omitempty"`
 	StartedAt  *time.Time      `json:"started_at,omitempty"`
 	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	// ScheduleID and RunID are set on jobs created by a schedule.
+	ScheduleID string `json:"schedule_id,omitempty"`
+	RunID      string `json:"run_id,omitempty"`
 }
 
 // JobEvent is reported by the agent for every state change or progress update.
@@ -232,4 +235,88 @@ type RenewCertResponse struct {
 	CertPEM   string    `json:"cert_pem"`
 	CACertPEM string    `json:"ca_cert_pem"`
 	NotAfter  time.Time `json:"not_after"`
+}
+
+// Schedule kinds and misfire policies (DESIGN 4, 5.2).
+const (
+	ScheduleCron = "cron"
+	ScheduleOnce = "once"
+
+	MisfireSkip    = "skip"     // a run missed by more than its window is recorded as skipped
+	MisfireRunOnce = "run_once" // a missed run happens once, as soon as possible
+)
+
+// Run statuses.
+const (
+	RunStarted = "started" // jobs created
+	RunSkipped = "skipped" // missed (misfire skip)
+	RunDenied  = "denied"  // the schedule's creator no longer has the required role
+	RunHalted  = "halted"  // a job failed; pending jobs were canceled
+)
+
+// Target selects the agents a schedule runs on. One env per schedule, so the env's
+// policy (role, confirm) applies to the whole schedule.
+type Target struct {
+	Env   Env      `json:"env"`
+	Hosts []string `json:"hosts,omitempty"` // empty: every agent in Env at fire time
+}
+
+// Schedule creates jobs on a cron schedule or once, on several hosts, max_parallel at a time.
+type Schedule struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Kind          string          `json:"kind"`
+	Cron          string          `json:"cron,omitempty"` // 5 fields, or 6 with seconds; @daily etc.
+	RunAt         *time.Time      `json:"run_at,omitempty"`
+	TZ            string          `json:"tz"`
+	JobType       string          `json:"job_type"`
+	Params        json.RawMessage `json:"params,omitempty"`
+	Target        Target          `json:"target"`
+	MaxParallel   int             `json:"max_parallel"`
+	Window        time.Duration   `json:"window"` // jobs of a run must start within this
+	HaltOnFailure bool            `json:"halt_on_failure"`
+	Misfire       string          `json:"misfire"`
+	Enabled       bool            `json:"enabled"`
+	CreatedBy     string          `json:"created_by"`
+	CreatedAt     time.Time       `json:"created_at"`
+	NextRunAt     *time.Time      `json:"next_run_at,omitempty"`
+	LastRunAt     *time.Time      `json:"last_run_at,omitempty"`
+}
+
+// ScheduleRun is one firing of a schedule.
+type ScheduleRun struct {
+	ID            string    `json:"id"`
+	ScheduleID    string    `json:"schedule_id"`
+	RunAt         time.Time `json:"run_at"` // the slot it was due for
+	FiredAt       time.Time `json:"fired_at"`
+	Status        string    `json:"status"`
+	Message       string    `json:"message,omitempty"`
+	MaxParallel   int       `json:"max_parallel"`
+	HaltOnFailure bool      `json:"halt_on_failure"`
+	Jobs          int       `json:"jobs"`
+	// JobStates counts the run's jobs by state; filled by the API, not stored.
+	JobStates map[JobState]int `json:"job_states,omitempty"`
+}
+
+// CreateScheduleRequest creates a schedule. Zero values take defaults: tz Asia/Seoul,
+// max_parallel 1, window 4h, halt_on_failure true, misfire skip.
+type CreateScheduleRequest struct {
+	Name        string          `json:"name"`
+	Cron        string          `json:"cron,omitempty"`
+	RunAt       *time.Time      `json:"run_at,omitempty"` // exactly one of Cron and RunAt
+	TZ          string          `json:"tz,omitempty"`
+	JobType     string          `json:"job_type"`
+	Params      json.RawMessage `json:"params,omitempty"`
+	Target      Target          `json:"target"`
+	MaxParallel int             `json:"max_parallel,omitempty"`
+	Window      time.Duration   `json:"window,omitempty"`
+	NoHalt      bool            `json:"no_halt,omitempty"`
+	Misfire     string          `json:"misfire,omitempty"`
+	Confirm     string          `json:"confirm,omitempty"` // must equal Name when the job type needs confirm in Target.Env
+}
+
+// ScheduleDetail is a schedule with its recent runs.
+type ScheduleDetail struct {
+	Schedule Schedule      `json:"schedule"`
+	Runs     []ScheduleRun `json:"runs"`
 }

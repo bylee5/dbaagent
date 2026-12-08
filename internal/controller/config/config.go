@@ -49,6 +49,8 @@ type Config struct {
 	Admins []string `yaml:"admins"`
 	// AgentCertValidity is the lifetime of agent client certificates.
 	AgentCertValidity Duration `yaml:"agent_cert_validity"`
+	// SchedulerInterval is how often due schedules are looked for.
+	SchedulerInterval Duration `yaml:"scheduler_interval"`
 	// InsecureDevOperator, if set, is used as the caller's identity on platforms without
 	// SO_PEERCRED (Windows/macOS development). It is ignored on Linux.
 	InsecureDevOperator string `yaml:"insecure_dev_operator"`
@@ -74,6 +76,7 @@ func Default() Config {
 		OperatorGroup:     "dba-operators",
 		StateDir:          "/var/lib/dba-controller",
 		AgentCertValidity: Duration(90 * 24 * time.Hour),
+		SchedulerInterval: Duration(10 * time.Second),
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -108,6 +111,8 @@ func (c Config) Validate() error {
 		return errors.New("state_dir is required")
 	case c.AgentCertValidity <= 0:
 		return errors.New("agent_cert_validity must be positive")
+	case c.SchedulerInterval <= 0:
+		return errors.New("scheduler_interval must be positive")
 	case c.Store.Type != "mysql" && c.Store.Type != "memory":
 		return fmt.Errorf("store.type must be mysql or memory (got %q)", c.Store.Type)
 	case c.Store.Type == "mysql" && c.Store.MySQLCnf == "":

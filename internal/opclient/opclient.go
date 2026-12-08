@@ -95,16 +95,27 @@ func (c *Client) CreateJob(ctx context.Context, req api.CreateJobRequest) (api.J
 	return out, c.do(ctx, http.MethodPost, "/v1/jobs", req, &out)
 }
 
-func (c *Client) ListJobs(ctx context.Context, host string, state api.JobState, limit int) ([]api.Job, error) {
+// JobQuery filters ListJobs; zero values mean "any".
+type JobQuery struct {
+	Host  string
+	State api.JobState
+	Run   string // schedule run ID
+	Limit int
+}
+
+func (c *Client) ListJobs(ctx context.Context, f JobQuery) ([]api.Job, error) {
 	q := url.Values{}
-	if host != "" {
-		q.Set("host", host)
+	if f.Host != "" {
+		q.Set("host", f.Host)
 	}
-	if state != "" {
-		q.Set("state", string(state))
+	if f.State != "" {
+		q.Set("state", string(f.State))
 	}
-	if limit > 0 {
-		q.Set("limit", strconv.Itoa(limit))
+	if f.Run != "" {
+		q.Set("run", f.Run)
+	}
+	if f.Limit > 0 {
+		q.Set("limit", strconv.Itoa(f.Limit))
 	}
 	var out []api.Job
 	return out, c.do(ctx, http.MethodGet, "/v1/jobs?"+q.Encode(), nil, &out)
@@ -140,4 +151,29 @@ func (c *Client) WaitJob(ctx context.Context, id string, every time.Duration) (a
 			return d, ctx.Err()
 		}
 	}
+}
+
+func (c *Client) CreateSchedule(ctx context.Context, req api.CreateScheduleRequest) (api.Schedule, error) {
+	var out api.Schedule
+	return out, c.do(ctx, http.MethodPost, "/v1/schedules", req, &out)
+}
+
+func (c *Client) ListSchedules(ctx context.Context) ([]api.Schedule, error) {
+	var out []api.Schedule
+	return out, c.do(ctx, http.MethodGet, "/v1/schedules", nil, &out)
+}
+
+// GetSchedule takes a schedule ID or name.
+func (c *Client) GetSchedule(ctx context.Context, key string) (api.ScheduleDetail, error) {
+	var out api.ScheduleDetail
+	return out, c.do(ctx, http.MethodGet, "/v1/schedules/"+url.PathEscape(key), nil, &out)
+}
+
+func (c *Client) SetScheduleEnabled(ctx context.Context, key string, enable bool) (api.Schedule, error) {
+	verb := "disable"
+	if enable {
+		verb = "enable"
+	}
+	var out api.Schedule
+	return out, c.do(ctx, http.MethodPost, "/v1/schedules/"+url.PathEscape(key)+"/"+verb, nil, &out)
 }

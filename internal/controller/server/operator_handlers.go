@@ -26,6 +26,11 @@ func (s *Server) OperatorHandler() http.Handler {
 	mux.HandleFunc("GET /v1/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.handleCancelJob)
 	mux.HandleFunc("PUT /v1/roles", s.handleSetRole)
+	mux.HandleFunc("POST /v1/schedules", s.handleCreateSchedule)
+	mux.HandleFunc("GET /v1/schedules", s.handleListSchedules)
+	mux.HandleFunc("GET /v1/schedules/{key}", s.handleGetSchedule)
+	mux.HandleFunc("POST /v1/schedules/{key}/enable", s.handleSetScheduleEnabled(true))
+	mux.HandleFunc("POST /v1/schedules/{key}/disable", s.handleSetScheduleEnabled(false))
 	return s.requireOperator(mux)
 }
 
@@ -178,7 +183,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	o := opFrom(r)
 	q := r.URL.Query()
-	f := store.JobFilter{State: api.JobState(q.Get("state"))}
+	f := store.JobFilter{State: api.JobState(q.Get("state")), RunID: q.Get("run")}
 	if n, err := strconv.Atoi(q.Get("limit")); err == nil {
 		f.Limit = n
 	}
