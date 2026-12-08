@@ -1,0 +1,271 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
+	"github.com/bylee5/dbaagent/internal/controller/store"
+)
+
+// OperatorHandler is the unix-socket API used by dbactl (DESIGN 3.3).
+func (s *Server) OperatorHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/whoami", s.handleWhoAmI)
+	mux.HandleFunc("POST /v1/tokens", s.handleCreateToken)
+	mux.HandleFunc("GET /v1/agents", s.handleListAgents)
+	mux.HandleFunc("POST /v1/jobs", s.handleCreateJob)
+	mux.HandleFunc("GET /v1/jobs", s.handleListJobs)
+	mux.HandleFunc("GET /v1/jobs/{id}", s.handleGetJob)
+	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.handleCancelJob)
+	mux.HandleFunc("PUT /v1/roles", s.handleSetRole)
+	return s.requireOperator(mux)
+}
+
+type operator struct {
+	User  string
+	Roles []api.UserRole
+}
+
+func (o operator) can(env api.Env, want api.Role) bool {
+	return policy.Allows(policy.RoleIn(o.Roles, env), want)
+}
+
+type opCtxKey struct{}
+
+// requireOperator identifies the OS user on the other end of the unix socket.
+func (s *Server) requireOperator(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, err := s.peerUser(r)
+		if err != nil {
+			s.log.Warn("operator identification failed", "err", err)
+			writeErr(w, http.StatusUnauthorized, "cannot identify caller: "+err.Error())
+			return
+		}
+		roles, err := s.store.ListUserRoles(r.Context(), user)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		if len(roles) == 0 {
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("user %q has no role; ask an admin to run: dbactl role set %s <env> <role>", user, user))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), opCtxKey{}, operator{User: user, Roles: roles})))
+	})
+}
+
+func opFrom(r *http.Request) operator { return r.Context().Value(opCtxKey{}).(operator) }
+
+func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	writeJSON(w, http.StatusOK, api.WhoAmI{User: o.User, Roles: o.Roles})
+}
+
+func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	var req api.CreateTokenRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Hostname == "" || !req.Env.Valid() {
+		writeErr(w, http.StatusBadRequest, "hostname and a valid env (prod|stg|dev) are required")
+		return
+	}
+	if !o.can(req.Env, api.RoleOperator) {
+		writeErr(w, http.StatusForbidden, "operator role required in "+string(req.Env))
+		return
+	}
+	if req.TTL <= 0 || req.TTL > 7*24*time.Hour {
+		req.TTL = 24 * time.Hour
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		writeErr(w, http.StatusInternalServerError, "rng failure")
+		return
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	now := s.now()
+	if err := s.store.CreateEnrollToken(r.Context(), store.EnrollToken{
+		Hash: TokenHash(token), Hostname: req.Hostname, Env: req.Env,
+		CreatedBy: o.User, CreatedAt: now, ExpiresAt: now.Add(req.TTL),
+	}); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(r.Context(), o.User, "token.create", req.Hostname, req.Env, map[string]string{"ttl": req.TTL.String()})
+	writeJSON(w, http.StatusCreated, api.CreateTokenResponse{
+		Token: token, ExpiresAt: now.Add(req.TTL), CAFingerprint: s.ca.Fingerprint(), ControllerURL: s.cfg.ControllerURL,
+	})
+}
+
+func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	all, err := s.store.ListAgents(r.Context())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	out := []api.Agent{}
+	for _, a := range all {
+		if o.can(a.Env, api.RoleViewer) {
+			out = append(out, a)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	var req api.CreateJobRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	a, err := s.store.GetAgentByHostname(ctx, req.Hostname)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "no agent registered for host "+req.Hostname)
+			return
+		}
+		s.storeErr(w, err)
+		return
+	}
+	need, err := policy.ForJob(req.Type, a.Env, req.Params)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, policy.ErrForbidden) {
+			status = http.StatusForbidden
+		}
+		s.audit(ctx, o.User, "job.rejected", a.Hostname, a.Env, map[string]any{"type": req.Type, "reason": err.Error()})
+		writeErr(w, status, err.Error())
+		return
+	}
+	if !o.can(a.Env, need.MinRole) {
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s for %s", need.MinRole, a.Env, req.Type))
+		return
+	}
+	if need.NeedConfirm && req.Confirm != a.Hostname {
+		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("%s on %s (%s) requires --confirm %s", req.Type, a.Hostname, a.Env, a.Hostname))
+		return
+	}
+	if req.NotBefore != nil && req.NotAfter != nil && !req.NotAfter.After(*req.NotBefore) {
+		writeErr(w, http.StatusBadRequest, "not_after must be after not_before")
+		return
+	}
+	now := s.now()
+	j := api.Job{
+		ID: newID("j-", now), Type: req.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
+		Params: req.Params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now,
+		NotBefore: req.NotBefore, NotAfter: req.NotAfter,
+	}
+	if err := s.store.CreateJob(ctx, j); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.notify.notify(a.ID)
+	s.audit(ctx, o.User, "job.create", j.ID, a.Env, map[string]any{"type": j.Type, "host": a.Hostname, "params": j.Params})
+	writeJSON(w, http.StatusCreated, j)
+}
+
+func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	q := r.URL.Query()
+	f := store.JobFilter{State: api.JobState(q.Get("state"))}
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil {
+		f.Limit = n
+	}
+	if h := q.Get("host"); h != "" {
+		a, err := s.store.GetAgentByHostname(r.Context(), h)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		f.AgentID = a.ID
+	}
+	jobs, err := s.store.ListJobs(r.Context(), f)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	out := []api.Job{}
+	for _, j := range jobs {
+		if o.can(j.Env, api.RoleViewer) {
+			out = append(out, j)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	j, err := s.store.GetJob(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if !o.can(j.Env, api.RoleViewer) {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	ev, err := s.store.ListJobEvents(r.Context(), j.ID)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.JobDetail{Job: j, Events: ev})
+}
+
+func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	j, err := s.store.GetJob(ctx, r.PathValue("id"))
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if !o.can(j.Env, api.RoleOperator) {
+		writeErr(w, http.StatusForbidden, "operator role required in "+string(j.Env))
+		return
+	}
+	if !api.CanTransition(j.State, api.JobCanceled) {
+		writeErr(w, http.StatusConflict, fmt.Sprintf("job is %s; only PENDING or ACCEPTED jobs can be canceled", j.State))
+		return
+	}
+	j, err = s.store.UpdateJob(ctx, j.ID, store.JobUpdate{From: j.State, To: api.JobCanceled, Message: "canceled by " + o.User, Time: s.now()})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(ctx, o.User, "job.cancel", j.ID, j.Env, nil)
+	writeJSON(w, http.StatusOK, j)
+}
+
+func (s *Server) handleSetRole(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	var req api.UserRole
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.User == "" || !req.Env.Valid() || req.Role.Rank() == 0 {
+		writeErr(w, http.StatusBadRequest, "user, env (prod|stg|dev) and role (viewer|operator|admin) are required")
+		return
+	}
+	if !o.can(req.Env, api.RoleAdmin) {
+		writeErr(w, http.StatusForbidden, "admin role required in "+string(req.Env))
+		return
+	}
+	if err := s.store.SetUserRole(r.Context(), req); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(r.Context(), o.User, "role.set", req.User, req.Env, req)
+	writeJSON(w, http.StatusOK, req)
+}

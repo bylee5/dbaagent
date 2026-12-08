@@ -1,0 +1,213 @@
+// Package server is dba-controller's HTTP layer: the mTLS API for agents and the
+// unix-socket API for dbactl (DESIGN 3.2, 3.3).
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/config"
+	"github.com/bylee5/dbaagent/internal/controller/pki"
+	"github.com/bylee5/dbaagent/internal/controller/store"
+)
+
+// Server holds the controller's dependencies.
+type Server struct {
+	cfg    config.Config
+	store  store.Store
+	ca     *pki.CA
+	log    *slog.Logger
+	now    func() time.Time
+	notify *notifier
+}
+
+// New builds a Server. It seeds admin roles from cfg.Admins.
+func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, log *slog.Logger) (*Server, error) {
+	s := &Server{cfg: cfg, store: st, ca: ca, log: log, now: time.Now, notify: newNotifier()}
+	for _, u := range cfg.Admins {
+		for _, e := range []api.Env{api.EnvProd, api.EnvStg, api.EnvDev} {
+			if err := st.SetUserRole(ctx, api.UserRole{User: u, Env: e, Role: api.RoleAdmin}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s, nil
+}
+
+// AgentTLSConfig returns the TLS config of the agent listener. Client certificates are
+// optional at the TLS layer (enrollment has none) and required by every other handler.
+func (s *Server) AgentTLSConfig() (*tls.Config, error) {
+	cert, err := s.ca.ServerCert(s.cfg.ServerNames, 365*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		ClientCAs:    s.ca.Pool(),
+		ClientAuth:   tls.VerifyClientCertIfGiven,
+		MinVersion:   tls.VersionTLS13,
+	}, nil
+}
+
+// Run serves both listeners until ctx is canceled.
+func (s *Server) Run(ctx context.Context) error {
+	tlsCfg, err := s.AgentTLSConfig()
+	if err != nil {
+		return err
+	}
+	agentLn, err := tls.Listen("tcp", s.cfg.AgentListen, tlsCfg)
+	if err != nil {
+		return err
+	}
+	opLn, err := s.ListenOperator()
+	if err != nil {
+		agentLn.Close()
+		return err
+	}
+	return s.Serve(ctx, agentLn, opLn)
+}
+
+// ListenOperator creates the operator unix socket with restricted permissions.
+func (s *Server) ListenOperator() (net.Listener, error) {
+	p := s.cfg.OperatorSocket
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	_ = os.Remove(p) // stale socket from a previous run
+	ln, err := net.Listen("unix", p)
+	if err != nil {
+		return nil, err
+	}
+	if err := restrictSocket(p, s.cfg.OperatorGroup); err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("operator socket permissions: %w", err)
+	}
+	return ln, nil
+}
+
+// Serve serves on already-open listeners (tests pass their own).
+func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
+	agentSrv := &http.Server{Handler: s.AgentHandler(), ReadHeaderTimeout: 10 * time.Second}
+	opSrv := &http.Server{
+		Handler:           s.OperatorHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ConnContext:       func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) },
+	}
+	errc := make(chan error, 2)
+	go func() { errc <- agentSrv.Serve(agentLn) }()
+	go func() { errc <- opSrv.Serve(opLn) }()
+	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
+
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			s.log.Error("listener stopped", "err", err)
+		}
+	}
+	shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = agentSrv.Shutdown(shCtx)
+	_ = opSrv.Shutdown(shCtx)
+	return ctx.Err()
+}
+
+type connKey struct{}
+
+// ---------- long-poll wakeups ----------
+
+// notifier wakes long-polling agents when a job is created for them.
+type notifier struct {
+	mu sync.Mutex
+	ch map[string]chan struct{}
+}
+
+func newNotifier() *notifier { return &notifier{ch: map[string]chan struct{}{}} }
+
+// wait returns a channel closed on the next notify for agentID.
+func (n *notifier) wait(agentID string) <-chan struct{} {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c, ok := n.ch[agentID]
+	if !ok {
+		c = make(chan struct{})
+		n.ch[agentID] = c
+	}
+	return c
+}
+
+func (n *notifier) notify(agentID string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if c, ok := n.ch[agentID]; ok {
+		close(c)
+		delete(n.ch, agentID)
+	}
+}
+
+// ---------- helpers ----------
+
+const maxBody = 1 << 20
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, api.ErrorResponse{Error: msg})
+}
+
+// storeErr maps store errors to HTTP statuses.
+func (s *Server) storeErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrTokenInval):
+		writeErr(w, http.StatusForbidden, err.Error())
+	default:
+		s.log.Error("store error", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal error")
+	}
+}
+
+func newID(prefix string, t time.Time) string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return prefix + t.UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b)
+}
+
+func (s *Server) audit(ctx context.Context, actor, action, target string, env api.Env, params any) {
+	raw, _ := json.Marshal(params)
+	if err := s.store.AppendAudit(ctx, store.AuditEntry{
+		Time: s.now(), Actor: actor, Action: action, Target: target, Env: env, Params: raw,
+	}); err != nil {
+		s.log.Error("audit write failed", "err", err, "action", action)
+	}
+}

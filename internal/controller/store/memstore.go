@@ -1,0 +1,253 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// Mem is an in-memory Store. It is safe for concurrent use and loses everything on restart.
+type Mem struct {
+	mu     sync.Mutex
+	tokens map[string]*EnrollToken
+	agents map[string]api.Agent
+	jobs   map[string]*api.Job
+	events map[string][]api.JobEvent
+	roles  map[string]map[api.Env]api.Role
+	audit  []AuditEntry
+}
+
+// NewMem returns an empty in-memory store.
+func NewMem() *Mem {
+	return &Mem{
+		tokens: map[string]*EnrollToken{},
+		agents: map[string]api.Agent{},
+		jobs:   map[string]*api.Job{},
+		events: map[string][]api.JobEvent{},
+		roles:  map[string]map[api.Env]api.Role{},
+	}
+}
+
+var _ Store = (*Mem)(nil)
+
+func (m *Mem) CreateEnrollToken(_ context.Context, t EnrollToken) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.tokens[t.Hash]; ok {
+		return ErrConflict
+	}
+	m.tokens[t.Hash] = &t
+	return nil
+}
+
+func (m *Mem) ConsumeEnrollToken(_ context.Context, hash string, now time.Time) (EnrollToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tokens[hash]
+	if !ok || t.UsedAt != nil || !now.Before(t.ExpiresAt) {
+		return EnrollToken{}, ErrTokenInval
+	}
+	t.UsedAt = &now
+	return *t, nil
+}
+
+func (m *Mem) UpsertAgent(_ context.Context, a api.Agent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, o := range m.agents {
+		if o.Hostname == a.Hostname && id != a.ID {
+			return fmt.Errorf("%w: hostname %s already registered as %s", ErrConflict, a.Hostname, id)
+		}
+	}
+	m.agents[a.ID] = a
+	return nil
+}
+
+func (m *Mem) GetAgent(_ context.Context, id string) (api.Agent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[id]
+	if !ok {
+		return api.Agent{}, ErrNotFound
+	}
+	return a, nil
+}
+
+func (m *Mem) GetAgentByHostname(_ context.Context, hostname string) (api.Agent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.agents {
+		if a.Hostname == hostname {
+			return a, nil
+		}
+	}
+	return api.Agent{}, ErrNotFound
+}
+
+func (m *Mem) ListAgents(_ context.Context) ([]api.Agent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.Agent, 0, len(m.agents))
+	for _, a := range m.agents {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Hostname < out[j].Hostname })
+	return out, nil
+}
+
+func (m *Mem) TouchAgent(_ context.Context, id string, hb api.HeartbeatRequest, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[id]
+	if !ok {
+		return ErrNotFound
+	}
+	a.LastSeen, a.AgentVersion, a.OS, a.Arch = now, hb.AgentVersion, hb.OS, hb.Arch
+	m.agents[id] = a
+	return nil
+}
+
+func (m *Mem) CreateJob(_ context.Context, j api.Job) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.jobs[j.ID]; ok {
+		return ErrConflict
+	}
+	m.jobs[j.ID] = &j
+	return nil
+}
+
+func (m *Mem) GetJob(_ context.Context, id string) (api.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.jobs[id]
+	if !ok {
+		return api.Job{}, ErrNotFound
+	}
+	return *j, nil
+}
+
+func (m *Mem) ListJobs(_ context.Context, f JobFilter) ([]api.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Job
+	for _, j := range m.jobs {
+		if (f.AgentID == "" || j.AgentID == f.AgentID) && (f.State == "" || j.State == f.State) {
+			out = append(out, *j)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].CreatedAt.After(out[k].CreatedAt) })
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
+}
+
+func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*api.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var due []*api.Job
+	for _, j := range m.jobs {
+		if j.AgentID != agentID || j.State != api.JobPending {
+			continue
+		}
+		if j.NotAfter != nil && now.After(*j.NotAfter) {
+			j.State, j.Message, j.FinishedAt = api.JobExpired, "not_after passed before the agent picked it up", &now
+			continue
+		}
+		if j.NotBefore == nil || !now.Before(*j.NotBefore) {
+			due = append(due, j)
+		}
+	}
+	if len(due) == 0 {
+		return nil, nil
+	}
+	sort.Slice(due, func(i, k int) bool { return due[i].CreatedAt.Before(due[k].CreatedAt) })
+	j := due[0]
+	j.State = api.JobAccepted
+	j.StartedAt = &now
+	c := *j
+	return &c, nil
+}
+
+func (m *Mem) UpdateJob(_ context.Context, id string, u JobUpdate) (api.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.jobs[id]
+	if !ok {
+		return api.Job{}, ErrNotFound
+	}
+	if j.State != u.From {
+		return *j, fmt.Errorf("%w: job %s is %s, not %s", ErrConflict, id, j.State, u.From)
+	}
+	if !api.CanTransition(u.From, u.To) {
+		return *j, fmt.Errorf("%w: %s -> %s not allowed", ErrConflict, u.From, u.To)
+	}
+	j.State = u.To
+	if u.Message != "" {
+		j.Message = u.Message
+	}
+	if u.Result != nil {
+		j.Result = u.Result
+	}
+	if u.To.Terminal() {
+		t := u.Time
+		j.FinishedAt = &t
+	}
+	return *j, nil
+}
+
+func (m *Mem) AppendJobEvent(_ context.Context, id string, e api.JobEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.jobs[id]; !ok {
+		return ErrNotFound
+	}
+	m.events[id] = append(m.events[id], e)
+	return nil
+}
+
+func (m *Mem) ListJobEvents(_ context.Context, id string) ([]api.JobEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]api.JobEvent(nil), m.events[id]...), nil
+}
+
+func (m *Mem) ListUserRoles(_ context.Context, user string) ([]api.UserRole, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.UserRole
+	for env, r := range m.roles[user] {
+		out = append(out, api.UserRole{User: user, Env: env, Role: r})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Env < out[j].Env })
+	return out, nil
+}
+
+func (m *Mem) SetUserRole(_ context.Context, r api.UserRole) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.roles[r.User] == nil {
+		m.roles[r.User] = map[api.Env]api.Role{}
+	}
+	m.roles[r.User][r.Env] = r.Role
+	return nil
+}
+
+func (m *Mem) AppendAudit(_ context.Context, e AuditEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.audit = append(m.audit, e)
+	return nil
+}
+
+// Audit returns a copy of the audit log (tests only).
+func (m *Mem) Audit() []AuditEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]AuditEntry(nil), m.audit...)
+}

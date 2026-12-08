@@ -1,0 +1,206 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/pki"
+	"github.com/bylee5/dbaagent/internal/controller/store"
+)
+
+// AgentHandler is the mTLS API (DESIGN 3.2).
+func (s *Server) AgentHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/agents/enroll", s.handleEnroll)
+	mux.Handle("POST /v1/agents/{id}/heartbeat", s.requireAgent(s.handleHeartbeat))
+	mux.Handle("GET /v1/agents/{id}/jobs/next", s.requireAgent(s.handleNextJob))
+	mux.Handle("POST /v1/jobs/{job_id}/events", s.requireAgent(s.handleJobEvent))
+	return mux
+}
+
+type agentCtxKey struct{}
+
+// requireAgent authenticates the client certificate: it must be signed by our CA (checked by TLS),
+// belong to a registered agent, carry that agent's current serial (older certs are revoked on
+// re-enrollment), and match the {id} in the path if present.
+func (s *Server) requireAgent(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+			writeErr(w, http.StatusUnauthorized, "client certificate required")
+			return
+		}
+		leaf := r.TLS.VerifiedChains[0][0]
+		a, err := s.store.GetAgent(r.Context(), leaf.Subject.CommonName)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "unknown agent")
+			return
+		}
+		if a.CertSerial != pki.SerialHex(leaf) {
+			writeErr(w, http.StatusUnauthorized, "certificate superseded; re-enroll")
+			return
+		}
+		if id := r.PathValue("id"); id != "" && id != a.ID {
+			writeErr(w, http.StatusForbidden, "certificate does not belong to this agent")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), agentCtxKey{}, a)))
+	})
+}
+
+func agentFrom(r *http.Request) api.Agent { return r.Context().Value(agentCtxKey{}).(api.Agent) }
+
+// TokenHash is how bootstrap tokens are stored.
+func TokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
+	var req api.EnrollRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Token == "" || req.Hostname == "" || req.CSRPEM == "" || !req.Env.Valid() {
+		writeErr(w, http.StatusBadRequest, "token, hostname, env and csr_pem are required")
+		return
+	}
+	ctx := r.Context()
+	// The token is consumed before the binding check on purpose: a token presented with the
+	// wrong hostname/env is burned, so a leaked token cannot be retried against other hosts.
+	tok, err := s.store.ConsumeEnrollToken(ctx, TokenHash(req.Token), s.now())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if !strings.EqualFold(tok.Hostname, req.Hostname) || tok.Env != req.Env {
+		s.audit(ctx, "agent:"+req.Hostname, "enroll.rejected", req.Hostname, req.Env,
+			map[string]string{"reason": "token bound to " + tok.Hostname + "/" + string(tok.Env)})
+		writeErr(w, http.StatusForbidden, "token is bound to another hostname or env")
+		return
+	}
+
+	now := s.now()
+	a, err := s.store.GetAgentByHostname(ctx, tok.Hostname)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		a = api.Agent{ID: newID("a-", now), Hostname: tok.Hostname, EnrolledAt: now}
+	case err != nil:
+		s.storeErr(w, err)
+		return
+	}
+	a.Env = tok.Env // a host moved between envs gets the env of its newest token
+
+	certPEM, serial, err := s.ca.SignAgentCSR([]byte(req.CSRPEM), a.ID, string(a.Env), time.Duration(s.cfg.AgentCertValidity))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a.CertSerial, a.EnrolledAt = serial, now
+	if err := s.store.UpsertAgent(ctx, a); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(ctx, "agent:"+a.Hostname, "enroll", a.ID, a.Env, map[string]string{"serial": serial, "token_by": tok.CreatedBy})
+	s.log.Info("agent enrolled", "agent", a.ID, "host", a.Hostname, "env", a.Env)
+	writeJSON(w, http.StatusOK, api.EnrollResponse{AgentID: a.ID, CertPEM: string(certPEM), CACertPEM: string(s.ca.CertPEM)})
+}
+
+func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var req api.HeartbeatRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.store.TouchAgent(r.Context(), agentFrom(r).ID, req, s.now()); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.HeartbeatResponse{ServerTime: s.now()})
+}
+
+const (
+	defaultWait = 30 * time.Second
+	maxWait     = 60 * time.Second
+	// recheck catches jobs whose not_before arrives while the agent is waiting.
+	recheck = time.Second
+)
+
+// handleNextJob long-polls: 200 with a job, or 204 when wait elapses with nothing due.
+func (s *Server) handleNextJob(w http.ResponseWriter, r *http.Request) {
+	a := agentFrom(r)
+	wait := defaultWait
+	if v := r.URL.Query().Get("wait"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			writeErr(w, http.StatusBadRequest, "invalid wait")
+			return
+		}
+		wait = min(d, maxWait)
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for {
+		woken := s.notify.wait(a.ID) // subscribe before claiming so no notify is missed
+		j, err := s.store.ClaimNextJob(r.Context(), a.ID, s.now())
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		if j != nil {
+			s.log.Info("job handed out", "job", j.ID, "type", j.Type, "agent", a.ID)
+			writeJSON(w, http.StatusOK, j)
+			return
+		}
+		select {
+		case <-woken:
+		case <-time.After(recheck):
+		case <-deadline.C:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
+	a := agentFrom(r)
+	var ev api.JobEvent
+	if !readJSON(w, r, &ev) {
+		return
+	}
+	ctx := r.Context()
+	id := r.PathValue("job_id")
+	j, err := s.store.GetJob(ctx, id)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if j.AgentID != a.ID {
+		writeErr(w, http.StatusForbidden, "job belongs to another agent")
+		return
+	}
+	if ev.Time.IsZero() {
+		ev.Time = s.now()
+	}
+	if ev.State != "" && ev.State != j.State {
+		// 409 tells the agent to stop (e.g. the job was canceled meanwhile)
+		if j, err = s.store.UpdateJob(ctx, id, store.JobUpdate{
+			From: j.State, To: ev.State, Message: ev.Message, Result: ev.Result, Time: ev.Time,
+		}); err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		s.log.Info("job state", "job", id, "state", j.State, "msg", ev.Message)
+	}
+	if err := s.store.AppendJobEvent(ctx, id, ev); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, j)
+}

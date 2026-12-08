@@ -1,0 +1,67 @@
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+func TestForJob(t *testing.T) {
+	cases := []struct {
+		name        string
+		typ         string
+		env         api.Env
+		params      string
+		wantRole    api.Role
+		wantConfirm bool
+		wantErr     error
+	}{
+		{"dev install", JobInstall, api.EnvDev, ``, api.RoleOperator, false, nil},
+		{"prod install needs confirm", JobInstall, api.EnvProd, ``, api.RoleOperator, true, nil},
+		{"prod update needs confirm", JobUpdate, api.EnvProd, ``, api.RoleOperator, true, nil},
+		{"backup anywhere", JobBackup, api.EnvProd, ``, api.RoleOperator, false, nil},
+		{"dev in-place restore", JobRestore, api.EnvDev, `{"mode":"in-place"}`, api.RoleOperator, true, nil},
+		{"prod in-place restore is admin", JobRestore, api.EnvProd, `{"mode":"in-place"}`, api.RoleAdmin, true, nil},
+		{"prod new-host restore", JobRestore, api.EnvProd, `{"mode":"new-host"}`, api.RoleOperator, false, nil},
+		{"prod data into stg is admin", JobRestore, api.EnvStg, `{"mode":"new-host","source_env":"prod"}`, api.RoleAdmin, false, nil},
+		{"prod data into dev restore_test is admin", JobRestoreTest, api.EnvDev, `{"source_env":"prod"}`, api.RoleAdmin, false, nil},
+		{"dev data into prod forbidden", JobRestore, api.EnvProd, `{"mode":"new-host","source_env":"dev"}`, "", false, ErrForbidden},
+		{"stg data into prod forbidden", JobRestore, api.EnvProd, `{"source_env":"stg"}`, "", false, ErrForbidden},
+		{"prod major upgrade is admin", JobMajorUpgrade, api.EnvProd, ``, api.RoleAdmin, true, nil},
+		{"dev major upgrade", JobMajorUpgrade, api.EnvDev, ``, api.RoleOperator, true, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := ForJob(c.typ, c.env, json.RawMessage(c.params))
+			if c.wantErr != nil {
+				if !errors.Is(err, c.wantErr) {
+					t.Fatalf("err = %v, want %v", err, c.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.MinRole != c.wantRole || r.NeedConfirm != c.wantConfirm {
+				t.Fatalf("got role=%s confirm=%v, want role=%s confirm=%v", r.MinRole, r.NeedConfirm, c.wantRole, c.wantConfirm)
+			}
+		})
+	}
+}
+
+func TestForJobRejectsUnknown(t *testing.T) {
+	if _, err := ForJob("rm-rf", api.EnvDev, nil); err == nil {
+		t.Fatal("unknown job type accepted")
+	}
+	if _, err := ForJob(JobBackup, "qa", nil); err == nil {
+		t.Fatal("unknown env accepted")
+	}
+}
+
+func TestAllows(t *testing.T) {
+	if !Allows(api.RoleAdmin, api.RoleOperator) || Allows(api.RoleViewer, api.RoleOperator) || Allows("", api.RoleViewer) {
+		t.Fatal("role ranking wrong")
+	}
+}

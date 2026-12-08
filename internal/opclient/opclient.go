@@ -1,0 +1,143 @@
+// Package opclient is the dbactl side of the operator unix-socket API (DESIGN 3.3).
+package opclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// Client calls the controller over its operator socket.
+type Client struct{ hc *http.Client }
+
+// New returns a client for the unix socket at path.
+func New(path string) *Client {
+	return &Client{hc: &http.Client{
+		Timeout: 60 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", path)
+		}},
+	}}
+}
+
+// Error is a non-2xx answer from the controller.
+type Error struct {
+	Status  int
+	Message string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("controller: %s (HTTP %d)", e.Message, e.Status) }
+
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	// the host part is ignored by the unix dialer
+	req, err := http.NewRequestWithContext(ctx, method, "http://dba-controller"+path, body)
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode/100 != 2 {
+		var e api.ErrorResponse
+		if json.Unmarshal(data, &e) != nil || e.Error == "" {
+			e.Error = strings.TrimSpace(string(data))
+		}
+		return &Error{Status: resp.StatusCode, Message: e.Error}
+	}
+	if out != nil {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func (c *Client) WhoAmI(ctx context.Context) (api.WhoAmI, error) {
+	var out api.WhoAmI
+	return out, c.do(ctx, http.MethodGet, "/v1/whoami", nil, &out)
+}
+
+func (c *Client) CreateToken(ctx context.Context, req api.CreateTokenRequest) (api.CreateTokenResponse, error) {
+	var out api.CreateTokenResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/tokens", req, &out)
+}
+
+func (c *Client) ListAgents(ctx context.Context) ([]api.Agent, error) {
+	var out []api.Agent
+	return out, c.do(ctx, http.MethodGet, "/v1/agents", nil, &out)
+}
+
+func (c *Client) CreateJob(ctx context.Context, req api.CreateJobRequest) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/jobs", req, &out)
+}
+
+func (c *Client) ListJobs(ctx context.Context, host string, state api.JobState, limit int) ([]api.Job, error) {
+	q := url.Values{}
+	if host != "" {
+		q.Set("host", host)
+	}
+	if state != "" {
+		q.Set("state", string(state))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out []api.Job
+	return out, c.do(ctx, http.MethodGet, "/v1/jobs?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) GetJob(ctx context.Context, id string) (api.JobDetail, error) {
+	var out api.JobDetail
+	return out, c.do(ctx, http.MethodGet, "/v1/jobs/"+url.PathEscape(id), nil, &out)
+}
+
+func (c *Client) CancelJob(ctx context.Context, id string) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/jobs/"+url.PathEscape(id)+"/cancel", nil, &out)
+}
+
+func (c *Client) SetRole(ctx context.Context, r api.UserRole) error {
+	return c.do(ctx, http.MethodPut, "/v1/roles", r, nil)
+}
+
+// WaitJob polls until the job reaches a terminal state or ctx ends.
+func (c *Client) WaitJob(ctx context.Context, id string, every time.Duration) (api.JobDetail, error) {
+	for {
+		d, err := c.GetJob(ctx, id)
+		if err != nil {
+			return d, err
+		}
+		if d.Job.State.Terminal() {
+			return d, nil
+		}
+		select {
+		case <-time.After(every):
+		case <-ctx.Done():
+			return d, ctx.Err()
+		}
+	}
+}

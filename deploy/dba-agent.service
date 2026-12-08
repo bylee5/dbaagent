@@ -1,0 +1,17 @@
+[Unit]
+Description=dba-agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# root: the agent installs packages and manages DB services
+ExecStart=/usr/local/bin/dba-agent --config /etc/dba-agent/agent.yaml
+StateDirectory=dba-agent
+StateDirectoryMode=0700
+Restart=always
+RestartSec=10
+# do not kill DB tools started by a running job when the agent restarts
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

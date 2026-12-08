@@ -1,0 +1,115 @@
+// Package policy decides who may create which job in which environment (DESIGN 3.6).
+// It is pure: no I/O, so every rule is covered by table tests.
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// Job types known to the controller. Agents reject types they do not implement.
+const (
+	JobNoop            = "noop"
+	JobInstall         = "install"
+	JobUpdate          = "update"
+	JobBackup          = "backup"
+	JobRestore         = "restore"
+	JobRestoreTest     = "restore_test"
+	JobExporterInstall = "exporter_install"
+	JobExporterUpdate  = "exporter_update"
+	JobAgentUpdate     = "agent_update"
+	JobMajorUpgrade    = "major_upgrade"
+)
+
+var knownTypes = map[string]bool{
+	JobNoop: true, JobInstall: true, JobUpdate: true, JobBackup: true, JobRestore: true,
+	JobRestoreTest: true, JobExporterInstall: true, JobExporterUpdate: true,
+	JobAgentUpdate: true, JobMajorUpgrade: true,
+}
+
+// ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
+var ErrForbidden = errors.New("forbidden by environment policy")
+
+// Requirement is what a job creation needs.
+type Requirement struct {
+	MinRole     api.Role
+	NeedConfirm bool // CreateJobRequest.Confirm must equal the target hostname
+	Reason      string
+}
+
+// restoreParams are the fields of restore params that matter for policy.
+type restoreParams struct {
+	Mode      string  `json:"mode"`       // new-host | in-place | partial
+	SourceEnv api.Env `json:"source_env"` // env of the backup being restored; empty = same env
+}
+
+// ForJob returns the requirement for creating a job of jobType on a host in env.
+func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, error) {
+	if !knownTypes[jobType] {
+		return Requirement{}, fmt.Errorf("unknown job type %q", jobType)
+	}
+	if !env.Valid() {
+		return Requirement{}, fmt.Errorf("invalid env %q", env)
+	}
+	prod := env == api.EnvProd
+
+	switch jobType {
+	case JobInstall, JobUpdate, JobExporterInstall, JobExporterUpdate, JobAgentUpdate:
+		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "changes packages"}, nil
+
+	case JobMajorUpgrade:
+		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: true, Reason: "major upgrade"}
+		if prod {
+			r.MinRole = api.RoleAdmin
+		}
+		return r, nil
+
+	case JobRestore, JobRestoreTest:
+		var p restoreParams
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return Requirement{}, fmt.Errorf("restore params: %w", err)
+			}
+		}
+		src := p.SourceEnv
+		if src == "" {
+			src = env
+		}
+		if !src.Valid() {
+			return Requirement{}, fmt.Errorf("invalid source_env %q", src)
+		}
+		// non-prod data must never be loaded into prod
+		if prod && src != api.EnvProd {
+			return Requirement{}, fmt.Errorf("%w: restoring %s backup into prod", ErrForbidden, src)
+		}
+		r := Requirement{MinRole: api.RoleOperator, Reason: "restore"}
+		if src == api.EnvProd && !prod {
+			r.MinRole, r.Reason = api.RoleAdmin, "prod data into "+string(env)
+		}
+		if jobType == JobRestore && p.Mode == "in-place" {
+			r.NeedConfirm = true
+			if prod {
+				r.MinRole = api.RoleAdmin
+			}
+		}
+		return r, nil
+	}
+	// noop, backup
+	return Requirement{MinRole: api.RoleOperator}, nil
+}
+
+// RoleIn returns the caller's role in env, or "" if none.
+func RoleIn(roles []api.UserRole, env api.Env) api.Role {
+	for _, r := range roles {
+		if r.Env == env {
+			return r.Role
+		}
+	}
+	return ""
+}
+
+// Allows reports whether have satisfies want.
+func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && want.Rank() > 0 }

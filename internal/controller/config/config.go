@@ -1,0 +1,96 @@
+// Package config loads /etc/dba-controller/controller.yaml.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Duration is a time.Duration that also accepts a "d" (day) suffix in YAML, e.g. "90d".
+type Duration time.Duration
+
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	v, err := ParseDuration(n.Value)
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// ParseDuration parses Go durations plus a whole-day form like "90d".
+func ParseDuration(s string) (time.Duration, error) {
+	var days int
+	if _, err := fmt.Sscanf(s, "%dd", &days); err == nil && fmt.Sprintf("%dd", days) == s {
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
+}
+
+// Config is the controller configuration.
+type Config struct {
+	// AgentListen is the mTLS listener for agents (DESIGN 2.1: 8443).
+	AgentListen string `yaml:"agent_listen"`
+	// ServerNames are the DNS names / IPs put in the controller's server certificate.
+	ServerNames []string `yaml:"server_names"`
+	// ControllerURL is printed with new bootstrap tokens so operators can paste it into agent.yaml.
+	ControllerURL string `yaml:"controller_url"`
+	// OperatorSocket is the unix socket dbactl talks to (DESIGN 3.3).
+	OperatorSocket string `yaml:"operator_socket"`
+	// OperatorGroup owns the socket (mode 0660). Linux only.
+	OperatorGroup string `yaml:"operator_group"`
+	// StateDir holds the CA (ca.crt, ca.key).
+	StateDir string `yaml:"state_dir"`
+	// Admins are OS users granted admin in every env at startup.
+	Admins []string `yaml:"admins"`
+	// AgentCertValidity is the lifetime of agent client certificates.
+	AgentCertValidity Duration `yaml:"agent_cert_validity"`
+	// InsecureDevOperator, if set, is used as the caller's identity on platforms without
+	// SO_PEERCRED (Windows/macOS development). It is ignored on Linux.
+	InsecureDevOperator string `yaml:"insecure_dev_operator"`
+}
+
+// Default returns the production defaults.
+func Default() Config {
+	return Config{
+		AgentListen:       ":8443",
+		OperatorSocket:    "/run/dba-controller/api.sock",
+		OperatorGroup:     "dba-operators",
+		StateDir:          "/var/lib/dba-controller",
+		AgentCertValidity: Duration(90 * 24 * time.Hour),
+	}
+}
+
+// Load reads path over the defaults.
+func Load(path string) (Config, error) {
+	c := Default()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	if err := yaml.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, c.Validate()
+}
+
+// Validate checks required fields.
+func (c Config) Validate() error {
+	switch {
+	case c.AgentListen == "":
+		return errors.New("agent_listen is required")
+	case len(c.ServerNames) == 0:
+		return errors.New("server_names is required (DNS name agents use to reach the controller)")
+	case c.OperatorSocket == "":
+		return errors.New("operator_socket is required")
+	case c.StateDir == "":
+		return errors.New("state_dir is required")
+	case c.AgentCertValidity <= 0:
+		return errors.New("agent_cert_validity must be positive")
+	}
+	return nil
+}

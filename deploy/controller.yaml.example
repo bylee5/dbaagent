@@ -1,0 +1,18 @@
+# /etc/dba-controller/controller.yaml
+agent_listen: ":8443"
+# Names agents use to reach the controller (go into the server certificate)
+server_names:
+  - dba-controller.internal.example
+controller_url: https://dba-controller.internal.example:8443
+
+# dbactl talks to this socket; only members of operator_group can use it (DESIGN 3.3)
+operator_socket: /run/dba-controller/api.sock
+operator_group: dba-operators
+
+# CA (ca.crt, ca.key). Back it up separately from the metadata DB (DESIGN 3.5.5)
+state_dir: /var/lib/dba-controller
+agent_cert_validity: 90d
+
+# OS users of this server granted admin in prod, stg and dev at startup
+admins:
+  - dba-admin1

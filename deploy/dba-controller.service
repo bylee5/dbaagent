@@ -1,0 +1,24 @@
+[Unit]
+Description=dba-controller
+After=network-online.target mysqld.service
+Wants=network-online.target
+
+[Service]
+User=dba-controller
+Group=dba-controller
+# lets the controller hand the operator socket to the dba-operators group
+SupplementaryGroups=dba-operators
+ExecStart=/usr/local/bin/dba-controller --config /etc/dba-controller/controller.yaml
+RuntimeDirectory=dba-controller
+RuntimeDirectoryMode=0755
+StateDirectory=dba-controller
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

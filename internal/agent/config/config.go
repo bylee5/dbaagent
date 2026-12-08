@@ -1,0 +1,86 @@
+// Package config loads /etc/dba-agent/agent.yaml.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// Config is the agent configuration.
+type Config struct {
+	// ControllerURL, e.g. https://dba-controller.internal:8443
+	ControllerURL string `yaml:"controller_url"`
+	// Env must match the env the bootstrap token was issued for (DESIGN 3.6).
+	Env api.Env `yaml:"env"`
+	// Hostname defaults to the OS hostname.
+	Hostname string `yaml:"hostname"`
+	// BootstrapToken is used once, when StateDir holds no certificate yet.
+	BootstrapToken string `yaml:"bootstrap_token"`
+	// CAFingerprint is the hex sha256 of the controller CA, printed by `dbactl agent token`.
+	CAFingerprint string `yaml:"ca_fingerprint"`
+	// StateDir holds the key, certificates and the job state database.
+	StateDir          string        `yaml:"state_dir"`
+	HeartbeatInterval time.Duration `yaml:"heartbeat_interval"`
+	// PollWait is the long-poll duration for jobs/next.
+	PollWait time.Duration `yaml:"poll_wait"`
+}
+
+// Default returns production defaults.
+func Default() Config {
+	return Config{
+		StateDir:          "/var/lib/dba-agent",
+		HeartbeatInterval: 30 * time.Second,
+		PollWait:          30 * time.Second,
+	}
+}
+
+// Load reads path over the defaults and fills Hostname from the OS if empty.
+func Load(path string) (Config, error) {
+	c := Default()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	if err := yaml.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("%s: %w", path, err)
+	}
+	if c.Hostname == "" {
+		if c.Hostname, err = os.Hostname(); err != nil {
+			return c, err
+		}
+	}
+	return c, c.Validate()
+}
+
+var hexFP = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Validate checks required fields.
+func (c *Config) Validate() error {
+	u, err := url.Parse(c.ControllerURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("controller_url must be an https URL")
+	}
+	if !c.Env.Valid() {
+		return fmt.Errorf("env must be prod, stg or dev (got %q)", c.Env)
+	}
+	c.CAFingerprint = strings.ToLower(strings.ReplaceAll(c.CAFingerprint, ":", ""))
+	if !hexFP.MatchString(c.CAFingerprint) {
+		return errors.New("ca_fingerprint must be the 64-hex sha256 printed by `dbactl agent token`")
+	}
+	if c.StateDir == "" || c.Hostname == "" {
+		return errors.New("state_dir and hostname are required")
+	}
+	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 {
+		return errors.New("heartbeat_interval and poll_wait must be positive")
+	}
+	return nil
+}

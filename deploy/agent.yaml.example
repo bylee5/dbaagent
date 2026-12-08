@@ -1,0 +1,11 @@
+# /etc/dba-agent/agent.yaml  (root:root 0600 while bootstrap_token is present)
+# `dbactl agent token --host <host> --env <env>` prints the last four lines ready to paste.
+controller_url: https://dba-controller.internal.example:8443
+env: prod                # prod | stg | dev — must match the token
+hostname: db-prod-01     # defaults to the OS hostname
+ca_fingerprint: 0000000000000000000000000000000000000000000000000000000000000000
+bootstrap_token: ""      # used once; remove after the first start
+
+state_dir: /var/lib/dba-agent
+heartbeat_interval: 30s
+poll_wait: 30s
