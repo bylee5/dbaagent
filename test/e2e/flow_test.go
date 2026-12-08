@@ -25,6 +25,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent"
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	agentcfg "github.com/bylee5/dbaagent/internal/agent/config"
+	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
 	ctrlcfg "github.com/bylee5/dbaagent/internal/controller/config"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
@@ -138,10 +139,16 @@ func (e *env) agentConfig(t *testing.T, host string, envName api.Env) agentcfg.C
 // startAgent enrolls and runs an agent until the test ends.
 func (e *env) startAgent(t *testing.T, host string, envName api.Env) {
 	t.Helper()
+	e.startAgentWith(t, host, envName, nil)
+}
+
+// startAgentWith runs the agent with pkg as its package manager (nil: the default).
+func (e *env) startAgentWith(t *testing.T, host string, envName api.Env, pkg pkgmgr.Provider) {
+	t.Helper()
 	cfg := e.agentConfig(t, host, envName)
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan error, 1)
-	go func() { done <- agent.Run(ctx, cfg, logger().With("host", host)) }()
+	go func() { done <- agent.RunWith(ctx, cfg, logger().With("host", host), agent.Options{Packages: pkg}) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	deadline := time.Now().Add(10 * time.Second)

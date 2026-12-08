@@ -13,6 +13,8 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
+	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
+	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 )
@@ -20,8 +22,19 @@ import (
 // outageLogEvery is how often a lasting controller outage is summarized in the log.
 const outageLogEvery = 10 * time.Minute
 
+// Options replaces parts of the agent (tests).
+type Options struct {
+	// Packages is the package manager; nil uses dnf on Linux and none elsewhere.
+	Packages pkgmgr.Provider
+}
+
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
 func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	return RunWith(ctx, cfg, log, Options{})
+}
+
+// RunWith is Run with replaced parts.
+func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Options) error {
 	out := newOutage(log, outageLogEvery)
 	if !client.Enrolled(cfg.StateDir) {
 		if err := enroll(ctx, cfg, out, log); err != nil {
@@ -41,6 +54,13 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer runner.Close()
 	runner.Register("noop", jobrunner.Noop{})
+	pkg := opt.Packages
+	if pkg == nil && runtime.GOOS == "linux" {
+		pkg = pkgmgr.NewDnf(cfg.RepoBaseURL, filepath.Join(cfg.StateDir, "tmp"))
+	}
+	if pkg != nil {
+		runner.Register("pkg_versions", pkgjobs.PkgVersions{Pkg: pkg, Compat: c})
+	}
 	runner.Recover(ctx)
 
 	// When polling stops for good (certificate revoked or superseded) the heartbeat must stop

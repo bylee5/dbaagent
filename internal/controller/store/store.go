@@ -156,4 +156,17 @@ type Store interface {
 	// RewrapSecrets replaces the wrapped data key of every secret in one transaction
 	// (master key rotation) and returns how many were rewrapped.
 	RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (keyID string, wrapped []byte, err error)) (int, error)
+
+	// ListCompat lists the backup tool compatibility rules (D15), ordered by package and series.
+	ListCompat(ctx context.Context) ([]api.CompatRule, error)
+	// PutCompat inserts or replaces the rule for (ServerPackage, Series).
+	PutCompat(ctx context.Context, r api.CompatRule) error
+	// DeleteCompat removes a rule; ErrNotFound if there is none.
+	DeleteCompat(ctx context.Context, serverPackage, series string) error
+}
+
+// DefaultCompat is the rule migration 0006 seeds; the in-memory store starts with it too.
+var DefaultCompat = api.CompatRule{
+	ServerPackage: "mysql", Series: api.CompatAny, ToolRepo: "mysqlsh", ToolPackage: "mysql-shell",
+	Note: "MySQL Shell >= server version", UpdatedBy: "migration",
 }

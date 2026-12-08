@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.7 (2026-12-08)
+- 상태: 초안 v0.5.8 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.8 | DnfProvider 구현 세부(6.1): OS 저장소는 켜 두고 다른 DBA 저장소만 끔, 저장소 파일 검증, 조회 전용 reposdir. 백업 도구 호환표(6.3)를 rpmbuilder 실제 구성(`mysqlsh` 단일 저장소)에 맞춤. 6.4 저장소 ID 갱신 |
 | v0.5.7 | 로그 수집 방식(Q12)을 추후 작업으로 등록 |
 | v0.5.6 | controller·agent rpm 패키징(6.5)과 controller 배포 절차(`docs/deploy-controller.md`) |
 | v0.5.5 | controller Slack 알림과 오프라인 agent 감지(9.6) |
@@ -343,31 +344,63 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 ## 6. 패키지 관리
 
 ### 6.1 Linux (DnfProvider)
-- 저장소 파일은 `s3://<repo-bucket>/repos/<저장소ID>.repo`에서 받아 `/etc/yum.repos.d/`에 둔다.
-- **설치된 메이저의 저장소 하나만** 둔다. mysql84와 mysql97을 함께 두지 않는다. 패키지 이름이 같아서 메이저를 넘는 update가 시도되기 때문이다.
-- 실행 형태: `dnf -y --disablerepo='*' --enablerepo=<ID> install|update <name>-<epoch>:<ver>-<rel>`. 버전은 항상 NEVRA로 고정한다.
-- 서명은 rpmbuilder의 `RPM-GPG-KEY-DBA`를 쓰고, `gpgcheck=1`을 강제한다.
-- 사용 가능한 버전은 `dnf --showduplicates list`로 조회한다(`dbactl pkg versions mysql84`).
+- 저장소 주소는 agent.yaml `repo_base_url`(rpmbuilder `auto.conf`의 `BASE_URL`, 예: `https://dba-repo.s3.ap-northeast-2.amazonaws.com`)이다. https만 받는다(테스트용 loopback http 제외).
+- **저장소 파일**: `<repo_base_url>/repos/<저장소ID>.repo`를 받아 검증한 뒤 `/etc/yum.repos.d/`에 둔다. 네트워크에서 받는 파일이므로 다음이 아니면 거부한다.
+  - 섹션이 `[<저장소ID>]` 하나뿐이다.
+  - `baseurl`과 `gpgkey`가 `repo_base_url` 아래에 있다.
+  - `gpgcheck=1`이다.
+  - 그 밖의 키는 `name`, `enabled`, `metadata_expire`, `repo_gpgcheck=1`만 허용한다(`sslverify=0` 같은 키는 거부).
+- **같은 계열의 저장소는 하나만 둔다.** 계열은 저장소 ID에서 끝의 숫자를 뺀 이름이다(`mysql84`·`mysql97`·`mysql2610` → `mysql`, `node-exporter1` → `node-exporter`). 패키지 이름이 같아서 `dnf update` 한 번에 메이저를 넘을 수 있기 때문이다. 다른 메이저가 이미 있으면 저장소 추가를 거부한다(메이저 변경은 2차 `major_upgrade`).
+- **설치·업데이트 명령**:
+
+  ```
+  dnf -y --setopt=install_weak_deps=False --setopt=<ID>.gpgcheck=1       --disablerepo=<서버에 있는 다른 DBA 저장소...> --enablerepo=<ID> install <name>-<epoch>:<ver>-<rel>.<arch>
+  ```
+
+  - 버전은 항상 NEVRA로 고정한다.
+  - OS 저장소는 켜 둔다. rpmbuilder 패키지가 OS 패키지(libaio, python3 등)에 의존하므로 `--disablerepo='*'`로는 설치할 수 없다.
+  - 끝나면 `rpm -q`로 설치된 빌드가 요청한 NEVRA인지 확인한다.
+  - AL2023의 dnf 4는 `install`에 이전 NEVRA를 주면 다운그레이드한다. 다운그레이드를 허용할지는 각 Job이 사전 확인 단계에서 정한다.
+- 서명은 rpmbuilder의 `RPM-GPG-KEY-DBA`로 확인한다. 서명이 없거나 다른 키로 서명된 패키지는 설치하지 않는다.
+- **버전 조회**: `dbactl pkg versions --host <호스트> --repo <ID>`가 그 서버에서 `pkg_versions` Job을 실행한다(viewer 가능).
+  - 받은 `.repo` 하나만 든 임시 디렉터리를 `reposdir`로 써서 `dnf repoquery`를 실행한다.
+  - 그래서 서버 설정을 바꾸지 않고, mysql84 서버에서 mysql97 목록도 볼 수 있다.
+  - MySQL·MongoDB는 버전마다 백업 도구 호환(6.3) 결과를 함께 보여 준다.
+- 검증: `sh test/linux/run.sh pkgmgr`가 AL2023 컨테이너에 서명된 테스트 저장소를 만들고 실제 dnf로 설치·업그레이드·다운그레이드·계열 충돌·서명 없는 패키지 거부를 확인한다.
 
 ### 6.2 Windows (WindowsProvider, 2차)
 - `windows/<저장소ID>/`의 `LATEST`와 `SHA256SUMS`를 읽어 SHA256을 확인하고, MSI는 Authenticode 서명자까지 검증한다(`install-mongodb-msi.ps1` 로직을 옮김).
 - 대상: MSSQL(설치 미디어, CU), windows_exporter, sql_exporter, `*top`(winzip, 서버 Python 필요), datadog-agent7.
 
 ### 6.3 백업 도구 호환 (D15)
-- **MySQL**: mysqlsh 버전은 **서버 버전 이상, 같은 메이저**여야 한다. 예: 8.4 서버 ↔ `mysqlsh84`, 9.7 서버 ↔ `mysqlsh97`. mysqlsh는 서버와 같은 시점에 출시되므로 pxb처럼 출시를 오래 기다릴 일은 적다. 그래도 저장소에 올라오기 전에는 업데이트를 막는다.
+- **MySQL**: rpmbuilder는 MySQL Shell을 메이저별로 나누지 않고 저장소 `mysqlsh`(패키지 `mysql-shell`) 하나에 **항상 최신 Shell**을 둔다. 최신 Shell은 8.0 이상 서버를 모두 지원한다. 규칙은 **Shell 버전 ≥ 서버 버전(x.y.z)**이다. 긴급 수정 릴리스(8.4.13.1)는 앞의 세 자리로 비교한다. 새 서버 버전이 Shell보다 먼저 저장소에 올라오면 그 버전의 install과 update를 막는다.
 - **MongoDB**: `mongodb-tools100`이 서버 메이저(8.3, 9.0)를 지원하는지 호환표로 관리한다.
-- 호환표는 controller의 `pkg_compat`에 둔다. rpmbuilder에서 새 도구 버전을 배포할 때 함께 갱신한다.
+- **호환표 `pkg_compat`** (controller 메타DB): 행 하나가 (서버 패키지, series) → (도구 저장소, 도구 패키지, 최소 도구 버전)이다.
+  - series는 버전 접두어(`8.4`, `9.0`) 또는 `*`(모든 버전)이다. 가장 긴 접두어가 이긴다. `8.4`는 8.4.13에 맞고 8.40.1에는 맞지 않는다.
+  - 최소 도구 버전을 비우면 서버의 x.y.z를 쓴다.
+  - 기본 행은 `mysql * → mysqlsh / mysql-shell, 최소 = 서버 버전` 하나다(마이그레이션이 넣음).
+  - **MongoDB 행은 없다.** 호환을 확인한 뒤 admin이 넣는다. 맞는 행이 없는 MySQL·MongoDB 빌드는 설치할 수 없다.
+- 관리: `dbactl compat list|set|delete`. 변경은 **세 env 모두에서 admin**만 할 수 있고 감사 로그에 남는다. 예: `dbactl compat set mongodb 9.0 --tool-repo mongodb-tools100 --tool mongodb-tools --min-tool 100.14.0 --note "..."`.
+- **판정 위치**:
+  - agent가 controller에서 규칙을 받아(`GET /v1/compat`) 도구 저장소의 빌드 목록(과 설치된 도구)과 비교한다.
+  - install, update, major_upgrade의 사전 확인 단계에서 판정한다(M3).
+  - `dbactl pkg versions`는 버전마다 결과(`BACKUP` 열)를 보여 준다.
+- rpmbuilder에서 새 도구 버전을 배포할 때 MongoDB 호환표도 함께 갱신한다.
 
-### 6.4 rpmbuilder에 추가할 패키지
+### 6.4 rpmbuilder 패키지 (이 프로젝트가 쓰는 것)
 
-| 저장소 ID (안) | 형식 | 시점 |
+| 저장소 ID | 패키지 | 상태 (rpmbuilder catalog, 2026-12-08) |
 |---|---|---|
-| `dba-agent0`, `dba-controller0` | go-bin rpm (agent는 windows zip도) | 1차 |
-| `mysqlsh84`, `mysqlsh97` (catalog todo) | tarball. 번들 Python 포함, AutoReq 필터 필요(catalog 메모) | **1차 필수** |
-| `node-exporter`, `mysqld-exporter`, `mongodb-exporter` | go-bin | 1차 |
-| `prometheus`, `alertmanager`, `grafana` | go-bin / tarball | 1차 (모니터링 EC2) |
-| `windows/windows-exporter`, `windows/sql-exporter`, `windows/mssql2019`, `windows/mssql2022` | msi/zip | 2차 |
+| `dba-agent0`, `dba-controller0` | dba-agent, dba-controller | spec은 이 저장소 `packaging/rpm/`(6.5). rpmbuilder `packages/dba/`에 추가 필요 |
+| `mysql84`, `mysql97`, `mysql2610` | mysql | done |
+| `mysqlsh` | mysql-shell | done (항상 최신 하나) |
+| `mongodb83`, `mongodb90`, `mongodb-tools100`, `mongosh2` | mongodb, mongodb-tools, mongosh | done |
+| `node-exporter1`, `mysqld-exporter0`, `mongodb-exporter0` | node-exporter, mysqld-exporter, mongodb-exporter | done. 서비스 `node_exporter`(9100), `mysqld_exporter`(9104), `mongodb_exporter`(9216) |
+| `prometheus313`, `grafana13` | prometheus, grafana | done (모니터링 EC2) |
+| `alertmanager0` (안) | alertmanager | **todo**: rpmbuilder에 추가 필요 (모니터링 EC2) |
+| `windows/windows-exporter0`, `windows/sql-exporter0` | | done (2차) |
 
+- 저장소 ID와 패키지 이름의 대응은 코드의 `internal/catalog`에 둔다.
 - catalog의 `pxb84` 항목은 이 프로젝트에서는 필요 없다.
 
 ### 6.5 dba-agent, dba-controller rpm
@@ -412,7 +445,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
    - `dba_agent`, `exporter`, `datadog` 계정 생성과 권한 부여
    - 이후 agent는 root로 접속하지 않는다.
 7. 로컬 파일을 쓴다(3.5.2). root 비밀번호는 로컬에 쓰지 않는다.
-8. `mysqlsh<메이저>`, `mysqld-exporter`를 설치하고 exporter를 `--config.my-cnf=/etc/mysqld_exporter/.my.cnf`로 기동한다. Datadog 설정 파일을 쓴다.
+8. `mysql-shell`(저장소 `mysqlsh`), `mysqld-exporter`를 설치하고 exporter를 `--config.my-cnf=/etc/mysqld_exporter/.my.cnf`로 기동한다. Datadog 설정 파일을 쓴다.
 9. binlog 수집을 시작한다(7.4).
 10. 사후 확인: `mysql.cnf`로 접속해 `SELECT VERSION()`, exporter `/metrics` 응답, 인벤토리 보고.
 
@@ -421,7 +454,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 2. (기본 on) 업데이트 직전 백업. 정책상 최신 백업이 N시간 이내이고 binlog 수집이 정상이면 생략할 수 있다.
 3. binlog 수집을 잠시 멈추고 `systemctl stop mysqld`.
 4. `dnf update mysql-<NEVRA>` → `systemctl start mysqld`. 8.0.16 이후는 서버가 자동으로 업그레이드한다.
-5. mysqlsh도 같은 메이저 안의 호환 버전으로 함께 맞춘다.
+5. 설치된 `mysql-shell`이 새 서버 버전보다 낮으면 저장소의 최신 Shell로 함께 올린다(6.3).
 6. 사후 확인: 버전, error.log에서 `[ERROR]` 검사, 접속 확인. binlog 수집을 재개한다.
 7. 실패 시 `dnf downgrade mysql-<이전 NEVRA>`를 시도한다. 데이터 딕셔너리가 이미 업그레이드되었으면 자동 롤백은 하지 않고 **백업 복구가 필요**하다고 보고한다.
 
@@ -630,12 +663,14 @@ dbaagent/
 │  └─ dbactl/                   cobra, unix socket 클라이언트 (Linux 전용)
 ├─ internal/
 │  ├─ api/                      공용 DTO, 버전 (v1)
+│  ├─ catalog/                  rpmbuilder 저장소 ID·패키지·exporter 이름 (agent, controller, dbactl 공용)
 │  ├─ agent/
 │  │  ├─ client/                controller 통신 (mTLS, long-poll, 재시도)
 │  │  ├─ jobrunner/             상태 머신, lock, bbolt 상태
 │  │  ├─ scheduler/             로컬 백업 cron
 │  │  ├─ inventory/
-│  │  ├─ pkgmgr/                Provider 인터페이스, dnf/, windows/
+│  │  ├─ pkgmgr/                Provider 인터페이스, Dnf, NEVRA·rpmvercmp, 호환 판정(6.3)
+│  │  ├─ pkgjobs/               pkg_versions, agent_update, exporter_install/update
 │  │  ├─ engine/                Engine 인터페이스, mysql/(mysqlsh, mysqlbinlog), mongodb/
 │  │  ├─ backup/                S3 uploader(chunk/디렉터리), manifest, downloader
 │  │  ├─ pitr/                  binlog·oplog 상주 수집기
@@ -733,7 +768,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 |---|---|---|
 | Q1 | Datadog은 Prometheus와 같은 지표를 중복 수집 | 9.5 |
 | Q2 | RPO 5분, RTO는 8.1 표 (논리 백업 기준으로 재조정) | 8.1 |
-| Q3, Q9 | 물리 백업(pxb, Clone) 미사용. MySQL 9.7은 mysqlsh97로 백업 | D6, 6.3 |
+| Q3, Q9 | 물리 백업(pxb, Clone) 미사용. MySQL 9.7도 `mysqlsh` 저장소의 최신 Shell로 백업 | D6, 6.3 |
 | Q4 | rpmbuilder `mongod.conf`에 replica set과 keyFile 기본 포함 | 7.6 |
 | Q6 | 환경 이름 `prod` / `stg` / `dev` | D18, 3.6 |
 | Q8 | KMS 사용 불가 → 파일 기반 master key | D17, 3.5.5 |

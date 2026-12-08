@@ -22,6 +22,7 @@ func TestForJob(t *testing.T) {
 		{"prod install needs confirm", JobInstall, api.EnvProd, ``, api.RoleOperator, true, nil},
 		{"prod update needs confirm", JobUpdate, api.EnvProd, ``, api.RoleOperator, true, nil},
 		{"backup anywhere", JobBackup, api.EnvProd, ``, api.RoleOperator, false, nil},
+		{"pkg_versions is read-only", JobPkgVersions, api.EnvProd, ``, api.RoleViewer, false, nil},
 		{"dev in-place restore", JobRestore, api.EnvDev, `{"mode":"in-place"}`, api.RoleOperator, true, nil},
 		{"prod in-place restore is admin", JobRestore, api.EnvProd, `{"mode":"in-place"}`, api.RoleAdmin, true, nil},
 		{"prod new-host restore", JobRestore, api.EnvProd, `{"mode":"new-host"}`, api.RoleOperator, false, nil},

@@ -25,6 +25,7 @@ func (s *Server) AgentHandler() http.Handler {
 	mux.Handle("POST /v1/agents/{id}/heartbeat", s.requireAgent(s.handleHeartbeat))
 	mux.Handle("GET /v1/agents/{id}/jobs/next", s.requireAgent(s.handleNextJob))
 	mux.Handle("POST /v1/jobs/{job_id}/events", s.requireAgent(s.handleJobEvent))
+	mux.Handle("GET /v1/compat", s.requireAgent(s.handleAgentCompat))
 	return mux
 }
 

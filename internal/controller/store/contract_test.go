@@ -737,3 +737,36 @@ func TestContractOfflineAndExpiry(t *testing.T) {
 		}
 	})
 }
+
+func TestContractCompat(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		rules, err := s.ListCompat(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rules) != 1 || rules[0].ServerPackage != "mysql" || rules[0].Series != api.CompatAny ||
+			rules[0].ToolPackage != "mysql-shell" || rules[0].MinToolVersion != "" {
+			t.Fatalf("seeded rules: %+v", rules)
+		}
+		r := api.CompatRule{ServerPackage: "mongodb", Series: "9.0", ToolRepo: "mongodb-tools100",
+			ToolPackage: "mongodb-tools", MinToolVersion: "100.14.0", Note: "x", UpdatedBy: "alice", UpdatedAt: t0}
+		if err := s.PutCompat(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		r.MinToolVersion = "100.15.0"
+		if err := s.PutCompat(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		rules, _ = s.ListCompat(ctx)
+		if len(rules) != 2 || rules[0].ServerPackage != "mongodb" || rules[0].MinToolVersion != "100.15.0" ||
+			!rules[0].UpdatedAt.Equal(t0) || rules[0].UpdatedBy != "alice" {
+			t.Fatalf("after put: %+v", rules)
+		}
+		if err := s.DeleteCompat(ctx, "mongodb", "9.0"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteCompat(ctx, "mongodb", "9.0"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("second delete: %v", err)
+		}
+	})
+}

@@ -460,3 +460,9 @@ func (c *Client) GetSecret(ctx context.Context, name string, version int) (api.S
 	var out api.SecretValue
 	return out, do(ctx, c.http(), http.MethodGet, u, nil, &out)
 }
+
+// Compat returns the backup tool compatibility rules (DESIGN 6.3, D15).
+func (c *Client) Compat(ctx context.Context) ([]api.CompatRule, error) {
+	var out []api.CompatRule
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/compat", nil, &out)
+}

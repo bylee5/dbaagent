@@ -362,3 +362,50 @@ type ExportKeysResponse struct {
 	Backup string   `json:"backup"`
 	Files  []string `json:"files"`
 }
+
+// CompatAny is the series of a rule that applies to every version of the server package.
+const CompatAny = "*"
+
+// CompatRule says which backup tool a server version needs (DESIGN 6.3, D15): a version
+// without a usable tool in the repository is not installed.
+type CompatRule struct {
+	ServerPackage string `json:"server_package"` // mysql, mongodb
+	// Series is a version prefix ("8.4", "9.0") or CompatAny. The longest match wins.
+	Series      string `json:"series"`
+	ToolRepo    string `json:"tool_repo"`    // mysqlsh, mongodb-tools100
+	ToolPackage string `json:"tool_package"` // mysql-shell, mongodb-tools
+	// MinToolVersion is the oldest usable tool version; "" means the server's own x.y.z.
+	MinToolVersion string    `json:"min_tool_version,omitempty"`
+	Note           string    `json:"note,omitempty"`
+	UpdatedBy      string    `json:"updated_by,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+}
+
+// PkgVersionsParams are the params of a pkg_versions job.
+type PkgVersionsParams struct {
+	Repo string `json:"repo"`
+	Name string `json:"name,omitempty"` // default: the repository's main package
+}
+
+// BackupCompat tells whether a server build has a usable backup tool (D15).
+type BackupCompat struct {
+	OK     bool   `json:"ok"`
+	Tool   string `json:"tool,omitempty"`   // newest usable tool build
+	Need   string `json:"need,omitempty"`   // e.g. "mysql-shell >= 8.4.13 from mysqlsh"
+	Reason string `json:"reason,omitempty"` // why it is blocked
+}
+
+// PkgVersion is one available build.
+type PkgVersion struct {
+	EVR    string        `json:"evr"`
+	Arch   string        `json:"arch,omitempty"`
+	Backup *BackupCompat `json:"backup,omitempty"` // only for packages that are backed up
+}
+
+// PkgVersionsResult is the result of a pkg_versions job.
+type PkgVersionsResult struct {
+	Repo      string       `json:"repo"`
+	Name      string       `json:"name"`
+	Installed string       `json:"installed,omitempty"` // EVR
+	Versions  []PkgVersion `json:"versions"`
+}

@@ -37,6 +37,9 @@ func (s *Server) OperatorHandler() http.Handler {
 	mux.HandleFunc("GET /v1/schedules/{key}", s.handleGetSchedule)
 	mux.HandleFunc("POST /v1/schedules/{key}/enable", s.handleSetScheduleEnabled(true))
 	mux.HandleFunc("POST /v1/schedules/{key}/disable", s.handleSetScheduleEnabled(false))
+	mux.HandleFunc("GET /v1/compat", s.handleListCompat)
+	mux.HandleFunc("PUT /v1/compat", s.handlePutCompat)
+	mux.HandleFunc("DELETE /v1/compat/{pkg}/{series}", s.handleDeleteCompat)
 	return s.requireOperator(mux)
 }
 

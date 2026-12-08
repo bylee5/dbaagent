@@ -1,0 +1,82 @@
+// Package catalog names the rpmbuilder repositories and packages dba-agent works with
+// (rpmbuilder catalog.yaml). It has no dependencies, so agent, controller and dbactl share it.
+package catalog
+
+import "strings"
+
+// Repository IDs and package names of the DBA packages the agent manages itself.
+const (
+	AgentRepo    = "dba-agent0"
+	AgentPackage = "dba-agent"
+)
+
+// Family is a repository ID without its trailing major version: mysql84 and mysql97 are both
+// "mysql", node-exporter1 is "node-exporter". Repositories of one family ship the same package
+// name, so a server keeps only one of them (DESIGN 6.1).
+func Family(repoID string) string {
+	f := strings.TrimRight(repoID, "0123456789")
+	if f == "" {
+		return repoID
+	}
+	return f
+}
+
+// packages maps a repository family to the package it ships when the names differ or the
+// family ships one main package.
+var packages = map[string]string{
+	"mysql":            "mysql",
+	"mysqlsh":          "mysql-shell",
+	"mongodb":          "mongodb",
+	"mongodb-tools":    "mongodb-tools",
+	"mongosh":          "mongosh",
+	"node-exporter":    "node-exporter",
+	"mysqld-exporter":  "mysqld-exporter",
+	"mongodb-exporter": "mongodb-exporter",
+	"dba-agent":        "dba-agent",
+	"datadog-agent":    "datadog-agent",
+	"prometheus":       "prometheus",
+	"grafana":          "grafana",
+}
+
+// Package returns the main package of a repository, or "" if unknown.
+func Package(repoID string) string { return packages[Family(repoID)] }
+
+// Exporter describes a Prometheus exporter the agent installs and reports (DESIGN 9.2).
+type Exporter struct {
+	Name    string // scrape job name and http_sd type, e.g. node_exporter
+	Repo    string // default repository ID
+	Package string
+	Unit    string // systemd unit
+	Port    int
+	// NeedsDB exporters connect to a database with an account the engine install creates.
+	NeedsDB bool
+}
+
+// Exporters known to the agent.
+var Exporters = []Exporter{
+	{Name: "node_exporter", Repo: "node-exporter1", Package: "node-exporter", Unit: "node_exporter.service", Port: 9100},
+	{Name: "mysqld_exporter", Repo: "mysqld-exporter0", Package: "mysqld-exporter", Unit: "mysqld_exporter.service", Port: 9104, NeedsDB: true},
+	{Name: "mongodb_exporter", Repo: "mongodb-exporter0", Package: "mongodb-exporter", Unit: "mongodb_exporter.service", Port: 9216, NeedsDB: true},
+}
+
+// ExporterByName returns the exporter called name.
+func ExporterByName(name string) (Exporter, bool) {
+	for _, e := range Exporters {
+		if e.Name == name {
+			return e, true
+		}
+	}
+	return Exporter{}, false
+}
+
+// TrackedPackages are reported in the agent inventory when installed.
+var TrackedPackages = []string{
+	"dba-agent", "mysql", "mysql-shell", "mongodb", "mongodb-tools", "mongosh",
+	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
+	"prometheus", "grafana", "dba-controller",
+}
+
+// BackedUp are the server packages D15 applies to: a build is installed only if a backup
+// tool for it is in the repository (DESIGN 6.3). A package listed here without a matching
+// pkg_compat rule cannot be installed.
+var BackedUp = map[string]bool{"mysql": true, "mongodb": true}

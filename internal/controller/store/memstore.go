@@ -22,6 +22,7 @@ type Mem struct {
 	scheds map[string]*api.Schedule
 	runs   map[string]*api.ScheduleRun
 	secs   []SecretRecord
+	compat map[[2]string]api.CompatRule
 }
 
 // NewMem returns an empty in-memory store.
@@ -34,6 +35,9 @@ func NewMem() *Mem {
 		jobs:   map[string]*api.Job{},
 		events: map[string][]api.JobEvent{},
 		roles:  map[string]map[api.Env]api.Role{},
+		compat: map[[2]string]api.CompatRule{
+			{DefaultCompat.ServerPackage, DefaultCompat.Series}: DefaultCompat,
+		},
 	}
 }
 
@@ -582,4 +586,39 @@ func (m *Mem) RewrapSecrets(_ context.Context, rewrap func(SecretRecord) (string
 	}
 	m.secs = next
 	return len(next), nil
+}
+
+func (m *Mem) ListCompat(_ context.Context) ([]api.CompatRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.CompatRule, 0, len(m.compat))
+	for _, r := range m.compat {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ServerPackage != out[j].ServerPackage {
+			return out[i].ServerPackage < out[j].ServerPackage
+		}
+		return out[i].Series < out[j].Series
+	})
+	return out, nil
+}
+
+func (m *Mem) PutCompat(_ context.Context, r api.CompatRule) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r.UpdatedAt = r.UpdatedAt.UTC()
+	m.compat[[2]string{r.ServerPackage, r.Series}] = r
+	return nil
+}
+
+func (m *Mem) DeleteCompat(_ context.Context, pkg, series string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{pkg, series}
+	if _, ok := m.compat[k]; !ok {
+		return ErrNotFound
+	}
+	delete(m.compat, k)
+	return nil
 }

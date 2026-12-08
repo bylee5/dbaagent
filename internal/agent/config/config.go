@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -35,6 +36,9 @@ type Config struct {
 	// CertRenewCheck is how often the client certificate's remaining lifetime is checked;
 	// it is renewed once less than a third of its lifetime is left (DESIGN 3.1).
 	CertRenewCheck time.Duration `yaml:"cert_renew_check"`
+	// RepoBaseURL is the rpmbuilder repository root (auto.conf BASE_URL), e.g.
+	// https://dba-repo.s3.ap-northeast-2.amazonaws.com. Package jobs fail without it.
+	RepoBaseURL string `yaml:"repo_base_url"`
 }
 
 // Default returns production defaults.
@@ -83,8 +87,28 @@ func (c *Config) Validate() error {
 	if c.StateDir == "" || c.Hostname == "" {
 		return errors.New("state_dir and hostname are required")
 	}
+	if c.RepoBaseURL != "" {
+		if err := checkRepoURL(c.RepoBaseURL); err != nil {
+			return err
+		}
+	}
 	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 {
 		return errors.New("heartbeat_interval, poll_wait and cert_renew_check must be positive")
 	}
 	return nil
+}
+
+// checkRepoURL accepts https, and http only on a loopback address (local test repositories).
+func checkRepoURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("repo_base_url %q is not a URL", s)
+	}
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()):
+		return nil
+	}
+	return fmt.Errorf("repo_base_url must be https (got %q)", s)
 }

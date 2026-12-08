@@ -938,3 +938,45 @@ func (m *MySQL) RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (st
 	})
 	return n, err
 }
+
+// ---------- backup tool compatibility ----------
+
+func (m *MySQL) ListCompat(ctx context.Context) ([]api.CompatRule, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT server_package, series, tool_repo, tool_package, min_tool_version,
+		note, updated_by, updated_at FROM pkg_compat ORDER BY server_package, series`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.CompatRule
+	for rows.Next() {
+		var r api.CompatRule
+		if err := rows.Scan(&r.ServerPackage, &r.Series, &r.ToolRepo, &r.ToolPackage, &r.MinToolVersion,
+			&r.Note, &r.UpdatedBy, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) PutCompat(ctx context.Context, r api.CompatRule) error {
+	_, err := m.db.ExecContext(ctx, `INSERT INTO pkg_compat (server_package, series, tool_repo, tool_package,
+		min_tool_version, note, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE tool_repo=VALUES(tool_repo), tool_package=VALUES(tool_package),
+		min_tool_version=VALUES(min_tool_version), note=VALUES(note), updated_by=VALUES(updated_by),
+		updated_at=VALUES(updated_at)`,
+		r.ServerPackage, r.Series, r.ToolRepo, r.ToolPackage, r.MinToolVersion, r.Note, r.UpdatedBy, ut(r.UpdatedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) DeleteCompat(ctx context.Context, pkg, series string) error {
+	res, err := m.db.ExecContext(ctx, "DELETE FROM pkg_compat WHERE server_package=? AND series=?", pkg, series)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

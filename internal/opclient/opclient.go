@@ -206,3 +206,17 @@ func (c *Client) ExportKeys(ctx context.Context, passphrase string) (api.ExportK
 	var out api.ExportKeysResponse
 	return out, c.do(ctx, http.MethodPost, "/v1/vault/export", api.ExportKeysRequest{Passphrase: passphrase}, &out)
 }
+
+func (c *Client) ListCompat(ctx context.Context) ([]api.CompatRule, error) {
+	var out []api.CompatRule
+	return out, c.do(ctx, http.MethodGet, "/v1/compat", nil, &out)
+}
+
+func (c *Client) PutCompat(ctx context.Context, r api.CompatRule) (api.CompatRule, error) {
+	var out api.CompatRule
+	return out, c.do(ctx, http.MethodPut, "/v1/compat", r, &out)
+}
+
+func (c *Client) DeleteCompat(ctx context.Context, pkg, series string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/compat/"+url.PathEscape(pkg)+"/"+url.PathEscape(series), nil, nil)
+}
