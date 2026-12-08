@@ -104,16 +104,52 @@ func (m *Mem) ListAgents(_ context.Context) ([]api.Agent, error) {
 	return out, nil
 }
 
-func (m *Mem) TouchAgent(_ context.Context, id string, hb api.HeartbeatRequest, now time.Time) error {
+func (m *Mem) TouchAgent(_ context.Context, id string, hb api.HeartbeatRequest, now time.Time) (*time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a, ok := m.agents[id]
 	if !ok {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
-	a.LastSeen, a.AgentVersion, a.OS, a.Arch = now, hb.AgentVersion, hb.OS, hb.Arch
+	was := a.OfflineSince
+	a.LastSeen, a.AgentVersion, a.OS, a.Arch, a.OfflineSince = now, hb.AgentVersion, hb.OS, hb.Arch, nil
 	m.agents[id] = a
-	return nil
+	return was, nil
+}
+
+func (m *Mem) MarkAgentOffline(_ context.Context, id string, cutoff, at time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[id]
+	if !ok {
+		return false, ErrNotFound
+	}
+	seen := a.LastSeen
+	if seen.IsZero() {
+		seen = a.EnrolledAt
+	}
+	if a.OfflineSince != nil || !seen.Before(cutoff) {
+		return false, nil
+	}
+	t := at
+	a.OfflineSince = &t
+	m.agents[id] = a
+	return true, nil
+}
+
+func (m *Mem) ExpireJobs(_ context.Context, now time.Time) ([]api.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Job
+	for _, j := range m.jobs {
+		if j.State == api.JobPending && j.NotAfter != nil && now.After(*j.NotAfter) {
+			t := now
+			j.State, j.Message, j.FinishedAt = api.JobExpired, expiredMsg, &t
+			out = append(out, *j)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].ID < out[k].ID })
+	return out, nil
 }
 
 func (m *Mem) SetPendingCert(_ context.Context, id, cur, serial string, notAfter time.Time) error {
@@ -207,7 +243,7 @@ func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*a
 			continue
 		}
 		if j.NotAfter != nil && now.After(*j.NotAfter) {
-			j.State, j.Message, j.FinishedAt = api.JobExpired, "not_after passed before the agent picked it up", &now
+			j.State, j.Message, j.FinishedAt = api.JobExpired, expiredMsg, &now
 			continue
 		}
 		if r := m.runs[j.RunID]; r != nil && active[j.RunID] >= r.MaxParallel {

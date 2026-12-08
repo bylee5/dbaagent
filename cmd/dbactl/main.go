@@ -146,9 +146,13 @@ func agentCmd() *cobra.Command {
 				return orJSON(as, err)
 			}
 			w := table()
-			fmt.Fprintln(w, "HOST\tENV\tID\tVERSION\tOS\tLAST SEEN\tCERT EXPIRES")
+			fmt.Fprintln(w, "HOST\tENV\tSTATUS\tID\tVERSION\tOS\tLAST SEEN\tCERT EXPIRES")
 			for _, a := range as {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s/%s\t%s\t%s\n", a.Hostname, a.Env, a.ID, a.AgentVersion, a.OS, a.Arch,
+				status := "online"
+				if a.OfflineSince != nil {
+					status = "OFFLINE since " + ts(a.OfflineSince)
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s/%s\t%s\t%s\n", a.Hostname, a.Env, status, a.ID, a.AgentVersion, a.OS, a.Arch,
 					ts(&a.LastSeen), ts(&a.CertNotAfter))
 			}
 			return w.Flush()

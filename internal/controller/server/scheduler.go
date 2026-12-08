@@ -11,6 +11,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
@@ -148,6 +149,9 @@ func (s *Server) fire(ctx context.Context, sc api.Schedule, now time.Time) error
 	}
 	for _, j := range jobs {
 		s.notify.notify(j.AgentID)
+	}
+	if run.Status == api.RunDenied || run.Status == api.RunSkipped {
+		s.alert(sc.Target.Env, notify.Warning, "schedule %s run %s: %s", sc.Name, run.Status, run.Message)
 	}
 	s.audit(ctx, "scheduler", "schedule.fire", run.ID, sc.Target.Env,
 		map[string]any{"schedule": sc.Name, "status": run.Status, "jobs": len(jobs), "message": run.Message})

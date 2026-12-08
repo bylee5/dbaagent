@@ -32,3 +32,12 @@ store:
 # OS users of this server granted admin in prod, stg and dev at startup
 admins:
   - dba-admin1
+
+# Controller events to Slack (DESIGN 9.6). The file holds incoming webhook URLs and must be
+# 0600, e.g.:
+#   default: https://hooks.slack.com/services/...
+#   prod:    https://hooks.slack.com/services/...
+slack:
+  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml
+offline_after: 5m       # no heartbeat for this long -> agent offline alert
+monitor_interval: 30s

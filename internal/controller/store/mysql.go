@@ -274,15 +274,16 @@ func (m *MySQL) ConsumeEnrollToken(ctx context.Context, hash string, at time.Tim
 // ---------- agents ----------
 
 const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, cert_not_after,
-	pending_serial, pending_not_after, enrolled_at, last_seen`
+	pending_serial, pending_not_after, enrolled_at, last_seen, offline_since`
 
 type scanner interface{ Scan(...any) error }
 
 func scanAgent(s scanner) (api.Agent, error) {
 	var a api.Agent
-	var seen, notAfter, pendNotAfter sql.NullTime
+	var seen, notAfter, pendNotAfter, offline sql.NullTime
 	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &notAfter,
-		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen)
+		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline)
+	a.OfflineSince = ptrTime(offline)
 	a.LastSeen, a.CertNotAfter, a.PendingNotAfter = zeroTime(seen), zeroTime(notAfter), zeroTime(pendNotAfter)
 	return a, mapErr(err)
 }
@@ -297,13 +298,13 @@ func (m *MySQL) UpsertAgent(ctx context.Context, a api.Agent) error {
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO agents (`+agentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+		_, err = tx.ExecContext(ctx, `INSERT INTO agents (`+agentCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 			ON DUPLICATE KEY UPDATE hostname=VALUES(hostname), env=VALUES(env), os=VALUES(os), arch=VALUES(arch),
 			  agent_version=VALUES(agent_version), cert_serial=VALUES(cert_serial), cert_not_after=VALUES(cert_not_after),
 			  pending_serial=VALUES(pending_serial), pending_not_after=VALUES(pending_not_after),
-			  enrolled_at=VALUES(enrolled_at), last_seen=VALUES(last_seen)`,
+			  enrolled_at=VALUES(enrolled_at), last_seen=VALUES(last_seen), offline_since=VALUES(offline_since)`,
 			a.ID, a.Hostname, a.Env, a.OS, a.Arch, a.AgentVersion, a.CertSerial, nullZero(a.CertNotAfter),
-			a.PendingSerial, nullZero(a.PendingNotAfter), ut(a.EnrolledAt), nullZero(a.LastSeen))
+			a.PendingSerial, nullZero(a.PendingNotAfter), ut(a.EnrolledAt), nullZero(a.LastSeen), nullTime(a.OfflineSince))
 		return mapErr(err)
 	})
 }
@@ -333,16 +334,68 @@ func (m *MySQL) ListAgents(ctx context.Context) ([]api.Agent, error) {
 	return out, rows.Err()
 }
 
-func (m *MySQL) TouchAgent(ctx context.Context, id string, hb api.HeartbeatRequest, at time.Time) error {
-	res, err := m.db.ExecContext(ctx, `UPDATE agents SET last_seen=?, agent_version=?, os=?, arch=? WHERE id=?`,
-		ut(at), hb.AgentVersion, hb.OS, hb.Arch, id)
-	if err != nil {
+func (m *MySQL) TouchAgent(ctx context.Context, id string, hb api.HeartbeatRequest, at time.Time) (*time.Time, error) {
+	var was *time.Time
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		var off sql.NullTime
+		if err := tx.QueryRowContext(ctx, `SELECT offline_since FROM agents WHERE id=? FOR UPDATE`, id).Scan(&off); err != nil {
+			return mapErr(err)
+		}
+		was = ptrTime(off)
+		_, err := tx.ExecContext(ctx, `UPDATE agents SET last_seen=?, agent_version=?, os=?, arch=?, offline_since=NULL WHERE id=?`,
+			ut(at), hb.AgentVersion, hb.OS, hb.Arch, id)
 		return err
+	})
+	return was, err
+}
+
+func (m *MySQL) MarkAgentOffline(ctx context.Context, id string, cutoff, at time.Time) (bool, error) {
+	res, err := m.db.ExecContext(ctx, `UPDATE agents SET offline_since=?
+		WHERE id=? AND offline_since IS NULL AND COALESCE(last_seen, enrolled_at) < ?`, ut(at), id, ut(cutoff))
+	if err != nil {
+		return false, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		if _, err := m.GetAgent(ctx, id); err != nil {
+			return false, err
+		}
 	}
-	return nil
+	return n > 0, nil
+}
+
+func (m *MySQL) ExpireJobs(ctx context.Context, now time.Time) ([]api.Job, error) {
+	var out []api.Job
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		out = nil
+		at := ut(now)
+		rows, err := tx.QueryContext(ctx, `SELECT `+jobCols+` FROM jobs WHERE state=? AND not_after IS NOT NULL AND not_after < ?
+			ORDER BY id FOR UPDATE SKIP LOCKED`, api.JobPending, at)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			j, err := scanJob(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			out = append(out, j)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for i := range out {
+			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, message=?, finished_at=? WHERE id=?`,
+				api.JobExpired, expiredMsg, at, out[i].ID); err != nil {
+				return err
+			}
+			out[i].State, out[i].Message, out[i].FinishedAt = api.JobExpired, expiredMsg, &at
+		}
+		return nil
+	})
+	return out, err
 }
 
 func (m *MySQL) SetPendingCert(ctx context.Context, id, cur, serial string, notAfter time.Time) error {
@@ -461,7 +514,7 @@ func (m *MySQL) ClaimNextJob(ctx context.Context, agentID string, at time.Time) 
 		at := ut(at)
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, message=?, finished_at=?
 			WHERE agent_id=? AND state=? AND not_after IS NOT NULL AND not_after < ?`,
-			api.JobExpired, "not_after passed before the agent picked it up", at, agentID, api.JobPending, at); err != nil {
+			api.JobExpired, expiredMsg, at, agentID, api.JobPending, at); err != nil {
 			return err
 		}
 		// SKIP LOCKED: concurrent polls of the same agent never hand out the same job twice

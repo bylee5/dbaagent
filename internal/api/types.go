@@ -178,6 +178,8 @@ type Agent struct {
 	PendingNotAfter time.Time `json:"-"`
 	EnrolledAt      time.Time `json:"enrolled_at"`
 	LastSeen        time.Time `json:"last_seen,omitempty"`
+	// OfflineSince is set when heartbeats stopped (controller offline_after).
+	OfflineSince *time.Time `json:"offline_since,omitempty"`
 }
 
 // CreateJobRequest creates a job for one host.

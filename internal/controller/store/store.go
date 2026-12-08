@@ -18,6 +18,8 @@ var (
 	ErrTokenInval = errors.New("token invalid, expired or already used")
 )
 
+const expiredMsg = "not_after passed before the agent picked it up"
+
 // EnrollToken is a one-time bootstrap token. Only its hash is stored.
 type EnrollToken struct {
 	Hash      string
@@ -93,7 +95,15 @@ type Store interface {
 	GetAgent(ctx context.Context, id string) (api.Agent, error)
 	GetAgentByHostname(ctx context.Context, hostname string) (api.Agent, error)
 	ListAgents(ctx context.Context) ([]api.Agent, error)
-	TouchAgent(ctx context.Context, id string, hb api.HeartbeatRequest, now time.Time) error
+	// TouchAgent records a heartbeat. If the agent was marked offline it is cleared and the
+	// time it went offline is returned, so the caller can report the recovery once.
+	TouchAgent(ctx context.Context, id string, hb api.HeartbeatRequest, now time.Time) (wasOffline *time.Time, err error)
+	// MarkAgentOffline marks the agent offline at at, if it is not already and its last
+	// heartbeat (or enrollment) is before cutoff. It reports whether this call marked it, so
+	// with several controllers only one reports the transition.
+	MarkAgentOffline(ctx context.Context, id string, cutoff, at time.Time) (bool, error)
+	// ExpireJobs moves every PENDING job whose not_after has passed to EXPIRED and returns them.
+	ExpireJobs(ctx context.Context, now time.Time) ([]api.Job, error)
 	// SetPendingCert records a renewed certificate, provided cur is still the agent's current
 	// serial (ErrConflict otherwise, e.g. the host was re-enrolled meanwhile). It replaces any
 	// earlier pending one.

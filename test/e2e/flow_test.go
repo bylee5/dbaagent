@@ -41,6 +41,7 @@ type env struct {
 	store    store.Store
 	stateDir string
 	cfg      ctrlcfg.Config
+	alerts   *recorder
 }
 
 func logger() *slog.Logger {
@@ -92,6 +93,8 @@ func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	alerts := &recorder{}
+	srv.SetNotifier(alerts)
 	tlsCfg, err := srv.AgentTLSConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +114,7 @@ func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	port := agentLn.Addr().(*net.TCPAddr).Port
 	return &env{
 		op: opclient.New(cfg.OperatorSocket), url: "https://localhost:" + strconv.Itoa(port),
-		ctx: ctx, cancel: cancel, store: st, stateDir: dir, cfg: cfg,
+		ctx: ctx, cancel: cancel, store: st, stateDir: dir, cfg: cfg, alerts: alerts,
 	}
 }
 

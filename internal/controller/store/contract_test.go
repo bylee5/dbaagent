@@ -169,10 +169,10 @@ func TestContractAgents(t *testing.T) {
 		if err != nil || got.CertSerial != "new" || got.Env != api.EnvStg || !got.EnrolledAt.Equal(t0.Truncate(time.Microsecond)) {
 			t.Fatalf("%+v %v", got, err)
 		}
-		if err := s.TouchAgent(ctx, "a1", api.HeartbeatRequest{AgentVersion: "1.0", OS: "linux", Arch: "amd64"}, t0.Add(time.Minute)); err != nil {
+		if _, err := s.TouchAgent(ctx, "a1", api.HeartbeatRequest{AgentVersion: "1.0", OS: "linux", Arch: "amd64"}, t0.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.TouchAgent(ctx, "ghost", api.HeartbeatRequest{}, t0); !errors.Is(err, ErrNotFound) {
+		if _, err := s.TouchAgent(ctx, "ghost", api.HeartbeatRequest{}, t0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("touch unknown: %v", err)
 		}
 		got, _ = s.GetAgent(ctx, "a1")
@@ -687,6 +687,53 @@ func TestContractSecrets(t *testing.T) {
 		}
 		if r, _ := s.GetSecret(ctx, "a1", "mysql.dba_agent", 2); string(r.WrappedDEK) != "re-w2" || string(r.Ciphertext) != "two" {
 			t.Fatalf("after rewrap: %+v", r)
+		}
+	})
+}
+
+func TestContractOfflineAndExpiry(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mustAgent(t, s, "a1", "db-a") // enrolled at t0, never seen
+		cutoff := t0.Add(-time.Minute)
+		if ok, err := s.MarkAgentOffline(ctx, "a1", cutoff, t0); ok || err != nil {
+			t.Fatalf("enrolled after cutoff must not be offline: %v %v", ok, err)
+		}
+		at := t0.Add(10 * time.Minute)
+		if ok, _ := s.MarkAgentOffline(ctx, "a1", t0.Add(5*time.Minute), at); !ok {
+			t.Fatal("not marked offline")
+		}
+		if ok, _ := s.MarkAgentOffline(ctx, "a1", t0.Add(5*time.Minute), at); ok {
+			t.Fatal("marked offline twice")
+		}
+		if a, _ := s.GetAgent(ctx, "a1"); a.OfflineSince == nil || !a.OfflineSince.Equal(at.Truncate(time.Microsecond)) {
+			t.Fatalf("offline_since: %+v", a.OfflineSince)
+		}
+		was, err := s.TouchAgent(ctx, "a1", api.HeartbeatRequest{}, at.Add(time.Minute))
+		if err != nil || was == nil {
+			t.Fatalf("heartbeat must report the recovery: %v %v", was, err)
+		}
+		if was, _ := s.TouchAgent(ctx, "a1", api.HeartbeatRequest{}, at.Add(2*time.Minute)); was != nil {
+			t.Fatal("recovery reported twice")
+		}
+		if _, err := s.MarkAgentOffline(ctx, "ghost", at, at); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unknown agent: %v", err)
+		}
+
+		mustAgent(t, s, "a2", "db-b")
+		past, future := t0.Add(time.Minute), t0.Add(time.Hour)
+		mustJob(t, s, "j1", "a1", t0, func(j *api.Job) { j.NotAfter = &past })
+		mustJob(t, s, "j2", "a2", t0, func(j *api.Job) { j.NotAfter = &past })
+		mustJob(t, s, "j3", "a1", t0, func(j *api.Job) { j.NotAfter = &future })
+		mustJob(t, s, "j4", "a1", t0, nil)
+		got, err := s.ExpireJobs(ctx, t0.Add(2*time.Minute))
+		if err != nil || len(got) != 2 || got[0].ID != "j1" || got[1].State != api.JobExpired {
+			t.Fatalf("expired %+v %v", got, err)
+		}
+		if again, _ := s.ExpireJobs(ctx, t0.Add(2*time.Minute)); len(again) != 0 {
+			t.Fatalf("expired twice: %+v", again)
+		}
+		if j, _ := s.GetJob(ctx, "j3"); j.State != api.JobPending {
+			t.Fatalf("j3 %s", j.State)
 		}
 	})
 }

@@ -58,6 +58,19 @@ type Config struct {
 	InsecureDevOperator string `yaml:"insecure_dev_operator"`
 	// Store selects the metadata store.
 	Store StoreConfig `yaml:"store"`
+	// Slack sends controller events (job failures, offline agents, secret reads) to Slack.
+	Slack SlackConfig `yaml:"slack"`
+	// OfflineAfter is how long without a heartbeat before an agent is reported offline.
+	OfflineAfter Duration `yaml:"offline_after"`
+	// MonitorInterval is how often offline agents, expired jobs and expiring certificates
+	// are checked.
+	MonitorInterval Duration `yaml:"monitor_interval"`
+}
+
+// SlackConfig points at the webhook file; empty disables Slack.
+type SlackConfig struct {
+	// WebhooksFile is a 0600 YAML file mapping default/prod/stg/dev to incoming webhook URLs.
+	WebhooksFile string `yaml:"webhooks_file"`
 }
 
 // StoreConfig selects and locates the metadata store (DESIGN 2.1).
@@ -80,6 +93,8 @@ func Default() Config {
 		AgentCertValidity: Duration(90 * 24 * time.Hour),
 		SchedulerInterval: Duration(10 * time.Second),
 		MasterKeyFile:     "/etc/dba-controller/keys/master.key",
+		OfflineAfter:      Duration(5 * time.Minute),
+		MonitorInterval:   Duration(30 * time.Second),
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -116,6 +131,8 @@ func (c Config) Validate() error {
 		return errors.New("agent_cert_validity must be positive")
 	case c.MasterKeyFile == "":
 		return errors.New("master_key_file is required")
+	case c.OfflineAfter <= 0 || c.MonitorInterval <= 0:
+		return errors.New("offline_after and monitor_interval must be positive")
 	case c.SchedulerInterval <= 0:
 		return errors.New("scheduler_interval must be positive")
 	case c.Store.Type != "mysql" && c.Store.Type != "memory":

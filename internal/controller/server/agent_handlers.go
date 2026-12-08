@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
@@ -163,9 +164,15 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if err := s.store.TouchAgent(r.Context(), agentFrom(r).ID, req, s.now()); err != nil {
+	a := agentFrom(r)
+	was, err := s.store.TouchAgent(r.Context(), a.ID, req, s.now())
+	if err != nil {
 		s.storeErr(w, err)
 		return
+	}
+	if was != nil {
+		s.log.Info("agent back online", "agent", a.ID, "host", a.Hostname, "offline_since", was)
+		s.alert(a.Env, notify.Info, ":large_green_circle: agent %s is back online (offline since %s)", a.Hostname, kst(*was))
 	}
 	writeJSON(w, http.StatusOK, api.HeartbeatResponse{ServerTime: s.now()})
 }
@@ -244,8 +251,11 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Info("job state", "job", id, "state", j.State, "msg", ev.Message)
-		if j.RunID != "" && j.State == api.JobFailed {
-			s.haltRun(ctx, j)
+		if j.State == api.JobFailed {
+			s.alert(j.Env, notify.Warning, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
+			if j.RunID != "" {
+				s.haltRun(ctx, j)
+			}
 		}
 	}
 	if err := s.store.AppendJobEvent(ctx, id, ev); err != nil {
@@ -266,6 +276,12 @@ func (s *Server) haltRun(ctx context.Context, failed api.Job) {
 		return
 	}
 	if n > 0 {
+		name := failed.ScheduleID
+		if sc, err := s.store.GetSchedule(ctx, failed.ScheduleID); err == nil {
+			name = sc.Name
+		}
+		s.alert(failed.Env, notify.Warning, "schedule %s halted: job %s failed on %s; %d pending job(s) canceled",
+			name, failed.ID, failed.Hostname, n)
 		s.log.Info("schedule run halted", "run", failed.RunID, "canceled", n, "failed_job", failed.ID)
 		s.audit(ctx, "scheduler", "run.halt", failed.RunID, failed.Env,
 			map[string]any{"failed_job": failed.ID, "host": failed.Hostname, "canceled": n})

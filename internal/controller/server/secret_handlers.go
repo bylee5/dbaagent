@@ -10,6 +10,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/config"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/controller/vault"
@@ -182,6 +183,7 @@ func (s *Server) handleReadSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "secret.read", a.Hostname+"/"+sv.Name, a.Env, map[string]int{"version": sv.Version})
 	s.log.Warn("secret read by operator", "user", o.User, "host", a.Hostname, "name", sv.Name, "version", sv.Version)
+	s.alert(a.Env, notify.Warning, ":key: %s read secret %s/%s (version %d)", o.User, a.Hostname, sv.Name, sv.Version)
 	writeJSON(w, http.StatusOK, sv)
 }
 
@@ -225,6 +227,7 @@ func (s *Server) handleRekey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), o.User, "vault.rekey", rk.NewID, "", map[string]int{"rewrapped": n})
+	s.alert("", notify.Warning, "%s replaced the vault master key (%s, %d secrets); take a new key backup", o.User, rk.NewID, n)
 	s.log.Warn("vault master key replaced; take a new key backup (dbactl vault export)", "user", o.User, "key_id", rk.NewID)
 	writeJSON(w, http.StatusOK, api.RekeyResponse{KeyID: rk.NewID, Rewrapped: n})
 }
@@ -253,5 +256,6 @@ func (s *Server) handleExportKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), o.User, "vault.export", "", "", map[string]any{"files": files})
+	s.alert("", notify.Info, "%s exported a controller key backup", o.User)
 	writeJSON(w, http.StatusOK, api.ExportKeysResponse{Backup: string(b), Files: files})
 }

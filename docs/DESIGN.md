@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.4 (2026-12-08)
+- 상태: 초안 v0.5.5 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.5 | controller Slack 알림과 오프라인 agent 감지(9.6) |
 | v0.5.4 | vault 구현 세부(3.5.6): key_id, 비밀 버전, rekey 중단 복구, 키 백업 형식과 복원 명령 |
 | v0.5.3 | controller 예약(schedules) 구체화: env 단위 대상, max_parallel, 실패 시 중단, misfire, 실행 시 권한 재확인(5.3) |
 | v0.5.2 | agent 인증서 자동 갱신 절차(3.1.1). 통신 장애 시 agent 동작(3.1.2) |
@@ -262,7 +263,7 @@ socket=/data/mysql/tmp/mysql.sock
 ## 4. 데이터 모델 (controller 메타DB)
 
 ```
-agents(id, hostname, env[prod|stg|dev], os, arch, agent_version, last_seen, cert_serial, cert_not_after, pending_serial, pending_not_after, labels JSON)
+agents(id, hostname, env[prod|stg|dev], os, arch, agent_version, last_seen, offline_since, cert_serial, cert_not_after, pending_serial, pending_not_after, labels JSON)
 instances(id, agent_id, engine[mysql|mongodb|mssql|postgresql], major, version_nevra,
           port, datadir, role[standalone|primary|replica], cluster_id NULL, status)
 jobs(id, type, target_instance_id|agent_id, params JSON, state, schedule_id NULL, run_id NULL,
@@ -563,6 +564,26 @@ backup_id = 20261208T030000Z-<short_uuid>
 | 디스크 | 사용률 85% 이상 | |
 | 수집 장애 | exporter down, controller down | |
 | RTO 초과 | restore_test 시간이 8.1 목표 초과 | warning |
+
+### 9.6 controller 알림 (Slack 직접 전송)
+Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가 Slack incoming webhook으로 바로 보낸다.
+
+| 사건 | 등급 (prod는 warning → critical) |
+|---|---|
+| Job FAILED | warning |
+| Job EXPIRED (not_after까지 시작 못 함, agent 오프라인 등) | warning |
+| 예약 run halted / skipped / denied | warning |
+| agent 오프라인 (`offline_after`, 기본 5분 heartbeat 없음) / 복구 | warning / info |
+| agent 인증서가 14일 안에 만료되는데 갱신 안 됨 (하루 1회) | warning |
+| 운영자의 `secret get` | warning |
+| prod 데이터를 stg/dev로 복구하는 Job 생성 | warning |
+| vault rekey / 키 백업 | warning / info |
+
+- 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.
+- 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
+- 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 복구 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
+- 감시 주기는 `monitor_interval`(기본 30초). 같은 주기로 not_after가 지난 PENDING Job을 EXPIRED로 바꾼다(전에는 agent가 Job을 가져갈 때만 처리해서 오프라인 agent의 Job이 PENDING으로 남았다).
+- Prometheus의 "agent 끊김"(9.3)은 2차에 agent `/metrics`가 생긴 뒤 중복 경로로 둔다. controller 자체가 죽은 경우는 Prometheus가 알린다.
 
 ### 9.4 네트워크
 - Security Group: 모니터링 EC2에서 각 서버의 exporter 포트와 9900으로 들어오는 연결만 허용한다.

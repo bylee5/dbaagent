@@ -20,6 +20,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/config"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/controller/vault"
@@ -35,11 +36,23 @@ type Server struct {
 	log     *slog.Logger
 	now     func() time.Time
 	notify  *notifier
+	alerts  notify.Notifier
+}
+
+// SetNotifier sends controller events to n (Slack). The default discards them.
+func (s *Server) SetNotifier(n notify.Notifier) { s.alerts = n }
+
+// alert sends an event; failures and offline agents are critical in prod.
+func (s *Server) alert(env api.Env, sev notify.Severity, format string, args ...any) {
+	if env == api.EnvProd && sev == notify.Warning {
+		sev = notify.Critical
+	}
+	s.alerts.Notify(notify.Event{Env: env, Severity: sev, Text: fmt.Sprintf(format, args...)})
 }
 
 // New builds a Server. It seeds admin roles from cfg.Admins.
 func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, v *vault.Vault, log *slog.Logger) (*Server, error) {
-	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier()}
+	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier(), alerts: notify.Nop{}}
 	for _, u := range cfg.Admins {
 		for _, e := range []api.Env{api.EnvProd, api.EnvStg, api.EnvDev} {
 			if err := st.SetUserRole(ctx, api.UserRole{User: u, Env: e, Role: api.RoleAdmin}); err != nil {
@@ -113,6 +126,7 @@ func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
 	go func() { errc <- agentSrv.Serve(agentLn) }()
 	go func() { errc <- opSrv.Serve(opLn) }()
 	go s.runScheduler(ctx)
+	go s.runMonitor(ctx)
 	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
 
 	select {

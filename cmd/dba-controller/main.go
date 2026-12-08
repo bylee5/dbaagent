@@ -16,6 +16,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 	"github.com/bylee5/dbaagent/internal/controller/config"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
 	"github.com/bylee5/dbaagent/internal/controller/server"
 	"github.com/bylee5/dbaagent/internal/controller/store"
@@ -80,6 +81,22 @@ func run(cfgPath string, log *slog.Logger) error {
 	srv, err := server.New(ctx, cfg, st, ca, v, log)
 	if err != nil {
 		return err
+	}
+	if path := cfg.Slack.WebhooksFile; path != "" {
+		if err := mycnf.CheckPrivate(path); err != nil { // webhook URLs are credentials
+			return err
+		}
+		hooks, err := notify.LoadWebhooks(path)
+		if err != nil {
+			return err
+		}
+		sl := notify.NewSlack(hooks, log)
+		go sl.Run(ctx)
+		defer func() { <-sl.Done() }() // flush queued notifications on shutdown
+		srv.SetNotifier(sl)
+		log.Info("slack notifications enabled", "channels", len(hooks))
+	} else {
+		log.Warn("slack.webhooks_file not set: job failures and offline agents are only logged")
 	}
 	log.Info("dba-controller starting", "version", buildinfo.Version, "ca_fingerprint", ca.Fingerprint())
 	return srv.Run(ctx)
