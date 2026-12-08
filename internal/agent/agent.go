@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
+	"github.com/bylee5/dbaagent/internal/agent/engine"
+	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
 	"github.com/bylee5/dbaagent/internal/agent/inventory"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/agent/metrics"
@@ -22,6 +25,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
+	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
 // outageLogEvery is how often a lasting controller outage is summarized in the log.
@@ -37,6 +41,8 @@ type Options struct {
 	Probe func(ctx context.Context, port int) error
 	// Version replaces buildinfo.Version (tests that simulate an agent update).
 	Version string
+	// MySQLPaths replaces the MySQL file locations (tests).
+	MySQLPaths *mysqleng.Paths
 }
 
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
@@ -88,6 +94,28 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe})
 		}
 	}
+	var engines []func(context.Context) *api.Instance
+	bucket := &bucketOpener{cfg: cfg.Backup}
+	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), c.PutBackup, log)
+	if err != nil {
+		return err
+	}
+	if pkg != nil && sys != nil {
+		paths := mysqleng.DefaultPaths
+		if opt.MySQLPaths != nil {
+			paths = *opt.MySQLPaths
+		}
+		tmp := filepath.Join(cfg.StateDir, "tmp")
+		if err := os.MkdirAll(tmp, 0o700); err != nil {
+			return err
+		}
+		my := &mysqleng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: paths, TmpDir: tmp, Lock: &sync.Mutex{}}
+		runner.Register("install", engine.ByEngine{api.EngineMySQL: mysqleng.Install{Engine: my}})
+		runner.Register("update", engine.ByEngine{api.EngineMySQL: mysqleng.Update{Engine: my}})
+		runner.Register("backup", engine.ByEngine{api.EngineMySQL: mysqleng.Backup{Engine: my, Bucket: bucket.open,
+			Env: cfg.Env, Host: cfg.Hostname, Record: box.Record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}})
+		engines = append(engines, my.Detect)
+	}
 
 	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
 	out.onState = m.Contact
@@ -99,7 +127,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			log.Error("metrics listener", "addr", cfg.MetricsListen, "err", err)
 		}
 	}
-	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort}
+	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines}
 	if sys != nil {
 		col.Units = sys
 	}
@@ -121,7 +149,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		wg.Add(1)
 		go func() { defer wg.Done(); m.Serve(ctx, metricsLn, log) }()
 	}
-	wg.Add(3)
+	wg.Add(4)
+	go func() { defer wg.Done(); box.loop(ctx, time.Minute) }()
 	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
 	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()
 	go func() { defer wg.Done(); renewLoop(ctx, c, cfg.CertRenewCheck, out, log) }()
@@ -293,4 +322,28 @@ func inventoryLoop(ctx context.Context, c *client.Client, col inventory.Collecto
 		}
 		send()
 	}
+}
+
+// bucketOpener connects to the backup bucket on first use and keeps the client.
+type bucketOpener struct {
+	cfg s3store.Config
+	mu  sync.Mutex
+	st  *s3store.Store
+}
+
+func (b *bucketOpener) open(ctx context.Context) (*s3store.Store, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.st != nil {
+		return b.st, nil
+	}
+	if !b.cfg.Enabled() {
+		return nil, errors.New("no backup bucket in agent.yaml (backup.bucket)")
+	}
+	st, err := s3store.New(ctx, b.cfg)
+	if err != nil {
+		return nil, err
+	}
+	b.st = st
+	return st, nil
 }

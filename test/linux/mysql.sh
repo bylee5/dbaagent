@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# mysql.sh : run.sh mysql 이 컨테이너 안에서 실행. rpmbuilder spec 으로 만든 실제 MySQL 8.4 rpm 으로
+# install(계정·escrow·mysqlsh·mysqld_exporter) 과 update(8.4.13 → 8.4.13.1) 를 확인한다.
+set -euo pipefail
+. /usr/local/bin/lib.sh
+SECRETS=/etc/dba-agent/secrets/mysql.cnf
+q() { mysql --defaults-extra-file=$SECRETS -N -e "$1"; }
+
+step "rpms: mysql $MYSQL_VERS, mysql-shell $MYSQLSH_VER, mysqld-exporter $MYSQLD_EXPORTER_VER"
+build_mysql_rpms
+build_dba_rpms 0.1.1
+
+step "controller and agent"
+setup_controller
+AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
+
+step "backup tool check (D15): the mysql * rule needs mysql-shell >= server"
+as_alice "dbactl pkg versions --host db1 --repo mysql84"
+
+step "install mysql 8.4.13"
+as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mysql\",\"repo\":\"mysql84\",\"version\":\"8.4.13\"}' --wait" | tee /tmp/job.out | grep -E '^(state|result|message)|progress' || true
+grep -q '^state: *SUCCEEDED' /tmp/job.out || { journalctl -u dba-agent -n 40 --no-pager; tail -30 /data/mysql/logs/error.log; exit 1; }
+
+step "accounts and files"
+stat -c '%a %U %n' $SECRETS | grep '^600 root'
+grep -q '^user=dba_agent' $SECRETS
+q "SELECT VERSION(), @@log_bin, @@gtid_mode, @@log_bin_basename"
+[ "$(q 'SELECT @@log_bin')" = 1 ]
+q "SELECT CONCAT(user,'@',host) FROM mysql.user WHERE user IN ('root','dba_agent','exporter') ORDER BY 1"
+# root is not usable with any local file
+! grep -rq root /etc/dba-agent/secrets/
+as_alice "dbactl secret list --host db1" | grep -E 'mysql\.(root|dba_agent|exporter)'
+stat -c '%a %U:%G %n' /etc/mysqld-exporter/my.cnf | grep '^640 root:mysqld_exporter'
+curl -sf localhost:9104/metrics > /tmp/x.metrics; grep '^mysql_up 1' /tmp/x.metrics
+mysqlsh --version
+wait_for "inventory with mysql" "as_alice 'dbactl agent get db1' | grep -qE '^mysql .*8.4.13-1.DBA .*running +yes +yes'"
+as_alice "dbactl agent get db1" | sed -n '/^ENGINE/,$p'
+
+step "a second install is refused"
+as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mysql\",\"repo\":\"mysql84\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
+grep -q 'already installed and managed' /tmp/job.out
+
+step "data survives the update"
+q "CREATE DATABASE app; CREATE TABLE app.t (id INT PRIMARY KEY, v VARCHAR(10)); INSERT INTO app.t VALUES (1,'a'),(2,'b')"
+
+step "update to the latest 8.4 (8.4.13.1)"
+as_alice "dbactl job create --host db1 --type update --params '{\"engine\":\"mysql\"}' --wait" | tee /tmp/job.out | grep -E '^(state|result|message)'
+grep -q '^state: *SUCCEEDED' /tmp/job.out || { journalctl -u dba-agent -n 40 --no-pager; tail -30 /data/mysql/logs/error.log; exit 1; }
+rpm -q mysql | grep 8.4.13.1
+[ "$(q 'SELECT COUNT(*) FROM app.t')" = 2 ]
+wait_for "inventory with 8.4.13.1" "as_alice 'dbactl agent get db1' | grep -q '8.4.13.1-1.DBA'"
+
+step "a downgrade needs allow_downgrade"
+as_alice "dbactl job create --host db1 --type update --params '{\"engine\":\"mysql\",\"version\":\"8.4.13\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
+grep -q 'allow_downgrade' /tmp/job.out
+
+step "backup (mysqlsh → S3, manifest last)"
+q "INSERT INTO app.t VALUES (3,'c')"
+as_alice "dbactl backup run --host db1 --wait" | tee /tmp/backup.out
+id=$(awk '/^backup /{sub(":", "", $2); print $2}' /tmp/backup.out)
+[ -n "$id" ]
+wait_for "backup record" "as_alice 'dbactl backup list --host db1' | grep -q \"^$id .* ok \""
+as_alice "dbactl backup list --host db1"
+as_alice "dbactl backup get $id" > /tmp/b.json
+grep -q '"gtid_executed": "[0-9a-f-]*:1-' /tmp/b.json
+grep -q '"binlog_file": "mysql-bin.0000' /tmp/b.json
+grep -q '"consistent": true' /tmp/b.json
+
+step "an inconsistent dump is allowed in dev and recorded as such"
+as_alice "dbactl backup run --host db1 --inconsistent --threads 2 --wait"
+
+echo; echo "mysql: OK"

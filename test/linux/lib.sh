@@ -51,7 +51,8 @@ YAML
   as_alice "dbactl whoami"
 }
 
-# setup_agent <version> <host> : 서명 저장소에서 dba-agent 설치, 토큰으로 등록
+# setup_agent <version> <host> : 서명 저장소에서 dba-agent 설치, 토큰으로 등록.
+#   AGENT_EXTRA: agent.yaml 에 덧붙일 내용, AGENT_ENV: "K=V ..." dba-agent 서비스 환경 변수
 setup_agent() {
   curl -sf -o /etc/yum.repos.d/dba-agent0.repo http://127.0.0.1:8080/repos/dba-agent0.repo
   dnf -y -q install "dba-agent-2:$1-1.DBA"
@@ -61,7 +62,13 @@ state_dir: /var/lib/dba-agent
 repo_base_url: http://127.0.0.1:8080
 inventory_interval: 10s
 YAML
+    echo "${AGENT_EXTRA:-}"
   } > /etc/dba-agent/agent.yaml
+  if [ -n "${AGENT_ENV:-}" ]; then # e.g. S3 credentials (on EC2 the Instance Role provides them)
+    mkdir -p /etc/systemd/system/dba-agent.service.d
+    { echo "[Service]"; for kv in $AGENT_ENV; do echo "Environment=$kv"; done; } > /etc/systemd/system/dba-agent.service.d/test-env.conf
+    systemctl daemon-reload
+  fi
   systemctl start dba-agent
   for _ in $(seq 100); do as_alice "dbactl agent list" | grep -q ' online ' && break; sleep 0.2; done
   as_alice "dbactl agent list"
@@ -72,4 +79,32 @@ wait_for() {
   local what="$1"; shift
   for _ in $(seq 150); do eval "$*" >/dev/null 2>&1 && return 0; sleep 0.2; done
   echo "timed out waiting for: $what" >&2; return 1
+}
+
+# build_mysql_rpms : rpmbuilder 의 mysql84·mysqlsh·mysqld-exporter0 spec 으로 rpm 을 만들어 저장소에 넣음.
+#   소스 tarball 은 run.sh 가 /root/rpmbuild/SOURCES 에 넣어 둔다 (MYSQL_VERS, MYSQLSH_VER, MYSQLD_EXPORTER_VER).
+#   mysql 은 시험 시간을 줄이려고 공식 minimal tarball 로, 감사 플러그인(소스 빌드) 없이 만든다.
+build_mysql_rpms() {
+  local raw=https://raw.githubusercontent.com/bylee5/rpmbuilder/main/packages
+  mkdir -p /root/my && cd /root/my
+  curl -sfO $raw/mysql/mysql84/mysql84.spec
+  curl -sfO $raw/mysql/mysqlsh/mysqlsh.spec
+  curl -sfO $raw/prometheus/mysqld-exporter0/mysqld-exporter0.spec
+  curl -sf -o /root/rpmbuild/SOURCES/my.cnf $raw/mysql/common/my.cnf
+  curl -sf -o /root/rpmbuild/SOURCES/mysqld.service $raw/mysql/common/mysqld.service
+  for f in mysqld_exporter.service mysqld-exporter.env; do curl -sf -o /root/rpmbuild/SOURCES/$f $raw/prometheus/mysqld-exporter0/$f; done
+  # mysqld-exporter 의 my.cnf 는 mysql 의 my.cnf 와 이름이 같다: rpm 을 따로 만든다
+  sed -i 's|^%global tarname    mysql-%{mysql_ver}-linux-glibc%{glibc}-%{_arch}$|%global tarname    mysql-%{mysql_ver}-linux-glibc%{glibc}-%{_arch}-minimal|' mysql84.spec
+  grep -q -- '-minimal$' mysql84.spec
+  for v in $MYSQL_VERS; do
+    rpmbuild -bb --without server_audit --define "dist .DBA" --define "mysql_ver $v" mysql84.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  done
+  rpmbuild -bb --define "dist .DBA" --define "mysqlsh_ver $MYSQLSH_VER" mysqlsh.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  mkdir -p /root/exp/SOURCES && cp /root/rpmbuild/SOURCES/mysqld_exporter* /root/rpmbuild/SOURCES/mysqld-exporter.env /root/exp/SOURCES/
+  curl -sf -o /root/exp/SOURCES/my.cnf $raw/prometheus/mysqld-exporter0/my.cnf
+  rpmbuild -bb --define "_sourcedir /root/exp/SOURCES" --define "dist .DBA" --define "app_ver $MYSQLD_EXPORTER_VER" mysqld-exporter0.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  repo.sh add mysql84 /root/rpmbuild/RPMS/x86_64/mysql-8*.rpm
+  repo.sh add mysqlsh /root/rpmbuild/RPMS/x86_64/mysql-shell-*.rpm
+  repo.sh add mysqld-exporter0 /root/rpmbuild/RPMS/x86_64/mysqld-exporter-*.rpm
+  cd - >/dev/null
 }

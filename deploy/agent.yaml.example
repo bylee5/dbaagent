@@ -14,3 +14,8 @@ cert_renew_check: 1h     # the certificate is renewed when less than 1/3 of its 
 repo_base_url: https://dba-repo.s3.ap-northeast-2.amazonaws.com
 metrics_listen: ":9900"  # /metrics for Prometheus; open it only to the monitoring EC2 (DESIGN 9.4)
 inventory_interval: 5m   # packages and exporters are reported when they change
+# Backup bucket (DESIGN 8). Credentials come from the EC2 Instance Role (IMDSv2); the role may
+# write only backups/<env>/* and cannot delete (D9). Without a bucket, backup jobs fail.
+backup:
+  bucket: ""             # e.g. dba-backups
+  region: ap-northeast-2

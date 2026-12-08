@@ -34,7 +34,7 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&socketPath, "socket", "/run/dba-controller/api.sock", "controller operator socket")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
-	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd())
+	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		var e *opclient.Error
@@ -223,7 +223,24 @@ func printAgent(a api.Agent) {
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", x.Name, x.EVR, x.Port, st)
 		}
 	}
+	if len(inv.Instances) > 0 {
+		fmt.Fprintln(w, "\nENGINE\tVERSION\tPORT\tDATADIR\tSTATE\tMANAGED\tBINLOG")
+		for _, in := range inv.Instances {
+			st := "stopped"
+			if in.Active {
+				st = "running"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", in.Engine, in.Version, in.Port, in.Datadir, st, yesNo(in.Managed), yesNo(in.Binlog))
+		}
+	}
 	_ = w.Flush()
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }
 
 // ---------- job ----------

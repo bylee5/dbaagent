@@ -23,6 +23,7 @@ type Mem struct {
 	runs   map[string]*api.ScheduleRun
 	secs   []SecretRecord
 	compat map[[2]string]api.CompatRule
+	backup map[string]api.Backup
 }
 
 // NewMem returns an empty in-memory store.
@@ -35,6 +36,7 @@ func NewMem() *Mem {
 		jobs:   map[string]*api.Job{},
 		events: map[string][]api.JobEvent{},
 		roles:  map[string]map[api.Env]api.Role{},
+		backup: map[string]api.Backup{},
 		compat: map[[2]string]api.CompatRule{
 			{DefaultCompat.ServerPackage, DefaultCompat.Series}: DefaultCompat,
 		},
@@ -641,5 +643,80 @@ func (m *Mem) DeleteCompat(_ context.Context, pkg, series string) error {
 		return ErrNotFound
 	}
 	delete(m.compat, k)
+	return nil
+}
+
+// ---------- backups ----------
+
+func normBackup(b api.Backup) api.Backup {
+	b.RecordedAt = b.RecordedAt.UTC()
+	b.Manifest.StartedAt, b.Manifest.FinishedAt = b.Manifest.StartedAt.UTC(), b.Manifest.FinishedAt.UTC()
+	return b
+}
+
+func (m *Mem) PutBackup(_ context.Context, b api.Backup) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.backup[b.ID] = normBackup(b)
+	return nil
+}
+
+func (m *Mem) GetBackup(_ context.Context, id string) (api.Backup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.backup[id]
+	if !ok {
+		return b, ErrNotFound
+	}
+	return b, nil
+}
+
+func (m *Mem) ListBackups(_ context.Context, f BackupFilter) ([]api.Backup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Backup
+	for _, b := range m.backup {
+		mf := b.Manifest
+		if (f.Hostname != "" && mf.Hostname != f.Hostname) || (f.Env != "" && mf.Env != f.Env) ||
+			(f.Engine != "" && mf.Engine != f.Engine) || (f.Status != "" && b.Status != f.Status) {
+			continue
+		}
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Manifest.StartedAt.Equal(out[j].Manifest.StartedAt) {
+			return out[i].Manifest.StartedAt.After(out[j].Manifest.StartedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
+}
+
+func (m *Mem) MarkBackupDeleted(_ context.Context, id string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.backup[id]
+	if !ok {
+		return ErrNotFound
+	}
+	at = at.UTC()
+	b.Status, b.DeletedAt = api.BackupDeleted, &at
+	m.backup[id] = b
+	return nil
+}
+
+func (m *Mem) SetBackupVerified(_ context.Context, id string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.backup[id]
+	if !ok {
+		return ErrNotFound
+	}
+	at = at.UTC()
+	b.VerifiedAt = &at
+	m.backup[id] = b
 	return nil
 }

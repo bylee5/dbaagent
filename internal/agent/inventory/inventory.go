@@ -23,6 +23,8 @@ type Collector struct {
 	Pkg         pkgmgr.Provider
 	Units       Units
 	MetricsPort int
+	// Engines report the database servers on the host (nil when none).
+	Engines []func(context.Context) *api.Instance
 }
 
 // Collect returns the current inventory. Lookups that fail are left out.
@@ -50,6 +52,11 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 			st.Active, st.Enabled = c.Units.UnitStatus(ctx, e.Unit)
 		}
 		inv.Exporters = append(inv.Exporters, st)
+	}
+	for _, detect := range c.Engines {
+		if in := detect(ctx); in != nil {
+			inv.Instances = append(inv.Instances, *in)
+		}
 	}
 	return inv
 }

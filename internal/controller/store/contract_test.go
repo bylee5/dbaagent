@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -805,6 +806,76 @@ func TestContractInventory(t *testing.T) {
 		}
 		if err := s.SetInventory(ctx, "nope", inv, t0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("unknown agent: %v", err)
+		}
+	})
+}
+
+func TestContractBackups(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mk := func(id, host string, env api.Env, started time.Time, status string) api.Backup {
+			return api.Backup{ID: id, AgentID: "a-" + host, Status: status, RecordedAt: started.Add(time.Hour),
+				Manifest: api.Manifest{BackupID: id, Env: env, Hostname: host, Engine: "mysql", StartedAt: started,
+					FinishedAt: started.Add(time.Minute), Prefix: "backups/" + string(env) + "/" + host + "/mysql/full/" + id + "/",
+					Position: api.BackupPosition{GTIDExecuted: "uuid:1-5", BinlogFile: "mysql-bin.000002", BinlogPos: 157}, StoredBytes: 42}}
+		}
+		for _, b := range []api.Backup{
+			mk("b1", "db1", api.EnvProd, t0, api.BackupOK),
+			mk("b2", "db1", api.EnvProd, t0.Add(24*time.Hour), api.BackupOK),
+			mk("b3", "db1", api.EnvProd, t0.Add(48*time.Hour), api.BackupFailed),
+			mk("b4", "db2", api.EnvDev, t0.Add(time.Hour), api.BackupOK),
+		} {
+			if err := s.PutBackup(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := s.GetBackup(ctx, "b2")
+		if err != nil || got.Manifest.Position.BinlogPos != 157 || !got.Manifest.StartedAt.Equal(t0.Add(24*time.Hour)) || got.AgentID != "a-db1" {
+			t.Fatalf("get: %+v %v", got, err)
+		}
+		if _, err := s.GetBackup(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		ids := func(f BackupFilter) string {
+			bs, err := s.ListBackups(ctx, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out []string
+			for _, b := range bs {
+				out = append(out, b.ID)
+			}
+			return strings.Join(out, ",")
+		}
+		if got := ids(BackupFilter{Hostname: "db1"}); got != "b3,b2,b1" {
+			t.Fatalf("db1: %s", got)
+		}
+		if got := ids(BackupFilter{Hostname: "db1", Status: api.BackupOK, Limit: 1}); got != "b2" {
+			t.Fatalf("latest ok: %s", got)
+		}
+		if got := ids(BackupFilter{Env: api.EnvDev}); got != "b4" {
+			t.Fatalf("dev: %s", got)
+		}
+		// a retried report replaces the record
+		b3 := mk("b3", "db1", api.EnvProd, t0.Add(48*time.Hour), api.BackupOK)
+		if err := s.PutBackup(ctx, b3); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkBackupDeleted(ctx, "b1", t0.Add(10*24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetBackupVerified(ctx, "b2", t0.Add(30*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkBackupDeleted(ctx, "nope", t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("delete missing: %v", err)
+		}
+		if got := ids(BackupFilter{Hostname: "db1", Status: api.BackupOK}); got != "b3,b2" {
+			t.Fatalf("after delete: %s", got)
+		}
+		b1, _ := s.GetBackup(ctx, "b1")
+		b2, _ := s.GetBackup(ctx, "b2")
+		if b1.Status != api.BackupDeleted || b1.DeletedAt == nil || b2.VerifiedAt == nil || !b2.VerifiedAt.Equal(t0.Add(30*time.Hour)) {
+			t.Fatalf("states: %+v %+v", b1, b2)
 		}
 	})
 }

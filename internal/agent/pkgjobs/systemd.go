@@ -26,6 +26,8 @@ type System interface {
 	EnableNow(ctx context.Context, unit string) error
 	// UnitStatus reports whether a unit is active and enabled.
 	UnitStatus(ctx context.Context, unit string) (active, enabled bool)
+	// Control runs systemctl start, stop or restart on a unit and waits for it.
+	Control(ctx context.Context, action, unit string) error
 }
 
 // Systemd is System on a systemd host.
@@ -87,4 +89,17 @@ func (Systemd) UnitStatus(ctx context.Context, unit string) (bool, bool) {
 	a := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() == nil
 	e := exec.CommandContext(ctx, "systemctl", "is-enabled", "--quiet", unit).Run() == nil
 	return a, e
+}
+
+func (Systemd) Control(ctx context.Context, action, unit string) error {
+	switch action {
+	case "start", "stop", "restart":
+	default:
+		return errors.New("unsupported systemctl action " + action)
+	}
+	out, err := exec.CommandContext(ctx, "systemctl", action, unit).CombinedOutput()
+	if err != nil {
+		return errors.New("systemctl " + action + " " + unit + ": " + strings.TrimSpace(string(out)))
+	}
+	return nil
 }

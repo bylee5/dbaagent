@@ -6,6 +6,7 @@
 #   sh test/linux/run.sh agentupdate  rpm 으로 설치한 controller·agent 에서 dbactl 로 agent_update
 #   sh test/linux/run.sh exporter     rpmbuilder node-exporter1 spec 으로 만든 rpm 을 exporter_install/update
 #   sh test/linux/run.sh monitoring   controller http_sd·/metrics 를 실제 Prometheus·Alertmanager·Grafana 로 수집
+#   sh test/linux/run.sh mysql        실제 MySQL 8.4 rpm 으로 install·update (공식 tarball 을 bin/linux-test/cache 에 받음)
 #
 # docker 와 go 가 필요하다. 컨테이너 이름: dbaagent-linux-test (끝나면 지움, KEEP=1 이면 남김)
 # =============================================================================
@@ -21,21 +22,55 @@ mkdir -p "$OUT"
 
 docker build -q -t "$IMAGE" "$DROOT/test/linux" >/dev/null || { docker build -t "$IMAGE" "$DROOT/test/linux"; exit 1; }
 NET=dbaagent-mon
-MON="dbaagent-mon-prom dbaagent-mon-am dbaagent-mon-grafana"
+MON="dbaagent-mon-prom dbaagent-mon-am dbaagent-mon-grafana dbaagent-minio"
 cleanup() {
   docker rm -f "$NAME" $MON >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 cleanup
 netargs=()
-if [ "${1:-}" = monitoring ]; then
+if [ "${1:-}" = monitoring ] || [ "${1:-}" = mysql ]; then
   docker network create "$NET" >/dev/null
   netargs=(--network "$NET" --hostname dbatest --network-alias dbatest)
+fi
+if [ "${1:-}" = mysql ]; then
+  # S3 for backups: SeaweedFS (S3 API on :9000) on the same network, bucket dba-backups
+  # (agent.yaml backup.endpoint). MinIO no longer publishes public images.
+  docker run -d --name dbaagent-minio --network "$NET" --network-alias minio --entrypoint sh     -e 'CFG={"identities":[{"name":"dbatest","credentials":[{"accessKey":"dbatest","secretKey":"dbatest-secret"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'     chrislusf/seaweedfs:latest -c 'mkdir -p /data && printf %s "$CFG" > /s3.json && exec weed server -dir=/data -s3 -s3.port=9000 -s3.config=/s3.json' >/dev/null
+  for _ in $(seq 60); do
+    docker exec dbaagent-minio sh -c 'echo "s3.bucket.create -name dba-backups" | weed shell -master=localhost:9333 >/dev/null 2>&1; echo s3.bucket.list | weed shell -master=localhost:9333 2>/dev/null' | grep -q dba-backups && break
+    sleep 1
+  done
 fi
 docker run -d --name "$NAME" "${netargs[@]}" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   --tmpfs /run --tmpfs /tmp "$IMAGE" >/dev/null
 [ "${KEEP:-0}" = 1 ] || trap cleanup EXIT
 for _ in $(seq 50); do docker exec "$NAME" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 0.2; done
+
+# MySQL 시험 재료 (공식 배포본). 개발 PC 의 bin/linux-test/cache 에 한 번만 받는다.
+MYSQL_VERS="8.4.13 8.4.13.1"
+MYSQLSH_VER=26.10.0.1
+MYSQLD_EXPORTER_VER=0.21.0
+mysql_sources() {
+  local cache="$OUT/cache" dcache u f urls=()
+  mkdir -p "$cache"
+  dcache="$(cd "$cache" && (pwd -W 2>/dev/null || pwd))"
+  for v in $MYSQL_VERS; do
+    urls+=("https://dev.mysql.com/get/Downloads/MySQL-8.4/mysql-$v-linux-glibc2.28-x86_64-minimal.tar.xz")
+  done
+  urls+=("https://dev.mysql.com/get/Downloads/MySQL-Shell/mysql-shell-$MYSQLSH_VER-linux-glibc2.28-x86-64bit.tar.gz")
+  urls+=("https://github.com/prometheus/mysqld_exporter/releases/download/v$MYSQLD_EXPORTER_VER/mysqld_exporter-$MYSQLD_EXPORTER_VER.linux-amd64.tar.gz")
+  docker exec "$NAME" mkdir -p /root/rpmbuild/SOURCES
+  for u in "${urls[@]}"; do
+    f="$(basename "$u")"
+    if [ ! -s "$cache/$f" ]; then
+      echo "downloading $f"
+      curl -sfL -o "$dcache/$f.part" "$u"
+      mv "$cache/$f.part" "$cache/$f"
+    fi
+    docker cp "$dcache/$f" "$NAME:/root/rpmbuild/SOURCES/"
+  done
+}
 
 put() { # put <local file> <container path>
   docker exec -i "$NAME" bash -c "cat > '$2' && chmod +x '$2'" < "$1"
@@ -56,7 +91,8 @@ case "${1:-}" in
       MODE=unsigned repo.sh fake unsigned0 unsigned-pkg 1.0'
     docker exec -e DBA_TEST_DNF_BASE=http://127.0.0.1:8080 "$NAME" \
       pkgmgr.test -test.run 'Integration' -test.v ;;
-  agentupdate|exporter|monitoring)
+  agentupdate|exporter|monitoring|mysql)
+    if [ "$1" = mysql ]; then mysql_sources; fi
     # release tarballs, then rpms built in the container from packaging/rpm
     vers="0.1.0 0.1.1"
     for v in $vers; do (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null); done
@@ -67,7 +103,7 @@ case "${1:-}" in
     put "$ROOT/packaging/rpm/dba-controller0/dba-controller0.spec" /root/specs/dba-controller0.spec
     put "$ROOT/test/linux/lib.sh" /usr/local/bin/lib.sh
     put "$ROOT/test/linux/$1.sh" "/usr/local/bin/$1.sh"
-    docker exec "$NAME" "$1.sh"
+    docker exec -e MYSQL_VERS="$MYSQL_VERS" -e MYSQLSH_VER="$MYSQLSH_VER" -e MYSQLD_EXPORTER_VER="$MYSQLD_EXPORTER_VER" "$NAME" "$1.sh"
     if [ "$1" = monitoring ]; then bash "$ROOT/test/linux/monitoring-host.sh" "$NAME" "$NET" "$OUT/mon"; fi ;;
-  *) sed -n '3,12p' "$0"; exit 1 ;;
+  *) sed -n '3,13p' "$0"; exit 1 ;;
 esac

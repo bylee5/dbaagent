@@ -220,3 +220,28 @@ func (c *Client) PutCompat(ctx context.Context, r api.CompatRule) (api.CompatRul
 func (c *Client) DeleteCompat(ctx context.Context, pkg, series string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/compat/"+url.PathEscape(pkg)+"/"+url.PathEscape(series), nil, nil)
 }
+
+// BackupQuery narrows ListBackups.
+type BackupQuery struct {
+	Host, Env, Engine, Status string
+	Limit                     int
+}
+
+func (c *Client) ListBackups(ctx context.Context, q BackupQuery) ([]api.Backup, error) {
+	v := url.Values{}
+	for k, s := range map[string]string{"host": q.Host, "env": q.Env, "engine": q.Engine, "status": q.Status} {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var out []api.Backup
+	return out, c.do(ctx, http.MethodGet, "/v1/backups?"+v.Encode(), nil, &out)
+}
+
+func (c *Client) GetBackup(ctx context.Context, id string) (api.Backup, error) {
+	var out api.Backup
+	return out, c.do(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id), nil, &out)
+}

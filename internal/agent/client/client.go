@@ -381,6 +381,9 @@ func do(ctx context.Context, hc *http.Client, method, url string, body []byte, o
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	switch {
 	case resp.StatusCode == http.StatusNoContent:
+		if out == nil {
+			return nil // PUT/POST without a response body
+		}
 		return errNoContent
 	case resp.StatusCode == http.StatusConflict:
 		return fmt.Errorf("%w: %s", ErrConflict, apiErr(data))
@@ -474,4 +477,13 @@ func (c *Client) PutInventory(ctx context.Context, inv api.Inventory) error {
 		return err
 	}
 	return do(ctx, c.http(), http.MethodPut, c.base+"/v1/agents/"+c.AgentID+"/inventory", b, nil)
+}
+
+// PutBackup records a backup attempt on the controller (DESIGN 8).
+func (c *Client) PutBackup(ctx context.Context, b api.Backup) error {
+	body, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/backups", body, nil)
 }

@@ -47,6 +47,8 @@ func (s *fakeSystemd) UnitStatus(_ context.Context, unit string) (bool, bool) {
 
 func (s *fakeSystemd) Available() error { return nil }
 
+func (s *fakeSystemd) Control(context.Context, string, string) error { return nil }
+
 func (s *fakeSystemd) Launch(_ context.Context, unit, _ string, argv []string) error {
 	s.mu.Lock()
 	s.units = append(s.units, unit)

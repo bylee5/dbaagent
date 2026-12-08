@@ -426,6 +426,20 @@ type Inventory struct {
 	MetricsPort int                `json:"metrics_port,omitempty"`
 	Packages    []InstalledPackage `json:"packages,omitempty"`
 	Exporters   []ExporterStatus   `json:"exporters,omitempty"`
+	// Instances are the database servers on the host (one per engine in 1차).
+	Instances []Instance `json:"instances,omitempty"`
+}
+
+// Instance is a database server the agent found on its host (DESIGN 4: instances).
+type Instance struct {
+	Engine  string `json:"engine"`            // mysql
+	Version string `json:"version,omitempty"` // EVR of the server package
+	Port    int    `json:"port,omitempty"`
+	Datadir string `json:"datadir,omitempty"`
+	Active  bool   `json:"active"`  // the service is running
+	Managed bool   `json:"managed"` // the agent's account file exists: installed or adopted by the agent
+	// Binlog is on (MySQL): PITR is possible.
+	Binlog bool `json:"binlog,omitempty"`
 }
 
 // InstalledPackage is one tracked package (catalog.TrackedPackages) installed on the host.
@@ -459,4 +473,113 @@ type ExporterResult struct {
 	To       string `json:"to"`
 	Changed  bool   `json:"changed"`
 	Port     int    `json:"port"`
+}
+
+// Engines the agent installs and backs up.
+const (
+	EngineMySQL   = "mysql"
+	EngineMongoDB = "mongodb"
+)
+
+// InstallParams are the params of install jobs (DESIGN 7.2, 7.6).
+type InstallParams struct {
+	Engine  string `json:"engine"`            // mysql
+	Repo    string `json:"repo"`              // mysql84
+	Version string `json:"version,omitempty"` // default: the latest in the repository
+	// Settings are [mysqld] options written to my.cnf before the first start, for the values
+	// that cannot change after initialization (lower_case_table_names, innodb_page_size) and
+	// any other server option.
+	Settings map[string]string `json:"settings,omitempty"`
+	// NoBinlog leaves the binary log off: no PITR (dev only, by choice).
+	NoBinlog bool `json:"no_binlog,omitempty"`
+}
+
+// InstallResult is the result of an install job.
+type InstallResult struct {
+	Engine   string `json:"engine"`
+	Version  string `json:"version"`            // EVR of the server package
+	Tool     string `json:"tool,omitempty"`     // backup tool EVR (mysql-shell)
+	Exporter string `json:"exporter,omitempty"` // exporter EVR
+	Binlog   bool   `json:"binlog"`
+	// Secrets escrowed on the controller, name@version.
+	Secrets []string `json:"secrets,omitempty"`
+}
+
+// UpdateParams are the params of update jobs: a version of the same major (DESIGN 7.3).
+type UpdateParams struct {
+	Engine         string `json:"engine"`
+	Version        string `json:"version,omitempty"` // default: the latest in the installed repository
+	Repo           string `json:"repo,omitempty"`    // default: the repository of the installed major
+	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
+}
+
+// UpdateResult is the result of an update job.
+type UpdateResult struct {
+	Engine  string `json:"engine"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Changed bool   `json:"changed"`
+	Tool    string `json:"tool,omitempty"` // mysql-shell EVR after the update
+}
+
+// BackupPosition is where a full backup stands in the server's change stream: PITR replays
+// binary logs from here (DESIGN 7.4).
+type BackupPosition struct {
+	GTIDExecuted string `json:"gtid_executed,omitempty"`
+	BinlogFile   string `json:"binlog_file,omitempty"`
+	BinlogPos    int64  `json:"binlog_pos,omitempty"`
+	ServerUUID   string `json:"server_uuid,omitempty"` // binlog/<server_uuid>/ in the bucket
+}
+
+// Manifest describes a finished full backup. It is uploaded last, as manifest.json next to
+// the data: a backup without it is incomplete (DESIGN 8).
+type Manifest struct {
+	BackupID      string         `json:"backup_id"`
+	Env           Env            `json:"env"`
+	Hostname      string         `json:"hostname"`
+	Engine        string         `json:"engine"`
+	EngineVersion string         `json:"engine_version"` // EVR of the server package
+	ServerVersion string         `json:"server_version"` // SELECT VERSION()
+	Tool          string         `json:"tool"`           // mysqlsh
+	ToolVersion   string         `json:"tool_version"`
+	StartedAt     time.Time      `json:"started_at"`
+	FinishedAt    time.Time      `json:"finished_at"`
+	Bucket        string         `json:"bucket"`
+	Prefix        string         `json:"prefix"` // backups/<env>/<host>/<engine>/full/<id>/
+	Position      BackupPosition `json:"position"`
+	Consistent    bool           `json:"consistent"`
+	Compression   string         `json:"compression"`
+	Checksum      bool           `json:"checksum"`
+	DataBytes     int64          `json:"data_bytes"`   // uncompressed table data
+	StoredBytes   int64          `json:"stored_bytes"` // objects in the bucket
+	Objects       int            `json:"objects"`
+}
+
+// Backup states.
+const (
+	BackupOK      = "ok"
+	BackupFailed  = "failed"
+	BackupDeleted = "deleted"
+)
+
+// Backup is the controller's record of a backup attempt (DESIGN 4: backups).
+type Backup struct {
+	ID         string     `json:"id"` // backup_id
+	AgentID    string     `json:"agent_id"`
+	Status     string     `json:"status"`
+	Message    string     `json:"message,omitempty"` // why it failed
+	JobID      string     `json:"job_id,omitempty"`  // empty when the agent's own schedule ran it
+	Manifest   Manifest   `json:"manifest"`
+	VerifiedAt *time.Time `json:"verified_at,omitempty"` // last successful restore_test
+	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
+	RecordedAt time.Time  `json:"recorded_at"`
+}
+
+// BackupParams are the params of backup jobs.
+type BackupParams struct {
+	Engine  string `json:"engine"`
+	Threads int    `json:"threads,omitempty"` // default 4
+	// Inconsistent dumps without the global read lock: no PITR, tables at different points in
+	// time. Refused in prod (DESIGN 7.4).
+	Inconsistent bool `json:"inconsistent,omitempty"`
 }

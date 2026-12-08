@@ -165,6 +165,25 @@ type Store interface {
 	PutCompat(ctx context.Context, r api.CompatRule) error
 	// DeleteCompat removes a rule; ErrNotFound if there is none.
 	DeleteCompat(ctx context.Context, serverPackage, series string) error
+
+	// PutBackup inserts or replaces the record with the same ID.
+	PutBackup(ctx context.Context, b api.Backup) error
+	GetBackup(ctx context.Context, id string) (api.Backup, error)
+	// ListBackups lists records newest first (by manifest started_at).
+	ListBackups(ctx context.Context, f BackupFilter) ([]api.Backup, error)
+	// MarkBackupDeleted records that retention removed the backup's objects.
+	MarkBackupDeleted(ctx context.Context, id string, at time.Time) error
+	// SetBackupVerified records a successful restore_test of the backup.
+	SetBackupVerified(ctx context.Context, id string, at time.Time) error
+}
+
+// BackupFilter narrows ListBackups. Zero values mean "any".
+type BackupFilter struct {
+	Hostname string
+	Env      api.Env
+	Engine   string
+	Status   string
+	Limit    int
 }
 
 // DefaultCompat is the rule migration 0006 seeds; the in-memory store starts with it too.

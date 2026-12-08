@@ -40,6 +40,8 @@ func (s *Server) OperatorHandler() http.Handler {
 	mux.HandleFunc("GET /v1/compat", s.handleListCompat)
 	mux.HandleFunc("PUT /v1/compat", s.handlePutCompat)
 	mux.HandleFunc("DELETE /v1/compat/{pkg}/{series}", s.handleDeleteCompat)
+	mux.HandleFunc("GET /v1/backups", s.handleListBackups)
+	mux.HandleFunc("GET /v1/backups/{id}", s.handleGetBackup)
 	return s.requireOperator(mux)
 }
 

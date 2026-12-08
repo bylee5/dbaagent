@@ -1010,3 +1010,102 @@ func (m *MySQL) DeleteCompat(ctx context.Context, pkg, series string) error {
 	}
 	return nil
 }
+
+// ---------- backups ----------
+
+const backupCols = "id, agent_id, status, message, job_id, manifest, verified_at, deleted_at, recorded_at"
+
+func scanBackup(sc interface{ Scan(...any) error }) (api.Backup, error) {
+	var b api.Backup
+	var mf []byte
+	var verified, deleted sql.NullTime
+	if err := sc.Scan(&b.ID, &b.AgentID, &b.Status, &b.Message, &b.JobID, &mf, &verified, &deleted, &b.RecordedAt); err != nil {
+		return b, err
+	}
+	if err := json.Unmarshal(mf, &b.Manifest); err != nil {
+		return b, fmt.Errorf("backup %s manifest: %w", b.ID, err)
+	}
+	b.Manifest.StartedAt, b.Manifest.FinishedAt = b.Manifest.StartedAt.UTC(), b.Manifest.FinishedAt.UTC()
+	if verified.Valid {
+		t := verified.Time.UTC()
+		b.VerifiedAt = &t
+	}
+	if deleted.Valid {
+		t := deleted.Time.UTC()
+		b.DeletedAt = &t
+	}
+	b.RecordedAt = b.RecordedAt.UTC()
+	return b, nil
+}
+
+func (m *MySQL) PutBackup(ctx context.Context, b api.Backup) error {
+	mf, err := json.Marshal(b.Manifest)
+	if err != nil {
+		return err
+	}
+	_, err = m.db.ExecContext(ctx, `INSERT INTO backups (id, agent_id, hostname, env, engine, status, message, job_id,
+		manifest, started_at, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id), hostname=VALUES(hostname), env=VALUES(env),
+		engine=VALUES(engine), status=VALUES(status), message=VALUES(message), job_id=VALUES(job_id),
+		manifest=VALUES(manifest), started_at=VALUES(started_at), recorded_at=VALUES(recorded_at)`,
+		b.ID, b.AgentID, b.Manifest.Hostname, string(b.Manifest.Env), b.Manifest.Engine, b.Status, b.Message, b.JobID,
+		mf, ut(b.Manifest.StartedAt), ut(b.RecordedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) GetBackup(ctx context.Context, id string) (api.Backup, error) {
+	b, err := scanBackup(m.db.QueryRowContext(ctx, "SELECT "+backupCols+" FROM backups WHERE id=?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, ErrNotFound
+	}
+	return b, err
+}
+
+func (m *MySQL) ListBackups(ctx context.Context, f BackupFilter) ([]api.Backup, error) {
+	q := "SELECT " + backupCols + " FROM backups WHERE 1=1"
+	var args []any
+	for _, c := range []struct{ col, v string }{{"hostname", f.Hostname}, {"env", string(f.Env)}, {"engine", f.Engine}, {"status", f.Status}} {
+		if c.v != "" {
+			q += " AND " + c.col + "=?"
+			args = append(args, c.v)
+		}
+	}
+	q += " ORDER BY started_at DESC, id DESC"
+	if f.Limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", f.Limit)
+	}
+	rows, err := m.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Backup
+	for rows.Next() {
+		b, err := scanBackup(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) MarkBackupDeleted(ctx context.Context, id string, at time.Time) error {
+	return m.oneRow(ctx, "UPDATE backups SET status=?, deleted_at=? WHERE id=?", api.BackupDeleted, ut(at), id)
+}
+
+func (m *MySQL) SetBackupVerified(ctx context.Context, id string, at time.Time) error {
+	return m.oneRow(ctx, "UPDATE backups SET verified_at=? WHERE id=?", ut(at), id)
+}
+
+// oneRow runs an UPDATE that must match exactly one row (ErrNotFound otherwise).
+func (m *MySQL) oneRow(ctx context.Context, q string, args ...any) error {
+	res, err := m.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
