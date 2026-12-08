@@ -53,3 +53,11 @@ monitor_interval: 30s
 #prometheus:
 #  listen: ":9443"
 #  token_file: /etc/dba-controller/secrets/prometheus.token
+
+# Backup bucket for retention (DESIGN 8, D9): the controller deletes what the backup policies
+# no longer keep. Its role needs s3:ListBucket, s3:GetObject and s3:DeleteObject on the bucket.
+# Without a bucket, nothing is deleted.
+#backup:
+#  bucket: dba-backups
+#  region: ap-northeast-2
+#retention_interval: 24h

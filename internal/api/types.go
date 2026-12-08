@@ -619,3 +619,43 @@ type RestoreResult struct {
 	Schemas      int        `json:"schemas"` // application schemas after the restore
 }
 
+// Retention is a GFS policy: the newest backup of each of the last Daily days, Weekly ISO
+// weeks and Monthly months is kept (DESIGN 8).
+type Retention struct {
+	Daily   int `json:"daily"`
+	Weekly  int `json:"weekly"`
+	Monthly int `json:"monthly"`
+}
+
+// BackupPolicy is the recurring backup of an engine on the hosts of an env, or on one host
+// (Hostname set: an override of the env's policy). The agent runs it itself (D5).
+type BackupPolicy struct {
+	Env       Env       `json:"env"`
+	Hostname  string    `json:"hostname,omitempty"`
+	Engine    string    `json:"engine"`
+	Enabled   bool      `json:"enabled"`
+	Cron      string    `json:"cron"` // in TZ
+	TZ        string    `json:"tz"`
+	Threads   int       `json:"threads"`
+	Retention Retention `json:"retention"`
+	// BinlogDays keeps shipped binary logs (oplogs) this many days, and never those the oldest
+	// kept backup needs for PITR.
+	BinlogDays int       `json:"binlog_days"`
+	UpdatedBy  string    `json:"updated_by,omitempty"` // "" for the built-in default
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// DefaultBackupPolicy applies where no policy was set (DESIGN 7.4, 8): daily at 03:00 KST,
+// 7 daily, 4 weekly and 12 monthly backups, binlogs 7 days.
+func DefaultBackupPolicy(env Env, engine string) BackupPolicy {
+	return BackupPolicy{Env: env, Engine: engine, Enabled: true, Cron: "0 3 * * *", TZ: "Asia/Seoul", Threads: 4,
+		Retention: Retention{Daily: 7, Weekly: 4, Monthly: 12}, BinlogDays: 7}
+}
+
+// RetentionResult reports a retention run.
+type RetentionResult struct {
+	At            time.Time `json:"at"`
+	Backups       int       `json:"backups_deleted"`
+	BinlogObjects int       `json:"binlog_objects_deleted"`
+	Kept          int       `json:"backups_kept"`
+}

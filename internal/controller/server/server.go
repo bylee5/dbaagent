@@ -39,6 +39,7 @@ type Server struct {
 	alerts  notify.Notifier
 	// promToken enables the Prometheus listener (cfg.Prometheus.Listen) when set.
 	promToken string
+	ret       retentionState
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -145,6 +146,7 @@ func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
 	go func() { errc <- opSrv.Serve(opLn) }()
 	go s.runScheduler(ctx)
 	go s.runMonitor(ctx)
+	go s.runRetention(ctx)
 	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
 
 	select {

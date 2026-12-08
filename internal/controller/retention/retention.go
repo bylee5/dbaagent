@@ -1,0 +1,99 @@
+// Package retention decides which backups and binary logs the controller deletes (DESIGN 8,
+// D9). It is pure: the server lists the bucket and the catalog, this package picks.
+package retention
+
+import (
+	"fmt"
+	"path"
+	"sort"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// Keep returns the IDs of the successful backups of one host and engine that the GFS policy
+// keeps: the newest backup of each of the newest r.Daily days, r.Weekly ISO weeks and
+// r.Monthly months (calendar boundaries in loc). The newest backup is always kept.
+func Keep(backups []api.Backup, r api.Retention, loc *time.Location) map[string]bool {
+	ok := make([]api.Backup, 0, len(backups))
+	for _, b := range backups {
+		if b.Status == api.BackupOK {
+			ok = append(ok, b)
+		}
+	}
+	sort.Slice(ok, func(i, j int) bool { return ok[i].Manifest.StartedAt.After(ok[j].Manifest.StartedAt) })
+	keep := map[string]bool{}
+	if len(ok) == 0 {
+		return keep
+	}
+	keep[ok[0].ID] = true
+	bucket := func(n int, key func(time.Time) string) {
+		seen := map[string]bool{}
+		for _, b := range ok {
+			if len(seen) >= n {
+				return
+			}
+			k := key(b.Manifest.StartedAt.In(loc))
+			if !seen[k] {
+				seen[k] = true
+				keep[b.ID] = true
+			}
+		}
+	}
+	bucket(r.Daily, func(t time.Time) string { return t.Format("2006-01-02") })
+	bucket(r.Weekly, func(t time.Time) string { y, w := t.ISOWeek(); return fmt.Sprintf("%d-W%02d", y, w) })
+	bucket(r.Monthly, func(t time.Time) string { return t.Format("2006-01") })
+	return keep
+}
+
+// FailedGrace is how long the objects of a failed backup stay (to look at what was dumped).
+const FailedGrace = 24 * time.Hour
+
+// Doomed returns the backups to delete: successful ones Keep does not keep, and failed ones
+// older than FailedGrace.
+func Doomed(backups []api.Backup, keep map[string]bool, now time.Time) []api.Backup {
+	var out []api.Backup
+	for _, b := range backups {
+		switch {
+		case b.Status == api.BackupOK && !keep[b.ID]:
+			out = append(out, b)
+		case b.Status == api.BackupFailed && now.Sub(b.Manifest.StartedAt) > FailedGrace:
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// Object is a binlog object in the bucket.
+type Object struct {
+	Key          string
+	LastModified time.Time
+}
+
+// Binlogs returns the binlog objects to delete. A file goes when it was last uploaded more
+// than days ago and before the oldest kept backup started (no PITR can need it). Files of the
+// oldest kept backup's server from its binlog position on are never deleted.
+func Binlogs(objs []Object, kept []api.Backup, days int, now time.Time) []string {
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	var oldest *api.Manifest
+	for i := range kept {
+		m := &kept[i].Manifest
+		if m.Consistent && m.Position.BinlogFile != "" && (oldest == nil || m.StartedAt.Before(oldest.StartedAt)) {
+			oldest = m
+		}
+	}
+	if oldest != nil && oldest.StartedAt.Before(cutoff) {
+		cutoff = oldest.StartedAt
+	}
+	var out []string
+	for _, o := range objs {
+		if !o.LastModified.Before(cutoff) {
+			continue
+		}
+		if oldest != nil && path.Base(path.Dir(o.Key)) == oldest.Position.ServerUUID && path.Base(o.Key) >= oldest.Position.BinlogFile {
+			continue
+		}
+		out = append(out, o.Key)
+	}
+	return out
+}

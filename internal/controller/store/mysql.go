@@ -1109,3 +1109,68 @@ func (m *MySQL) oneRow(ctx context.Context, q string, args ...any) error {
 	}
 	return nil
 }
+
+// ---------- backup policies ----------
+
+const policyCols = "env, hostname, engine, enabled, cron_expr, tz, threads, keep_daily, keep_weekly, keep_monthly, binlog_days, updated_by, updated_at"
+
+func scanPolicy(sc interface{ Scan(...any) error }) (api.BackupPolicy, error) {
+	var p api.BackupPolicy
+	err := sc.Scan(&p.Env, &p.Hostname, &p.Engine, &p.Enabled, &p.Cron, &p.TZ, &p.Threads,
+		&p.Retention.Daily, &p.Retention.Weekly, &p.Retention.Monthly, &p.BinlogDays, &p.UpdatedBy, &p.UpdatedAt)
+	p.UpdatedAt = p.UpdatedAt.UTC()
+	return p, err
+}
+
+func (m *MySQL) PutBackupPolicy(ctx context.Context, p api.BackupPolicy) error {
+	_, err := m.db.ExecContext(ctx, "INSERT INTO backup_policies ("+policyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), cron_expr=VALUES(cron_expr), tz=VALUES(tz),
+		threads=VALUES(threads), keep_daily=VALUES(keep_daily), keep_weekly=VALUES(keep_weekly),
+		keep_monthly=VALUES(keep_monthly), binlog_days=VALUES(binlog_days), updated_by=VALUES(updated_by),
+		updated_at=VALUES(updated_at)`,
+		string(p.Env), p.Hostname, p.Engine, p.Enabled, p.Cron, p.TZ, p.Threads,
+		p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly, p.BinlogDays, p.UpdatedBy, ut(p.UpdatedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) GetBackupPolicy(ctx context.Context, env api.Env, hostname, engine string) (api.BackupPolicy, error) {
+	p, err := scanPolicy(m.db.QueryRowContext(ctx, "SELECT "+policyCols+" FROM backup_policies WHERE env=? AND hostname=? AND engine=?",
+		string(env), hostname, engine))
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+func (m *MySQL) ListBackupPolicies(ctx context.Context, env api.Env) ([]api.BackupPolicy, error) {
+	q, args := "SELECT "+policyCols+" FROM backup_policies", []any{}
+	if env != "" {
+		q += " WHERE env=?"
+		args = append(args, string(env))
+	}
+	rows, err := m.db.QueryContext(ctx, q+" ORDER BY env, hostname, engine", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.BackupPolicy
+	for rows.Next() {
+		p, err := scanPolicy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) DeleteBackupPolicy(ctx context.Context, env api.Env, hostname, engine string) error {
+	res, err := m.db.ExecContext(ctx, "DELETE FROM backup_policies WHERE env=? AND hostname=? AND engine=?", string(env), hostname, engine)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

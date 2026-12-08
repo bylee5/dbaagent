@@ -122,6 +122,9 @@ func (e *Engine) serverOptions() (map[string]string, error) {
 	return opts, nil
 }
 
+// Managed reports whether the agent manages a MySQL server on this host.
+func (e *Engine) Managed() bool { return e.managed() }
+
 // managed reports whether the agent's account file exists.
 func (e *Engine) managed() bool {
 	_, err := os.Stat(e.Paths.Secrets)

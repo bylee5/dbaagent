@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
 // Duration is a time.Duration that also accepts a "d" (day) suffix in YAML, e.g. "90d".
@@ -67,6 +69,11 @@ type Config struct {
 	MonitorInterval Duration `yaml:"monitor_interval"`
 	// Prometheus serves http_sd targets and the controller's /metrics (DESIGN 9.2).
 	Prometheus PrometheusConfig `yaml:"prometheus"`
+	// Backup is the backup bucket; the controller deletes what retention no longer keeps
+	// (D9). Empty bucket: no retention.
+	Backup s3store.Config `yaml:"backup"`
+	// RetentionInterval is how often retention runs (default 24h).
+	RetentionInterval Duration `yaml:"retention_interval"`
 }
 
 // PrometheusConfig is the listener the monitoring EC2 scrapes; empty Listen disables it.
@@ -105,6 +112,7 @@ func Default() Config {
 		MasterKeyFile:     "/etc/dba-controller/keys/master.key",
 		OfflineAfter:      Duration(5 * time.Minute),
 		MonitorInterval:   Duration(30 * time.Second),
+		RetentionInterval: Duration(24 * time.Hour),
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -128,6 +136,9 @@ func Load(path string) (Config, error) {
 
 // Validate checks required fields.
 func (c Config) Validate() error {
+	if err := c.Backup.Validate(); err != nil {
+		return fmt.Errorf("backup: %w", err)
+	}
 	switch {
 	case c.AgentListen == "":
 		return errors.New("agent_listen is required")

@@ -879,3 +879,47 @@ func TestContractBackups(t *testing.T) {
 		}
 	})
 }
+
+func TestContractBackupPolicies(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		env := api.DefaultBackupPolicy(api.EnvProd, "mysql")
+		env.UpdatedBy, env.UpdatedAt = "alice", t0
+		host := env
+		host.Hostname, host.Cron, host.Enabled, host.Retention.Daily = "db1", "30 2 * * *", false, 3
+		dev := api.DefaultBackupPolicy(api.EnvDev, "mysql")
+		dev.UpdatedBy, dev.UpdatedAt = "bob", t0
+		for _, p := range []api.BackupPolicy{host, env, dev} {
+			if err := s.PutBackupPolicy(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := s.GetBackupPolicy(ctx, api.EnvProd, "db1", "mysql")
+		if err != nil || got.Cron != "30 2 * * *" || got.Enabled || got.Retention != (api.Retention{Daily: 3, Weekly: 4, Monthly: 12}) ||
+			got.BinlogDays != 7 || !got.UpdatedAt.Equal(t0) || got.TZ != "Asia/Seoul" {
+			t.Fatalf("get: %+v %v", got, err)
+		}
+		if _, err := s.GetBackupPolicy(ctx, api.EnvProd, "db2", "mysql"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		host.Threads = 8
+		if err := s.PutBackupPolicy(ctx, host); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.GetBackupPolicy(ctx, api.EnvProd, "db1", "mysql"); got.Threads != 8 {
+			t.Fatalf("replace: %+v", got)
+		}
+		list, err := s.ListBackupPolicies(ctx, api.EnvProd)
+		if err != nil || len(list) != 2 || list[0].Hostname != "" || list[1].Hostname != "db1" {
+			t.Fatalf("list prod: %+v %v", list, err)
+		}
+		if all, _ := s.ListBackupPolicies(ctx, ""); len(all) != 3 {
+			t.Fatalf("list all: %d", len(all))
+		}
+		if err := s.DeleteBackupPolicy(ctx, api.EnvProd, "db1", "mysql"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteBackupPolicy(ctx, api.EnvProd, "db1", "mysql"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("delete twice: %v", err)
+		}
+	})
+}

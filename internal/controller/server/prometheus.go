@@ -147,6 +147,9 @@ var (
 	descJobs   = prometheus.NewDesc("dba_controller_jobs", "Jobs not finished yet, by state.", []string{"state"}, nil)
 	descInfo   = prometheus.NewDesc("dba_controller_info", "Controller build.", []string{"version"}, nil)
 	descUp     = prometheus.NewDesc("dba_controller_store_up", "1 if the metadata store answered this scrape.", nil, nil)
+	descRetAt  = prometheus.NewDesc("dba_controller_retention_last_run_timestamp_seconds", "When retention last ran.", nil, nil)
+	descRetOK  = prometheus.NewDesc("dba_controller_retention_last_run_success", "1 if the last retention run deleted everything it meant to.", nil, nil)
+	descRetDel = prometheus.NewDesc("dba_controller_retention_deleted_total", "Objects retention deleted since the controller started, by kind (backup, binlog).", []string{"kind"}, nil)
 )
 
 func (c *ctrlCollector) Describe(ch chan<- *prometheus.Desc) {
@@ -154,10 +157,26 @@ func (c *ctrlCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- descJobs
 	ch <- descInfo
 	ch <- descUp
+	ch <- descRetAt
+	ch <- descRetOK
+	ch <- descRetDel
 }
 
 func (c *ctrlCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(descInfo, prometheus.GaugeValue, 1, buildinfo.Version)
+	c.s.ret.mu.Lock()
+	r := c.s.ret.last
+	c.s.ret.mu.Unlock()
+	if !r.At.IsZero() {
+		ok := 1.0
+		if r.Err != "" {
+			ok = 0
+		}
+		ch <- prometheus.MustNewConstMetric(descRetAt, prometheus.GaugeValue, float64(r.At.Unix()))
+		ch <- prometheus.MustNewConstMetric(descRetOK, prometheus.GaugeValue, ok)
+	}
+	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalBackups), "backup")
+	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalBinlogs), "binlog")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	up := 1.0

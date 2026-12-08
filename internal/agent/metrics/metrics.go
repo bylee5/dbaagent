@@ -21,6 +21,9 @@ type Metrics struct {
 	jobs        *prometheus.CounterVec
 	connected   prometheus.Gauge
 	lastContact prometheus.Gauge
+	backupOK    *prometheus.GaugeVec
+	backupDur   *prometheus.GaugeVec
+	backupBytes *prometheus.GaugeVec
 }
 
 // New registers the agent metrics. certNotAfter reports the client certificate's expiry.
@@ -40,6 +43,15 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 			Name: "dba_agent_controller_last_contact_timestamp_seconds", Help: "When the controller last answered.",
 		}),
 	}
+	m.backupOK = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_backup_last_success_timestamp_seconds", Help: "When the last successful full backup finished.",
+	}, []string{"engine"})
+	m.backupDur = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_backup_duration_seconds", Help: "How long the last successful full backup took.",
+	}, []string{"engine"})
+	m.backupBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_backup_bytes", Help: "Bytes stored in the bucket by the last successful full backup.",
+	}, []string{"engine"})
 	info := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "dba_agent_info", Help: "Agent build.",
 		ConstLabels: prometheus.Labels{"version": version},
@@ -48,13 +60,20 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 	cert := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "dba_agent_cert_expiry_timestamp_seconds", Help: "When the agent's client certificate expires.",
 	}, func() float64 { return float64(certNotAfter().Unix()) })
-	reg.MustRegister(m.jobs, m.connected, m.lastContact, info, cert,
+	reg.MustRegister(m.jobs, m.connected, m.lastContact, info, cert, m.backupOK, m.backupDur, m.backupBytes,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
 
 // JobDone counts a finished job.
 func (m *Metrics) JobDone(jobType, state string) { m.jobs.WithLabelValues(jobType, state).Inc() }
+
+// BackupDone records a successful full backup.
+func (m *Metrics) BackupDone(engine string, started, finished time.Time, stored int64) {
+	m.backupOK.WithLabelValues(engine).Set(float64(finished.Unix()))
+	m.backupDur.WithLabelValues(engine).Set(finished.Sub(started).Seconds())
+	m.backupBytes.WithLabelValues(engine).Set(float64(stored))
+}
 
 // PITRLag exports dba_pitr_lag_seconds from lag; nothing is exported while ok is false (no
 // binlog shipping on this host), so the alert does not fire for hosts without PITR.

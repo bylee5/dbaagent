@@ -39,8 +39,9 @@ docker run -d --name dbaagent-mon-prom --network "$NET" \
   -v "$O/dba-ca.crt:/etc/prometheus/dba-ca.crt:ro" -v "$O/dba-sd.token:/etc/prometheus/dba-sd.token:ro" \
   prom/prometheus:latest >/dev/null
 if [ "${GRAFANA:-1}" = 1 ]; then
-  # /var/lib/grafana on tmpfs: its first-start sqlite migrations take minutes on Docker Desktop
-  docker run -d --name dbaagent-mon-grafana --network "$NET" --tmpfs /var/lib/grafana:uid=472,gid=0,mode=0770 \
+  # /var/lib/grafana on tmpfs: its first-start sqlite migrations take minutes on Docker Desktop.
+  # exec: Grafana 12+ installs the prometheus datasource as a plugin binary under it
+  docker run -d --name dbaagent-mon-grafana --network "$NET" --tmpfs /var/lib/grafana:uid=472,gid=0,mode=0770,exec \
     -v "$O/datasource.yml:/etc/grafana/provisioning/datasources/dba.yml:ro" \
     -v "$M/grafana/provisioning/dashboards/dba.yml:/etc/grafana/provisioning/dashboards/dba.yml:ro" \
     -v "$M/grafana/dashboards:/etc/grafana/dashboards/dba:ro" grafana/grafana:latest >/dev/null
@@ -61,7 +62,7 @@ pq 'dba_agent_info' | json 'd["data"]["result"][0]["metric"]'
 
 step "rules loaded, Alertmanager connected"
 cx curl -sf "$PROM/api/v1/rules" | json '", ".join(r["name"] for g in d["data"]["groups"] for r in g["rules"])'
-[ "$(cx curl -sf "$PROM/api/v1/rules" | json 'sum(len(g["rules"]) for g in d["data"]["groups"])')" = 8 ]
+[ "$(cx curl -sf "$PROM/api/v1/rules" | json 'sum(len(g["rules"]) for g in d["data"]["groups"])')" = 11 ]
 wait_until 60 "alertmanager discovered" "[ \"\$(cx curl -sf $PROM/api/v1/alertmanagers | json 'len(d[\"data\"][\"activeAlertmanagers\"])')\" = 1 ]"
 cx curl -sf http://dbaagent-mon-am:9093/api/v2/status | json 'd["cluster"]["status"]'
 

@@ -46,6 +46,11 @@ store:
 admins: [alice]
 ${CTRL_EXTRA:-}
 YAML
+  if [ -n "${CTRL_ENV:-}" ]; then # e.g. S3 credentials for retention
+    mkdir -p /etc/systemd/system/dba-controller.service.d
+    { echo "[Service]"; for kv in $CTRL_ENV; do echo "Environment=$kv"; done; } > /etc/systemd/system/dba-controller.service.d/test-env.conf
+    systemctl daemon-reload
+  fi
   systemctl start dba-controller
   for _ in $(seq 50); do [ -S /run/dba-controller/api.sock ] && break; sleep 0.2; done
   as_alice "dbactl whoami"

@@ -487,3 +487,9 @@ func (c *Client) PutBackup(ctx context.Context, b api.Backup) error {
 	}
 	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/backups", body, nil)
 }
+
+// BackupPolicy fetches the backup policy that applies to this host (D5).
+func (c *Client) BackupPolicy(ctx context.Context, engine string) (api.BackupPolicy, error) {
+	var out api.BackupPolicy
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/backup-policy?engine="+url.QueryEscape(engine), nil, &out)
+}

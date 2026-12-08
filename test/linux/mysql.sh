@@ -11,7 +11,7 @@ build_mysql_rpms
 build_dba_rpms 0.1.1
 
 step "controller and agent"
-setup_controller
+CTRL_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' CTRL_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret" setup_controller
 AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
 
 step "backup tool check (D15): the mysql * rule needs mysql-shell >= server"
@@ -113,5 +113,30 @@ step "partial: one table back from the backup"
 q "DROP TABLE app.t"
 as_alice "dbactl restore run --host db1 --backup $id --mode partial --include app.t --wait"
 [ "$(q 'SELECT GROUP_CONCAT(id ORDER BY id) FROM app.t')" = "1,2,3" ]
+
+step "backup policy: env default, host override, the agent fetches it"
+as_alice "dbactl backup policy show db1" | tee /tmp/p.out
+grep -q '(default)' /tmp/p.out
+as_alice "dbactl backup policy set --env dev --cron '0 4 * * *' --keep-daily 5"
+as_alice "dbactl backup policy set --env dev --host db1 --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+as_alice "dbactl backup policy list --env dev"
+wait_for "agent caches the policy" "grep -q '\*/2' /var/lib/dba-agent/backup-policy-mysql.json"
+
+step "the agent's own schedule takes a backup (D5)"
+n0=$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)
+for _ in $(seq 240); do
+  [ "$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)" -gt "$n0" ] && break; sleep 1
+done
+as_alice "dbactl backup list --host db1" | grep '(schedule)'
+curl -sf localhost:9900/metrics | grep -E '^dba_backup_(last_success_timestamp_seconds|bytes|duration_seconds)'
+as_alice "dbactl backup policy set --env dev --host db1 --disabled --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+
+step "retention: keep-daily 1 keeps only the newest backup"
+as_alice "dbactl backup retention" | tee /tmp/ret.out
+grep -qE '^deleted [1-9][0-9]* backup' /tmp/ret.out
+[ "$(as_alice "dbactl backup list --host db1 --status ok" | tail -n +2 | wc -l)" = 1 ]
+as_alice "dbactl backup list --host db1"
+if curl -sf -o /dev/null "http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/full/$id/manifest.json"; then echo "manifest of $id still there"; exit 1; fi
+as_alice "dbactl backup retention"   # nothing left to delete
 
 echo; echo "mysql: OK"

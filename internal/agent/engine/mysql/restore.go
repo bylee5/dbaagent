@@ -404,7 +404,7 @@ func (h Restore) reinitialize(ctx context.Context, opts map[string]string, now t
 		pw[u] = v.Value
 	}
 	if c, err := loadClient(h.Paths.Secrets); err != nil || c.Password != pw[userAgent] {
-		return "", fmt.Errorf("%s does not hold the escrowed %s password: run dbactl secret restore first", h.Paths.Secrets, SecretName(userAgent))
+		return "", fmt.Errorf("%s does not hold the escrowed %s password (dbactl secret get %s %s): nothing was changed", h.Paths.Secrets, SecretName(userAgent), h.Host, SecretName(userAgent))
 	}
 	mysqlUser, err := user.Lookup("mysql")
 	if err != nil {

@@ -97,10 +97,21 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
 	var engines []func(context.Context) *api.Instance
 	var ship *mysqleng.Shipper
+	var scheds []*backupScheduler
+	for _, b := range loadLastBackups(cfg.StateDir) {
+		m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
+	}
 	bucket := &bucketOpener{cfg: cfg.Backup}
 	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), c.PutBackup, log)
 	if err != nil {
 		return err
+	}
+	record := func(b api.Backup) {
+		box.Record(b)
+		if b.Status == api.BackupOK {
+			m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
+			saveLastBackup(cfg.StateDir, b)
+		}
 	}
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
@@ -116,8 +127,18 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		ship = &mysqleng.Shipper{Engine: my, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "binlog-shipped.json"), Log: log}
 		runner.Register("update", engine.ByEngine{api.EngineMySQL: mysqleng.Update{Engine: my, Pause: ship.Pause}})
-		runner.Register("backup", engine.ByEngine{api.EngineMySQL: mysqleng.Backup{Engine: my, Bucket: bucket.open,
-			Env: cfg.Env, Host: cfg.Hostname, Record: box.Record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}})
+		myBackup := mysqleng.Backup{Engine: my, Bucket: bucket.open,
+			Env: cfg.Env, Host: cfg.Hostname, Record: record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
+		runner.Register("backup", engine.ByEngine{api.EngineMySQL: myBackup})
+		scheds = append(scheds, &backupScheduler{engine: api.EngineMySQL, env: cfg.Env, fetch: c.BackupPolicy,
+			managed: my.Managed, file: policyFile(cfg.StateDir, api.EngineMySQL), log: log,
+			run: func(ctx context.Context, p api.BackupPolicy) error {
+				if !cfg.Backup.Enabled() {
+					return errors.New("no backup bucket in agent.yaml")
+				}
+				_, err := myBackup.Do(ctx, api.BackupParams{Engine: api.EngineMySQL, Threads: p.Threads}, "", func(string, float64) {})
+				return err
+			}})
 		runner.Register("restore", engine.ByEngine{api.EngineMySQL: mysqleng.Restore{Engine: my, Bucket: bucket.open,
 			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}})
 		engines = append(engines, my.Detect)
@@ -162,6 +183,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	if ship != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); ship.Run(ctx, 30*time.Second) }()
+	}
+	for _, sc := range scheds {
+		wg.Add(1)
+		go func() { defer wg.Done(); sc.loop(ctx) }()
 	}
 	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
 	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()

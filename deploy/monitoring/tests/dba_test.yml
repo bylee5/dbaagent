@@ -84,3 +84,49 @@ tests:
             exp_annotations:
               summary: "db1: agent가 controller에 연결하지 못함"
               description: "agent는 살아 있지만 10분 넘게 controller와 통신하지 못했습니다. 작업을 받을 수 없습니다."
+
+  - interval: 1m
+    input_series:
+      - series: 'dba_backup_last_success_timestamp_seconds{job="dba-agent",instance="db1",hostname="db1",env="prod",engine="mysql"}'
+        values: '-100000x10'
+      - series: 'dba_backup_last_success_timestamp_seconds{job="dba-agent",instance="db2",hostname="db2",env="dev",engine="mysql"}'
+        values: '0x10'
+      - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="db1",hostname="db1",env="prod"}'
+        values: '1000x10'
+      - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="db2",hostname="db2",env="dev"}'
+        values: '60x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DBABackupMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-agent, instance: db1, hostname: db1, env: prod, engine: mysql}
+            exp_annotations:
+              summary: "db1: mysql 백업이 26시간 넘게 성공하지 않음"
+              description: "마지막 성공 백업이 1d 3h 52m 40s 전입니다. dbactl backup list --host db1 로 실패 사유를, dbactl backup policy show db1 로 정책을 확인하세요."
+      - eval_time: 6m
+        alertname: DBAPITRLagHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-agent, instance: db1, hostname: db1, env: prod}
+            exp_annotations:
+              summary: "db1: binlog 업로드 16m 40s 지연"
+              description: "S3에 binlog가 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). journalctl -u dba-agent 에서 binlog shipping 오류를 확인하세요."
+      - eval_time: 4m
+        alertname: DBAPITRLagHigh
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="db3",hostname="db3",env="stg"}'
+        values: '60x1700'
+      - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="db4",hostname="db4",env="stg"}'
+        values: '60x1700'
+      - series: 'dba_backup_last_success_timestamp_seconds{job="dba-agent",instance="db4",hostname="db4",env="stg",engine="mysql"}'
+        values: '100000x1700'
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: DBABackupNever
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dba-agent, instance: db3, hostname: db3, env: stg}
+            exp_annotations:
+              summary: "db3: 성공한 백업 기록 없음"
+              description: "binlog는 수집되지만 26시간 동안 성공한 전체 백업이 없습니다. dbactl backup run --host db3 으로 바로 받고 정책을 확인하세요."

@@ -245,3 +245,33 @@ func (c *Client) GetBackup(ctx context.Context, id string) (api.Backup, error) {
 	var out api.Backup
 	return out, c.do(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id), nil, &out)
 }
+
+// ListBackupPolicies lists the stored backup policies of env ("" for all).
+func (c *Client) ListBackupPolicies(ctx context.Context, env string) ([]api.BackupPolicy, error) {
+	var out []api.BackupPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/backup-policies?env="+url.QueryEscape(env), nil, &out)
+}
+
+// EffectiveBackupPolicy returns the policy a host runs.
+func (c *Client) EffectiveBackupPolicy(ctx context.Context, host, engine string) (api.BackupPolicy, error) {
+	var out api.BackupPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/backup-policies/effective?host="+url.QueryEscape(host)+"&engine="+url.QueryEscape(engine), nil, &out)
+}
+
+// PutBackupPolicy sets the policy of an env (Hostname "") or a host override.
+func (c *Client) PutBackupPolicy(ctx context.Context, p api.BackupPolicy) (api.BackupPolicy, error) {
+	var out api.BackupPolicy
+	return out, c.do(ctx, http.MethodPut, "/v1/backup-policies", p, &out)
+}
+
+// DeleteBackupPolicy removes a stored policy.
+func (c *Client) DeleteBackupPolicy(ctx context.Context, env, host, engine string) error {
+	v := url.Values{"env": {env}, "host": {host}, "engine": {engine}}
+	return c.do(ctx, http.MethodDelete, "/v1/backup-policies?"+v.Encode(), nil, nil)
+}
+
+// RunRetention runs backup retention now (admin in every env).
+func (c *Client) RunRetention(ctx context.Context) (api.RetentionResult, error) {
+	var out api.RetentionResult
+	return out, c.do(ctx, http.MethodPost, "/v1/retention/run", nil, &out)
+}

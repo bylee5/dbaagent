@@ -1,0 +1,202 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
+	"github.com/bylee5/dbaagent/internal/controller/retention"
+	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/s3store"
+)
+
+// Retention (DESIGN 8, D9): only the controller may delete from the backup bucket. Once a day
+// it applies each host's GFS policy to the backup catalog and drops the binlogs no kept
+// backup can use.
+
+// RetentionStats is the outcome of the last retention pass (also exported as metrics).
+type RetentionStats struct {
+	At             time.Time
+	Err            string
+	Backups        int // backups deleted
+	BinlogObjects  int // binlog files deleted
+	TotalBackups   int // backups deleted since the controller started
+	TotalBinlogs   int
+	CatalogBackups int // successful backups kept
+}
+
+type retentionState struct {
+	mu     sync.Mutex
+	bucket *s3store.Store
+	last   RetentionStats
+}
+
+// SetBucket sets the backup bucket (tests; normally opened from cfg.Backup).
+func (s *Server) SetBucket(b *s3store.Store) {
+	s.ret.mu.Lock()
+	s.ret.bucket = b
+	s.ret.mu.Unlock()
+}
+
+func (s *Server) backupBucket(ctx context.Context) (*s3store.Store, error) {
+	s.ret.mu.Lock()
+	defer s.ret.mu.Unlock()
+	if s.ret.bucket != nil {
+		return s.ret.bucket, nil
+	}
+	if !s.cfg.Backup.Enabled() {
+		return nil, nil
+	}
+	b, err := s3store.New(ctx, s.cfg.Backup)
+	if err != nil {
+		return nil, err
+	}
+	s.ret.bucket = b
+	return b, nil
+}
+
+func (s *Server) runRetention(ctx context.Context) {
+	every := time.Duration(s.cfg.RetentionInterval)
+	if every <= 0 {
+		return
+	}
+	t := time.NewTimer(time.Minute) // not at the very start: agents report backups first
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		st, err := s.RetentionPass(ctx)
+		if err != nil {
+			s.log.Error("retention", "err", err)
+			s.alert(api.EnvProd, notify.Warning, "backup retention failed: %v", err)
+		} else if st.Backups+st.BinlogObjects > 0 {
+			s.log.Info("retention", "backups", st.Backups, "binlog_objects", st.BinlogObjects)
+		}
+		t.Reset(every)
+	}
+}
+
+// RetentionPass deletes what the policies no longer keep. Without a bucket it does nothing.
+func (s *Server) RetentionPass(ctx context.Context) (RetentionStats, error) {
+	st := RetentionStats{At: s.now()}
+	err := s.retentionPass(ctx, &st)
+	if err != nil {
+		st.Err = err.Error()
+	}
+	s.ret.mu.Lock()
+	st.TotalBackups = s.ret.last.TotalBackups + st.Backups
+	st.TotalBinlogs = s.ret.last.TotalBinlogs + st.BinlogObjects
+	s.ret.last = st
+	s.ret.mu.Unlock()
+	return st, err
+}
+
+func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
+	bucket, err := s.backupBucket(ctx)
+	if err != nil || bucket == nil {
+		return err
+	}
+	all, err := s.store.ListBackups(ctx, store.BackupFilter{})
+	if err != nil {
+		return err
+	}
+	groups := map[[3]string][]api.Backup{}
+	for _, b := range all {
+		m := b.Manifest
+		// another bucket's backups (a moved bucket) are not this controller's to delete
+		if b.Status == api.BackupDeleted || (m.Bucket != "" && m.Bucket != bucket.Bucket) {
+			continue
+		}
+		k := [3]string{string(m.Env), m.Hostname, m.Engine}
+		groups[k] = append(groups[k], b)
+	}
+	var errs []string
+	for k, bs := range groups {
+		env, host, engine := api.Env(k[0]), k[1], k[2]
+		pol, err := s.effectivePolicy(ctx, env, host, engine)
+		if err != nil {
+			return err
+		}
+		loc, err := time.LoadLocation(pol.TZ)
+		if err != nil {
+			loc = time.UTC
+		}
+		keep := retention.Keep(bs, pol.Retention, loc)
+		st.CatalogBackups += len(keep)
+		for _, b := range retention.Doomed(bs, keep, s.now()) {
+			if err := s.deleteBackup(ctx, bucket, b); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", b.ID, err))
+				continue
+			}
+			st.Backups++
+		}
+		if engine != api.EngineMySQL {
+			continue
+		}
+		var kept []api.Backup
+		for _, b := range bs {
+			if keep[b.ID] {
+				kept = append(kept, b)
+			}
+		}
+		prefix := fmt.Sprintf("backups/%s/%s/mysql/binlog/", env, host)
+		objs, err := bucket.List(ctx, prefix)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+			continue
+		}
+		ro := make([]retention.Object, len(objs))
+		for i, o := range objs {
+			ro[i] = retention.Object{Key: o.Key, LastModified: o.LastModified}
+		}
+		doomed := retention.Binlogs(ro, kept, pol.BinlogDays, s.now())
+		if len(doomed) == 0 {
+			continue
+		}
+		if err := bucket.Delete(ctx, doomed); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+			continue
+		}
+		st.BinlogObjects += len(doomed)
+		s.audit(ctx, "dba-controller", "retention.binlogs", host, env, map[string]any{"deleted": len(doomed), "first": doomed[0], "last": doomed[len(doomed)-1]})
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%d deletion(s) failed: %s", len(errs), strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// deleteBackup removes a backup's objects, manifest first (a backup without its manifest is
+// incomplete, so a half-deleted one is never restored), then marks the record deleted.
+func (s *Server) deleteBackup(ctx context.Context, bucket *s3store.Store, b api.Backup) error {
+	prefix := b.Manifest.Prefix
+	if !strings.HasPrefix(prefix, fmt.Sprintf("backups/%s/%s/", b.Manifest.Env, b.Manifest.Hostname)) || !strings.HasSuffix(prefix, "/"+b.ID+"/") {
+		return fmt.Errorf("refusing to delete unexpected prefix %q", prefix)
+	}
+	if err := bucket.Delete(ctx, []string{prefix + "manifest.json"}); err != nil {
+		return err
+	}
+	objs, err := bucket.List(ctx, prefix)
+	if err != nil {
+		return err
+	}
+	keys := make([]string, len(objs))
+	for i, o := range objs {
+		keys[i] = o.Key
+	}
+	if err := bucket.Delete(ctx, keys); err != nil {
+		return err
+	}
+	if err := s.store.MarkBackupDeleted(ctx, b.ID, s.now()); err != nil {
+		return err
+	}
+	s.audit(ctx, "dba-controller", "retention.backup", b.ID, b.Manifest.Env, map[string]any{"host": b.Manifest.Hostname, "status": b.Status, "objects": len(keys)})
+	return nil
+}

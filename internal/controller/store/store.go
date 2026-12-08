@@ -175,6 +175,13 @@ type Store interface {
 	MarkBackupDeleted(ctx context.Context, id string, at time.Time) error
 	// SetBackupVerified records a successful restore_test of the backup.
 	SetBackupVerified(ctx context.Context, id string, at time.Time) error
+
+	// PutBackupPolicy inserts or replaces the policy of (env, hostname, engine).
+	PutBackupPolicy(ctx context.Context, p api.BackupPolicy) error
+	GetBackupPolicy(ctx context.Context, env api.Env, hostname, engine string) (api.BackupPolicy, error)
+	// ListBackupPolicies lists the stored policies of env ("" for all), env policies first.
+	ListBackupPolicies(ctx context.Context, env api.Env) ([]api.BackupPolicy, error)
+	DeleteBackupPolicy(ctx context.Context, env api.Env, hostname, engine string) error
 }
 
 // BackupFilter narrows ListBackups. Zero values mean "any".

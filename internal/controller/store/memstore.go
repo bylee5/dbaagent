@@ -24,6 +24,7 @@ type Mem struct {
 	secs   []SecretRecord
 	compat map[[2]string]api.CompatRule
 	backup map[string]api.Backup
+	policy map[[3]string]api.BackupPolicy
 }
 
 // NewMem returns an empty in-memory store.
@@ -37,6 +38,7 @@ func NewMem() *Mem {
 		events: map[string][]api.JobEvent{},
 		roles:  map[string]map[api.Env]api.Role{},
 		backup: map[string]api.Backup{},
+		policy: map[[3]string]api.BackupPolicy{},
 		compat: map[[2]string]api.CompatRule{
 			{DefaultCompat.ServerPackage, DefaultCompat.Series}: DefaultCompat,
 		},
@@ -718,5 +720,58 @@ func (m *Mem) SetBackupVerified(_ context.Context, id string, at time.Time) erro
 	at = at.UTC()
 	b.VerifiedAt = &at
 	m.backup[id] = b
+	return nil
+}
+
+// ---------- backup policies ----------
+
+func (m *Mem) PutBackupPolicy(_ context.Context, p api.BackupPolicy) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p.UpdatedAt = p.UpdatedAt.UTC()
+	m.policy[[3]string{string(p.Env), p.Hostname, p.Engine}] = p
+	return nil
+}
+
+func (m *Mem) GetBackupPolicy(_ context.Context, env api.Env, hostname, engine string) (api.BackupPolicy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.policy[[3]string{string(env), hostname, engine}]
+	if !ok {
+		return p, ErrNotFound
+	}
+	return p, nil
+}
+
+func (m *Mem) ListBackupPolicies(_ context.Context, env api.Env) ([]api.BackupPolicy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.BackupPolicy
+	for _, p := range m.policy {
+		if env == "" || p.Env == env {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Env != b.Env {
+			return a.Env < b.Env
+		}
+		if a.Hostname != b.Hostname {
+			return a.Hostname < b.Hostname
+		}
+		return a.Engine < b.Engine
+	})
+	return out, nil
+}
+
+func (m *Mem) DeleteBackupPolicy(_ context.Context, env api.Env, hostname, engine string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [3]string{string(env), hostname, engine}
+	if _, ok := m.policy[k]; !ok {
+		return ErrNotFound
+	}
+	delete(m.policy, k)
 	return nil
 }
