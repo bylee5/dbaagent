@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.6 (2026-12-08)
+- 상태: 초안 v0.5.7 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.7 | 로그 수집 방식(Q12)을 추후 작업으로 등록 |
 | v0.5.6 | controller·agent rpm 패키징(6.5)과 controller 배포 절차(`docs/deploy-controller.md`) |
 | v0.5.5 | controller Slack 알림과 오프라인 agent 감지(9.6) |
 | v0.5.4 | vault 구현 세부(3.5.6): key_id, 비밀 버전, rekey 중단 복구, 키 백업 형식과 복원 명령 |
@@ -712,6 +713,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | M3 MySQL | 4주 | install(계정·escrow), update, mysqlsh dump, binlog 수집, restore(new-host / in-place / partial / PITR), 보존 주기 |
 | M4 MongoDB | 4주 | rs0 install(keyFile, escrow), update, mongodump, oplog 5분 수집, restore와 PITR |
 | M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 백업 계속 도는지 등), master key 복구 연습, 문서화 |
+| 추후 | — | 로그 수집(Q12): 방식 결정 → 수집기 배포를 agent가 관리(exporter와 같은 방식) → 보존 기간과 알림 규칙 |
 
 ---
 
@@ -723,6 +725,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | Q7 | 사람(DBA) 계정 관리를 이 시스템 범위에 넣을지 | 2차 |
 | Q10 | 1TB 초과 DB의 RTO가 best effort(24시간 이상 가능)라는 점을 서비스 담당자와 합의할지, 이중화를 앞당길지 | 8.1 |
 | Q11 | MSSQL에 "논리 백업만" 원칙을 어떻게 적용할지 (`BACKUP DATABASE` 허용 여부) | 2차 |
+| Q12 | 로그 수집 방식: Loki + Alloy(모니터링 EC2에 직접 운영) 또는 Datadog Logs. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. **1차 범위가 아니며 M5 이후 추후 작업으로 정한다.** 그때까지는 각 서버의 journald와 엔진 로그 파일을 그대로 쓴다 | 추후 작업 |
 
 ### 해결된 항목
 
