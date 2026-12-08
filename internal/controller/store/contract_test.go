@@ -609,3 +609,84 @@ func TestContractParallelLimitUnderConcurrency(t *testing.T) {
 		}
 	})
 }
+
+func TestContractSecrets(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		mustAgent(t, s, "a1", "db-a")
+		mustAgent(t, s, "a2", "db-b")
+		put := func(agent, name, val string) int {
+			t.Helper()
+			v, err := s.PutSecret(ctx, agent, name, "agent", t0, func(v int) (string, []byte, []byte, error) {
+				return "k1", []byte("w" + strconv.Itoa(v)), []byte(val), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		if v := put("a1", "mysql.dba_agent", "one"); v != 1 {
+			t.Fatalf("first version %d", v)
+		}
+		if v := put("a1", "mysql.dba_agent", "two"); v != 2 {
+			t.Fatalf("second version %d", v)
+		}
+		put("a2", "mysql.dba_agent", "other")
+		if _, err := s.PutSecret(ctx, "ghost", "x", "agent", t0, func(int) (string, []byte, []byte, error) {
+			return "k1", nil, nil, nil
+		}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("secret of unknown agent: %v", err)
+		}
+		r, err := s.GetSecret(ctx, "a1", "mysql.dba_agent", 0)
+		if err != nil || r.Version != 2 || string(r.Ciphertext) != "two" || string(r.WrappedDEK) != "w2" {
+			t.Fatalf("latest: %+v %v", r, err)
+		}
+		if r, _ := s.GetSecret(ctx, "a1", "mysql.dba_agent", 1); string(r.Ciphertext) != "one" {
+			t.Fatalf("version 1: %+v", r)
+		}
+		if _, err := s.GetSecret(ctx, "a1", "nope", 0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		if l, _ := s.ListSecrets(ctx, "a1"); len(l) != 2 || l[0].Ciphertext != nil {
+			t.Fatalf("list must not carry sealed bytes: %+v", l)
+		}
+		if l, _ := s.ListSecrets(ctx, ""); len(l) != 3 {
+			t.Fatalf("list all: %d", len(l))
+		}
+		// concurrent writers get distinct versions
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Add(1)
+			go func() { defer wg.Done(); put("a2", "keyfile", "k") }()
+		}
+		wg.Wait()
+		if r, _ := s.GetSecret(ctx, "a2", "keyfile", 0); r.Version != 5 {
+			t.Fatalf("concurrent puts: latest version %d", r.Version)
+		}
+		// rewrap is all or nothing
+		boom := errors.New("boom")
+		calls := 0
+		if _, err := s.RewrapSecrets(ctx, func(r SecretRecord) (string, []byte, error) {
+			if calls++; calls == 3 {
+				return "", nil, boom
+			}
+			return "k2", []byte("x"), nil
+		}); !errors.Is(err, boom) {
+			t.Fatalf("rewrap error: %v", err)
+		}
+		if ids, _ := s.SecretKeyIDs(ctx); len(ids) != 1 || ids[0] != "k1" {
+			t.Fatalf("failed rewrap changed keys: %v", ids)
+		}
+		n, err := s.RewrapSecrets(ctx, func(r SecretRecord) (string, []byte, error) {
+			return "k2", append([]byte("re-"), r.WrappedDEK...), nil
+		})
+		if err != nil || n != 8 {
+			t.Fatalf("rewrap %d %v", n, err)
+		}
+		if ids, _ := s.SecretKeyIDs(ctx); len(ids) != 1 || ids[0] != "k2" {
+			t.Fatalf("key ids after rewrap: %v", ids)
+		}
+		if r, _ := s.GetSecret(ctx, "a1", "mysql.dba_agent", 2); string(r.WrappedDEK) != "re-w2" || string(r.Ciphertext) != "two" {
+			t.Fatalf("after rewrap: %+v", r)
+		}
+	})
+}

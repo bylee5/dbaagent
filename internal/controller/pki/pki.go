@@ -217,3 +217,8 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// Files returns the CA certificate and key paths in dir.
+func Files(dir string) []string {
+	return []string{filepath.Join(dir, caCertFile), filepath.Join(dir, caKeyFile)}
+}

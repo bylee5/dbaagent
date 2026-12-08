@@ -765,3 +765,123 @@ func (m *MySQL) HaltRun(ctx context.Context, runID, message string, at time.Time
 	})
 	return int(n), err
 }
+
+// ---------- secrets ----------
+
+func (m *MySQL) PutSecret(ctx context.Context, agentID, name, createdBy string, at time.Time, seal SealFunc) (int, error) {
+	var version int
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		// locking the agent row serializes writers of this agent's secrets without gap locks
+		var one int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM agents WHERE id=? FOR UPDATE`, agentID).Scan(&one); err != nil {
+			return mapErr(err)
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM secrets WHERE agent_id=? AND name=?`,
+			agentID, name).Scan(&version); err != nil {
+			return err
+		}
+		keyID, w, ct, err := seal(version)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO secrets (agent_id, name, version, key_id, wrapped_dek, ciphertext, created_by, created_at)
+			VALUES (?,?,?,?,?,?,?,?)`, agentID, name, version, keyID, w, ct, createdBy, ut(at))
+		return mapErr(err)
+	})
+	return version, err
+}
+
+func (m *MySQL) GetSecret(ctx context.Context, agentID, name string, version int) (SecretRecord, error) {
+	q := `SELECT agent_id, name, version, key_id, wrapped_dek, ciphertext, created_by, created_at FROM secrets
+		WHERE agent_id=? AND name=?`
+	args := []any{agentID, name}
+	if version > 0 {
+		q += ` AND version=?`
+		args = append(args, version)
+	}
+	q += ` ORDER BY version DESC LIMIT 1`
+	var r SecretRecord
+	err := m.db.QueryRowContext(ctx, q, args...).Scan(&r.AgentID, &r.Name, &r.Version, &r.KeyID, &r.WrappedDEK,
+		&r.Ciphertext, &r.CreatedBy, &r.CreatedAt)
+	return r, mapErr(err)
+}
+
+func (m *MySQL) ListSecrets(ctx context.Context, agentID string) ([]SecretRecord, error) {
+	q := `SELECT agent_id, name, version, key_id, created_by, created_at FROM secrets`
+	var args []any
+	if agentID != "" {
+		q += ` WHERE agent_id=?`
+		args = append(args, agentID)
+	}
+	rows, err := m.db.QueryContext(ctx, q+` ORDER BY agent_id, name, version`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SecretRecord{}
+	for rows.Next() {
+		var r SecretRecord
+		if err := rows.Scan(&r.AgentID, &r.Name, &r.Version, &r.KeyID, &r.CreatedBy, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) SecretKeyIDs(ctx context.Context) ([]string, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT DISTINCT key_id FROM secrets ORDER BY key_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (string, []byte, error)) (int, error) {
+	n := 0
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		n = 0
+		rows, err := tx.QueryContext(ctx, `SELECT id, agent_id, name, version, key_id, wrapped_dek FROM secrets FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		type row struct {
+			id int64
+			r  SecretRecord
+		}
+		var all []row
+		for rows.Next() {
+			var x row
+			if err := rows.Scan(&x.id, &x.r.AgentID, &x.r.Name, &x.r.Version, &x.r.KeyID, &x.r.WrappedDEK); err != nil {
+				rows.Close()
+				return err
+			}
+			all = append(all, x)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, x := range all {
+			id, w, err := rewrap(x.r)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE secrets SET key_id=?, wrapped_dek=? WHERE id=?`, id, w, x.id); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
+}

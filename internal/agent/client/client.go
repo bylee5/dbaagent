@@ -441,3 +441,22 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	return syncDir(filepath.Dir(path))
 }
+
+// PutSecret escrows a secret on the controller and returns its version. Call it before the
+// secret is applied to the database (DESIGN 3.5.1).
+func (c *Client) PutSecret(ctx context.Context, name, value string) (int, error) {
+	body, _ := json.Marshal(api.PutSecretRequest{Value: value})
+	var out api.SecretMeta
+	err := do(ctx, c.http(), http.MethodPut, c.base+"/v1/agents/"+c.AgentID+"/secrets/"+url.PathEscape(name), body, &out)
+	return out.Version, err
+}
+
+// GetSecret fetches one of this agent's escrowed secrets; version 0 means the latest.
+func (c *Client) GetSecret(ctx context.Context, name string, version int) (api.SecretValue, error) {
+	u := c.base + "/v1/agents/" + c.AgentID + "/secrets/" + url.PathEscape(name)
+	if version > 0 {
+		u += fmt.Sprintf("?version=%d", version)
+	}
+	var out api.SecretValue
+	return out, do(ctx, c.http(), http.MethodGet, u, nil, &out)
+}

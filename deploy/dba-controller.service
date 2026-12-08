@@ -8,6 +8,9 @@ User=dba-controller
 Group=dba-controller
 # lets the controller hand the operator socket to the dba-operators group
 SupplementaryGroups=dba-operators
+# the vault master key lives in its own directory, the only writable place under /etc
+# (created on first start, replaced by `dbactl vault rekey`)
+ExecStartPre=+/usr/bin/install -d -o dba-controller -g dba-controller -m 0700 /etc/dba-controller/keys
 ExecStart=/usr/local/bin/dba-controller --config /etc/dba-controller/controller.yaml
 RuntimeDirectory=dba-controller
 RuntimeDirectoryMode=0755
@@ -17,6 +20,7 @@ Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=-/etc/dba-controller/keys
 ProtectHome=true
 PrivateTmp=true
 

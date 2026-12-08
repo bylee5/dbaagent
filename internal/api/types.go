@@ -320,3 +320,43 @@ type ScheduleDetail struct {
 	Schedule Schedule      `json:"schedule"`
 	Runs     []ScheduleRun `json:"runs"`
 }
+
+// PutSecretRequest escrows a secret the agent generated (DESIGN 3.5.1: escrow before use).
+type PutSecretRequest struct {
+	Value string `json:"value"`
+}
+
+// SecretMeta describes a stored secret version; it never carries the value.
+type SecretMeta struct {
+	Hostname  string    `json:"hostname,omitempty"`
+	Env       Env       `json:"env,omitempty"`
+	Name      string    `json:"name"`
+	Version   int       `json:"version"`
+	KeyID     string    `json:"key_id,omitempty"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// SecretValue is a decrypted secret.
+type SecretValue struct {
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Value   string `json:"value"`
+}
+
+// RekeyResponse reports a master key rotation.
+type RekeyResponse struct {
+	KeyID     string `json:"key_id"`
+	Rewrapped int    `json:"rewrapped"`
+}
+
+// ExportKeysRequest asks for an encrypted backup of the controller's key files.
+type ExportKeysRequest struct {
+	Passphrase string `json:"passphrase"`
+}
+
+// ExportKeysResponse carries the age-encrypted, armored backup.
+type ExportKeysResponse struct {
+	Backup string   `json:"backup"`
+	Files  []string `json:"files"`
+}

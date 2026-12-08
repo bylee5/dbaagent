@@ -22,21 +22,24 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/config"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/controller/vault"
 )
 
 // Server holds the controller's dependencies.
 type Server struct {
-	cfg    config.Config
-	store  store.Store
-	ca     *pki.CA
-	log    *slog.Logger
-	now    func() time.Time
-	notify *notifier
+	cfg     config.Config
+	store   store.Store
+	ca      *pki.CA
+	vault   *vault.Vault
+	rekeyMu sync.Mutex
+	log     *slog.Logger
+	now     func() time.Time
+	notify  *notifier
 }
 
 // New builds a Server. It seeds admin roles from cfg.Admins.
-func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, log *slog.Logger) (*Server, error) {
-	s := &Server{cfg: cfg, store: st, ca: ca, log: log, now: time.Now, notify: newNotifier()}
+func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, v *vault.Vault, log *slog.Logger) (*Server, error) {
+	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier()}
 	for _, u := range cfg.Admins {
 		for _, e := range []api.Env{api.EnvProd, api.EnvStg, api.EnvDev} {
 			if err := st.SetUserRole(ctx, api.UserRole{User: u, Env: e, Role: api.RoleAdmin}); err != nil {

@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.3 (2026-12-08)
+- 상태: 초안 v0.5.4 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.4 | vault 구현 세부(3.5.6): key_id, 비밀 버전, rekey 중단 복구, 키 백업 형식과 복원 명령 |
 | v0.5.3 | controller 예약(schedules) 구체화: env 단위 대상, max_parallel, 실패 시 중단, misfire, 실행 시 권한 재확인(5.3) |
 | v0.5.2 | agent 인증서 자동 갱신 절차(3.1.1). 통신 장애 시 agent 동작(3.1.2) |
 | v0.5.1 | `dbactl`은 관리 서버(controller EC2)에만 설치. 운영자 API는 네트워크에 열지 않고 로컬 unix socket으로만 제공(3.3) |
@@ -203,7 +204,7 @@ socket=/data/mysql/tmp/mysql.sock
 #### 3.5.5 controller 보관소 (escrow)
 - **저장**: 메타DB `secrets` 테이블에 둔다. 값은 **AES-256-GCM**으로 암호화하고, 비밀마다 data key를 따로 쓴다(envelope 방식). data key는 master key로 감싼다.
 - **master key**:
-  - controller EC2의 `/etc/dba-controller/master.key` (dba-controller:dba-controller 0400, 256bit 무작위). EBS 암호화 볼륨에 둔다. KMS는 쓰지 않는다(D17).
+  - controller EC2의 `/etc/dba-controller/keys/master.key` (dba-controller:dba-controller 0400, 256bit 무작위. `keys/`는 0700이며 systemd `ProtectSystem=strict`에서 유일하게 쓰기 가능한 /etc 경로). EBS 암호화 볼륨에 둔다. KMS는 쓰지 않는다(D17).
   - controller는 기동할 때 파일에서 master key를 읽는다(자동 unseal). 사람이 개입하지 않아도 재시작할 수 있게 하기 위해서다.
   - 선택 기능 `sealed` 모드: 파일 대신 운영자가 `dbactl vault unseal`로 passphrase를 넣어야 열린다. 1차 기본값은 꺼둔다.
   - controller가 멈추거나 sealed 상태여도 **agent의 반복 백업은 영향이 없다.** 비밀번호가 이미 로컬 파일에 있기 때문이다.
@@ -222,6 +223,16 @@ socket=/data/mysql/tmp/mysql.sock
   | 운영자 | `dbactl secret get`(admin)으로만 읽을 수 있다. 감사 로그와 Slack 알림 |
 
 - **교체**: 2차에 `credential_rotate` Job으로 처리한다. 새 비밀번호 생성 → escrow → DB 반영 → 로컬 파일 갱신 → exporter·Datadog 재시작 순서다.
+
+#### 3.5.6 vault 구현 (M1)
+- **봉인**: 비밀 버전마다 무작위 data key로 값을 AES-256-GCM 암호화하고, data key는 master key로 AES-256-GCM 감싼다. 두 암호문 모두 AAD로 `agent_id, name, version`을 묶어서, 행을 다른 비밀 자리에 옮겨 넣어도 복호화되지 않는다.
+- **key_id**: 비밀마다 어떤 master key로 감쌌는지(`sha256` 앞 8바이트) 기록한다. controller는 기동할 때 저장된 key_id와 master key가 다르면 **시작하지 않는다.** master key 파일이 없고 비밀도 없으면 새로 만들고, 비밀이 있는데 파일이 없으면 시작하지 않는다(키 백업에서 복원해야 함).
+- **버전**: 같은 이름으로 다시 쓰면 버전이 1, 2, …로 늘어나고 이전 버전도 남는다. 기본 조회는 최신 버전이다.
+- **이름 규칙**: `<엔진>.<계정>` 형식(예: `mysql.dba_agent`, `mysql.root`, `mongodb.keyfile`). 값은 최대 64KiB.
+- **API**: agent는 `PUT/GET /v1/agents/{id}/secrets/{name}`로 자기 비밀만 쓰고 읽는다. 운영자는 `dbactl secret list`(값 없이 이름과 버전), `dbactl secret get <host> <name>`(해당 env admin, 감사 로그)을 쓴다.
+- **rekey** (`dbactl vault rekey`, 모든 env admin): 새 key를 `master.key.new`로 쓰고 → 모든 data key를 한 트랜잭션으로 다시 감싸고 → 파일을 교체한다. 중간에 죽으면 다음 기동 때 저장된 key_id를 보고 `.new`를 채택하거나 버린다. rekey 후에는 키 백업을 새로 해야 한다.
+- **키 백업** (`dbactl vault export --out <file>`, 모든 env admin): master key, CA 인증서와 개인키, 메타DB 접속 파일을 age(scrypt) passphrase로 암호화한 ASCII 파일을 만든다. passphrase는 16자 이상이다. 복원은 새 controller에서 `dba-controller -restore-keys <file> [-restore-root /] [-force]`.
+- 2차: `sealed` 모드, 다른 서버의 비밀을 Job에 임시 허가하는 `secret_grants`(복구 작업과 함께 M3).
 
 ### 3.6 환경 이름 규칙 (`prod` / `stg` / `dev`)
 
@@ -268,7 +279,7 @@ backups(id, instance_id, env, started_at, finished_at, size_bytes, s3_prefix,
         engine_version_nevra, tool_version, position JSON(GTID·binlog | oplog ts), status, verified_at)
 backup_logs(instance_id, kind[binlog|oplog], start_pos, end_pos, s3_key, uploaded_at)  -- PITR 조각
 pkg_compat(engine_repo, engine_version_min, engine_version_max, tool_repo, tool_version_min)  -- D15
-secrets(id, agent_id, name, version, ciphertext, wrapped_dek, nonce, created_at, rotated_at)
+secrets(id, agent_id, name, version, key_id, wrapped_dek, ciphertext, created_by, created_at)  -- nonce는 각 blob 앞에 포함
 secret_grants(job_id, secret_id, expires_at)          -- 복구·멤버 추가 Job에 임시 허가
 user_roles(user_id /* 관리 서버 OS 사용자 이름 */, env, role[viewer|operator|admin])
 audit_log(ts, actor, action, target, env, params JSON)

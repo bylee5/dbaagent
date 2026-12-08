@@ -177,3 +177,32 @@ func (c *Client) SetScheduleEnabled(ctx context.Context, key string, enable bool
 	var out api.Schedule
 	return out, c.do(ctx, http.MethodPost, "/v1/schedules/"+url.PathEscape(key)+"/"+verb, nil, &out)
 }
+
+func (c *Client) ListSecrets(ctx context.Context, host string) ([]api.SecretMeta, error) {
+	q := url.Values{}
+	if host != "" {
+		q.Set("host", host)
+	}
+	var out []api.SecretMeta
+	return out, c.do(ctx, http.MethodGet, "/v1/secrets?"+q.Encode(), nil, &out)
+}
+
+// ReadSecret returns a secret value (admin only, audited). version 0 means the latest.
+func (c *Client) ReadSecret(ctx context.Context, host, name string, version int) (api.SecretValue, error) {
+	p := "/v1/secrets/" + url.PathEscape(host) + "/" + url.PathEscape(name)
+	if version > 0 {
+		p += "?version=" + strconv.Itoa(version)
+	}
+	var out api.SecretValue
+	return out, c.do(ctx, http.MethodGet, p, nil, &out)
+}
+
+func (c *Client) Rekey(ctx context.Context) (api.RekeyResponse, error) {
+	var out api.RekeyResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/vault/rekey", nil, &out)
+}
+
+func (c *Client) ExportKeys(ctx context.Context, passphrase string) (api.ExportKeysResponse, error) {
+	var out api.ExportKeysResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/vault/export", api.ExportKeysRequest{Passphrase: passphrase}, &out)
+}

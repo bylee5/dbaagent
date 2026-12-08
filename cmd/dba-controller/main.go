@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -18,15 +19,27 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/pki"
 	"github.com/bylee5/dbaagent/internal/controller/server"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/controller/vault"
 	"github.com/bylee5/dbaagent/internal/mycnf"
+	"github.com/bylee5/dbaagent/internal/termpass"
 )
 
 func main() {
 	cfgPath := flag.String("config", "/etc/dba-controller/controller.yaml", "configuration file")
 	version := flag.Bool("version", false, "print version and exit")
+	restoreKeys := flag.String("restore-keys", "", "restore key files from a `dbactl vault export` backup and exit")
+	restoreRoot := flag.String("restore-root", "/", "with -restore-keys: write files under this directory")
+	force := flag.Bool("force", false, "with -restore-keys: overwrite existing files")
 	flag.Parse()
 	if *version {
 		fmt.Println(buildinfo.Version)
+		return
+	}
+	if *restoreKeys != "" {
+		if err := restore(*restoreKeys, *restoreRoot, *force); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -59,7 +72,12 @@ func run(cfgPath string, log *slog.Logger) error {
 		return err
 	}
 	defer closeStore()
-	srv, err := server.New(ctx, cfg, st, ca, log)
+	v, err := server.OpenVault(ctx, cfg, st)
+	if err != nil {
+		return err
+	}
+	log.Info("vault ready", "master_key", cfg.MasterKeyFile, "key_id", v.ID())
+	srv, err := server.New(ctx, cfg, st, ca, v, log)
 	if err != nil {
 		return err
 	}
@@ -87,4 +105,26 @@ func openStore(ctx context.Context, sc config.StoreConfig, log *slog.Logger) (st
 	}
 	log.Info("metadata store ready", "database", sc.Database)
 	return m, func() { m.Close() }, nil
+}
+
+// restore writes the files of a key backup (master key, CA, metadata DB credentials) back,
+// e.g. on a rebuilt controller before its first start.
+func restore(path, root string, force bool) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	pass, err := termpass.Read("key backup passphrase: ", false)
+	if err != nil {
+		return err
+	}
+	files, err := vault.Restore(b, pass, root, force)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		fmt.Printf("restored %s (%v)\n", filepath.Join(root, f.Path), f.Mode)
+	}
+	fmt.Println("check the owner of each file (dba-controller) before starting the controller")
+	return nil
 }

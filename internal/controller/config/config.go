@@ -49,6 +49,8 @@ type Config struct {
 	Admins []string `yaml:"admins"`
 	// AgentCertValidity is the lifetime of agent client certificates.
 	AgentCertValidity Duration `yaml:"agent_cert_validity"`
+	// MasterKeyFile is the vault master key (DESIGN 3.5.5), created on first start.
+	MasterKeyFile string `yaml:"master_key_file"`
 	// SchedulerInterval is how often due schedules are looked for.
 	SchedulerInterval Duration `yaml:"scheduler_interval"`
 	// InsecureDevOperator, if set, is used as the caller's identity on platforms without
@@ -77,6 +79,7 @@ func Default() Config {
 		StateDir:          "/var/lib/dba-controller",
 		AgentCertValidity: Duration(90 * 24 * time.Hour),
 		SchedulerInterval: Duration(10 * time.Second),
+		MasterKeyFile:     "/etc/dba-controller/keys/master.key",
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -111,6 +114,8 @@ func (c Config) Validate() error {
 		return errors.New("state_dir is required")
 	case c.AgentCertValidity <= 0:
 		return errors.New("agent_cert_validity must be positive")
+	case c.MasterKeyFile == "":
+		return errors.New("master_key_file is required")
 	case c.SchedulerInterval <= 0:
 		return errors.New("scheduler_interval must be positive")
 	case c.Store.Type != "mysql" && c.Store.Type != "memory":

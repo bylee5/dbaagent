@@ -13,6 +13,9 @@ operator_group: dba-operators
 state_dir: /var/lib/dba-controller
 agent_cert_validity: 90d
 scheduler_interval: 10s   # how often due schedules are looked for
+# vault master key (0400, created on first start). Back it up with `dbactl vault export`;
+# without it the escrowed DB passwords cannot be decrypted.
+master_key_file: /etc/dba-controller/keys/master.key
 
 # Metadata DB (MySQL 8.4 on this server). The cnf file is a [client] option file, 0600,
 # owned by dba-controller, e.g.:

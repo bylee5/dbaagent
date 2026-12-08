@@ -19,6 +19,8 @@ func (s *Server) AgentHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/agents/enroll", s.handleEnroll)
 	mux.Handle("POST /v1/agents/{id}/cert/renew", s.requireAgent(s.handleRenew))
+	mux.Handle("PUT /v1/agents/{id}/secrets/{name}", s.requireAgent(s.handleAgentPutSecret))
+	mux.Handle("GET /v1/agents/{id}/secrets/{name}", s.requireAgent(s.handleAgentGetSecret))
 	mux.Handle("POST /v1/agents/{id}/heartbeat", s.requireAgent(s.handleHeartbeat))
 	mux.Handle("GET /v1/agents/{id}/jobs/next", s.requireAgent(s.handleNextJob))
 	mux.Handle("POST /v1/jobs/{job_id}/events", s.requireAgent(s.handleJobEvent))

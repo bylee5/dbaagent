@@ -55,6 +55,22 @@ type Fire struct {
 	Jobs         []api.Job
 }
 
+// SecretRecord is one sealed version of an escrowed secret. ListSecrets leaves
+// WrappedDEK and Ciphertext empty.
+type SecretRecord struct {
+	AgentID    string
+	Name       string
+	Version    int
+	KeyID      string
+	WrappedDEK []byte
+	Ciphertext []byte
+	CreatedBy  string
+	CreatedAt  time.Time
+}
+
+// SealFunc encrypts a secret value for the version about to be written.
+type SealFunc func(version int) (keyID string, wrapped, ciphertext []byte, err error)
+
 // AuditEntry records who did what (DESIGN 4, audit_log).
 type AuditEntry struct {
 	Time   time.Time
@@ -117,4 +133,17 @@ type Store interface {
 	// HaltRun marks a started run with halt_on_failure as halted and cancels its PENDING jobs.
 	// It returns how many jobs were canceled; (0, nil) if the run does not halt.
 	HaltRun(ctx context.Context, runID, message string, at time.Time) (int, error)
+
+	// PutSecret stores the next version (1, 2, ...) of agentID's secret name; seal is called
+	// with that version and may be called again if the transaction is retried.
+	PutSecret(ctx context.Context, agentID, name, createdBy string, at time.Time, seal SealFunc) (int, error)
+	// GetSecret returns a version; version 0 means the latest.
+	GetSecret(ctx context.Context, agentID, name string, version int) (SecretRecord, error)
+	// ListSecrets lists every version, without sealed bytes; agentID "" lists all agents.
+	ListSecrets(ctx context.Context, agentID string) ([]SecretRecord, error)
+	// SecretKeyIDs lists the distinct master key IDs secrets are sealed with.
+	SecretKeyIDs(ctx context.Context) ([]string, error)
+	// RewrapSecrets replaces the wrapped data key of every secret in one transaction
+	// (master key rotation) and returns how many were rewrapped.
+	RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (keyID string, wrapped []byte, err error)) (int, error)
 }

@@ -21,6 +21,7 @@ type Mem struct {
 	audit  []AuditEntry
 	scheds map[string]*api.Schedule
 	runs   map[string]*api.ScheduleRun
+	secs   []SecretRecord
 }
 
 // NewMem returns an empty in-memory store.
@@ -452,4 +453,97 @@ func (m *Mem) HaltRun(_ context.Context, runID, message string, at time.Time) (i
 		}
 	}
 	return n, nil
+}
+
+func (m *Mem) PutSecret(_ context.Context, agentID, name, createdBy string, at time.Time, seal SealFunc) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.agents[agentID]; !ok {
+		return 0, fmt.Errorf("%w: agent %s", ErrNotFound, agentID)
+	}
+	v := 1
+	for _, r := range m.secs {
+		if r.AgentID == agentID && r.Name == name && r.Version >= v {
+			v = r.Version + 1
+		}
+	}
+	keyID, w, ct, err := seal(v)
+	if err != nil {
+		return 0, err
+	}
+	m.secs = append(m.secs, SecretRecord{AgentID: agentID, Name: name, Version: v, KeyID: keyID,
+		WrappedDEK: w, Ciphertext: ct, CreatedBy: createdBy, CreatedAt: at})
+	return v, nil
+}
+
+func (m *Mem) GetSecret(_ context.Context, agentID, name string, version int) (SecretRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var best *SecretRecord
+	for i := range m.secs {
+		r := &m.secs[i]
+		if r.AgentID != agentID || r.Name != name {
+			continue
+		}
+		if (version == 0 && (best == nil || r.Version > best.Version)) || r.Version == version {
+			best = r
+		}
+	}
+	if best == nil {
+		return SecretRecord{}, ErrNotFound
+	}
+	return *best, nil
+}
+
+func (m *Mem) ListSecrets(_ context.Context, agentID string) ([]SecretRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []SecretRecord{}
+	for _, r := range m.secs {
+		if agentID == "" || r.AgentID == agentID {
+			r.WrappedDEK, r.Ciphertext = nil, nil
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		a, b := out[i], out[k]
+		if a.AgentID != b.AgentID {
+			return a.AgentID < b.AgentID
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Version < b.Version
+	})
+	return out, nil
+}
+
+func (m *Mem) SecretKeyIDs(_ context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := map[string]bool{}
+	out := []string{}
+	for _, r := range m.secs {
+		if !seen[r.KeyID] {
+			seen[r.KeyID] = true
+			out = append(out, r.KeyID)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (m *Mem) RewrapSecrets(_ context.Context, rewrap func(SecretRecord) (string, []byte, error)) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := append([]SecretRecord(nil), m.secs...)
+	for i := range next {
+		id, w, err := rewrap(next[i])
+		if err != nil {
+			return 0, err // all or nothing, like the MySQL transaction
+		}
+		next[i].KeyID, next[i].WrappedDEK = id, w
+	}
+	m.secs = next
+	return len(next), nil
 }

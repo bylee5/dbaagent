@@ -40,6 +40,7 @@ type env struct {
 	cancel   context.CancelFunc
 	store    store.Store
 	stateDir string
+	cfg      ctrlcfg.Config
 }
 
 func logger() *slog.Logger {
@@ -67,6 +68,8 @@ func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	cfg := ctrlcfg.Default()
 	cfg.ServerNames = []string{"localhost", "127.0.0.1"}
 	cfg.StateDir = filepath.Join(dir, "ctrl")
+	cfg.MasterKeyFile = filepath.Join(dir, "ctrl", "master.key")
+	cfg.Store.Type = "memory" // the store is passed in; this only keeps mysql.cnf out of key backups
 	cfg.OperatorSocket = filepath.Join(sockDir, "api.sock")
 	cfg.OperatorGroup = ""
 	cfg.InsecureDevOperator = "tester" // used on non-Linux; Linux uses SO_PEERCRED → me.Username
@@ -81,7 +84,11 @@ func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	}
 	st := newStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	srv, err := server.New(ctx, cfg, st, ca, logger())
+	v, err := server.OpenVault(ctx, cfg, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(ctx, cfg, st, ca, v, logger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +111,7 @@ func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	port := agentLn.Addr().(*net.TCPAddr).Port
 	return &env{
 		op: opclient.New(cfg.OperatorSocket), url: "https://localhost:" + strconv.Itoa(port),
-		ctx: ctx, cancel: cancel, store: st, stateDir: dir,
+		ctx: ctx, cancel: cancel, store: st, stateDir: dir, cfg: cfg,
 	}
 }
 
