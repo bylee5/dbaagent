@@ -84,6 +84,15 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+
+	// OnDone is called after a job's final state was reported (metrics, inventory refresh).
+	OnDone func(jobType string, state api.JobState)
+}
+
+func (r *Runner) done(jobType string, state api.JobState) {
+	if r.OnDone != nil {
+		r.OnDone(jobType, state)
+	}
 }
 
 // New opens (or creates) the state database at dbPath.
@@ -142,6 +151,7 @@ func (r *Runner) Recover(ctx context.Context) {
 		}
 		r.log.Warn("reported interrupted job as failed", "job", rec.ID, "phase", rec.Phase)
 		r.forget(rec.ID)
+		r.done(rec.Type, api.JobFailed)
 	}
 }
 
@@ -221,12 +231,14 @@ func (r *Runner) finish(ctx context.Context, log *slog.Logger, j api.Job, result
 			log.Error("could not report failure; it will be reported after restart", "err", rerr)
 			return // keep the record so Recover reports it
 		}
+		r.done(j.Type, api.JobFailed)
 	default:
 		if rerr := r.report(ctx, j.ID, api.JobEvent{State: api.JobSucceeded, Result: result}); rerr != nil && !errors.Is(rerr, errAbort) {
 			log.Error("could not report success", "err", rerr)
 			return
 		}
 		log.Info("job succeeded")
+		r.done(j.Type, api.JobSucceeded)
 	}
 	r.forget(j.ID)
 }

@@ -466,3 +466,12 @@ func (c *Client) Compat(ctx context.Context) ([]api.CompatRule, error) {
 	var out []api.CompatRule
 	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/compat", nil, &out)
 }
+
+// PutInventory reports the host inventory.
+func (c *Client) PutInventory(ctx context.Context, inv api.Inventory) error {
+	b, err := json.Marshal(inv)
+	if err != nil {
+		return err
+	}
+	return do(ctx, c.http(), http.MethodPut, c.base+"/v1/agents/"+c.AgentID+"/inventory", b, nil)
+}

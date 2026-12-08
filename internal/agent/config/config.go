@@ -39,6 +39,10 @@ type Config struct {
 	// RepoBaseURL is the rpmbuilder repository root (auto.conf BASE_URL), e.g.
 	// https://dba-repo.s3.ap-northeast-2.amazonaws.com. Package jobs fail without it.
 	RepoBaseURL string `yaml:"repo_base_url"`
+	// MetricsListen is where /metrics is served for Prometheus (DESIGN 9.2); "" disables it.
+	MetricsListen string `yaml:"metrics_listen"`
+	// InventoryInterval is how often the inventory is collected and sent when it changed.
+	InventoryInterval time.Duration `yaml:"inventory_interval"`
 }
 
 // Default returns production defaults.
@@ -48,6 +52,8 @@ func Default() Config {
 		HeartbeatInterval: 30 * time.Second,
 		PollWait:          30 * time.Second,
 		CertRenewCheck:    time.Hour,
+		MetricsListen:     ":9900",
+		InventoryInterval: 5 * time.Minute,
 	}
 }
 
@@ -92,8 +98,8 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
-	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 {
-		return errors.New("heartbeat_interval, poll_wait and cert_renew_check must be positive")
+	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 || c.InventoryInterval <= 0 {
+		return errors.New("heartbeat_interval, poll_wait, cert_renew_check and inventory_interval must be positive")
 	}
 	return nil
 }

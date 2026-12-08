@@ -1,0 +1,90 @@
+// Package metrics serves the agent's /metrics for Prometheus (DESIGN 9.2).
+package metrics
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+// Metrics are the agent's own metrics. Backup and PITR metrics join them with the engine
+// handlers (M3).
+type Metrics struct {
+	reg         *prometheus.Registry
+	jobs        *prometheus.CounterVec
+	connected   prometheus.Gauge
+	lastContact prometheus.Gauge
+}
+
+// New registers the agent metrics. certNotAfter reports the client certificate's expiry.
+func New(version, env, hostname string, certNotAfter func() time.Time) *Metrics {
+	reg := prometheus.NewRegistry()
+	m := &Metrics{
+		reg: reg,
+		jobs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "dba_job_total", Help: "Jobs this agent finished, by type and final state.",
+		}, []string{"type", "state"}),
+		connected: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "dba_agent_controller_connected", Help: "1 if the last call to the controller succeeded.",
+		}),
+		lastContact: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "dba_agent_controller_last_contact_timestamp_seconds", Help: "When the controller last answered.",
+		}),
+	}
+	info := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "dba_agent_info", Help: "Agent build and identity.",
+		ConstLabels: prometheus.Labels{"version": version, "env": env, "hostname": hostname},
+	})
+	info.Set(1)
+	cert := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "dba_agent_cert_expiry_timestamp_seconds", Help: "When the agent's client certificate expires.",
+	}, func() float64 { return float64(certNotAfter().Unix()) })
+	reg.MustRegister(m.jobs, m.connected, m.lastContact, info, cert,
+		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	return m
+}
+
+// JobDone counts a finished job.
+func (m *Metrics) JobDone(jobType, state string) { m.jobs.WithLabelValues(jobType, state).Inc() }
+
+// Contact records the outcome of a controller call.
+func (m *Metrics) Contact(ok bool) {
+	if ok {
+		m.connected.Set(1)
+		m.lastContact.SetToCurrentTime()
+		return
+	}
+	m.connected.Set(0)
+}
+
+// Listen opens addr (e.g. ":9900") and returns the bound port.
+func Listen(addr string) (net.Listener, int, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, 0, err
+	}
+	return ln, ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+// Serve serves /metrics on ln until ctx is canceled.
+func (m *Metrics) Serve(ctx context.Context, ln net.Listener, log *slog.Logger) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{}))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Error("metrics listener stopped", "err", err)
+	}
+}

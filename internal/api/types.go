@@ -180,6 +180,9 @@ type Agent struct {
 	LastSeen        time.Time `json:"last_seen,omitempty"`
 	// OfflineSince is set when heartbeats stopped (controller offline_after).
 	OfflineSince *time.Time `json:"offline_since,omitempty"`
+	// Inventory is the agent's last report (PUT /v1/agents/{id}/inventory).
+	Inventory   *Inventory `json:"inventory,omitempty"`
+	InventoryAt *time.Time `json:"inventory_at,omitempty"`
 }
 
 // CreateJobRequest creates a job for one host.
@@ -408,4 +411,47 @@ type PkgVersionsResult struct {
 	Name      string       `json:"name"`
 	Installed string       `json:"installed,omitempty"` // EVR
 	Versions  []PkgVersion `json:"versions"`
+}
+
+// Inventory is what an agent reports about its host when it changes (DESIGN 3.2).
+type Inventory struct {
+	OSRelease string `json:"os_release,omitempty"` // PRETTY_NAME of /etc/os-release
+	Kernel    string `json:"kernel,omitempty"`
+	// MetricsPort is the port of the agent's /metrics; 0 when disabled.
+	MetricsPort int                `json:"metrics_port,omitempty"`
+	Packages    []InstalledPackage `json:"packages,omitempty"`
+	Exporters   []ExporterStatus   `json:"exporters,omitempty"`
+}
+
+// InstalledPackage is one tracked package (catalog.TrackedPackages) installed on the host.
+type InstalledPackage struct {
+	Name string `json:"name"`
+	EVR  string `json:"evr"`
+	Arch string `json:"arch,omitempty"`
+}
+
+// ExporterStatus is a Prometheus exporter on the host (DESIGN 9.2).
+type ExporterStatus struct {
+	Name    string `json:"name"` // node_exporter
+	Port    int    `json:"port"`
+	EVR     string `json:"evr,omitempty"`
+	Active  bool   `json:"active"`
+	Enabled bool   `json:"enabled"`
+}
+
+// ExporterParams are the params of exporter_install and exporter_update jobs.
+type ExporterParams struct {
+	Exporter       string `json:"exporter"`          // node_exporter
+	Version        string `json:"version,omitempty"` // default: the latest in the repository
+	Repo           string `json:"repo,omitempty"`    // default: the exporter's repository
+	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
+}
+
+// ExporterResult is the result of exporter_install and exporter_update jobs.
+type ExporterResult struct {
+	Exporter string `json:"exporter"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to"`
+	Changed  bool   `json:"changed"`
+	Port     int    `json:"port"`
 }

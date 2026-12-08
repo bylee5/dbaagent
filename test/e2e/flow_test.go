@@ -130,6 +130,7 @@ func (e *env) agentConfig(t *testing.T, host string, envName api.Env) agentcfg.C
 	c.BootstrapToken, c.CAFingerprint = tok.Token, tok.CAFingerprint
 	c.StateDir = filepath.Join(e.stateDir, "agent-"+host)
 	c.HeartbeatInterval, c.PollWait, c.CertRenewCheck = 200*time.Millisecond, 2*time.Second, 300*time.Millisecond
+	c.MetricsListen = "127.0.0.1:0" // many agents per test process
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}

@@ -26,6 +26,7 @@ func (s *Server) AgentHandler() http.Handler {
 	mux.Handle("GET /v1/agents/{id}/jobs/next", s.requireAgent(s.handleNextJob))
 	mux.Handle("POST /v1/jobs/{job_id}/events", s.requireAgent(s.handleJobEvent))
 	mux.Handle("GET /v1/compat", s.requireAgent(s.handleAgentCompat))
+	mux.Handle("PUT /v1/agents/{id}/inventory", s.requireAgent(s.handleInventory))
 	return mux
 }
 
@@ -287,4 +288,16 @@ func (s *Server) haltRun(ctx context.Context, failed api.Job) {
 		s.audit(ctx, "scheduler", "run.halt", failed.RunID, failed.Env,
 			map[string]any{"failed_job": failed.ID, "host": failed.Hostname, "canceled": n})
 	}
+}
+
+func (s *Server) handleInventory(w http.ResponseWriter, r *http.Request) {
+	var inv api.Inventory
+	if !readJSON(w, r, &inv) {
+		return
+	}
+	if err := s.store.SetInventory(r.Context(), agentFrom(r).ID, inv, s.now()); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

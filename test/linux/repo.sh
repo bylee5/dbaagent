@@ -50,8 +50,8 @@ Expire-Date: 0
 KEY
     gpg --export --armor "$GPG_NAME" > "$ROOT/keys/RPM-GPG-KEY-DBA"
     nohup python3 -m http.server 8080 -b 127.0.0.1 -d "$ROOT" >/var/log/repo-http.log 2>&1 &
-    for _ in $(seq 50); do curl -sf "$BASE/keys/RPM-GPG-KEY-DBA" >/dev/null && exit 0; sleep 0.1; done
-    echo "http server did not start" >&2; exit 1 ;;
+    for _ in $(seq 150); do curl -sf "$BASE/keys/RPM-GPG-KEY-DBA" >/dev/null && exit 0; sleep 0.2; done
+    echo "http server did not start" >&2; cat /var/log/repo-http.log >&2; exit 1 ;;
   fake)
     id="$2" name="$3" ver="$4" req="${5:-}"
     top=$(mktemp -d)

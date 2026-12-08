@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.9 (2026-12-08)
+- 상태: 초안 v0.5.10 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.10 | agent 인벤토리(3.2), exporter_install/update(5.1), agent `/metrics` 구현 범위(9.2) |
 | v0.5.9 | agent 자체 업데이트(`agent_update`) 절차(6.6): transient unit에서 dnf 실행, 재시작 후 Job 이어받기 |
 | v0.5.8 | DnfProvider 구현 세부(6.1): OS 저장소는 켜 두고 다른 DBA 저장소만 끔, 저장소 파일 검증, 조회 전용 reposdir. 백업 도구 호환표(6.3)를 rpmbuilder 실제 구성(`mysqlsh` 단일 저장소)에 맞춤. 6.4 저장소 ID 갱신 |
 | v0.5.7 | 로그 수집 방식(Q12)을 추후 작업으로 등록 |
@@ -123,7 +124,7 @@
 |---|---|---|
 | POST | `/v1/agents/enroll` | 등록, 인증서 발급 |
 | POST | `/v1/agents/{id}/heartbeat` | 30초 주기. 인벤토리 요약, 실행 중인 Job |
-| PUT | `/v1/agents/{id}/inventory` | 변경 시. OS, 엔진, 버전(NEVRA), 인스턴스, exporter |
+| PUT | `/v1/agents/{id}/inventory` | 시작할 때, Job이 끝날 때, `inventory_interval`(기본 5분)마다 수집해서 바뀌었으면 보낸다(바뀌지 않아도 1시간마다). OS, 커널, 추적 패키지의 EVR(`catalog.TrackedPackages`), exporter(포트, 버전, active/enabled), `/metrics` 포트. 엔진·인스턴스는 M3에 추가. `dbactl agent get <host>`로 본다 |
 | GET | `/v1/agents/{id}/jobs/next?wait=30s` | long-poll로 다음 Job 받기 |
 | POST | `/v1/jobs/{job_id}/events` | 상태 전이, 진행률, 로그 조각 |
 | GET | `/v1/agents/{id}/policies` | 백업 정책, exporter 설정 (ETag 캐시) |
@@ -306,7 +307,7 @@ audit_log(ts, actor, action, target, env, params JSON)
 | `backup` | ✅ | 즉시 백업 (정책과 같은 절차) |
 | `restore` | ✅ | `new-host` / `in-place` / `partial`, 선택적으로 PITR |
 | `restore_test` | ✅ | 테스트 서버에 복구한 뒤 검증하고 RTO 측정 |
-| `exporter_install` / `exporter_update` | ✅ | |
+| `exporter_install` / `exporter_update` | ✅ | params `{"exporter":"node_exporter", "version", "repo", "allow_downgrade"}`. 저장소(`node-exporter1` 등)에서 NEVRA 고정 설치 → `systemctl enable --now` → `127.0.0.1:<포트>/metrics`가 30초 안에 응답해야 성공. mysqld_exporter, mongodb_exporter는 DB 계정이 필요해서 엔진 install이 설치한다(update만 이 Job으로) |
 | `agent_update` | ✅ | 자체 업데이트 |
 | `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
 | `credential_rotate` / `credential_reset` | 2차 | 비밀번호 교체 / 분실 시 재설정 |
@@ -621,7 +622,10 @@ backup_id = 20261208T030000Z-<short_uuid>
 
 ### 9.2 수집 대상
 - **exporter**: node_exporter(9100), mysqld_exporter(9104), mongodb_exporter(9216). 2차에 windows_exporter(9182), sql_exporter(9399).
-- **agent `/metrics`** (9900): `dba_backup_last_success_timestamp`, `dba_backup_bytes`, `dba_backup_duration_seconds`, `dba_restore_duration_seconds`, `dba_pitr_lag_seconds`(마지막 binlog/oplog 업로드 이후 경과), `dba_job_total{type,state}`, `dba_agent_controller_connected`, `dba_s3_upload_bytes_total`.
+- **agent `/metrics`** (`metrics_listen`, 기본 `:9900`):
+  - M2에 구현: `dba_agent_info{version,env,hostname}`, `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
+  - 엔진 Job과 함께 추가(M3·M4): `dba_backup_last_success_timestamp`, `dba_backup_bytes`, `dba_backup_duration_seconds`, `dba_restore_duration_seconds`, `dba_pitr_lag_seconds`(마지막 binlog/oplog 업로드 이후 경과), `dba_s3_upload_bytes_total`.
+  - 포트를 열지 못해도 agent는 멈추지 않는다(로그만 남김). Prometheus에서 대상이 down으로 보인다.
 - **controller `/metrics`**: Job 큐 길이, agent 연결 수, 보존 주기 삭제 결과.
 - **대상 탐지**: Prometheus `http_sd_configs`가 controller의 `GET /sd/v1/targets`를 읽는다. 9443 포트, Prometheus 전용 mTLS 또는 토큰을 쓴다. 라벨은 env, hostname, engine, major, role, cluster_id.
 

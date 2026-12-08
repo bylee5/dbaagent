@@ -48,6 +48,9 @@ type outage struct {
 	log      *slog.Logger
 	interval time.Duration
 
+	// onState is told after every controller call whether it succeeded (metrics).
+	onState func(ok bool)
+
 	mu       sync.Mutex
 	since    time.Time // zero while healthy
 	lastLog  time.Time
@@ -59,6 +62,9 @@ func newOutage(log *slog.Logger, interval time.Duration) *outage {
 }
 
 func (o *outage) fail(op string, err error) {
+	if o.onState != nil {
+		o.onState(false)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := time.Now()
@@ -75,6 +81,9 @@ func (o *outage) fail(op string, err error) {
 }
 
 func (o *outage) ok() {
+	if o.onState != nil {
+		o.onState(true)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.since.IsZero() {

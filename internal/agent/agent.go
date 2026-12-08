@@ -2,9 +2,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -12,7 +15,9 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
+	"github.com/bylee5/dbaagent/internal/agent/inventory"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
+	"github.com/bylee5/dbaagent/internal/agent/metrics"
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
@@ -28,6 +33,8 @@ type Options struct {
 	Packages pkgmgr.Provider
 	// System is the service manager; nil uses systemd on Linux and none elsewhere.
 	System pkgjobs.System
+	// Probe replaces the exporter /metrics check (tests).
+	Probe func(ctx context.Context, port int) error
 	// Version replaces buildinfo.Version (tests that simulate an agent update).
 	Version string
 }
@@ -40,6 +47,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 // RunWith is Run with replaced parts.
 func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Options) error {
 	out := newOutage(log, outageLogEvery)
+	version := buildinfo.Version
+	if opt.Version != "" {
+		version = opt.Version
+	}
 	if !client.Enrolled(cfg.StateDir) {
 		if err := enroll(ctx, cfg, out, log); err != nil {
 			return err
@@ -58,10 +69,6 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	defer runner.Close()
 	runner.Register("noop", jobrunner.Noop{})
-	version := buildinfo.Version
-	if opt.Version != "" {
-		version = opt.Version
-	}
 	pkg, sys := opt.Packages, opt.System
 	if runtime.GOOS == "linux" {
 		if pkg == nil {
@@ -76,6 +83,33 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		if cmd, ok := pkg.(pkgjobs.InstallCommander); ok && sys != nil {
 			runner.Register("agent_update", pkgjobs.AgentUpdate{Pkg: pkg, Cmd: cmd, Sys: sys, Running: version})
 		}
+		if sys != nil {
+			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe})
+			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe})
+		}
+	}
+
+	m := metrics.New(version, string(cfg.Env), cfg.Hostname, func() time.Time { return c.Certificate().NotAfter })
+	out.onState = m.Contact
+	metricsPort := 0
+	var metricsLn net.Listener
+	if cfg.MetricsListen != "" {
+		if metricsLn, metricsPort, err = metrics.Listen(cfg.MetricsListen); err != nil {
+			// not fatal: jobs and backups matter more than metrics; Prometheus shows the target down
+			log.Error("metrics listener", "addr", cfg.MetricsListen, "err", err)
+		}
+	}
+	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort}
+	if sys != nil {
+		col.Units = sys
+	}
+	invNow := make(chan struct{}, 1)
+	runner.OnDone = func(jobType string, st api.JobState) {
+		m.JobDone(jobType, string(st))
+		select { // jobs change packages and services: report the inventory soon
+		case invNow <- struct{}{}:
+		default:
+		}
 	}
 
 	// When polling stops for good (certificate revoked or superseded) the heartbeat must stop
@@ -83,7 +117,12 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	wg.Add(2)
+	if metricsLn != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.Serve(ctx, metricsLn, log) }()
+	}
+	wg.Add(3)
+	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
 	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()
 	go func() { defer wg.Done(); renewLoop(ctx, c, cfg.CertRenewCheck, out, log) }()
 	// after the heartbeat starts: a resumed agent_update may wait for dnf to finish
@@ -217,5 +256,41 @@ func renewLoop(ctx context.Context, c *client.Client, every time.Duration, out *
 			out.fail("cert renew", err)
 		}
 		wait = min(b.next(), every)
+	}
+}
+
+// inventoryRefresh resends an unchanged inventory so the controller's inventory_at stays recent.
+const inventoryRefresh = time.Hour
+
+// inventoryLoop sends the inventory at start, after every job and every interval, whenever it
+// changed (and hourly regardless).
+func inventoryLoop(ctx context.Context, c *client.Client, col inventory.Collector, every time.Duration, now <-chan struct{}, log *slog.Logger) {
+	var last []byte
+	var lastSent time.Time
+	send := func() {
+		inv := col.Collect(ctx)
+		b, _ := json.Marshal(inv)
+		if bytes.Equal(b, last) && time.Since(lastSent) < inventoryRefresh {
+			return
+		}
+		if err := c.PutInventory(ctx, inv); err != nil {
+			if ctx.Err() == nil {
+				log.Debug("inventory not sent; retrying later", "err", err)
+			}
+			return
+		}
+		last, lastSent = b, time.Now()
+	}
+	send()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-now:
+		}
+		send()
 	}
 }

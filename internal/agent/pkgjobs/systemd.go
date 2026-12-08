@@ -22,6 +22,10 @@ type System interface {
 	UnitLog(ctx context.Context, unit string) string
 	// RestartAgent asks systemd to restart dba-agent without waiting for it.
 	RestartAgent(ctx context.Context) error
+	// EnableNow enables and starts a unit (e.g. node_exporter.service).
+	EnableNow(ctx context.Context, unit string) error
+	// UnitStatus reports whether a unit is active and enabled.
+	UnitStatus(ctx context.Context, unit string) (active, enabled bool)
 }
 
 // Systemd is System on a systemd host.
@@ -69,4 +73,18 @@ func (Systemd) UnitLog(ctx context.Context, unit string) string {
 
 func (s Systemd) RestartAgent(ctx context.Context) error {
 	return exec.CommandContext(ctx, "systemctl", "--no-block", "restart", s.Service).Run()
+}
+
+func (Systemd) EnableNow(ctx context.Context, unit string) error {
+	out, err := exec.CommandContext(ctx, "systemctl", "enable", "--now", unit).CombinedOutput()
+	if err != nil {
+		return errors.New("systemctl enable --now " + unit + ": " + strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (Systemd) UnitStatus(ctx context.Context, unit string) (bool, bool) {
+	a := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() == nil
+	e := exec.CommandContext(ctx, "systemctl", "is-enabled", "--quiet", unit).Run() == nil
+	return a, e
 }

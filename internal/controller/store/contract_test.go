@@ -770,3 +770,38 @@ func TestContractCompat(t *testing.T) {
 		}
 	})
 }
+
+func TestContractInventory(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		a := mustAgent(t, s, "a-inv", "db-inv")
+		inv := api.Inventory{OSRelease: "Amazon Linux 2023", MetricsPort: 9900,
+			Packages:  []api.InstalledPackage{{Name: "dba-agent", EVR: "2:0.2.0-1.DBA", Arch: "x86_64"}},
+			Exporters: []api.ExporterStatus{{Name: "node_exporter", Port: 9100, EVR: "2:1.13.1-1.DBA", Active: true, Enabled: true}}}
+		if err := s.SetInventory(ctx, a.ID, inv, t0); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetAgent(ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Inventory == nil || got.InventoryAt == nil || !got.InventoryAt.Equal(t0) ||
+			got.Inventory.Exporters[0].Name != "node_exporter" || got.Inventory.Packages[0].EVR != "2:0.2.0-1.DBA" {
+			t.Fatalf("inventory: %+v at %v", got.Inventory, got.InventoryAt)
+		}
+		// re-enrollment (upsert) keeps it; heartbeats too
+		a.CertSerial = "s-new"
+		if err := s.UpsertAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.TouchAgent(ctx, a.ID, api.HeartbeatRequest{AgentVersion: "0.2.0"}, t0.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		all, _ := s.ListAgents(ctx)
+		if len(all) != 1 || all[0].Inventory == nil || all[0].Inventory.MetricsPort != 9900 {
+			t.Fatalf("after upsert: %+v", all)
+		}
+		if err := s.SetInventory(ctx, "nope", inv, t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unknown agent: %v", err)
+		}
+	})
+}

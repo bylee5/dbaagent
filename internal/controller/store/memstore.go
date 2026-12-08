@@ -72,7 +72,25 @@ func (m *Mem) UpsertAgent(_ context.Context, a api.Agent) error {
 			return fmt.Errorf("%w: hostname %s already registered as %s", ErrConflict, a.Hostname, id)
 		}
 	}
+	if old, ok := m.agents[a.ID]; ok { // like MySQL: the upsert does not touch the inventory
+		a.Inventory, a.InventoryAt = old.Inventory, old.InventoryAt
+	} else {
+		a.Inventory, a.InventoryAt = nil, nil
+	}
 	m.agents[a.ID] = a
+	return nil
+}
+
+func (m *Mem) SetInventory(_ context.Context, id string, inv api.Inventory, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[id]
+	if !ok {
+		return ErrNotFound
+	}
+	at = at.UTC()
+	a.Inventory, a.InventoryAt = &inv, &at
+	m.agents[id] = a
 	return nil
 }
 

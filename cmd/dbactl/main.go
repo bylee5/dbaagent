@@ -158,8 +158,69 @@ func agentCmd() *cobra.Command {
 			return w.Flush()
 		},
 	}
-	c.AddCommand(token, list)
+	get := &cobra.Command{
+		Use:   "get <host>",
+		Short: "Show an agent and its inventory (packages, exporters)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			as, err := cl().ListAgents(cmd.Context())
+			if err != nil {
+				return err
+			}
+			for _, a := range as {
+				if a.Hostname != args[0] {
+					continue
+				}
+				if asJSON {
+					return printJSON(a)
+				}
+				printAgent(a)
+				return nil
+			}
+			return fmt.Errorf("no agent %q that you can see", args[0])
+		},
+	}
+	c.AddCommand(token, list, get)
 	return c
+}
+
+func printAgent(a api.Agent) {
+	status := "online"
+	if a.OfflineSince != nil {
+		status = "OFFLINE since " + ts(a.OfflineSince)
+	}
+	fmt.Printf("host:         %s (%s)\nid:           %s\nstatus:       %s, last seen %s\n", a.Hostname, a.Env, a.ID, status, ts(&a.LastSeen))
+	fmt.Printf("agent:        %s %s/%s\ncertificate:  expires %s\n", a.AgentVersion, a.OS, a.Arch, ts(&a.CertNotAfter))
+	inv := a.Inventory
+	if inv == nil {
+		fmt.Println("inventory:    (not reported yet)")
+		return
+	}
+	fmt.Printf("inventory:    reported %s\nos:           %s (kernel %s)\n", ts(a.InventoryAt), inv.OSRelease, inv.Kernel)
+	if inv.MetricsPort > 0 {
+		fmt.Printf("metrics:      :%d/metrics\n", inv.MetricsPort)
+	} else {
+		fmt.Println("metrics:      disabled")
+	}
+	w := table()
+	fmt.Fprintln(w, "\nPACKAGE\tVERSION\tARCH")
+	for _, p := range inv.Packages {
+		fmt.Fprintf(w, "%s\t%s\t%s\n", p.Name, p.EVR, p.Arch)
+	}
+	if len(inv.Exporters) > 0 {
+		fmt.Fprintln(w, "\nEXPORTER\tVERSION\tPORT\tSTATE")
+		for _, x := range inv.Exporters {
+			st := "inactive"
+			if x.Active {
+				st = "active"
+			}
+			if !x.Enabled {
+				st += ", not enabled"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", x.Name, x.EVR, x.Port, st)
+		}
+	}
+	_ = w.Flush()
 }
 
 // ---------- job ----------

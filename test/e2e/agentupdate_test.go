@@ -26,6 +26,23 @@ type fakeSystemd struct {
 	stop    func() // stops the current agent process
 	units   []string
 	restart int
+	enabled map[string]bool
+}
+
+func (s *fakeSystemd) EnableNow(_ context.Context, unit string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.enabled == nil {
+		s.enabled = map[string]bool{}
+	}
+	s.enabled[unit] = true
+	return nil
+}
+
+func (s *fakeSystemd) UnitStatus(_ context.Context, unit string) (bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.enabled[unit], s.enabled[unit]
 }
 
 func (s *fakeSystemd) Available() error { return nil }
@@ -121,7 +138,7 @@ func TestAgentUpdateAcrossRestart(t *testing.T) {
 	}
 
 	// already current: nothing launched
-	if j := createAndWait(t, e, "db-upd", ``); j.State != api.JobSucceeded || !strings.Contains(string(j.Result), `"changed":false`) {
+	if j := createAndWait(t, e, "db-upd", ``); j.State != api.JobSucceeded || !strings.Contains(strings.ReplaceAll(string(j.Result), " ", ""), `"changed":false`) {
 		t.Fatalf("no-op update: %s %s", j.State, j.Result)
 	}
 	if j := createAndWait(t, e, "db-upd", `{"version":"0.1.0"}`); j.State != api.JobFailed || !strings.Contains(j.Message, "allow_downgrade") {

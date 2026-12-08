@@ -102,6 +102,8 @@ type Store interface {
 	// heartbeat (or enrollment) is before cutoff. It reports whether this call marked it, so
 	// with several controllers only one reports the transition.
 	MarkAgentOffline(ctx context.Context, id string, cutoff, at time.Time) (bool, error)
+	// SetInventory records the agent's inventory report.
+	SetInventory(ctx context.Context, id string, inv api.Inventory, at time.Time) error
 	// ExpireJobs moves every PENDING job whose not_after has passed to EXPIRED and returns them.
 	ExpireJobs(ctx context.Context, now time.Time) ([]api.Job, error)
 	// SetPendingCert records a renewed certificate, provided cur is still the agent's current

@@ -276,13 +276,24 @@ func (m *MySQL) ConsumeEnrollToken(ctx context.Context, hash string, at time.Tim
 const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, cert_not_after,
 	pending_serial, pending_not_after, enrolled_at, last_seen, offline_since`
 
+// agentSelect adds the columns UpsertAgent never writes.
+const agentSelect = agentCols + `, inventory, inventory_at`
+
 type scanner interface{ Scan(...any) error }
 
 func scanAgent(s scanner) (api.Agent, error) {
 	var a api.Agent
-	var seen, notAfter, pendNotAfter, offline sql.NullTime
+	var seen, notAfter, pendNotAfter, offline, invAt sql.NullTime
+	var inv []byte
 	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &notAfter,
-		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline)
+		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt)
+	if err == nil && len(inv) > 0 {
+		a.Inventory = &api.Inventory{}
+		if jerr := json.Unmarshal(inv, a.Inventory); jerr != nil {
+			a.Inventory = nil
+		}
+		a.InventoryAt = ptrTime(invAt)
+	}
 	a.OfflineSince = ptrTime(offline)
 	a.LastSeen, a.CertNotAfter, a.PendingNotAfter = zeroTime(seen), zeroTime(notAfter), zeroTime(pendNotAfter)
 	return a, mapErr(err)
@@ -310,15 +321,15 @@ func (m *MySQL) UpsertAgent(ctx context.Context, a api.Agent) error {
 }
 
 func (m *MySQL) GetAgent(ctx context.Context, id string) (api.Agent, error) {
-	return scanAgent(m.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))
+	return scanAgent(m.db.QueryRowContext(ctx, `SELECT `+agentSelect+` FROM agents WHERE id = ?`, id))
 }
 
 func (m *MySQL) GetAgentByHostname(ctx context.Context, hostname string) (api.Agent, error) {
-	return scanAgent(m.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE hostname = ?`, hostname))
+	return scanAgent(m.db.QueryRowContext(ctx, `SELECT `+agentSelect+` FROM agents WHERE hostname = ?`, hostname))
 }
 
 func (m *MySQL) ListAgents(ctx context.Context) ([]api.Agent, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT `+agentCols+` FROM agents ORDER BY hostname`)
+	rows, err := m.db.QueryContext(ctx, `SELECT `+agentSelect+` FROM agents ORDER BY hostname`)
 	if err != nil {
 		return nil, err
 	}
@@ -347,6 +358,24 @@ func (m *MySQL) TouchAgent(ctx context.Context, id string, hb api.HeartbeatReque
 		return err
 	})
 	return was, err
+}
+
+func (m *MySQL) SetInventory(ctx context.Context, id string, inv api.Inventory, at time.Time) error {
+	b, err := json.Marshal(inv)
+	if err != nil {
+		return err
+	}
+	res, err := m.db.ExecContext(ctx, `UPDATE agents SET inventory=?, inventory_at=? WHERE id=?`, b, ut(at), id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		var one int
+		if err := m.db.QueryRowContext(ctx, `SELECT 1 FROM agents WHERE id=?`, id).Scan(&one); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
 }
 
 func (m *MySQL) MarkAgentOffline(ctx context.Context, id string, cutoff, at time.Time) (bool, error) {
