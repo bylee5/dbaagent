@@ -13,14 +13,30 @@ build_dba_rpms() {
   repo.sh add dba-agent0 /root/rpmbuild/RPMS/x86_64/dba-agent-*.rpm
 }
 
-# setup_controller : rpm 설치, memory store, admin alice
+# build_node_exporter_rpms <versions...> : rpmbuilder 의 node-exporter1 spec 과 공식 tarball 로 rpm 을 만들어
+# node-exporter1 저장소에 넣음 (인터넷 필요)
+build_node_exporter_rpms() {
+  local raw=https://raw.githubusercontent.com/bylee5/rpmbuilder/main/packages/prometheus/node-exporter1
+  mkdir -p /root/ne && cd /root/ne
+  for f in node-exporter1.spec node_exporter.service node-exporter.env; do curl -sfO "$raw/$f"; done
+  cp node_exporter.service node-exporter.env /root/rpmbuild/SOURCES/
+  for v in "$@"; do
+    curl -sfL -o /root/rpmbuild/SOURCES/node_exporter-$v.linux-amd64.tar.gz       "https://github.com/prometheus/node_exporter/releases/download/v$v/node_exporter-$v.linux-amd64.tar.gz"
+    rpmbuild -bb --define "dist .DBA" --define "app_ver $v" node-exporter1.spec >/tmp/ne.log 2>&1 || { tail -20 /tmp/ne.log; exit 1; }
+  done
+  repo.sh add node-exporter1 /root/rpmbuild/RPMS/x86_64/node-exporter-*.rpm
+  cd - >/dev/null
+}
+
+# setup_controller : rpm 설치, memory store, admin alice.
+#   CTRL_HOST: agent 가 접속할 이름 (기본 localhost), CTRL_EXTRA: controller.yaml 에 덧붙일 내용
 setup_controller() {
   dnf -y -q install /root/rpmbuild/RPMS/x86_64/dba-controller-0.1.0-1.DBA.x86_64.rpm
   useradd -m -G dba-operators alice
-  cat > /etc/dba-controller/controller.yaml <<'YAML'
+  cat > /etc/dba-controller/controller.yaml <<YAML
 agent_listen: ":8443"
-server_names: [localhost]
-controller_url: https://localhost:8443
+server_names: [localhost, ${CTRL_HOST:-localhost}]
+controller_url: https://${CTRL_HOST:-localhost}:8443
 operator_socket: /run/dba-controller/api.sock
 operator_group: dba-operators
 state_dir: /var/lib/dba-controller
@@ -28,6 +44,7 @@ master_key_file: /etc/dba-controller/keys/master.key
 store:
   type: memory
 admins: [alice]
+${CTRL_EXTRA:-}
 YAML
   systemctl start dba-controller
   for _ in $(seq 50); do [ -S /run/dba-controller/api.sock ] && break; sleep 0.2; done

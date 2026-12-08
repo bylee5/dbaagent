@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -167,6 +168,9 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := agentFrom(r)
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		req.Address = host
+	}
 	was, err := s.store.TouchAgent(r.Context(), a.ID, req, s.now())
 	if err != nil {
 		s.storeErr(w, err)

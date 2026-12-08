@@ -89,7 +89,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 	}
 
-	m := metrics.New(version, string(cfg.Env), cfg.Hostname, func() time.Time { return c.Certificate().NotAfter })
+	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
 	out.onState = m.Contact
 	metricsPort := 0
 	var metricsLn net.Listener

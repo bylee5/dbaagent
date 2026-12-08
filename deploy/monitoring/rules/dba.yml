@@ -1,0 +1,84 @@
+# /etc/prometheus/rules/dba.yml (DESIGN 9.2). Severity is critical in prod, warning elsewhere;
+# alertmanager.yml routes on it. Agent offline (no heartbeat) is alerted by the controller
+# itself through Slack; these rules cover what only the scrapes can see.
+groups:
+  - name: dba-fleet
+    rules:
+      - alert: DBAControllerDown
+        expr: up{job="dba-controller"} == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "dba-controller가 응답하지 않음 ({{ $labels.instance }})"
+          description: "Prometheus가 3분 넘게 controller의 /metrics를 수집하지 못했습니다. 이 동안 대상 목록(http_sd)도 갱신되지 않습니다."
+
+      - alert: DBAControllerStoreDown
+        expr: dba_controller_store_up == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "controller가 메타데이터 DB를 읽지 못함"
+          description: "dba_controller_store_up이 3분 넘게 0입니다. controller 서버의 MySQL을 확인하세요."
+
+      - alert: DBAServiceDiscoveryFailing
+        expr: increase(prometheus_sd_http_failures_total[10m]) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "controller에서 대상 목록을 가져오지 못함"
+          description: "http_sd 요청이 계속 실패합니다. prometheus.token, dba-ca.crt, 보안 그룹 9443을 확인하세요."
+
+      - alert: DBAAgentDown
+        expr: up{job="dba-agent"} == 0
+        for: 5m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: dba-agent /metrics 수집 실패"
+          description: "5분 넘게 {{ $labels.instance }}의 dba-agent /metrics(9900)에 접속하지 못했습니다. 서비스와 보안 그룹을 확인하세요."
+
+      - alert: DBAAgentControllerDisconnected
+        expr: dba_agent_controller_connected == 0
+        for: 10m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: agent가 controller에 연결하지 못함"
+          description: "agent는 살아 있지만 10분 넘게 controller와 통신하지 못했습니다. 작업을 받을 수 없습니다."
+
+      - alert: DBAAgentCertExpiring
+        expr: dba_agent_cert_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: agent 인증서 만료 {{ $value | humanizeDuration }} 전"
+          description: "자동 갱신이 동작하지 않고 있습니다. agent 로그를 확인하고, 만료되면 재등록(enroll)해야 합니다."
+
+      - alert: DBAExporterDown
+        expr: up{job=~"node|mysqld|mongodb"} == 0
+        for: 5m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: {{ $labels.job }} exporter 수집 실패"
+          description: "설치된 exporter가 5분 넘게 응답하지 않습니다. dbactl agent get {{ $labels.hostname }} 으로 서비스 상태를 확인하세요."
+
+      - alert: DBADiskUsageHigh
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs"}
+             / node_filesystem_size_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs"}) > 0.85
+        for: 10m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: {{ $labels.mountpoint }} 사용률 {{ $value | humanizePercentage }}"
+          description: "디스크 사용률이 85%를 넘었습니다. 백업 스테이징과 binlog 보존을 확인하세요."
+
+  # M3 (backup): uncomment once the agent exports these.
+  # - name: dba-backup
+  #   rules:
+  #     - alert: DBABackupMissing
+  #       expr: time() - dba_backup_last_success_timestamp_seconds > 26 * 3600
+  #       labels:
+  #         severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'

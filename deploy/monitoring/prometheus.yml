@@ -1,0 +1,66 @@
+# /etc/prometheus/prometheus.yml on the monitoring EC2 (DESIGN 9.2, docs/deploy-monitoring.md).
+# Targets come from the controller (http_sd): every enrolled agent and the exporters its
+# inventory reports. Replace dba-controller.internal.example with the controller's name.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9093"]
+
+# Every dba job uses the controller's CA (ca.crt) and the token from its prometheus.token.
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  - job_name: dba-controller
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/dba-ca.crt
+    authorization:
+      credentials_file: /etc/prometheus/dba-sd.token
+    static_configs:
+      - targets: ["dba-controller.internal.example:9443"]
+        labels: {instance: dba-controller}
+
+  - job_name: dba-agent
+    http_sd_configs:
+      - url: https://dba-controller.internal.example:9443/sd/v1/targets?type=agent
+        refresh_interval: 60s
+        tls_config:
+          ca_file: /etc/prometheus/dba-ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/dba-sd.token
+
+  - job_name: node
+    http_sd_configs:
+      - url: https://dba-controller.internal.example:9443/sd/v1/targets?type=node_exporter
+        refresh_interval: 60s
+        tls_config:
+          ca_file: /etc/prometheus/dba-ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/dba-sd.token
+
+  - job_name: mysqld
+    http_sd_configs:
+      - url: https://dba-controller.internal.example:9443/sd/v1/targets?type=mysqld_exporter
+        refresh_interval: 60s
+        tls_config:
+          ca_file: /etc/prometheus/dba-ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/dba-sd.token
+
+  - job_name: mongodb
+    http_sd_configs:
+      - url: https://dba-controller.internal.example:9443/sd/v1/targets?type=mongodb_exporter
+        refresh_interval: 60s
+        tls_config:
+          ca_file: /etc/prometheus/dba-ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/dba-sd.token

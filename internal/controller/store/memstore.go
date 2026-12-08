@@ -72,10 +72,10 @@ func (m *Mem) UpsertAgent(_ context.Context, a api.Agent) error {
 			return fmt.Errorf("%w: hostname %s already registered as %s", ErrConflict, a.Hostname, id)
 		}
 	}
-	if old, ok := m.agents[a.ID]; ok { // like MySQL: the upsert does not touch the inventory
-		a.Inventory, a.InventoryAt = old.Inventory, old.InventoryAt
+	if old, ok := m.agents[a.ID]; ok { // like MySQL: the upsert does not touch these
+		a.Inventory, a.InventoryAt, a.Address = old.Inventory, old.InventoryAt, old.Address
 	} else {
-		a.Inventory, a.InventoryAt = nil, nil
+		a.Inventory, a.InventoryAt, a.Address = nil, nil, ""
 	}
 	m.agents[a.ID] = a
 	return nil
@@ -135,6 +135,9 @@ func (m *Mem) TouchAgent(_ context.Context, id string, hb api.HeartbeatRequest, 
 	}
 	was := a.OfflineSince
 	a.LastSeen, a.AgentVersion, a.OS, a.Arch, a.OfflineSince = now, hb.AgentVersion, hb.OS, hb.Arch, nil
+	if hb.Address != "" {
+		a.Address = hb.Address
+	}
 	m.agents[id] = a
 	return was, nil
 }

@@ -5,6 +5,7 @@
 #   sh test/linux/run.sh pkgmgr       DnfProvider: 서명 저장소, 설치·업데이트·다운그레이드, 계열 충돌
 #   sh test/linux/run.sh agentupdate  rpm 으로 설치한 controller·agent 에서 dbactl 로 agent_update
 #   sh test/linux/run.sh exporter     rpmbuilder node-exporter1 spec 으로 만든 rpm 을 exporter_install/update
+#   sh test/linux/run.sh monitoring   controller http_sd·/metrics 를 실제 Prometheus·Alertmanager·Grafana 로 수집
 #
 # docker 와 go 가 필요하다. 컨테이너 이름: dbaagent-linux-test (끝나면 지움, KEEP=1 이면 남김)
 # =============================================================================
@@ -19,10 +20,21 @@ OUT="$ROOT/bin/linux-test"
 mkdir -p "$OUT"
 
 docker build -q -t "$IMAGE" "$DROOT/test/linux" >/dev/null || { docker build -t "$IMAGE" "$DROOT/test/linux"; exit 1; }
-docker rm -f "$NAME" >/dev/null 2>&1 || true
-docker run -d --name "$NAME" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+NET=dbaagent-mon
+MON="dbaagent-mon-prom dbaagent-mon-am dbaagent-mon-grafana"
+cleanup() {
+  docker rm -f "$NAME" $MON >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+}
+cleanup
+netargs=()
+if [ "${1:-}" = monitoring ]; then
+  docker network create "$NET" >/dev/null
+  netargs=(--network "$NET" --hostname dbatest --network-alias dbatest)
+fi
+docker run -d --name "$NAME" "${netargs[@]}" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   --tmpfs /run --tmpfs /tmp "$IMAGE" >/dev/null
-[ "${KEEP:-0}" = 1 ] || trap 'docker rm -f "$NAME" >/dev/null 2>&1' EXIT
+[ "${KEEP:-0}" = 1 ] || trap cleanup EXIT
 for _ in $(seq 50); do docker exec "$NAME" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 0.2; done
 
 put() { # put <local file> <container path>
@@ -44,7 +56,7 @@ case "${1:-}" in
       MODE=unsigned repo.sh fake unsigned0 unsigned-pkg 1.0'
     docker exec -e DBA_TEST_DNF_BASE=http://127.0.0.1:8080 "$NAME" \
       pkgmgr.test -test.run 'Integration' -test.v ;;
-  agentupdate|exporter)
+  agentupdate|exporter|monitoring)
     # release tarballs, then rpms built in the container from packaging/rpm
     vers="0.1.0 0.1.1"
     for v in $vers; do (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null); done
@@ -55,6 +67,7 @@ case "${1:-}" in
     put "$ROOT/packaging/rpm/dba-controller0/dba-controller0.spec" /root/specs/dba-controller0.spec
     put "$ROOT/test/linux/lib.sh" /usr/local/bin/lib.sh
     put "$ROOT/test/linux/$1.sh" "/usr/local/bin/$1.sh"
-    docker exec "$NAME" "$1.sh" ;;
-  *) sed -n '3,11p' "$0"; exit 1 ;;
+    docker exec "$NAME" "$1.sh"
+    if [ "$1" = monitoring ]; then bash "$ROOT/test/linux/monitoring-host.sh" "$NAME" "$NET" "$OUT/mon"; fi ;;
+  *) sed -n '3,12p' "$0"; exit 1 ;;
 esac

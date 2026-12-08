@@ -3,18 +3,9 @@
 # 실제 node_exporter rpm 두 버전을 만들어 서명 저장소에 넣고, dbactl 로 설치·업데이트한다.
 set -euo pipefail
 . /usr/local/bin/lib.sh
-RAW=https://raw.githubusercontent.com/bylee5/rpmbuilder/main/packages/prometheus/node-exporter1
 
 step "node-exporter rpm (rpmbuilder spec, 공식 릴리스 tarball)"
-mkdir -p /root/ne && cd /root/ne
-for f in node-exporter1.spec node_exporter.service node-exporter.env; do curl -sfO "$RAW/$f"; done
-cp node_exporter.service node-exporter.env /root/rpmbuild/SOURCES/
-for v in 1.13.0 1.13.1; do
-  curl -sfL -o /root/rpmbuild/SOURCES/node_exporter-$v.linux-amd64.tar.gz \
-    "https://github.com/prometheus/node_exporter/releases/download/v$v/node_exporter-$v.linux-amd64.tar.gz"
-  rpmbuild -bb --define "dist .DBA" --define "app_ver $v" node-exporter1.spec >/tmp/ne.log 2>&1 || { tail -20 /tmp/ne.log; exit 1; }
-done
-repo.sh add node-exporter1 /root/rpmbuild/RPMS/x86_64/node-exporter-*.rpm
+build_node_exporter_rpms 1.13.0 1.13.1
 
 step "controller and agent"
 build_dba_rpms 0.1.1

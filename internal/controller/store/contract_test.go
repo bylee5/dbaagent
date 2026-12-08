@@ -793,12 +793,15 @@ func TestContractInventory(t *testing.T) {
 		if err := s.UpsertAgent(ctx, a); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.TouchAgent(ctx, a.ID, api.HeartbeatRequest{AgentVersion: "0.2.0"}, t0.Add(time.Minute)); err != nil {
+		if _, err := s.TouchAgent(ctx, a.ID, api.HeartbeatRequest{AgentVersion: "0.2.0", Address: "10.0.1.5"}, t0.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.TouchAgent(ctx, a.ID, api.HeartbeatRequest{AgentVersion: "0.2.0"}, t0.Add(2*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 		all, _ := s.ListAgents(ctx)
-		if len(all) != 1 || all[0].Inventory == nil || all[0].Inventory.MetricsPort != 9900 {
-			t.Fatalf("after upsert: %+v", all)
+		if len(all) != 1 || all[0].Inventory == nil || all[0].Inventory.MetricsPort != 9900 || all[0].Address != "10.0.1.5" {
+			t.Fatalf("after upsert and heartbeats: %+v", all)
 		}
 		if err := s.SetInventory(ctx, "nope", inv, t0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("unknown agent: %v", err)

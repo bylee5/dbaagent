@@ -43,3 +43,13 @@ admins:
 #  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml
 offline_after: 5m       # no heartbeat for this long -> agent offline alert
 monitor_interval: 30s
+
+# Prometheus on the monitoring EC2 reads scrape targets (http_sd) and the controller's own
+# /metrics here (DESIGN 9.2, docs/deploy-monitoring.md). TLS with the controller certificate
+# (Prometheus pins ca.crt) and a bearer token; open the port only to the monitoring EC2.
+# Create the token first; the controller refuses to start without it:
+#   openssl rand -hex 32 > /etc/dba-controller/secrets/prometheus.token
+#   chown dba-controller: /etc/dba-controller/secrets/prometheus.token; chmod 600 ...
+#prometheus:
+#  listen: ":9443"
+#  token_file: /etc/dba-controller/secrets/prometheus.token

@@ -53,6 +53,9 @@ type HeartbeatRequest struct {
 	OS           string   `json:"os"`
 	Arch         string   `json:"arch"`
 	RunningJobs  []string `json:"running_jobs,omitempty"`
+	// Address is set by the controller from the connection (the IP Prometheus scrapes); an
+	// agent cannot send it.
+	Address string `json:"-"`
 }
 
 // HeartbeatResponse lets the agent detect clock skew.
@@ -180,6 +183,8 @@ type Agent struct {
 	LastSeen        time.Time `json:"last_seen,omitempty"`
 	// OfflineSince is set when heartbeats stopped (controller offline_after).
 	OfflineSince *time.Time `json:"offline_since,omitempty"`
+	// Address is the IP the last heartbeat came from; http_sd targets use it.
+	Address string `json:"address,omitempty"`
 	// Inventory is the agent's last report (PUT /v1/agents/{id}/inventory).
 	Inventory   *Inventory `json:"inventory,omitempty"`
 	InventoryAt *time.Time `json:"inventory_at,omitempty"`

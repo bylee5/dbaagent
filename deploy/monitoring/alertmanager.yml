@@ -1,0 +1,40 @@
+# /etc/alertmanager/alertmanager.yml on the monitoring EC2 (DESIGN 9.2).
+# Slack webhook URLs stay out of this file: one file per channel, 0640 root:alertmanager.
+#   /etc/alertmanager/slack-prod.url     #dba-alert-prod (critical, prod)
+#   /etc/alertmanager/slack-default.url  #dba-alert (everything else)
+route:
+  receiver: slack-default
+  group_by: [alertname, env]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['env="prod"', 'severity="critical"']
+      receiver: slack-prod
+      repeat_interval: 1h
+    # the controller has no env label; its alerts concern every env
+    - matchers: ['alertname=~"DBAController.*"']
+      receiver: slack-prod
+      repeat_interval: 1h
+
+# A host that is down makes its exporters' alerts noise.
+inhibit_rules:
+  - source_matchers: ['alertname="DBAAgentDown"']
+    target_matchers: ['alertname="DBAExporterDown"']
+    equal: [hostname]
+  - source_matchers: ['alertname="DBAControllerDown"']
+    target_matchers: ['alertname="DBAServiceDiscoveryFailing"']
+
+receivers:
+  - name: slack-prod
+    slack_configs:
+      - api_url_file: /etc/alertmanager/slack-prod.url
+        send_resolved: true
+        title: '{{ if eq .Status "firing" }}🔴{{ else }}✅{{ end }} [{{ .CommonLabels.env | toUpper }}] {{ .CommonLabels.alertname }} ({{ len .Alerts }})'
+        text: '{{ range .Alerts }}• {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+  - name: slack-default
+    slack_configs:
+      - api_url_file: /etc/alertmanager/slack-default.url
+        send_resolved: true
+        title: '{{ if eq .Status "firing" }}🟠{{ else }}✅{{ end }} [{{ .CommonLabels.env | toUpper }}] {{ .CommonLabels.alertname }} ({{ len .Alerts }})'
+        text: '{{ range .Alerts }}• {{ .Annotations.summary }}{{ "\n" }}{{ end }}'

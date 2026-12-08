@@ -65,6 +65,16 @@ type Config struct {
 	// MonitorInterval is how often offline agents, expired jobs and expiring certificates
 	// are checked.
 	MonitorInterval Duration `yaml:"monitor_interval"`
+	// Prometheus serves http_sd targets and the controller's /metrics (DESIGN 9.2).
+	Prometheus PrometheusConfig `yaml:"prometheus"`
+}
+
+// PrometheusConfig is the listener the monitoring EC2 scrapes; empty Listen disables it.
+type PrometheusConfig struct {
+	// Listen, e.g. ":9443". TLS with the controller's server certificate.
+	Listen string `yaml:"listen"`
+	// TokenFile holds the bearer token Prometheus sends (0600, dba-controller).
+	TokenFile string `yaml:"token_file"`
 }
 
 // SlackConfig points at the webhook file; empty disables Slack.
@@ -139,6 +149,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("store.type must be mysql or memory (got %q)", c.Store.Type)
 	case c.Store.Type == "mysql" && c.Store.MySQLCnf == "":
 		return errors.New("store.mysql_cnf is required for store.type mysql")
+	case c.Prometheus.Listen != "" && c.Prometheus.TokenFile == "":
+		return errors.New("prometheus.token_file is required with prometheus.listen")
 	}
 	return nil
 }

@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.10 (2026-12-08)
+- 상태: 초안 v0.5.11 (2026-12-08)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.11 | 모니터링 EC2(9.1~9.4): controller Prometheus 리스너(http_sd, `/metrics`, 토큰), agent 주소 기록, 알림 규칙·Alertmanager 라우팅·Grafana 대시보드(`deploy/monitoring/`), `dba_agent_info`에서 env·hostname 라벨 제거 |
 | v0.5.10 | agent 인벤토리(3.2), exporter_install/update(5.1), agent `/metrics` 구현 범위(9.2) |
 | v0.5.9 | agent 자체 업데이트(`agent_update`) 절차(6.6): transient unit에서 dnf 실행, 재시작 후 Job 이어받기 |
 | v0.5.8 | DnfProvider 구현 세부(6.1): OS 저장소는 켜 두고 다른 DBA 저장소만 끔, 저장소 파일 검증, 조회 전용 reposdir. 백업 도구 호환표(6.3)를 rpmbuilder 실제 구성(`mysqlsh` 단일 저장소)에 맞춤. 6.4 저장소 ID 갱신 |
@@ -398,8 +399,7 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 | `mysqlsh` | mysql-shell | done (항상 최신 하나) |
 | `mongodb83`, `mongodb90`, `mongodb-tools100`, `mongosh2` | mongodb, mongodb-tools, mongosh | done |
 | `node-exporter1`, `mysqld-exporter0`, `mongodb-exporter0` | node-exporter, mysqld-exporter, mongodb-exporter | done. 서비스 `node_exporter`(9100), `mysqld_exporter`(9104), `mongodb_exporter`(9216) |
-| `prometheus313`, `grafana13` | prometheus, grafana | done (모니터링 EC2) |
-| `alertmanager0` (안) | alertmanager | **todo**: rpmbuilder에 추가 필요 (모니터링 EC2) |
+| `prometheus313`, `alertmanager0`, `grafana13` | prometheus, alertmanager, grafana | done (모니터링 EC2, `docs/deploy-monitoring.md`) |
 | `windows/windows-exporter0`, `windows/sql-exporter0` | | done (2차) |
 
 - 저장소 ID와 패키지 이름의 대응은 코드의 `internal/catalog`에 둔다.
@@ -617,19 +617,29 @@ backup_id = 20261208T030000Z-<short_uuid>
 ### 9.1 모니터링 서버
 - **별도 EC2**(AL2023)에 Prometheus, Alertmanager, Grafana를 둔다. controller와 분리해서 서로의 장애가 서로에게 번지지 않게 한다. 1대가 prod/stg/dev를 모두 수집하고 `env` 라벨로 구분한다.
 - 패키지는 rpmbuilder로 만들고, **이 서버에도 dba-agent를 설치**한다.
+- 설정 파일은 `deploy/monitoring/`에 있고, 설치 절차는 `docs/deploy-monitoring.md`에 있다. 규칙은 `promtool test rules`로 단위 테스트하고, `test/linux/run.sh monitoring`이 실제 Prometheus·Alertmanager·Grafana 컨테이너로 수집까지 확인한다.
+- 패키지는 rpmbuilder의 `prometheus313`, `alertmanager0`, `grafana13`, `node-exporter1`이다.
 - 보존 기간: 로컬 TSDB 30일(기본). 장기 보관이 필요하면 2차에 Thanos나 Mimir를 검토한다.
 - 크기 추정: 서버 1대당 시계열 약 3~5천 개. 100대 기준 메모리 8GB, 디스크 100GB 수준에서 시작한다.
 
 ### 9.2 수집 대상
 - **exporter**: node_exporter(9100), mysqld_exporter(9104), mongodb_exporter(9216). 2차에 windows_exporter(9182), sql_exporter(9399).
 - **agent `/metrics`** (`metrics_listen`, 기본 `:9900`):
-  - M2에 구현: `dba_agent_info{version,env,hostname}`, `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
+  - M2에 구현: `dba_agent_info{version}`(env·hostname은 http_sd 대상 라벨로 붙음), `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
   - 엔진 Job과 함께 추가(M3·M4): `dba_backup_last_success_timestamp`, `dba_backup_bytes`, `dba_backup_duration_seconds`, `dba_restore_duration_seconds`, `dba_pitr_lag_seconds`(마지막 binlog/oplog 업로드 이후 경과), `dba_s3_upload_bytes_total`.
   - 포트를 열지 못해도 agent는 멈추지 않는다(로그만 남김). Prometheus에서 대상이 down으로 보인다.
-- **controller `/metrics`**: Job 큐 길이, agent 연결 수, 보존 주기 삭제 결과.
-- **대상 탐지**: Prometheus `http_sd_configs`가 controller의 `GET /sd/v1/targets`를 읽는다. 9443 포트, Prometheus 전용 mTLS 또는 토큰을 쓴다. 라벨은 env, hostname, engine, major, role, cluster_id.
+- **controller Prometheus 리스너** (`prometheus.listen`, 예 `:9443`; 비어 있으면 꺼짐):
+  - controller 서버 인증서로 TLS를 쓰고(Prometheus는 `ca.crt`로 검증), 클라이언트 인증서 대신 **bearer 토큰**(`prometheus.token_file`, 0600, 32자 이상)을 확인한다. agent 리스너(mTLS)와 포트를 나눠서 agent 인증서 체계를 건드리지 않는다.
+  - `GET /metrics`: `dba_controller_info{version}`, `dba_controller_agents{env,status}`(online/offline), `dba_controller_jobs{state}`(끝나지 않은 Job), `dba_controller_store_up`(메타데이터 DB 응답), Go·process 기본 지표. 보존 주기 삭제 결과는 M3에서 추가한다.
+- **대상 탐지**: Prometheus `http_sd_configs`가 같은 리스너의 `GET /sd/v1/targets?type=agent|node_exporter|mysqld_exporter|mongodb_exporter`를 읽는다.
+  - 대상 목록은 agent 인벤토리(3.2)에서 만든다. `agent`는 인벤토리의 metrics 포트, exporter는 설치된 것만 넣는다(멈춰 있어도 넣어서 down으로 보이게 한다).
+  - 주소는 **controller가 본 heartbeat의 출발지 IP**(`agents.address`)다. hostname이 DNS에 없어도 되고, NAT·프록시 없이 같은 VPC에 있다는 가정이다. 주소가 아직 없으면 hostname을 쓴다. `dbactl agent get`에 보인다.
+  - 라벨: `instance`(=hostname, IP가 바뀌어도 대시보드·알림이 이어지게), `hostname`, `env`, `agent_id`. engine, major, role, cluster_id는 엔진 install Job이 생기는 M3·M4에서 인벤토리와 함께 추가한다.
+  - agent 지표에는 env·hostname 라벨을 넣지 않는다. 대상 라벨과 겹치면 Prometheus가 `exported_env`처럼 이름을 바꾸기 때문이다.
 
 ### 9.3 기본 알림 (Alertmanager → Slack)
+
+`deploy/monitoring/rules/dba.yml`에 M2 규칙(controller down·메타데이터 DB, http_sd 실패, agent `/metrics` down, agent↔controller 끊김, agent 인증서 14일, exporter down, 디스크 85%)이 있다. 등급은 `env="prod"`이면 critical, 그 외 warning이다. Alertmanager는 prod critical과 controller 알림을 prod 채널로, 나머지를 기본 채널로 보내고, agent down일 때 같은 호스트의 exporter down은 억제한다. 백업·PITR 규칙은 M3에서 지표와 함께 켠다.
 
 | 알림 | 조건 | 등급 |
 |---|---|---|
@@ -660,10 +670,13 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
 - 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 복구 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
 - 감시 주기는 `monitor_interval`(기본 30초). 같은 주기로 not_after가 지난 PENDING Job을 EXPIRED로 바꾼다(전에는 agent가 Job을 가져갈 때만 처리해서 오프라인 agent의 Job이 PENDING으로 남았다).
-- Prometheus의 "agent 끊김"(9.3)은 2차에 agent `/metrics`가 생긴 뒤 중복 경로로 둔다. controller 자체가 죽은 경우는 Prometheus가 알린다.
+- Prometheus의 "agent 끊김"(9.3, `DBAAgentDown`·`DBAAgentControllerDisconnected`)은 이 알림과 일부 겹치는 중복 경로다. controller 자체가 죽은 경우는 Prometheus가 알린다(`DBAControllerDown`).
 
 ### 9.4 네트워크
-- Security Group: 모니터링 EC2에서 각 서버의 exporter 포트와 9900으로 들어오는 연결만 허용한다.
+- Security Group:
+  - DB 서버: 모니터링 EC2에서 9900(agent), 9100·9104·9216(exporter)으로 들어오는 연결만 허용한다.
+  - controller: 모니터링 EC2에서 9443(Prometheus 리스너)만 허용한다. 8443(agent)은 DB 서버와 모니터링 EC2에서 허용한다.
+  - 모니터링 EC2: 3000(Grafana)은 DBA 접속 대역에서만 허용한다. 9090·9093은 열지 않는다(SSH 터널 사용).
 
 ### 9.5 Datadog (중복 수집)
 - Datadog agent(`datadog-agent7`, Windows MSI)는 **Prometheus와 별도로 같은 지표를 수집**한다.

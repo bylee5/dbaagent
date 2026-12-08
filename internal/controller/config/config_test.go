@@ -15,4 +15,8 @@ func TestExampleLoads(t *testing.T) {
 	if c.Slack.WebhooksFile != "" {
 		t.Fatalf("slack.webhooks_file is set in the example: %q", c.Slack.WebhooksFile)
 	}
+	// Likewise the Prometheus listener needs its token file first.
+	if c.Prometheus.Listen != "" {
+		t.Fatalf("prometheus.listen is set in the example: %q", c.Prometheus.Listen)
+	}
 }

@@ -191,6 +191,9 @@ func printAgent(a api.Agent) {
 	}
 	fmt.Printf("host:         %s (%s)\nid:           %s\nstatus:       %s, last seen %s\n", a.Hostname, a.Env, a.ID, status, ts(&a.LastSeen))
 	fmt.Printf("agent:        %s %s/%s\ncertificate:  expires %s\n", a.AgentVersion, a.OS, a.Arch, ts(&a.CertNotAfter))
+	if a.Address != "" {
+		fmt.Printf("address:      %s (heartbeat source; Prometheus scrapes it)\n", a.Address)
+	}
 	inv := a.Inventory
 	if inv == nil {
 		fmt.Println("inventory:    (not reported yet)")

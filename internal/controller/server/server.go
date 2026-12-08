@@ -37,7 +37,12 @@ type Server struct {
 	now     func() time.Time
 	notify  *notifier
 	alerts  notify.Notifier
+	// promToken enables the Prometheus listener (cfg.Prometheus.Listen) when set.
+	promToken string
 }
+
+// SetPrometheusToken sets the bearer token of the Prometheus listener.
+func (s *Server) SetPrometheusToken(t string) { s.promToken = t }
 
 // SetNotifier sends controller events to n (Slack). The default discards them.
 func (s *Server) SetNotifier(n notify.Notifier) { s.alerts = n }
@@ -92,6 +97,19 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		agentLn.Close()
 		return err
+	}
+	if s.cfg.Prometheus.Listen != "" {
+		pc, err := s.PrometheusTLSConfig()
+		if err != nil {
+			return err
+		}
+		promLn, err := tls.Listen("tcp", s.cfg.Prometheus.Listen, pc)
+		if err != nil {
+			agentLn.Close()
+			opLn.Close()
+			return err
+		}
+		go s.ServePrometheus(ctx, promLn, s.promToken)
 	}
 	return s.Serve(ctx, agentLn, opLn)
 }

@@ -98,7 +98,7 @@ func TestExporterInventoryMetrics(t *testing.T) {
 		`dba_job_total{state="SUCCEEDED",type="exporter_install"} 1`,
 		`dba_job_total{state="FAILED",type="exporter_update"} 1`,
 		`dba_agent_controller_connected 1`,
-		`dba_agent_info{env="prod",hostname="db-exp",version=`,
+		`dba_agent_info{version=`,
 		`dba_agent_cert_expiry_timestamp_seconds `,
 		`process_resident_memory_bytes`,
 	} {

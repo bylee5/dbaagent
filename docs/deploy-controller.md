@@ -22,7 +22,7 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 |---|---|---|
 | 8443/tcp | agent가 있는 서브넷 대역 | agent → controller (mTLS) |
 | 22/tcp | 운영자 대역 | SSH. dbactl은 SSH로 접속해서 쓴다 |
-| (9443/tcp) | Prometheus EC2 | `/sd`. M2에서 추가한다 |
+| 9443/tcp | 모니터링 EC2 | Prometheus 리스너(http_sd, controller `/metrics`). `docs/deploy-monitoring.md` 2장 |
 
   운영자 API 포트는 **없다**. 네트워크로 열 포트를 만들지 않는다(DESIGN 3.3).
 - Route 53 private zone에 레코드를 만든다. 예: `dba-controller.<내부도메인>` → EC2 private IP. 이 이름이 서버 인증서에 들어가므로, **나중에 바꾸면 모든 agent의 `controller_url`을 바꿔야 한다**. EC2를 다시 만들 때는 IP가 아니라 레코드를 새 IP로 돌린다.

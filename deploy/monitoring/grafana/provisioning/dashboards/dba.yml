@@ -1,0 +1,10 @@
+# /etc/grafana/provisioning/dashboards/dba.yml; the JSON files go to /etc/grafana/dashboards/dba
+apiVersion: 1
+providers:
+  - name: dba
+    folder: DBA
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards/dba

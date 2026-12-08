@@ -24,7 +24,9 @@ type Metrics struct {
 }
 
 // New registers the agent metrics. certNotAfter reports the client certificate's expiry.
-func New(version, env, hostname string, certNotAfter func() time.Time) *Metrics {
+// env and hostname are not labels here: Prometheus adds them from http_sd (DESIGN 9.2), and
+// the same labels on the metric would be renamed exported_env/exported_hostname.
+func New(version string, certNotAfter func() time.Time) *Metrics {
 	reg := prometheus.NewRegistry()
 	m := &Metrics{
 		reg: reg,
@@ -39,8 +41,8 @@ func New(version, env, hostname string, certNotAfter func() time.Time) *Metrics 
 		}),
 	}
 	info := prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "dba_agent_info", Help: "Agent build and identity.",
-		ConstLabels: prometheus.Labels{"version": version, "env": env, "hostname": hostname},
+		Name: "dba_agent_info", Help: "Agent build.",
+		ConstLabels: prometheus.Labels{"version": version},
 	})
 	info.Set(1)
 	cert := prometheus.NewGaugeFunc(prometheus.GaugeOpts{

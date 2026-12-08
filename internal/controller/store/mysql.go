@@ -277,7 +277,7 @@ const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, cert
 	pending_serial, pending_not_after, enrolled_at, last_seen, offline_since`
 
 // agentSelect adds the columns UpsertAgent never writes.
-const agentSelect = agentCols + `, inventory, inventory_at`
+const agentSelect = agentCols + `, inventory, inventory_at, address`
 
 type scanner interface{ Scan(...any) error }
 
@@ -286,7 +286,7 @@ func scanAgent(s scanner) (api.Agent, error) {
 	var seen, notAfter, pendNotAfter, offline, invAt sql.NullTime
 	var inv []byte
 	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &notAfter,
-		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt)
+		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt, &a.Address)
 	if err == nil && len(inv) > 0 {
 		a.Inventory = &api.Inventory{}
 		if jerr := json.Unmarshal(inv, a.Inventory); jerr != nil {
@@ -353,8 +353,9 @@ func (m *MySQL) TouchAgent(ctx context.Context, id string, hb api.HeartbeatReque
 			return mapErr(err)
 		}
 		was = ptrTime(off)
-		_, err := tx.ExecContext(ctx, `UPDATE agents SET last_seen=?, agent_version=?, os=?, arch=?, offline_since=NULL WHERE id=?`,
-			ut(at), hb.AgentVersion, hb.OS, hb.Arch, id)
+		_, err := tx.ExecContext(ctx, `UPDATE agents SET last_seen=?, agent_version=?, os=?, arch=?, offline_since=NULL,
+			address=IF(?='', address, ?) WHERE id=?`,
+			ut(at), hb.AgentVersion, hb.OS, hb.Arch, hb.Address, hb.Address, id)
 		return err
 	})
 	return was, err

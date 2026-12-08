@@ -1,0 +1,86 @@
+# cd deploy/monitoring/tests && promtool test rules dba_test.yml
+rule_files: [../rules/dba.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="dba-agent",instance="db1",hostname="db1",env="prod"}'
+        values: '0x10'
+      - series: 'up{job="dba-agent",instance="db2",hostname="db2",env="dev"}'
+        values: '0x10'
+      - series: 'up{job="dba-agent",instance="db3",hostname="db3",env="prod"}'
+        values: '1x10'
+      - series: 'up{job="node",instance="db1",hostname="db1",env="stg"}'
+        values: '0x10'
+      - series: 'up{job="dba-controller",instance="dba-controller"}'
+        values: '1 1 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DBAAgentDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-agent, instance: db1, hostname: db1, env: prod}
+            exp_annotations:
+              summary: "db1: dba-agent /metrics 수집 실패"
+              description: "5분 넘게 db1의 dba-agent /metrics(9900)에 접속하지 못했습니다. 서비스와 보안 그룹을 확인하세요."
+          - exp_labels: {severity: warning, job: dba-agent, instance: db2, hostname: db2, env: dev}
+            exp_annotations:
+              summary: "db2: dba-agent /metrics 수집 실패"
+              description: "5분 넘게 db2의 dba-agent /metrics(9900)에 접속하지 못했습니다. 서비스와 보안 그룹을 확인하세요."
+      - eval_time: 4m
+        alertname: DBAAgentDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DBAExporterDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: node, instance: db1, hostname: db1, env: stg}
+            exp_annotations:
+              summary: "db1: node exporter 수집 실패"
+              description: "설치된 exporter가 5분 넘게 응답하지 않습니다. dbactl agent get db1 으로 서비스 상태를 확인하세요."
+      - eval_time: 6m
+        alertname: DBAControllerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-controller, instance: dba-controller}
+            exp_annotations:
+              summary: "dba-controller가 응답하지 않음 (dba-controller)"
+              description: "Prometheus가 3분 넘게 controller의 /metrics를 수집하지 못했습니다. 이 동안 대상 목록(http_sd)도 갱신되지 않습니다."
+
+  - interval: 1m
+    input_series:
+      # 90% used on /data, 50% on /
+      - series: 'node_filesystem_avail_bytes{job="node",hostname="db1",env="prod",mountpoint="/data",fstype="xfs"}'
+        values: '10x15'
+      - series: 'node_filesystem_size_bytes{job="node",hostname="db1",env="prod",mountpoint="/data",fstype="xfs"}'
+        values: '100x15'
+      - series: 'node_filesystem_avail_bytes{job="node",hostname="db1",env="prod",mountpoint="/",fstype="xfs"}'
+        values: '50x15'
+      - series: 'node_filesystem_size_bytes{job="node",hostname="db1",env="prod",mountpoint="/",fstype="xfs"}'
+        values: '100x15'
+      # expires in 10 days (at t=0), the other in 60
+      - series: 'dba_agent_cert_expiry_timestamp_seconds{job="dba-agent",hostname="db1",env="dev"}'
+        values: '864000x90'
+      - series: 'dba_agent_cert_expiry_timestamp_seconds{job="dba-agent",hostname="db2",env="dev"}'
+        values: '5184000x90'
+      - series: 'dba_agent_controller_connected{job="dba-agent",hostname="db1",env="prod"}'
+        values: '1 1 0x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DBADiskUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, job: node, hostname: db1, env: prod, mountpoint: /data, fstype: xfs}
+            exp_annotations:
+              summary: "db1: /data 사용률 90%"
+              description: "디스크 사용률이 85%를 넘었습니다. 백업 스테이징과 binlog 보존을 확인하세요."
+      - eval_time: 61m
+        alertname: DBAAgentCertExpiring
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dba-agent, hostname: db1, env: dev}
+            exp_annotations:
+              summary: "db1: agent 인증서 만료 9d 22h 59m 0s 전"
+              description: "자동 갱신이 동작하지 않고 있습니다. agent 로그를 확인하고, 만료되면 재등록(enroll)해야 합니다."
+      - eval_time: 13m
+        alertname: DBAAgentControllerDisconnected
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-agent, hostname: db1, env: prod}
+            exp_annotations:
+              summary: "db1: agent가 controller에 연결하지 못함"
+              description: "agent는 살아 있지만 10분 넘게 controller와 통신하지 못했습니다. 작업을 받을 수 없습니다."

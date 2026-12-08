@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -97,6 +98,20 @@ func run(cfgPath string, log *slog.Logger) error {
 		log.Info("slack notifications enabled", "channels", len(hooks))
 	} else {
 		log.Warn("slack.webhooks_file not set: job failures and offline agents are only logged")
+	}
+	if p := cfg.Prometheus; p.Listen != "" {
+		if err := mycnf.CheckPrivate(p.TokenFile); err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p.TokenFile)
+		if err != nil {
+			return err
+		}
+		tok := strings.TrimSpace(string(b))
+		if len(tok) < 32 {
+			return fmt.Errorf("%s: the token must be at least 32 characters (openssl rand -hex 32)", p.TokenFile)
+		}
+		srv.SetPrometheusToken(tok)
 	}
 	log.Info("dba-controller starting", "version", buildinfo.Version, "ca_fingerprint", ca.Fingerprint())
 	return srv.Run(ctx)
