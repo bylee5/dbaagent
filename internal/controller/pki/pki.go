@@ -33,6 +33,12 @@ type CA struct {
 	key     *ecdsa.PrivateKey
 }
 
+// Exists reports whether dir holds a CA certificate.
+func Exists(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, caCertFile))
+	return err == nil
+}
+
 // LoadOrCreate loads ca.crt/ca.key from dir, creating a new CA (valid 10 years) if absent.
 func LoadOrCreate(dir string) (*CA, error) {
 	certPath, keyPath := filepath.Join(dir, caCertFile), filepath.Join(dir, caKeyFile)

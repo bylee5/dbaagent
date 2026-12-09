@@ -28,11 +28,13 @@ build_node_exporter_rpms() {
   cd - >/dev/null
 }
 
-# setup_controller : rpm 설치, memory store, admin alice.
+# setup_controller : rpm 설치, memory store (CTRL_CNF 가 있으면 그 [client] 파일로 MySQL 메타DB), admin alice.
 #   CTRL_HOST: agent 가 접속할 이름 (기본 localhost), CTRL_EXTRA: controller.yaml 에 덧붙일 내용
 setup_controller() {
   dnf -y -q install /root/rpmbuild/RPMS/x86_64/dba-controller-0.1.0-1.DBA.x86_64.rpm
   useradd -m -G dba-operators alice
+  local store='store: {type: memory}'
+  if [ -n "${CTRL_CNF:-}" ]; then store='store: {type: mysql, mysql_cnf: /etc/dba-controller/secrets/mysql.cnf, database: dba_controller}'; fi
   cat > /etc/dba-controller/controller.yaml <<YAML
 agent_listen: ":8443"
 server_names: [localhost, ${CTRL_HOST:-localhost}]
@@ -41,18 +43,22 @@ operator_socket: /run/dba-controller/api.sock
 operator_group: dba-operators
 state_dir: /var/lib/dba-controller
 master_key_file: /etc/dba-controller/keys/master.key
-store:
-  type: memory
+$store
 admins: [alice]
 ${CTRL_EXTRA:-}
 YAML
+  if [ -n "${CTRL_CNF:-}" ]; then # the metadata DB's [client] file (DESIGN 3.5.5: dba-controller 0600)
+    printf '%s\n' "$CTRL_CNF" > /etc/dba-controller/secrets/mysql.cnf
+    chown dba-controller: /etc/dba-controller/secrets/mysql.cnf; chmod 600 /etc/dba-controller/secrets/mysql.cnf
+  fi
   if [ -n "${CTRL_ENV:-}" ]; then # e.g. S3 credentials for retention
     mkdir -p /etc/systemd/system/dba-controller.service.d
     { echo "[Service]"; for kv in $CTRL_ENV; do echo "Environment=$kv"; done; } > /etc/systemd/system/dba-controller.service.d/test-env.conf
     systemctl daemon-reload
   fi
   systemctl start dba-controller
-  for _ in $(seq 50); do [ -S /run/dba-controller/api.sock ] && break; sleep 0.2; done
+  for _ in $(seq 300); do [ -S /run/dba-controller/api.sock ] && break; sleep 0.2; done  # a MySQL store migrates first
+  [ -S /run/dba-controller/api.sock ] || { journalctl -u dba-controller -n 20 --no-pager; exit 1; }
   as_alice "dbactl whoami"
 }
 

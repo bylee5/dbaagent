@@ -79,7 +79,8 @@ func Export(paths []string, passphrase string, workFactor int) ([]byte, error) {
 }
 
 // Restore decrypts a key backup and writes its files under root (use "/" for their
-// original paths). Existing files are not overwritten unless force is set.
+// original paths). Existing files are not overwritten unless force is set. Each file gets the
+// owner of the directory it is written into (on a rebuilt controller: dba-controller).
 func Restore(backup []byte, passphrase, root string, force bool) ([]BackupFile, error) {
 	id, err := age.NewScryptIdentity(passphrase)
 	if err != nil {
@@ -112,6 +113,9 @@ func Restore(backup []byte, passphrase, root string, force bool) ([]BackupFile, 
 		}
 		_ = os.Chmod(dst, 0o600) // a 0400 file must be writable to be replaced in place
 		if err := os.WriteFile(dst, f.Data, f.Mode); err != nil {
+			return nil, err
+		}
+		if err := ownLikeDir(dst); err != nil {
 			return nil, err
 		}
 		if err := os.Chmod(dst, f.Mode); err != nil {

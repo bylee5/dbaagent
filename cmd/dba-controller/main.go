@@ -63,12 +63,10 @@ func run(cfgPath string, log *slog.Logger) error {
 			log.Warn("DEVELOPMENT MODE: every dbactl caller is treated as " + cfg.InsecureDevOperator)
 		}
 	}
-	ca, err := pki.LoadOrCreate(cfg.StateDir)
-	if err != nil {
-		return fmt.Errorf("CA: %w", err)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// the store and the vault first: a rebuilt controller started before its key backup was
+	// restored must stop without creating anything (a new CA would cut off every agent)
 	st, closeStore, err := openStore(ctx, cfg.Store, log)
 	if err != nil {
 		return err
@@ -77,6 +75,19 @@ func run(cfgPath string, log *slog.Logger) error {
 	v, err := server.OpenVault(ctx, cfg, st)
 	if err != nil {
 		return err
+	}
+	if !pki.Exists(cfg.StateDir) {
+		agents, err := st.ListAgents(ctx)
+		if err != nil {
+			return err
+		}
+		if len(agents) > 0 {
+			return fmt.Errorf("CA: %s has no CA but %d agent(s) are enrolled with one; restore it from the key backup (dba-controller -restore-keys) instead of creating a new CA", cfg.StateDir, len(agents))
+		}
+	}
+	ca, err := pki.LoadOrCreate(cfg.StateDir)
+	if err != nil {
+		return fmt.Errorf("CA: %w", err)
 	}
 	log.Info("vault ready", "master_key", cfg.MasterKeyFile, "key_id", v.ID())
 	srv, err := server.New(ctx, cfg, st, ca, v, log)
@@ -157,6 +168,6 @@ func restore(path, root string, force bool) error {
 	for _, f := range files {
 		fmt.Printf("restored %s (%v)\n", filepath.Join(root, f.Path), f.Mode)
 	}
-	fmt.Println("check the owner of each file (dba-controller) before starting the controller")
+	fmt.Println("each file has the owner of its directory; check it is dba-controller before starting the controller")
 	return nil
 }

@@ -177,13 +177,13 @@ sudo -iu alice dbactl job create --host $(hostname) --type noop --wait   # SUCCE
    ```
 
    `master.key`, `ca.crt`/`ca.key`, `mysql.cnf`를 원래 경로에 쓴다. 파일이 이미 있으면 멈춘다. 덮어쓰려면 `-force`를 준다. 다른 디렉터리에 풀어서 확인만 하려면 `-restore-root <dir>`를 준다.
-3. 파일 소유자를 맞춘다.
+3. 파일 소유자를 확인한다. 복원한 파일은 들어간 디렉터리의 소유자를 따른다. rpm이 만든 디렉터리라면 dba-controller다.
 
    ```bash
-   chown dba-controller:dba-controller /etc/dba-controller/keys/master.key \
-     /etc/dba-controller/secrets/mysql.cnf /var/lib/dba-controller/ca.*
+   stat -c '%a %U %n' /etc/dba-controller/keys/master.key /etc/dba-controller/secrets/mysql.cnf /var/lib/dba-controller/ca.*
    ```
 
+   키 백업을 복원하기 전에 controller를 기동해도 아무것도 만들지 않고 멈춘다. mysql.cnf나 master key가 없으면 기동을 거부하고, 등록된 agent가 있는데 CA가 없으면 새 CA를 만들지 않는다(새 CA를 만들면 모든 agent가 끊긴다).
 4. 4~7을 진행한다. 같은 CA이므로 **agent는 다시 등록할 필요가 없다.** Route 53 레코드를 새 IP로 돌리면 agent가 재시도 끝에 스스로 다시 붙는다.
 
 ## 11. 업데이트
