@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/oplog"
 )
 
 var kst = time.FixedZone("KST", 9*3600)
@@ -82,5 +83,27 @@ func TestBinlogs(t *testing.T) {
 	}
 	if got := Binlogs(objs, nil, 30, now); len(got) != 1 || got[0] != pre+"u0/mysql-bin.000001" {
 		t.Fatalf("30 days, no backups: %v", got)
+	}
+}
+
+func TestOplogs(t *testing.T) {
+	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 0, 0, 0, 0, time.UTC) }
+	ts := func(d int) oplog.Timestamp { return oplog.Timestamp{T: uint32(day(d).Unix())} }
+	kept := []api.Backup{{ID: "b", Status: api.BackupOK, Manifest: api.Manifest{StartedAt: day(28),
+		Position: api.BackupPosition{ReplicaSetID: "r1", OplogTS: ts(28).String()}}}}
+	pre := "backups/prod/db1/mongodb/oplog/"
+	objs := []Object{
+		{pre + "r0/" + oplog.Name(ts(1), ts(2)), day(2)},    // old replica set: goes
+		{pre + "r1/" + oplog.Name(ts(26), ts(27)), day(27)}, // before the backup: goes
+		{pre + "r1/" + oplog.Name(ts(27), ts(29)), day(29)}, // holds the position: stays
+		{pre + "r1/" + oplog.Name(ts(29), ts(30)), day(30)}, // after: stays
+	}
+	got := strings.Join(Oplogs(objs, kept, 7, now), " ")
+	if got != objs[0].Key+" "+objs[1].Key {
+		t.Fatalf("%s", got)
+	}
+	if got := Oplogs(objs, nil, 7, now); len(got) != 4 {
+		t.Fatalf("no backups: %v", got)
 	}
 }

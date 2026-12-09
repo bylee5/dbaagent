@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/oplog"
 )
 
 // Keep returns the IDs of the successful backups of one host and engine that the GFS policy
@@ -91,6 +92,40 @@ func Binlogs(objs []Object, kept []api.Backup, days int, now time.Time) []string
 			continue
 		}
 		if oldest != nil && path.Base(path.Dir(o.Key)) == oldest.Position.ServerUUID && path.Base(o.Key) >= oldest.Position.BinlogFile {
+			continue
+		}
+		out = append(out, o.Key)
+	}
+	return out
+}
+
+// Oplogs returns the MongoDB oplog chunks to delete, like Binlogs: a chunk goes when it was
+// uploaded more than days ago and before the oldest kept backup started. The chunks of the
+// oldest kept backup's replica set that end after its oplog position are never deleted.
+func Oplogs(objs []Object, kept []api.Backup, days int, now time.Time) []string {
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	var oldest *api.Manifest
+	var pos oplog.Timestamp
+	for i := range kept {
+		m := &kept[i].Manifest
+		p, err := oplog.Parse(m.Position.OplogTS)
+		if err != nil || m.Position.ReplicaSetID == "" {
+			continue
+		}
+		if oldest == nil || m.StartedAt.Before(oldest.StartedAt) {
+			oldest, pos = m, p
+		}
+	}
+	if oldest != nil && oldest.StartedAt.Before(cutoff) {
+		cutoff = oldest.StartedAt
+	}
+	var out []string
+	for _, o := range objs {
+		if !o.LastModified.Before(cutoff) {
+			continue
+		}
+		if _, last, ok := oplog.ParseName(o.Key); ok && oldest != nil &&
+			path.Base(path.Dir(o.Key)) == oldest.Position.ReplicaSetID && pos.Before(last) {
 			continue
 		}
 		out = append(out, o.Key)

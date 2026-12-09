@@ -135,4 +135,22 @@ as_alice "dbactl restore run --host db1 --backup $id --mode partial --include ap
 [ "$(msh app --eval 'db.t.find().sort({_id: 1}).toArray().map(d => d._id).join(",")')" = "1,2,3" ]
 [ "$(msh app --eval 'db.u.countDocuments()')" = 1 ]   # other collections are left alone
 
+step "backup policy for mongodb: the agent's own schedule takes a backup (D5)"
+as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+for _ in $(seq 90); do grep -q '\*/2' /var/lib/dba-agent/backup-policy-mongodb.json 2>/dev/null && break; sleep 1; done
+grep '\*/2' /var/lib/dba-agent/backup-policy-mongodb.json   # the agent fetches the policy every minute
+n0=$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)
+for _ in $(seq 240); do
+  [ "$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)" -gt "$n0" ] && break; sleep 1
+done
+as_alice "dbactl backup list --host db1" | grep '(schedule)'
+as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --disabled --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+
+step "retention: keep-daily 1 keeps the newest backup; oplog chunks stay binlog_days (1+)"
+as_alice "dbactl backup retention" | tee /tmp/ret.out
+grep -qE '^deleted [1-9][0-9]* backup' /tmp/ret.out
+[ "$(as_alice "dbactl backup list --host db1 --status ok" | tail -n +2 | wc -l)" = 1 ]
+if curl -sf -o /dev/null "$FILER/backups/dev/db1/mongodb/full/$id/manifest.json"; then echo "manifest of $id still there"; exit 1; fi
+[ -n "$(chunks "$rsid")" ] && [ -n "$(chunks "$rsid2")" ]
+
 echo; echo "mongodb: OK"

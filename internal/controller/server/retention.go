@@ -11,6 +11,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/retention"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/oplog"
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
@@ -137,7 +138,14 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 			}
 			st.Backups++
 		}
-		if engine != api.EngineMySQL {
+		var prefix string
+		var pick func([]retention.Object, []api.Backup, int, time.Time) []string
+		switch engine {
+		case api.EngineMySQL:
+			prefix, pick = fmt.Sprintf("backups/%s/%s/mysql/binlog/", env, host), retention.Binlogs
+		case api.EngineMongoDB:
+			prefix, pick = oplog.HostPrefix(string(env), host), retention.Oplogs
+		default:
 			continue
 		}
 		var kept []api.Backup
@@ -146,7 +154,6 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 				kept = append(kept, b)
 			}
 		}
-		prefix := fmt.Sprintf("backups/%s/%s/mysql/binlog/", env, host)
 		objs, err := bucket.List(ctx, prefix)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
@@ -156,7 +163,7 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 		for i, o := range objs {
 			ro[i] = retention.Object{Key: o.Key, LastModified: o.LastModified}
 		}
-		doomed := retention.Binlogs(ro, kept, pol.BinlogDays, s.now())
+		doomed := pick(ro, kept, pol.BinlogDays, s.now())
 		if len(doomed) == 0 {
 			continue
 		}
@@ -165,7 +172,7 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 			continue
 		}
 		st.BinlogObjects += len(doomed)
-		s.audit(ctx, "dba-controller", "retention.binlogs", host, env, map[string]any{"deleted": len(doomed), "first": doomed[0], "last": doomed[len(doomed)-1]})
+		s.audit(ctx, "dba-controller", "retention.binlogs", host, env, map[string]any{"engine": engine, "deleted": len(doomed), "first": doomed[0], "last": doomed[len(doomed)-1]})
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%d deletion(s) failed: %s", len(errs), strings.Join(errs, "; "))
