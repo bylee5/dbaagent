@@ -23,8 +23,9 @@ run at once; with halt-on-failure (default) the first failed job cancels the res
 Examples:
   dbactl schedule create stg-update --type update --env stg --params '{"version":"8.4.8"}' \
       --at 2026-12-10T02:00:00+09:00 --max-parallel 1
-  dbactl schedule create weekly-restore-test --type restore_test --env stg --host db-stg-01 \
-      --cron "0 4 * * 0"`,
+  dbactl schedule create weekly-restore-test --type restore_test --env stg --host db-stg-restore \
+      --params '{"engine":"mysql","source_host":"db-stg-01"}' --cron "0 4 * * 0" --window 2h
+    (each run restores the newest backup of db-stg-01 onto the test server db-stg-restore)`,
 	}
 
 	var typ, env, params, cronExpr, at, tz, misfire, confirm string

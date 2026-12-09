@@ -120,6 +120,14 @@ func (s *Server) fire(ctx context.Context, sc api.Schedule, now time.Time) error
 			run.Status, run.Message, disable = api.RunDenied, reason+"; schedule disabled", true
 			break
 		}
+		params, err := s.prepareParams(ctx, sc.JobType, sc.Target.Env, sc.Params)
+		if err != nil {
+			if !errors.Is(err, errNoBackup) {
+				return err
+			}
+			run.Status, run.Message = api.RunSkipped, strings.TrimPrefix(run.Message+"; "+err.Error(), "; ")
+			break
+		}
 		agents, missing, err := s.scheduleTargets(ctx, sc.Target)
 		if err != nil {
 			return err
@@ -132,7 +140,7 @@ func (s *Server) fire(ctx context.Context, sc api.Schedule, now time.Time) error
 			nb, na := p.start, notAfter
 			jobs = append(jobs, api.Job{
 				ID: newID("j-", now), Type: sc.JobType, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
-				Params: sc.Params, State: api.JobPending, CreatedBy: sc.CreatedBy, CreatedAt: now,
+				Params: params, State: api.JobPending, CreatedBy: sc.CreatedBy, CreatedAt: now,
 				NotBefore: &nb, NotAfter: &na, ScheduleID: sc.ID, RunID: run.ID,
 			})
 		}

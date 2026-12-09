@@ -105,6 +105,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	for _, b := range loadLastBackups(cfg.StateDir) {
 		m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
 	}
+	for _, s := range loadRestoreTests(cfg.StateDir) {
+		r := s.Result
+		m.RestoreTested(r.Engine, r.Source, seconds(r.Seconds), seconds(r.RTOTarget), s.FinishedAt)
+	}
 	bucket := &bucketOpener{cfg: cfg.Backup}
 	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), c.PutBackup, log)
 	if err != nil {
@@ -171,6 +175,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		runner.Register("update", update)
 		runner.Register("backup", backup)
 		runner.Register("restore", restore)
+		runner.Register("restore_test", restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
+			done: m.RestoreTested, log: log, now: time.Now})
 	}
 
 	out.onState = m.Contact

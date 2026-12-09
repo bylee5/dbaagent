@@ -24,6 +24,9 @@ type Metrics struct {
 	backupOK    *prometheus.GaugeVec
 	backupDur   *prometheus.GaugeVec
 	backupBytes *prometheus.GaugeVec
+	restoreDur  *prometheus.GaugeVec
+	restoreRTO  *prometheus.GaugeVec
+	restoreOK   *prometheus.GaugeVec
 }
 
 // New registers the agent metrics. certNotAfter reports the client certificate's expiry.
@@ -52,6 +55,16 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 	m.backupBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "dba_backup_bytes", Help: "Bytes stored in the bucket by the last successful full backup.",
 	}, []string{"engine"})
+	// restore_test runs on a test server: source is the host whose backup it restored
+	m.restoreDur = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_restore_duration_seconds", Help: "How long the last successful restore_test took (restore and checks).",
+	}, []string{"engine", "source"})
+	m.restoreRTO = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_restore_rto_target_seconds", Help: "The RTO target for the size of the last restored backup (DESIGN 8.1).",
+	}, []string{"engine", "source"})
+	m.restoreOK = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_restore_last_success_timestamp_seconds", Help: "When the last successful restore_test finished.",
+	}, []string{"engine", "source"})
 	info := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "dba_agent_info", Help: "Agent build.",
 		ConstLabels: prometheus.Labels{"version": version},
@@ -61,6 +74,7 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 		Name: "dba_agent_cert_expiry_timestamp_seconds", Help: "When the agent's client certificate expires.",
 	}, func() float64 { return float64(certNotAfter().Unix()) })
 	reg.MustRegister(m.jobs, m.connected, m.lastContact, info, cert, m.backupOK, m.backupDur, m.backupBytes,
+		m.restoreDur, m.restoreRTO, m.restoreOK,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -73,6 +87,13 @@ func (m *Metrics) BackupDone(engine string, started, finished time.Time, stored 
 	m.backupOK.WithLabelValues(engine).Set(float64(finished.Unix()))
 	m.backupDur.WithLabelValues(engine).Set(finished.Sub(started).Seconds())
 	m.backupBytes.WithLabelValues(engine).Set(float64(stored))
+}
+
+// RestoreTested records a successful restore_test of a backup of source.
+func (m *Metrics) RestoreTested(engine, source string, took, target time.Duration, finished time.Time) {
+	m.restoreDur.WithLabelValues(engine, source).Set(took.Seconds())
+	m.restoreRTO.WithLabelValues(engine, source).Set(target.Seconds())
+	m.restoreOK.WithLabelValues(engine, source).Set(float64(finished.Unix()))
 }
 
 // PITRLag exports dba_pitr_lag_seconds{engine} from lag; nothing is exported while ok is false

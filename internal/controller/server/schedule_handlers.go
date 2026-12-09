@@ -47,6 +47,11 @@ func (s *Server) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s for %s", need.MinRole, env, sc.JobType))
 		return
 	}
+	// a restore_test's params are complete at every run; its source may still have no backup
+	if _, err := s.prepareParams(ctx, sc.JobType, env, sc.Params); err != nil && !errors.Is(err, errNoBackup) {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if need.NeedConfirm && req.Confirm != sc.Name {
 		writeErr(w, http.StatusPreconditionRequired,
 			fmt.Sprintf("%s in %s requires --confirm %s (the schedule name)", sc.JobType, env, sc.Name))

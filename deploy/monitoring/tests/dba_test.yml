@@ -132,3 +132,43 @@ tests:
             exp_annotations:
               summary: "db3: mysql 성공한 백업 기록 없음"
               description: "binlog/oplog는 수집되지만 26시간 동안 성공한 전체 백업이 없습니다. dbactl backup run --host db3 --engine mysql 으로 바로 받고 정책을 확인하세요."
+
+  - interval: 1m
+    input_series:
+      - series: 'dba_restore_duration_seconds{job="dba-agent",instance="rt1",hostname="rt1",env="stg",engine="mysql",source="db1"}'
+        values: '32400x10'
+      - series: 'dba_restore_rto_target_seconds{job="dba-agent",instance="rt1",hostname="rt1",env="stg",engine="mysql",source="db1"}'
+        values: '28800x10'
+      - series: 'dba_restore_duration_seconds{job="dba-agent",instance="rt1",hostname="rt1",env="stg",engine="mongodb",source="db2"}'
+        values: '3600x10'
+      - series: 'dba_restore_rto_target_seconds{job="dba-agent",instance="rt1",hostname="rt1",env="stg",engine="mongodb",source="db2"}'
+        values: '14400x10'
+      - series: 'dba_restore_last_success_timestamp_seconds{job="dba-agent",instance="rt1",hostname="rt1",env="stg",engine="mysql",source="db1"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DBARestoreRTOExceeded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dba-agent, instance: rt1, hostname: rt1, env: stg, engine: mysql, source: db1}
+            exp_annotations:
+              summary: "db1: mysql 복구 시험이 RTO 목표를 넘음 (9h 0m 0s)"
+              description: "rt1에서 db1 백업을 복구하는 데 RTO 목표(8.1)보다 오래 걸렸습니다. dbactl job list --host rt1 의 restore_test 결과(GB/h)와 디스크 처리량을 확인하고, 계속되면 이중화나 목표 조정을 검토하세요."
+      - eval_time: 5m
+        alertname: DBARestoreTestStale
+        exp_alerts: []
+
+  - interval: 1h
+    input_series:
+      - series: 'dba_restore_last_success_timestamp_seconds{job="dba-agent",instance="rt1",hostname="rt1",env="stg",engine="mysql",source="db1"}'
+        values: '0x220'
+    alert_rule_test:
+      - eval_time: 7d
+        alertname: DBARestoreTestStale
+        exp_alerts: []
+      - eval_time: 9d
+        alertname: DBARestoreTestStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dba-agent, instance: rt1, hostname: rt1, env: stg, engine: mysql, source: db1}
+            exp_annotations:
+              summary: "db1: mysql 복구 시험이 8일 넘게 성공하지 않음"
+              description: "rt1의 주 1회 restore_test가 9d 0h 0m 0s 동안 성공하지 않았습니다. dbactl schedule get 과 dbactl job list --host rt1 로 실패 사유를 확인하세요."

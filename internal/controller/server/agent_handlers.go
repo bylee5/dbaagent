@@ -13,6 +13,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/pki"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
@@ -259,6 +260,9 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Info("job state", "job", id, "state", j.State, "msg", ev.Message)
+		if j.State == api.JobSucceeded && j.Type == policy.JobRestoreTest {
+			s.restoreTested(ctx, j)
+		}
 		if j.State == api.JobFailed {
 			s.alert(j.Env, notify.Warning, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
 			if j.RunID != "" {

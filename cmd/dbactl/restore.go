@@ -102,6 +102,88 @@ time after the backup finished.`,
 	_ = run.MarkFlagRequired("host")
 	_ = run.MarkFlagRequired("backup")
 
-	c.AddCommand(run)
+	c.AddCommand(run, restoreTestCmd())
+	return c
+}
+
+func restoreTestCmd() *cobra.Command {
+	var host, source, engine, backup, until string
+	var threads int
+	var wait bool
+	c := &cobra.Command{
+		Use:   "test --host <test server> --source <host> --engine mysql|mongodb",
+		Short: "Restore a backup onto a test server, check it and measure the RTO (restore_test)",
+		Long: `Restores the newest consistent backup of --source (or --backup) onto --host, runs the
+restore's checks and compares the time with the RTO target (DESIGN 8.1). On success the backup
+is marked verified (dbactl backup list, VERIFIED) and the agent of --host exports
+dba_restore_duration_seconds.
+
+The first restore_test on a host needs a server without application data; later runs replace
+what the previous restore_test loaded, without --confirm. Use a dedicated test server.
+
+Weekly: dbactl schedule create ... --type restore_test --params '{"engine":"mysql","source_host":"<host>"}'`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			p := api.RestoreTestParams{Engine: engine, SourceHost: source, BackupID: backup, Threads: threads}
+			if backup != "" {
+				b, err := cl().GetBackup(ctx, backup)
+				if err != nil {
+					return err
+				}
+				p.SourceHost, p.SourceEnv, p.Engine = b.Manifest.Hostname, b.Manifest.Env, b.Manifest.Engine
+			}
+			if until != "" {
+				t, err := time.Parse(time.RFC3339, until)
+				if err != nil {
+					return fmt.Errorf("--until: %w", err)
+				}
+				t = t.UTC()
+				p.Until = &t
+			}
+			if p.SourceHost == "" || p.Engine == "" {
+				return errors.New("--source and --engine (or --backup) are required")
+			}
+			params, _ := json.Marshal(p)
+			j, err := cl().CreateJob(ctx, api.CreateJobRequest{Hostname: host, Type: "restore_test", Params: params})
+			if err != nil {
+				return err
+			}
+			if !wait {
+				fmt.Println(j.ID)
+				return nil
+			}
+			d, err := cl().WaitJob(ctx, j.ID, 2*time.Second)
+			if err != nil {
+				return err
+			}
+			if d.Job.State != api.JobSucceeded {
+				return fmt.Errorf("job %s ended %s: %s", d.Job.ID, d.Job.State, d.Job.Message)
+			}
+			var r api.RestoreTestResult
+			_ = json.Unmarshal(d.Job.Result, &r)
+			if asJSON {
+				return printJSON(r)
+			}
+			took := time.Duration(r.Seconds * float64(time.Second)).Round(time.Second)
+			target := time.Duration(r.RTOTarget * float64(time.Second))
+			fmt.Printf("restored %s of %s onto %s in %s: %s, %.1f GB/h, %d application schema(s)\n",
+				r.BackupID, r.Source, host, took, sizeOf(r.DataBytes), r.GBPerHour, r.Schemas)
+			verdict := "within"
+			if r.RTOExceeded {
+				verdict = "OVER"
+			}
+			fmt.Printf("RTO target %s: %s\n", target, verdict)
+			return nil
+		},
+	}
+	f := c.Flags()
+	f.StringVar(&host, "host", "", "test server (target)")
+	f.StringVar(&source, "source", "", "host whose newest backup is restored")
+	f.StringVar(&engine, "engine", "", "mysql or mongodb")
+	f.StringVar(&backup, "backup", "", "a specific backup id instead of the newest")
+	f.StringVar(&until, "until", "", "also replay the shipped logs up to this time (RFC 3339)")
+	f.IntVar(&threads, "threads", 0, "load threads (default 4)")
+	f.BoolVar(&wait, "wait", false, "wait for the job and print the result")
+	_ = c.MarkFlagRequired("host")
 	return c
 }

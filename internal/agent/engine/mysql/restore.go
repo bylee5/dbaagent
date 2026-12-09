@@ -269,7 +269,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		return nil, err
 	}
 	res := api.RestoreResult{Engine: api.EngineMySQL, Mode: pl.p.Mode, BackupID: pl.m.BackupID,
-		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until}
+		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
 	work := filepath.Join(h.TmpDir, "restore-"+j.ID)
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
@@ -304,8 +304,11 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	}
 	if pl.p.Mode != api.RestorePartial {
 		prog("re-initializing the data directory", 0.05)
-		if res.OldDatadir, err = h.reinitialize(ctx, opts, h.now()); err != nil {
+		if res.OldDirs, err = h.reinitialize(ctx, opts, h.now()); err != nil {
 			return nil, err
+		}
+		if len(res.OldDirs) > 0 {
+			res.OldDatadir = res.OldDirs[0]
 		}
 	}
 
@@ -393,22 +396,22 @@ func download(ctx context.Context, b *s3store.Store, key, path string) error {
 
 // reinitialize stops mysqld, renames the data and binlog directories aside, lets the unit
 // initialize an empty data directory and creates the agent's accounts again with the escrowed
-// passwords (the local account files stay valid). It returns where the old data went.
-func (h Restore) reinitialize(ctx context.Context, opts map[string]string, now time.Time) (string, error) {
+// passwords (the local account files stay valid). It returns the directories it moved aside.
+func (h Restore) reinitialize(ctx context.Context, opts map[string]string, now time.Time) ([]string, error) {
 	pw := map[string]string{}
 	for _, u := range []string{userRoot, userAgent, userExporter} {
 		v, err := h.Escrow.GetSecret(ctx, SecretName(u), 0)
 		if err != nil {
-			return "", fmt.Errorf("escrow %s (nothing was changed): %w", SecretName(u), err)
+			return nil, fmt.Errorf("escrow %s (nothing was changed): %w", SecretName(u), err)
 		}
 		pw[u] = v.Value
 	}
 	if c, err := loadClient(h.Paths.Secrets); err != nil || c.Password != pw[userAgent] {
-		return "", fmt.Errorf("%s does not hold the escrowed %s password (dbactl secret get %s %s): nothing was changed", h.Paths.Secrets, SecretName(userAgent), h.Host, SecretName(userAgent))
+		return nil, fmt.Errorf("%s does not hold the escrowed %s password (dbactl secret get %s %s): nothing was changed", h.Paths.Secrets, SecretName(userAgent), h.Host, SecretName(userAgent))
 	}
 	mysqlUser, err := user.Lookup("mysql")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	uid, _ := strconv.Atoi(mysqlUser.Uid)
 	gid, _ := strconv.Atoi(mysqlUser.Gid)
@@ -421,35 +424,39 @@ func (h Restore) reinitialize(ctx context.Context, opts map[string]string, now t
 		}
 	}
 	if err := h.Sys.Control(ctx, "stop", Unit); err != nil {
-		return "", err
+		return nil, err
 	}
 	suffix := ".before-restore-" + now.UTC().Format("20060102T150405Z")
+	var moved []string
 	for _, d := range dirs {
-		if err := os.Rename(d, d+suffix); err != nil && !os.IsNotExist(err) {
-			return "", err
+		switch err := os.Rename(d, d+suffix); {
+		case err == nil:
+			moved = append(moved, d+suffix)
+		case !os.IsNotExist(err):
+			return nil, err
 		}
 		if err := os.Mkdir(d, 0o750); err != nil {
-			return "", err
+			return nil, err
 		}
 		if err := os.Chown(d, uid, gid); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	offset := fileSize(errLog)
 	if err := h.Sys.Control(ctx, "start", Unit); err != nil {
-		return "", fmt.Errorf("%w (the old data is in %s)", err, datadir+suffix)
+		return nil, fmt.Errorf("%w (the old data is in %s)", err, datadir+suffix)
 	}
 	if err := h.waitAlive(ctx, socket, errLog); err != nil {
-		return "", fmt.Errorf("%w (the old data is in %s)", err, datadir+suffix)
+		return nil, fmt.Errorf("%w (the old data is in %s)", err, datadir+suffix)
 	}
 	temp, err := TemporaryPassword(readFrom(errLog, offset))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if _, err := h.cli(ctx, "root", temp, socket, []string{"--connect-expired-password", "--batch"}, accountSQL(pw)); err != nil {
-		return "", errors.New(redact(err.Error(), pw[userRoot], pw[userAgent], pw[userExporter]))
+		return nil, errors.New(redact(err.Error(), pw[userRoot], pw[userAgent], pw[userExporter]))
 	}
-	return datadir + suffix, nil
+	return moved, nil
 }
 
 // readFrom returns a file's content from offset on.

@@ -627,13 +627,53 @@ type RestoreResult struct {
 	Engine       string     `json:"engine"`
 	Mode         string     `json:"mode"`
 	BackupID     string     `json:"backup_id"`
-	Source       string     `json:"source"` // s3://bucket/prefix
+	Source       string     `json:"source"`               // s3://bucket/prefix
+	DataBytes    int64      `json:"data_bytes,omitempty"` // the backup's data size (manifest)
 	Until        *time.Time `json:"until,omitempty"`
 	Binlogs      int        `json:"binlogs,omitempty"`     // binary log files replayed
 	Oplogs       int        `json:"oplogs,omitempty"`      // oplog chunks replayed (MongoDB)
 	OldDatadir   string     `json:"old_datadir,omitempty"` // the replaced data, to delete when no longer needed
+	OldDirs      []string   `json:"old_dirs,omitempty"`    // every directory moved aside (data, binlog)
 	GTIDExecuted string     `json:"gtid_executed,omitempty"`
 	Schemas      int        `json:"schemas"` // application schemas after the restore
+}
+
+// RestoreTestParams are the params of a restore_test job (DESIGN 8): a backup of SourceHost
+// is restored onto the job's host, a test server, verified and timed against the RTO target.
+type RestoreTestParams struct {
+	Engine     string `json:"engine"`
+	SourceHost string `json:"source_host"`
+	SourceEnv  Env    `json:"source_env,omitempty"` // default the target's
+	// BackupID is filled in by the controller when the job is created: the newest successful
+	// backup of SourceHost unless one is given.
+	BackupID string     `json:"backup_id,omitempty"`
+	Until    *time.Time `json:"until,omitempty"` // also replay the shipped logs up to this time
+	Threads  int        `json:"threads,omitempty"`
+}
+
+// RestoreTestResult is the result of a restore_test job.
+type RestoreTestResult struct {
+	RestoreResult
+	Source      string  `json:"source_host"`
+	Seconds     float64 `json:"seconds"`            // restore and checks, the measured RTO
+	GBPerHour   float64 `json:"gb_per_hour"`        // data_bytes over seconds
+	RTOTarget   float64 `json:"rto_target_seconds"` // RTOTarget for the engine and size
+	RTOExceeded bool    `json:"rto_exceeded"`
+}
+
+// RTOTarget is the restore time objective of a database of dataBytes (DESIGN 8.1). Above 1TB
+// it is best effort; 24 hours is what the alert compares against.
+func RTOTarget(engine string, dataBytes int64) time.Duration {
+	const gb = int64(1) << 30
+	switch {
+	case dataBytes <= 500*gb:
+		return 4 * time.Hour
+	case dataBytes <= 1024*gb && engine == EngineMongoDB:
+		return 12 * time.Hour
+	case dataBytes <= 1024*gb:
+		return 8 * time.Hour
+	}
+	return 24 * time.Hour
 }
 
 // Retention is a GFS policy: the newest backup of each of the last Daily days, Weekly ISO

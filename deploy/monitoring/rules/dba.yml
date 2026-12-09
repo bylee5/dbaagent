@@ -104,3 +104,20 @@ groups:
         annotations:
           summary: "{{ $labels.hostname }}: {{ $labels.engine }} binlog/oplog 업로드 {{ $value | humanizeDuration }} 지연"
           description: "S3에 binlog/oplog가 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). journalctl -u dba-agent 에서 binlog/oplog shipping 오류를 확인하세요."
+
+      # restore_test runs on a test server; source is the host whose backup it restored (DESIGN 8)
+      - alert: DBARestoreRTOExceeded
+        expr: dba_restore_duration_seconds > dba_restore_rto_target_seconds
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.source }}: {{ $labels.engine }} 복구 시험이 RTO 목표를 넘음 ({{ $value | humanizeDuration }})"
+          description: "{{ $labels.hostname }}에서 {{ $labels.source }} 백업을 복구하는 데 RTO 목표(8.1)보다 오래 걸렸습니다. dbactl job list --host {{ $labels.hostname }} 의 restore_test 결과(GB/h)와 디스크 처리량을 확인하고, 계속되면 이중화나 목표 조정을 검토하세요."
+
+      - alert: DBARestoreTestStale
+        expr: time() - dba_restore_last_success_timestamp_seconds > 8 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.source }}: {{ $labels.engine }} 복구 시험이 8일 넘게 성공하지 않음"
+          description: "{{ $labels.hostname }}의 주 1회 restore_test가 {{ $value | humanizeDuration }} 동안 성공하지 않았습니다. dbactl schedule get 과 dbactl job list --host {{ $labels.hostname }} 로 실패 사유를 확인하세요."

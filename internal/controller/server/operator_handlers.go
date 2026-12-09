@@ -181,10 +181,15 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "not_after must be after not_before")
 		return
 	}
+	params, err := s.prepareParams(ctx, req.Type, a.Env, req.Params)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	now := s.now()
 	j := api.Job{
 		ID: newID("j-", now), Type: req.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
-		Params: req.Params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now,
+		Params: params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now,
 		NotBefore: req.NotBefore, NotAfter: req.NotAfter,
 	}
 	if err := s.store.CreateJob(ctx, j); err != nil {

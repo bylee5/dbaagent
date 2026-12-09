@@ -273,7 +273,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		return nil, err
 	}
 	res := api.RestoreResult{Engine: api.EngineMongoDB, Mode: pl.p.Mode, BackupID: pl.m.BackupID,
-		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until}
+		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
 	work := filepath.Join(h.TmpDir, "restore-"+j.ID)
 	if err := os.MkdirAll(filepath.Join(work, "replay"), 0o700); err != nil {
 		return nil, err
@@ -311,6 +311,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		if res.OldDatadir, err = h.reinitialize(ctx, c, pw); err != nil {
 			return nil, err
 		}
+		res.OldDirs = []string{res.OldDatadir}
 	}
 
 	tmpUser, tmpPw, err := h.tempUser(ctx, c, pw[userAdmin])
