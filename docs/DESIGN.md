@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.13 (2026-12-09)
+- 상태: 초안 v0.5.14 (2026-12-09)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.14 | M5 운영 강화: **restore_test 구현**(8: 시험 서버에 최신 일관 백업을 복구·확인·시간 측정, 처음은 new-host·다음부터 restore_test가 넣은 데이터만 교체, 성공 시 `verified_at`), RTO 지표·알림(9.2·9.3), controller 기동 순서(키 백업 복원 전에는 새 CA를 만들지 않음)와 복원 파일 소유자(3.5.6), 장애 시 동작·키 복구 연습 절차(`docs/operations.md`) |
 | v0.5.13 | M4 MongoDB 구현 반영: 계정·파일 경로(3.5.2), 복구 때 계정 처리(3.5.4, 임시 사용자), install·update(7.6·7.7), **oplog는 agent가 드라이버로 직접 읽어 `oplog/<replicaSetId>/<after>-<last>.bson.gz`로 올림**(7.8), 백업 조각 10GiB·sha256, PITR 조건, 보존 주기의 oplog 규칙(8), `dba_pitr_lag_seconds{engine}`(9.2) |
 | v0.5.12 | M3 MySQL 구현 반영: 계정 파일 경로·socket을 rpmbuilder에 맞춤(3.5.2), 인스턴스는 인벤토리로 보고(4), install·update 절차(7.2·7.3), **binlog는 로컬 파일을 직접 올림**(7.4, `mysqlbinlog --stop-never` 대체), restore 구현 범위(7.5), 백업 정책과 agent 로컬 스케줄러(7.4.1), 보존 주기 삭제 규칙(8), 백업 지표·알림(9.2·9.3) |
 | v0.5.11 | 모니터링 EC2(9.1~9.4): controller Prometheus 리스너(http_sd, `/metrics`, 토큰), agent 주소 기록, 알림 규칙·Alertmanager 라우팅·Grafana 대시보드(`deploy/monitoring/`), `dba_agent_info`에서 env·hostname 라벨 제거 |
@@ -242,6 +243,7 @@ socket=/tmp/mysql.sock
 - **API**: agent는 `PUT/GET /v1/agents/{id}/secrets/{name}`로 자기 비밀만 쓰고 읽는다. 운영자는 `dbactl secret list`(값 없이 이름과 버전), `dbactl secret get <host> <name>`(해당 env admin, 감사 로그)을 쓴다.
 - **rekey** (`dbactl vault rekey`, 모든 env admin): 새 key를 `master.key.new`로 쓰고 → 모든 data key를 한 트랜잭션으로 다시 감싸고 → 파일을 교체한다. 중간에 죽으면 다음 기동 때 저장된 key_id를 보고 `.new`를 채택하거나 버린다. rekey 후에는 키 백업을 새로 해야 한다.
 - **키 백업** (`dbactl vault export --out <file>`, 모든 env admin): master key, CA 인증서와 개인키, 메타DB 접속 파일을 age(scrypt) passphrase로 암호화한 ASCII 파일을 만든다. passphrase는 16자 이상이다. 복원은 새 controller에서 `dba-controller -restore-keys <file> [-restore-root /] [-force]`.
+- **복원과 기동 순서** (M5): 복원한 파일은 들어간 디렉터리의 소유자를 따른다(rpm이 만든 `keys/`, `secrets/`, state 디렉터리는 dba-controller). controller는 메타DB와 vault를 먼저 열고 CA를 나중에 읽는다. 그래서 키 백업을 복원하기 전에 기동하면 아무것도 만들지 않고 멈춘다. 등록된 agent가 있는데 CA 파일이 없으면 **새 CA를 만들지 않고 거부한다.** 연습 절차는 `docs/operations.md` 3절이다.
 - 2차: `sealed` 모드, 다른 서버의 비밀을 Job에 임시 허가하는 `secret_grants`(복구 작업과 함께 M3).
 
 ### 3.6 환경 이름 규칙 (`prod` / `stg` / `dev`)
@@ -650,6 +652,11 @@ backup_id = 20261208T030000Z-<short_uuid>
 **검증**
 - MySQL은 mysqlsh `checksum`, MongoDB는 업로드할 때 sha256을 계산한다.
 - `restore_test` Job을 주 1회 예약한다. 성공하면 `backups.verified_at`을 갱신하고, 걸린 시간을 `dba_restore_duration_seconds`로 내보낸다. **실제 RTO가 목표를 넘으면 알림**을 보낸다.
+- 구현 (M5, 절차는 `docs/operations.md`)
+  - params `{"engine", "source_host", "source_env", "backup_id", "until", "threads"}`. `backup_id`가 비어 있으면 **controller가 Job을 만들 때**(운영자·일정 모두) 원본의 가장 최근 성공한 일관 백업으로 채운다. 일정 실행 때 백업이 없으면 그 회차는 `skipped`로 남긴다.
+  - 대상(시험 서버)은 원본과 달라야 한다. **처음에는 new-host**(애플리케이션 데이터가 있으면 거부)로 복구하고, 성공하면 agent가 `restore-test-<engine>.json`을 남긴다. 그다음부터는 in-place로 restore_test가 넣은 데이터만 교체하고, 옆으로 옮긴 이전 디렉터리는 바로 지운다. 확인 없이 데이터를 바꾸는 Job이므로 시험 서버 외에는 쓰지 않는다.
+  - 검증은 복구 자체의 확인(MySQL `checksum`·GTID 포함, MongoDB 조각 sha256)과 복구 뒤 확인(접속, exporter)이다. 측정 시간은 데이터 받기부터 복구 뒤 확인까지이며, 결과에 `seconds`, `gb_per_hour`, `rto_target_seconds`(8.1 표, 원본 데이터 크기 기준), `rto_exceeded`를 담는다.
+  - 성공하면 controller가 그 백업의 `verified_at`을 기록하고(감사 로그 `backup.verified`), 목표를 넘었으면 Slack 경고를 보낸다.
 
 ### 8.1 RPO/RTO 기본 목표 (논리 백업 기준)
 
@@ -685,7 +692,8 @@ backup_id = 20261208T030000Z-<short_uuid>
 - **agent `/metrics`** (`metrics_listen`, 기본 `:9900`):
   - M2에 구현: `dba_agent_info{version}`(env·hostname은 http_sd 대상 라벨로 붙음), `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
   - M3에 구현: `dba_backup_last_success_timestamp_seconds{engine}`, `dba_backup_duration_seconds{engine}`, `dba_backup_bytes{engine}`(마지막 성공 백업 기준, agent 재시작 후에도 유지), `dba_pitr_lag_seconds{engine}`(7.4, 7.8. M4에서 `engine` 라벨 추가).
-  - 남은 것: `dba_restore_duration_seconds`(M5 restore_test), `dba_s3_upload_bytes_total`.
+  - M5에 구현: `dba_restore_duration_seconds{engine,source}`, `dba_restore_rto_target_seconds{engine,source}`, `dba_restore_last_success_timestamp_seconds{engine,source}`(시험 서버 agent, `source`는 복구한 백업의 원본 호스트, agent 재시작 후에도 유지).
+  - 남은 것: `dba_s3_upload_bytes_total`.
   - 포트를 열지 못해도 agent는 멈추지 않는다(로그만 남김). Prometheus에서 대상이 down으로 보인다.
 - **controller Prometheus 리스너** (`prometheus.listen`, 예 `:9443`; 비어 있으면 꺼짐):
   - controller 서버 인증서로 TLS를 쓰고(Prometheus는 `ca.crt`로 검증), 클라이언트 인증서 대신 **bearer 토큰**(`prometheus.token_file`, 0600, 32자 이상)을 확인한다. agent 리스너(mTLS)와 포트를 나눠서 agent 인증서 체계를 건드리지 않는다.
@@ -698,7 +706,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 
 ### 9.3 기본 알림 (Alertmanager → Slack)
 
-`deploy/monitoring/rules/dba.yml`에 M2 규칙(controller down·메타데이터 DB, http_sd 실패, agent `/metrics` down, agent↔controller 끊김, agent 인증서 14일, exporter down, 디스크 85%)이 있다. 등급은 `env="prod"`이면 critical, 그 외 warning이다. Alertmanager는 prod critical과 controller 알림을 prod 채널로, 나머지를 기본 채널로 보내고, agent down일 때 같은 호스트의 exporter down은 억제한다. M3에 백업 규칙(`DBABackupMissing` 26시간, `DBABackupNever` binlog는 도는데 성공 기록 없음 26시간, `DBAPITRLagHigh` 15분)을 켰다. M4부터 두 PITR 규칙은 `engine` 라벨로 나뉜다(`unless on(instance, engine)`).
+`deploy/monitoring/rules/dba.yml`에 M2 규칙(controller down·메타데이터 DB, http_sd 실패, agent `/metrics` down, agent↔controller 끊김, agent 인증서 14일, exporter down, 디스크 85%)이 있다. 등급은 `env="prod"`이면 critical, 그 외 warning이다. Alertmanager는 prod critical과 controller 알림을 prod 채널로, 나머지를 기본 채널로 보내고, agent down일 때 같은 호스트의 exporter down은 억제한다. M3에 백업 규칙(`DBABackupMissing` 26시간, `DBABackupNever` binlog는 도는데 성공 기록 없음 26시간, `DBAPITRLagHigh` 15분)을 켰다. M4부터 두 PITR 규칙은 `engine` 라벨로 나뉜다(`unless on(instance, engine)`). M5에 `DBARestoreRTOExceeded`(`dba_restore_duration_seconds > dba_restore_rto_target_seconds`)와 `DBARestoreTestStale`(8일 넘게 restore_test 성공 없음)를 켰다. 둘 다 warning이다.
 
 | 알림 | 조건 | 등급 |
 |---|---|---|
