@@ -43,6 +43,9 @@ import (
 type Restore struct {
 	*Engine
 	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Source reads another env's backups for job jobID through the controller (DESIGN 3.4), with a
+	// release. nil: only this env's backups can be restored.
+	Source func(ctx context.Context, jobID string) (*s3store.Store, []string, func(), error)
 	Env    api.Env
 	Host   string
 	// Ship is the oplog shipper: flushed before the data is replaced, paused while the restore
@@ -65,10 +68,11 @@ var (
 )
 
 type restorePlan struct {
-	p      api.RestoreParams
-	bucket *s3store.Store
-	m      api.Manifest
-	oplogs []s3store.Object // chunks to replay, in order (PITR)
+	p       api.RestoreParams
+	bucket  *s3store.Store
+	release func()
+	m       api.Manifest
+	oplogs  []s3store.Object // chunks to replay, in order (PITR)
 }
 
 func parseRestore(j api.Job, env api.Env, host string) (api.RestoreParams, error) {
@@ -89,8 +93,8 @@ func parseRestore(j api.Job, env api.Env, host string) (api.RestoreParams, error
 		return p, fmt.Errorf("params.backup_id %q is not a backup id", p.BackupID)
 	case !hostRE.MatchString(p.SourceHost):
 		return p, fmt.Errorf("params.source_host %q is not a hostname", p.SourceHost)
-	case p.SourceEnv != env:
-		return p, fmt.Errorf("restoring a %s backup on a %s host is not supported yet", p.SourceEnv, env)
+	case !p.SourceEnv.Valid():
+		return p, fmt.Errorf("params.source_env %q is not an env", p.SourceEnv)
 	case p.Threads < 0 || p.Threads > 64:
 		return p, errors.New("params.threads must be 1..64")
 	}
@@ -130,9 +134,15 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	if !h.Managed() {
 		return pl, fmt.Errorf("MongoDB is not managed by the agent (%s is missing): install it first (new-host)", h.Paths.Secrets)
 	}
-	if pl.bucket, err = h.Bucket(ctx); err != nil {
+	if pl.bucket, _, pl.release, err = h.source(ctx, j.ID, pl.p.SourceEnv); err != nil {
 		return pl, err
 	}
+	ok := false
+	defer func() {
+		if !ok {
+			pl.release()
+		}
+	}()
 	prefix := FullPrefix(pl.p.SourceEnv, pl.p.SourceHost, pl.p.BackupID)
 	raw, err := pl.bucket.Get(ctx, prefix+"manifest.json")
 	if errors.Is(err, s3store.ErrNotFound) {
@@ -177,7 +187,21 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 			return pl, err
 		}
 	}
+	ok = true
 	return pl, nil
+}
+
+// source opens the bucket that holds env's backups: this host's own, or another env's through
+// the controller. release ends the access.
+func (h Restore) source(ctx context.Context, jobID string, env api.Env) (*s3store.Store, []string, func(), error) {
+	if env == h.Env {
+		b, err := h.Bucket(ctx)
+		return b, nil, func() {}, err
+	}
+	if h.Source == nil {
+		return nil, nil, nil, fmt.Errorf("restoring a %s backup on a %s host needs the controller's source access, which this agent does not have", env, h.Env)
+	}
+	return h.Source(ctx, jobID)
 }
 
 // planOplogs picks the shipped oplog chunks from the backup's position on and checks that they
@@ -258,8 +282,12 @@ func (h Restore) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) 
 	if h.Sys == nil {
 		return errors.New("no service manager on this host")
 	}
-	_, err := h.plan(ctx, j)
-	return err
+	pl, err := h.plan(ctx, j)
+	if err != nil {
+		return err
+	}
+	pl.release()
+	return nil
 }
 
 func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (json.RawMessage, error) {
@@ -272,6 +300,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	if err != nil {
 		return nil, err
 	}
+	defer pl.release()
 	res := api.RestoreResult{Engine: api.EngineMongoDB, Mode: pl.p.Mode, BackupID: pl.m.BackupID,
 		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
 	work := filepath.Join(h.TmpDir, "restore-"+j.ID)

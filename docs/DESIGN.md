@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.14 (2026-12-09)
+- 상태: 초안 v0.5.15 (2026-12-10)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.15 | **다른 env 백업 복구 구현**(3.4·7.5): agent가 127.0.0.1에 S3 프록시를 띄우고, controller가 Job 진행 중에만 원본 호스트 경로의 목록과 객체별 presigned URL(1시간)을 준다. restore·restore_test 모두 다른 env 백업을 읽을 수 있다. 권한은 그대로(prod → 비prod는 admin, 비prod → prod 금지) |
 | v0.5.14 | M5 운영 강화: **restore_test 구현**(8: 시험 서버에 최신 일관 백업을 복구·확인·시간 측정, 처음은 new-host·다음부터 restore_test가 넣은 데이터만 교체, 성공 시 `verified_at`), RTO 지표·알림(9.2·9.3), controller 기동 순서(키 백업 복원 전에는 새 CA를 만들지 않음)와 복원 파일 소유자(3.5.6), 장애 시 동작·키 복구 연습 절차(`docs/operations.md`) |
 | v0.5.13 | M4 MongoDB 구현 반영: 계정·파일 경로(3.5.2), 복구 때 계정 처리(3.5.4, 임시 사용자), install·update(7.6·7.7), **oplog는 agent가 드라이버로 직접 읽어 `oplog/<replicaSetId>/<after>-<last>.bson.gz`로 올림**(7.8), 백업 조각 10GiB·sha256, PITR 조건, 보존 주기의 oplog 규칙(8), `dba_pitr_lag_seconds{engine}`(9.2) |
 | v0.5.12 | M3 MySQL 구현 반영: 계정 파일 경로·socket을 rpmbuilder에 맞춤(3.5.2), 인스턴스는 인벤토리로 보고(4), install·update 절차(7.2·7.3), **binlog는 로컬 파일을 직접 올림**(7.4, `mysqlbinlog --stop-never` 대체), restore 구현 범위(7.5), 백업 정책과 agent 로컬 스케줄러(7.4.1), 보존 주기 삭제 규칙(8), 백업 지표·알림(9.2·9.3) |
@@ -154,6 +155,8 @@
 - 백업 버킷: `s3:PutObject`, `s3:GetObject`, `s3:ListBucket`, `s3:AbortMultipartUpload`. **Delete는 없음.**
   - 경로는 `backups/${aws:PrincipalTag/env}/*`로 제한한다. **EC2 태그 `env`**(3.6)를 Instance Role 세션 태그로 쓴다.
   - 복구는 다른 환경의 백업을 읽어야 할 수 있다(예: prod 백업 → stg 복구). 이때는 controller가 **해당 Job 동안만 쓸 수 있는 presigned URL**을 발급한다. agent 역할 자체에는 다른 환경 경로 권한을 주지 않는다.
+  - 구현 (v0.5.15): controller가 agent API `GET /v1/agents/{id}/jobs/{job_id}/source/objects?prefix=&after=`(목록, 1000개씩)와 `.../source/url?key=`(GET presigned URL, 1시간)를 준다. **그 agent의 restore·restore_test Job이 ACCEPTED~POSTCHECK일 때만**, 원본 경로 `backups/<원본 env>/<원본 호스트>/<엔진>/` 아래만 허용한다. Job마다 처음 한 번 `source.grant`를 감사 로그에 남긴다.
+  - agent는 127.0.0.1의 임의 포트에 읽기 전용 S3 프록시(GET·HEAD·ListObjects v1/v2)를 띄운다. Job마다 임의 access key를 발급해 그 Job의 요청만 받고, 객체를 열 때마다 새 URL을 받는다. 그래서 하루 걸리는 복구도 만료된 URL을 쥐지 않는다. mysqlsh는 `s3EndpointOverride`와 환경변수 키로, agent의 S3 클라이언트는 같은 키로 프록시를 쓴다.
 - controller EC2 역할: 백업 버킷 `s3:DeleteObject` + `s3:ListBucket`(보존 주기), `s3:GetObject`(manifest 확인, presigned URL 발급).
 - **AWS 자격증명은 Instance Role만 쓴다.** 정적 access key는 어디에도 두지 않는다(7.9 참고).
 - mysqlsh가 S3에 직접 쓰는 방식(7.4)을 쓰려면 mysqlsh가 **Instance Role 자격증명(IMDSv2)**을 읽을 수 있어야 한다. M0 PoC로 확인한다.
@@ -561,7 +564,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 - 재초기화: mysqld 중지 → datadir과 binlog 디렉터리를 `*.before-restore-<ts>`로 이름 변경 → 빈 디렉터리(mysql 소유)로 기동(unit이 초기화) → escrow의 비밀번호로 agent 계정 재생성(로컬 파일은 그대로 유효) → `RESET BINARY LOGS AND GTIDS` → `loadDump`. 옛 디렉터리는 지우지 않고 결과에 경로를 알려 준다.
 - PITR: 원본의 `binlog/<server_uuid>/`에서 manifest의 binlog 파일부터 연속된 파일을 받고, 마지막 파일의 업로드 시각이 목표 시각 이후인지 **아무것도 바꾸기 전에** 확인한다. `mysqlbinlog --start-position=<pos> --stop-datetime=<UTC>`(TZ=UTC) 출력을 `dba_agent`로 `mysql`에 넣는다. 덤프에 이미 있는 GTID는 서버가 건너뛴다.
 - 사후 확인: `GTID_SUBSET(manifest gtid, @@gtid_executed)`, mysqld_exporter `mysql_up 1`.
-- 다른 env의 백업(prod → stg)은 presigned URL(3.4)이 필요해 아직 거부한다. 같은 env의 다른 호스트 백업은 복구할 수 있다.
+- 다른 env의 백업(prod → stg)은 controller를 거쳐 읽는다(3.4, v0.5.15). 권한: prod 백업을 비prod에 넣으려면 admin, 비prod 백업은 prod에 넣을 수 없다(3.6 환경별 안전 규칙). 같은 env의 다른 호스트 백업은 agent 자신의 역할로 읽는다.
 
 ### 7.6 MongoDB install (단일 멤버 replica set)
 1. 사전 확인: **호환되는 mongodb-tools가 저장소에 있는지(D15)**.

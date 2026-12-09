@@ -17,7 +17,7 @@ M5에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운�
   dbactl backup policy set --env stg --host db-stg-restore --disabled
   ```
 
-- **시험 서버는 원본과 같은 env에 둔다.** 다른 env의 백업(prod → stg)은 아직 복구할 수 없다(DESIGN 7.5, presigned URL 필요). prod 백업을 시험하려면 prod env의 시험 서버가 필요하다.
+- 시험 서버는 **원본과 다른 env에 둘 수 있다**(예: prod 백업을 stg의 시험 서버에서 시험). `--source-env prod`를 주면 agent가 그 Job 동안만 controller를 거쳐 원본 백업을 읽는다(DESIGN 3.4). prod 백업을 비prod 서버에 넣는 것은 **admin**만 할 수 있고 감사 로그(`source.grant`)에 남는다. 비prod 백업을 prod 서버에 넣는 것은 금지다.
 
 ### 한 번 실행
 
@@ -40,6 +40,7 @@ dbactl schedule create weekly-restore-test-db-stg-01 --type restore_test --env s
 
 - 실행할 때마다 그 시점의 최신 백업을 고른다. 원본에 성공한 백업이 없으면 그 회차는 `skipped`로 기록되고 Slack에 경고가 간다.
 - 원본이 여러 대면 원본마다 일정을 하나씩 만든다. 같은 시험 서버를 쓰면 시간대를 겹치지 않게 한다.
+- 다른 env의 원본은 `source_env`를 넣는다. 예: `--params '{"engine":"mysql","source_host":"db-prod-01","source_env":"prod"}'` (일정을 만드는 사람이 admin이어야 한다).
 
 ### 결과 확인
 

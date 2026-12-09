@@ -31,6 +31,8 @@ func (s *Server) AgentHandler() http.Handler {
 	mux.Handle("PUT /v1/agents/{id}/inventory", s.requireAgent(s.handleInventory))
 	mux.Handle("POST /v1/agents/{id}/backups", s.requireAgent(s.handleAgentPutBackup))
 	mux.Handle("GET /v1/agents/{id}/backup-policy", s.requireAgent(s.handleAgentBackupPolicy))
+	mux.Handle("GET /v1/agents/{id}/jobs/{job_id}/source/objects", s.requireAgent(s.handleAgentSourceObjects))
+	mux.Handle("GET /v1/agents/{id}/jobs/{job_id}/source/url", s.requireAgent(s.handleAgentSourceURL))
 	return mux
 }
 

@@ -230,7 +230,8 @@ func getJSON(ctx context.Context, b *s3store.Store, key string, v any) error {
 
 // shell runs one MySQL Shell utility call as dba_agent. The password goes through stdin
 // (--passwords-from-stdin), never argv (DESIGN 3.5.1).
-func (h *Engine) shellAs(ctx context.Context, home, fn, path string, opts map[string]any) error {
+// env is added to the environment (it wins over a duplicate).
+func (h *Engine) shellAs(ctx context.Context, home, fn, path string, opts map[string]any, env ...string) error {
 	c, err := loadClient(h.Paths.Secrets)
 	if err != nil {
 		return err
@@ -248,6 +249,7 @@ func (h *Engine) shellAs(ctx context.Context, home, fn, path string, opts map[st
 		}
 		cmd.Env = append(cmd.Env, "MYSQLSH_USER_CONFIG_HOME="+home)
 	}
+	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("mysqlsh %s: %v\n%s", fn, err, lastLines(redact(string(out), c.Password), 20))

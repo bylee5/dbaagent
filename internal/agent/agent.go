@@ -24,6 +24,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/metrics"
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
+	"github.com/bylee5/dbaagent/internal/agent/sourceproxy"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 	"github.com/bylee5/dbaagent/internal/s3store"
@@ -110,6 +111,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		m.RestoreTested(r.Engine, r.Source, seconds(r.Seconds), seconds(r.RTOTarget), s.FinishedAt)
 	}
 	bucket := &bucketOpener{cfg: cfg.Backup}
+	source := &sourceOpener{ctx: ctx, up: c, cfg: cfg.Backup}
 	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), c.PutBackup, log)
 	if err != nil {
 		return err
@@ -152,7 +154,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			Env: cfg.Env, Host: cfg.Hostname, Record: record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
 		backup[api.EngineMySQL] = myBackup
 		schedule(api.EngineMySQL, my.Managed, myBackup.Do)
-		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open,
+		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open, Source: source.open,
 			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}
 		engines = append(engines, my.Detect)
 
@@ -168,7 +170,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Record: record}
 		backup[api.EngineMongoDB] = mgBackup
 		schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do)
-		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
+		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
 		engines = append(engines, mg.Detect)
 
 		runner.Register("install", install)
@@ -401,6 +403,44 @@ func inventoryLoop(ctx context.Context, c *client.Client, col inventory.Collecto
 		}
 		send()
 	}
+}
+
+// sourceOpener starts the source proxy on first use (DESIGN 3.4) and grants a job its source.
+type sourceOpener struct {
+	ctx context.Context // the agent's: the proxy lives as long as the agent
+	up  sourceproxy.Upstream
+	cfg s3store.Config
+	mu  sync.Mutex
+	px  *sourceproxy.Proxy
+}
+
+func (s *sourceOpener) open(ctx context.Context, jobID string) (*s3store.Store, []string, func(), error) {
+	s.mu.Lock()
+	if s.px == nil {
+		bucket := s.cfg.Bucket
+		if bucket == "" {
+			bucket = "source"
+		}
+		region := s.cfg.Region
+		if region == "" {
+			region = "us-east-1"
+		}
+		px, err := sourceproxy.Start(s.ctx, s.up, bucket, region)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, nil, nil, err
+		}
+		s.px = px
+	}
+	px := s.px
+	s.mu.Unlock()
+	acc, release := px.Grant(jobID)
+	st, err := acc.Store(ctx)
+	if err != nil {
+		release()
+		return nil, nil, nil, err
+	}
+	return st, acc.Env(), release, nil
 }
 
 // bucketOpener connects to the backup bucket on first use and keeps the client.

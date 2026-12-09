@@ -23,7 +23,7 @@ func TestParseRestore(t *testing.T) {
 		`{"mode":"partial","backup_id":"20261208T030000Z-abcdef","include":["app"],"until":"2026-12-08T00:00:00Z"}`,
 		`{"mode":"in-place","backup_id":"20261208T030000Z-abcdef","include":["app"]}`,
 		`{"mode":"in-place","backup_id":"bad"}`,
-		`{"mode":"in-place","backup_id":"20261208T030000Z-abcdef","source_env":"prod"}`,
+		`{"mode":"in-place","backup_id":"20261208T030000Z-abcdef","source_env":"../x"}`,
 	} {
 		if _, err := parseRestore(job(bad), api.EnvDev, "db1"); err == nil {
 			t.Errorf("accepted %s", bad)

@@ -107,24 +107,28 @@ time after the backup finished.`,
 }
 
 func restoreTestCmd() *cobra.Command {
-	var host, source, engine, backup, until string
+	var host, source, sourceEnv, engine, backup, until string
 	var threads int
 	var wait bool
 	c := &cobra.Command{
-		Use:   "test --host <test server> --source <host> --engine mysql|mongodb",
+		Use:   "test --host <test server> --source <host> [--source-env <env>] --engine mysql|mongodb",
 		Short: "Restore a backup onto a test server, check it and measure the RTO (restore_test)",
 		Long: `Restores the newest consistent backup of --source (or --backup) onto --host, runs the
 restore's checks and compares the time with the RTO target (DESIGN 8.1). On success the backup
 is marked verified (dbactl backup list, VERIFIED) and the agent of --host exports
 dba_restore_duration_seconds.
 
+The test server may be in another env than the source (--source-env, DESIGN 3.4): it reads
+the backup through the controller for the duration of the job. prod data onto a non-prod test
+server needs admin; non-prod data never goes into prod.
+
 The first restore_test on a host needs a server without application data; later runs replace
 what the previous restore_test loaded, without --confirm. Use a dedicated test server.
 
-Weekly: dbactl schedule create ... --type restore_test --params '{"engine":"mysql","source_host":"<host>"}'`,
+Weekly: dbactl schedule create ... --type restore_test --params '{"engine":"mysql","source_host":"<host>","source_env":"<env>"}'`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			p := api.RestoreTestParams{Engine: engine, SourceHost: source, BackupID: backup, Threads: threads}
+			p := api.RestoreTestParams{Engine: engine, SourceHost: source, SourceEnv: api.Env(sourceEnv), BackupID: backup, Threads: threads}
 			if backup != "" {
 				b, err := cl().GetBackup(ctx, backup)
 				if err != nil {
@@ -179,6 +183,7 @@ Weekly: dbactl schedule create ... --type restore_test --params '{"engine":"mysq
 	f := c.Flags()
 	f.StringVar(&host, "host", "", "test server (target)")
 	f.StringVar(&source, "source", "", "host whose newest backup is restored")
+	f.StringVar(&sourceEnv, "source-env", "", "env of --source (default: the test server's)")
 	f.StringVar(&engine, "engine", "", "mysql or mongodb")
 	f.StringVar(&backup, "backup", "", "a specific backup id instead of the newest")
 	f.StringVar(&until, "until", "", "also replay the shipped logs up to this time (RFC 3339)")

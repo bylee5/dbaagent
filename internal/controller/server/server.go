@@ -40,6 +40,8 @@ type Server struct {
 	// promToken enables the Prometheus listener (cfg.Prometheus.Listen) when set.
 	promToken string
 	ret       retentionState
+	// sourceGrants marks restore jobs whose first source read was audited
+	sourceGrants sync.Map
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.

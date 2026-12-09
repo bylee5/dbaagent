@@ -638,6 +638,25 @@ type RestoreResult struct {
 	Schemas      int        `json:"schemas"` // application schemas after the restore
 }
 
+// SourceObject is an object of another env's backup, listed for a restore job (DESIGN 3.4).
+type SourceObject struct {
+	Key          string    `json:"key"`
+	Size         int64     `json:"size"`
+	LastModified time.Time `json:"last_modified"`
+}
+
+// SourceList is one page of a restore job's source listing; Next continues it.
+type SourceList struct {
+	Objects []SourceObject `json:"objects"`
+	Next    string         `json:"next,omitempty"`
+}
+
+// SourceURL is a presigned GET of one object of a restore job's source.
+type SourceURL struct {
+	URL     string    `json:"url"`
+	Expires time.Time `json:"expires"`
+}
+
 // RestoreTestParams are the params of a restore_test job (DESIGN 8): a backup of SourceHost
 // is restored onto the job's host, a test server, verified and timed against the RTO target.
 type RestoreTestParams struct {

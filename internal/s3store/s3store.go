@@ -14,6 +14,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -51,15 +52,30 @@ type Store struct {
 	c *s3.Client
 }
 
+// Option changes how New connects.
+type Option func(*[]func(*awsconfig.LoadOptions) error)
+
+// WithKeys uses fixed keys instead of the default chain. Only for the agent's local source
+// proxy (cross-env restores, DESIGN 3.4), which accepts nothing but its own per-job keys.
+func WithKeys(accessKey, secretKey string) Option {
+	return func(o *[]func(*awsconfig.LoadOptions) error) {
+		*o = append(*o, awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(accessKey, secretKey, "")))
+	}
+}
+
 // New connects to the bucket's region with the default credential chain.
-func New(ctx context.Context, cfg Config) (*Store, error) {
+func New(ctx context.Context, cfg Config, opts ...Option) (*Store, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	if cfg.Bucket == "" {
 		return nil, errors.New("no backup bucket configured")
 	}
-	ac, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(cfg.Region))
+	lo := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(cfg.Region)}
+	for _, o := range opts {
+		o(&lo)
+	}
+	ac, err := awsconfig.LoadDefaultConfig(ctx, lo...)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +176,28 @@ func (s *Store) List(ctx context.Context, prefix string) ([]Object, error) {
 		}
 	}
 	return out, nil
+}
+
+// ListPage returns up to 1000 objects under prefix after the key startAfter, and the key to
+// continue after ("" at the end).
+func (s *Store) ListPage(ctx context.Context, prefix, startAfter string) ([]Object, string, error) {
+	in := &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(prefix), MaxKeys: aws.Int32(1000)}
+	if startAfter != "" {
+		in.StartAfter = aws.String(startAfter)
+	}
+	page, err := s.c.ListObjectsV2(ctx, in)
+	if err != nil {
+		return nil, "", fmt.Errorf("list s3://%s/%s: %w", s.Bucket, prefix, err)
+	}
+	out := make([]Object, 0, len(page.Contents))
+	for _, o := range page.Contents {
+		out = append(out, Object{Key: aws.ToString(o.Key), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
+	}
+	next := ""
+	if aws.ToBool(page.IsTruncated) && len(out) > 0 {
+		next = out[len(out)-1].Key
+	}
+	return out, next, nil
 }
 
 // Prefixes returns the "directories" directly under prefix (delimiter /).

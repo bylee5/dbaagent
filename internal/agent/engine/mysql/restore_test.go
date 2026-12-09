@@ -19,7 +19,7 @@ func TestParseRestore(t *testing.T) {
 		{`{"mode":"x","backup_id":"20261208T223327Z-4420dd"}`, "params.mode"},
 		{`{"mode":"in-place","backup_id":"../x"}`, "backup_id"},
 		{`{"mode":"in-place","backup_id":"20261208T223327Z-4420dd","source_host":"a/b"}`, "source_host"},
-		{`{"mode":"in-place","backup_id":"20261208T223327Z-4420dd","source_env":"prod"}`, "not supported yet"},
+		{`{"mode":"in-place","backup_id":"20261208T223327Z-4420dd","source_env":"../x"}`, "source_env"},
 		{`{"mode":"partial","backup_id":"20261208T223327Z-4420dd"}`, "include"},
 		{`{"mode":"partial","backup_id":"20261208T223327Z-4420dd","include":["a.b.c"]}`, "include"},
 		{`{"mode":"partial","backup_id":"20261208T223327Z-4420dd","include":["a"],"until":"2026-12-08T00:00:00Z"}`, "partial"},

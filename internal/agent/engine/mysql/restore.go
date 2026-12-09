@@ -31,7 +31,11 @@ import (
 // those accounts. partial loads schemas or tables into the running server.
 type Restore struct {
 	*Engine
-	Bucket    func(ctx context.Context) (*s3store.Store, error)
+	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Source reads another env's backups for job jobID through the controller (DESIGN 3.4): the
+	// store, the environment mysqlsh needs to sign with the job's key, and a release. nil: only
+	// this env's backups can be restored.
+	Source    func(ctx context.Context, jobID string) (*s3store.Store, []string, func(), error)
 	Env       api.Env
 	Host      string
 	ShellHome string
@@ -56,6 +60,8 @@ var (
 type restorePlan struct {
 	p        api.RestoreParams
 	bucket   *s3store.Store
+	env      []string // for mysqlsh (another env's source)
+	release  func()
 	m        api.Manifest
 	binlogs  []s3store.Object // to replay, in order (PITR)
 	srcFresh time.Time        // the binlogs in the bucket cover the source up to this time
@@ -79,9 +85,8 @@ func parseRestore(j api.Job, env api.Env, host string) (api.RestoreParams, error
 		return p, fmt.Errorf("params.backup_id %q is not a backup id", p.BackupID)
 	case !hostRE.MatchString(p.SourceHost):
 		return p, fmt.Errorf("params.source_host %q is not a hostname", p.SourceHost)
-	case p.SourceEnv != env:
-		// another env's prefix is not readable with this host's role: presigned URLs (DESIGN 3.4)
-		return p, fmt.Errorf("restoring a %s backup on a %s host is not supported yet", p.SourceEnv, env)
+	case !p.SourceEnv.Valid():
+		return p, fmt.Errorf("params.source_env %q is not an env", p.SourceEnv)
 	case p.Threads < 0 || p.Threads > 64:
 		return p, errors.New("params.threads must be 1..64")
 	}
@@ -121,9 +126,15 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	if !h.managed() {
 		return pl, fmt.Errorf("MySQL is not managed by the agent (%s is missing): install it first (new-host)", h.Paths.Secrets)
 	}
-	if pl.bucket, err = h.Bucket(ctx); err != nil {
+	if pl.bucket, pl.env, pl.release, err = h.source(ctx, j.ID, pl.p.SourceEnv); err != nil {
 		return pl, err
 	}
+	ok := false
+	defer func() {
+		if !ok {
+			pl.release()
+		}
+	}()
 	prefix := FullPrefix(pl.p.SourceEnv, pl.p.SourceHost, pl.p.BackupID)
 	if err := getJSON(ctx, pl.bucket, prefix+"manifest.json", &pl.m); err != nil {
 		if errors.Is(err, s3store.ErrNotFound) {
@@ -170,7 +181,21 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 			return pl, err
 		}
 	}
+	ok = true
 	return pl, nil
+}
+
+// source opens the bucket that holds env's backups: this host's own, or another env's through
+// the controller. release ends the access.
+func (h Restore) source(ctx context.Context, jobID string, env api.Env) (*s3store.Store, []string, func(), error) {
+	if env == h.Env {
+		b, err := h.Bucket(ctx)
+		return b, nil, func() {}, err
+	}
+	if h.Source == nil {
+		return nil, nil, nil, fmt.Errorf("restoring a %s backup on a %s host needs the controller's source access, which this agent does not have", env, h.Env)
+	}
+	return h.Source(ctx, jobID)
 }
 
 // planBinlogs picks the shipped binlog files from the backup's position on and checks that
@@ -254,8 +279,12 @@ func (h Restore) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) 
 	if h.Sys == nil {
 		return errors.New("no service manager on this host")
 	}
-	_, err := h.plan(ctx, j)
-	return err
+	pl, err := h.plan(ctx, j)
+	if err != nil {
+		return err
+	}
+	pl.release()
+	return nil
 }
 
 func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (json.RawMessage, error) {
@@ -268,6 +297,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	if err != nil {
 		return nil, err
 	}
+	defer pl.release()
 	res := api.RestoreResult{Engine: api.EngineMySQL, Mode: pl.p.Mode, BackupID: pl.m.BackupID,
 		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
 	work := filepath.Join(h.TmpDir, "restore-"+j.ID)
@@ -357,10 +387,17 @@ func (h Restore) Postcheck(ctx context.Context, j api.Job, prog jobrunner.Progre
 		return fmt.Errorf("connecting as %s: %w", userAgent, err)
 	}
 	if p.Mode != api.RestorePartial {
-		bucket, err := h.Bucket(ctx)
+		if p.SourceEnv == "" {
+			p.SourceEnv = h.Env
+		}
+		if p.SourceHost == "" {
+			p.SourceHost = h.Host
+		}
+		bucket, _, release, err := h.source(ctx, j.ID, p.SourceEnv)
 		if err != nil {
 			return err
 		}
+		defer release()
 		var m api.Manifest
 		if err := getJSON(ctx, bucket, FullPrefix(p.SourceEnv, p.SourceHost, p.BackupID)+"manifest.json", &m); err != nil {
 			return err
@@ -533,7 +570,7 @@ func (h Restore) load(ctx context.Context, pl restorePlan, work string, prog job
 		}
 	}
 	prog(fmt.Sprintf("loading %s of data from %s (%d threads)", humanBytes(pl.m.DataBytes), pl.m.Prefix+"data", threads), 0.2)
-	return h.shellAs(ctx, h.ShellHome, "util.loadDump", pl.m.Prefix+"data", o)
+	return h.shellAs(ctx, h.ShellHome, "util.loadDump", pl.m.Prefix+"data", o, pl.env...)
 }
 
 // resetBinlogSQL clears the binary logs and gtid_executed (renamed in 8.4).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ops.sh <phase> : run.sh ops 가 두 컨테이너에서 차례로 실행 (M5 운영 강화, DESIGN 11).
 #   db1 (dbatest): controller (메타DB: dbaagent-metadb 컨테이너) + agent db1 + MySQL 원본
-#   db2          : agent db2 + MySQL 시험 서버 (restore_test 대상)
+#   db2          : agent db2 (env stg) + MySQL 시험 서버 (restore_test 대상: dev 백업을 controller 경유로 읽음)
 #
 #   source      (db1) rpm, controller, db1 에 MySQL 설치·데이터·백업, db2 등록 token
 #   db2         (db2) 저장소·token 으로 agent 설치
@@ -41,7 +41,7 @@ source)
   id=$(backup_now); [ -n "$id" ]; echo "backup $id"
 
   step "token for db2"
-  as_alice "dbactl agent token --host db2 --env dev" | sed -n '/^controller_url/,/^bootstrap_token/p' > /tmp/db2-id.yaml
+  as_alice "dbactl agent token --host db2 --env stg" | sed -n '/^controller_url/,/^bootstrap_token/p' > /tmp/db2-id.yaml
   grep -q 'https://dbatest:8443' /tmp/db2-id.yaml ;;
 
 db2)
@@ -65,12 +65,14 @@ restoretest)
   id=$(as_alice "dbactl backup list --host db1 --status ok" | awk 'NR==2{print $1}')
 
   step "restore_test needs a source and refuses the source itself"
-  ! as_alice "dbactl restore test --host db2 --engine mysql --wait" 2>/dev/null
+  ! as_alice "dbactl restore test --host db2 --engine mysql --source-env dev --wait" 2>/dev/null
   as_alice "dbactl restore test --host db1 --source db1 --engine mysql --wait" 2>&1 | tee /tmp/rt.out || true
   grep -q 'must not be the source' /tmp/rt.out
+  as_alice "dbactl restore test --host db2 --source db1 --engine mysql --wait" 2>&1 | tee /tmp/rt.out || true
+  grep -q 'no successful consistent mysql backup of db1 (stg)' /tmp/rt.out   # the source env defaults to the test server's
 
-  step "first restore_test (new-host): the newest backup of db1 onto db2, timed"
-  as_alice "dbactl restore test --host db2 --source db1 --engine mysql --wait" | tee /tmp/rt.out
+  step "first restore_test (new-host): the newest backup of db1 (dev) onto db2 (stg) through the controller, timed"
+  as_alice "dbactl restore test --host db2 --source db1 --source-env dev --engine mysql --wait" | tee /tmp/rt.out
   grep -q "^restored $id of db1 onto db2 in " /tmp/rt.out
   grep -q '^RTO target 4h0m0s: within' /tmp/rt.out
   as_alice "dbactl backup get $id" | grep -q '"verified_at"'
@@ -81,7 +83,7 @@ restoretest)
   step "second restore_test (in-place over the first): the newer backup"
   q "INSERT INTO app.t VALUES (20001,'x'),(20002,'y'),(20003,'z'),(20004,'w'),(20005,'v')"
   id2=$(backup_now); [ -n "$id2" ] && [ "$id2" != "$id" ]
-  as_alice "dbactl restore test --host db2 --source db1 --engine mysql --wait --json" | tee /tmp/rt.json
+  as_alice "dbactl restore test --host db2 --source db1 --source-env dev --engine mysql --wait --json" | tee /tmp/rt.json
   grep -q "\"backup_id\": \"$id2\"" /tmp/rt.json
   grep -q '"mode": "in-place"' /tmp/rt.json
   grep -q '"rto_exceeded": false' /tmp/rt.json
@@ -89,12 +91,17 @@ restoretest)
 
   step "weekly restore_test schedule (fires once here)"
   at=$(date -u -d '+5 seconds' +%Y-%m-%dT%H:%M:%SZ)
-  as_alice "dbactl schedule create rt-weekly --type restore_test --env dev --host db2 --params '{\"engine\":\"mysql\",\"source_host\":\"db1\"}' --at $at"
+  as_alice "dbactl schedule create rt-weekly --type restore_test --env stg --host db2 --params '{\"engine\":\"mysql\",\"source_host\":\"db1\",\"source_env\":\"dev\"}' --at $at"
   for _ in $(seq 240); do
     [ "$(as_alice 'dbactl job list --host db2' | grep restore_test | grep -c SUCCEEDED)" -ge 3 ] && break; sleep 1
   done
   as_alice "dbactl job list --host db2" | grep restore_test
-  [ "$(as_alice 'dbactl job list --host db2' | grep restore_test | grep -c SUCCEEDED)" -ge 3 ] ;;
+  [ "$(as_alice 'dbactl job list --host db2' | grep restore_test | grep -c SUCCEEDED)" -ge 3 ] 
+
+  step "each cross-env restore_test read db1's backups through the controller (audited once per job)"
+  mysql --defaults-extra-file=/etc/dba-controller/secrets/mysql.cnf -N dba_controller \
+    -e "SELECT actor, env, JSON_UNQUOTE(params->'$.prefix') FROM audit_log WHERE action='source.grant'" | tee /tmp/grant.out
+  [ "$(grep -c '^agent:db2	stg	backups/dev/db1/mysql/$' /tmp/grant.out)" -ge 3 ] ;;
 
 db2-check)
   step "db2: the restored data, nothing left aside, the restore_test state"

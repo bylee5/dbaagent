@@ -464,6 +464,34 @@ func (c *Client) GetSecret(ctx context.Context, name string, version int) (api.S
 	return out, do(ctx, c.http(), http.MethodGet, u, nil, &out)
 }
 
+// SourceObjects lists the objects under prefix of a restore job's source backup in another
+// env; the controller lists them with its own role (DESIGN 3.4).
+func (c *Client) SourceObjects(ctx context.Context, jobID, prefix string) ([]api.SourceObject, error) {
+	var all []api.SourceObject
+	after := ""
+	for {
+		q := url.Values{"prefix": {prefix}}
+		if after != "" {
+			q.Set("after", after)
+		}
+		var page api.SourceList
+		if err := do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/jobs/"+url.PathEscape(jobID)+"/source/objects?"+q.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Objects...)
+		if page.Next == "" {
+			return all, nil
+		}
+		after = page.Next
+	}
+}
+
+// SourceURL returns a presigned GET of one object of a restore job's source backup.
+func (c *Client) SourceURL(ctx context.Context, jobID, key string) (api.SourceURL, error) {
+	var out api.SourceURL
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/jobs/"+url.PathEscape(jobID)+"/source/url?"+url.Values{"key": {key}}.Encode(), nil, &out)
+}
+
 // Compat returns the backup tool compatibility rules (DESIGN 6.3, D15).
 func (c *Client) Compat(ctx context.Context) ([]api.CompatRule, error) {
 	var out []api.CompatRule
