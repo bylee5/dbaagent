@@ -17,7 +17,7 @@ M5에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운�
   dbactl backup policy set --env stg --host db-stg-restore --disabled
   ```
 
-- prod 백업을 stg/dev 시험 서버에 복구하려면 그 env의 admin이어야 하고, 생성 시 Slack에 기록된다. dev/stg 백업은 prod 서버에 복구할 수 없다.
+- **시험 서버는 원본과 같은 env에 둔다.** 다른 env의 백업(prod → stg)은 아직 복구할 수 없다(DESIGN 7.5, presigned URL 필요). prod 백업을 시험하려면 prod env의 시험 서버가 필요하다.
 
 ### 한 번 실행
 

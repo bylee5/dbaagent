@@ -35,6 +35,9 @@ func (s *Server) prepareParams(ctx context.Context, jobType string, env api.Env,
 	if p.SourceEnv == "" {
 		p.SourceEnv = env
 	}
+	if p.SourceEnv != env { // the agents refuse it too (DESIGN 7.5: another env's backup needs presigned URLs)
+		return nil, fmt.Errorf("restore_test of a %s backup on a %s test server is not supported yet: use a test server in %s", p.SourceEnv, env, p.SourceEnv)
+	}
 	if p.BackupID != "" {
 		b, err := s.store.GetBackup(ctx, p.BackupID)
 		if err != nil {

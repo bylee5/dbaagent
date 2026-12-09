@@ -41,6 +41,13 @@ func TestRestoreTest(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+	t.Run("another env's backup is refused", func(t *testing.T) {
+		_, err := e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-test", Type: "restore_test",
+			Params: json.RawMessage(`{"engine":"mysql","source_host":"db-src","source_env":"stg"}`)})
+		if err == nil || !strings.Contains(err.Error(), "use a test server in stg") {
+			t.Fatalf("got %v", err)
+		}
+	})
 	t.Run("a source without backups is refused", func(t *testing.T) {
 		_, err := e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-test", Type: "restore_test",
 			Params: json.RawMessage(`{"engine":"mongodb","source_host":"db-src"}`)})
