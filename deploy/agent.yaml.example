@@ -19,3 +19,4 @@ inventory_interval: 5m   # packages and exporters are reported when they change
 backup:
   bucket: ""             # e.g. dba-backups
   region: ap-northeast-2
+oplog_every: 5m          # MongoDB oplog shipping interval: the PITR RPO (DESIGN 7.8)

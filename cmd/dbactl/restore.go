@@ -27,9 +27,11 @@ func restoreCmd() *cobra.Command {
   in-place  replaces the target's data; the old data directory is renamed aside, not deleted
             (needs --confirm <host>; admin in prod)
   partial   loads --include schemas or schema.table into the running server
+            (MongoDB: databases or db.collection, which replace the existing ones)
 
---until replays the source's shipped binary logs up to that time (RFC 3339, e.g.
-2026-12-08T14:05:00+09:00). Events at or after it are not applied.`,
+--until replays the source's shipped binary logs (MongoDB: oplog) up to that time (RFC 3339,
+e.g. 2026-12-08T14:05:00+09:00). Events at or after it are not applied. MongoDB needs a
+time after the backup finished.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			b, err := cl().GetBackup(ctx, backup)
@@ -77,7 +79,9 @@ func restoreCmd() *cobra.Command {
 				return printJSON(r)
 			}
 			fmt.Printf("restored %s (%s) onto %s: %d application schema(s)\n", r.BackupID, r.Mode, host, r.Schemas)
-			if r.Until != nil {
+			if r.Until != nil && r.Engine == api.EngineMongoDB {
+				fmt.Printf("replayed %d oplog chunk(s) until %s\n", r.Oplogs, r.Until.Format(time.RFC3339))
+			} else if r.Until != nil {
 				fmt.Printf("replayed %d binlog file(s) until %s\n", r.Binlogs, r.Until.Format(time.RFC3339))
 			}
 			if r.OldDatadir != "" {

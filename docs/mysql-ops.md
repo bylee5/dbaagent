@@ -50,7 +50,7 @@ dbactl backup get <backup-id>                  # manifest (GTID, binlog 위치, 
 ```
 
 - 백업은 `s3://<버킷>/backups/<env>/<host>/mysql/full/<id>/`에 mysqlsh 덤프로 저장되고, `manifest.json`이 마지막에 올라간다.
-- binlog는 agent가 계속 올린다: `backups/<env>/<host>/mysql/binlog/<server_uuid>/`. 지연은 `dba_pitr_lag_seconds`로 본다.
+- binlog는 agent가 계속 올린다: `backups/<env>/<host>/mysql/binlog/<server_uuid>/`. 지연은 `dba_pitr_lag_seconds{engine="mysql"}`로 본다.
 
 ### 정책 (agent가 스스로 실행)
 

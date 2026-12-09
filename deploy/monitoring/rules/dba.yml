@@ -85,16 +85,16 @@ groups:
           summary: "{{ $labels.hostname }}: {{ $labels.engine }} 백업이 26시간 넘게 성공하지 않음"
           description: "마지막 성공 백업이 {{ $value | humanizeDuration }} 전입니다. dbactl backup list --host {{ $labels.hostname }} 로 실패 사유를, dbactl backup policy show {{ $labels.hostname }} 로 정책을 확인하세요."
 
-      # binlog shipping runs (a managed MySQL with log_bin) but the agent has never recorded a
-      # successful backup since its state directory was created
+      # binlog/oplog shipping runs (a managed MySQL with log_bin, a managed MongoDB) but the agent
+      # has never recorded a successful backup of that engine since its state directory was created
       - alert: DBABackupNever
-        expr: dba_pitr_lag_seconds unless on(instance) dba_backup_last_success_timestamp_seconds
+        expr: dba_pitr_lag_seconds unless on(instance, engine) dba_backup_last_success_timestamp_seconds
         for: 26h
         labels:
           severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
         annotations:
-          summary: "{{ $labels.hostname }}: 성공한 백업 기록 없음"
-          description: "binlog는 수집되지만 26시간 동안 성공한 전체 백업이 없습니다. dbactl backup run --host {{ $labels.hostname }} 으로 바로 받고 정책을 확인하세요."
+          summary: "{{ $labels.hostname }}: {{ $labels.engine }} 성공한 백업 기록 없음"
+          description: "binlog/oplog는 수집되지만 26시간 동안 성공한 전체 백업이 없습니다. dbactl backup run --host {{ $labels.hostname }} --engine {{ $labels.engine }} 으로 바로 받고 정책을 확인하세요."
 
       - alert: DBAPITRLagHigh
         expr: dba_pitr_lag_seconds > 900
@@ -102,5 +102,5 @@ groups:
         labels:
           severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
         annotations:
-          summary: "{{ $labels.hostname }}: binlog 업로드 {{ $value | humanizeDuration }} 지연"
-          description: "S3에 binlog가 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). journalctl -u dba-agent 에서 binlog shipping 오류를 확인하세요."
+          summary: "{{ $labels.hostname }}: {{ $labels.engine }} binlog/oplog 업로드 {{ $value | humanizeDuration }} 지연"
+          description: "S3에 binlog/oplog가 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). journalctl -u dba-agent 에서 binlog/oplog shipping 오류를 확인하세요."

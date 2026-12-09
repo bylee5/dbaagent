@@ -18,7 +18,8 @@ build_dba_rpms 0.1.1
 
 step "controller and agent"
 CTRL_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' CTRL_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret" setup_controller
-AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
+AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}
+oplog_every: 15s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
 
 step "no pkg_compat rule for mongodb yet: install is refused (D15)"
 as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mongodb\",\"repo\":\"mongodb83\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
@@ -85,5 +86,53 @@ curl -sf -o /tmp/part0 "$FILER/backups/dev/db1/mongodb/full/$id/data/part-000000
 [ "$(sha256sum < /tmp/part0 | cut -d' ' -f1)" = "$sum" ]
 curl -sf -o /dev/null "$FILER/backups/dev/db1/mongodb/full/$id/manifest.json"
 curl -sf localhost:9900/metrics | grep '^dba_backup_last_success_timestamp_seconds{engine="mongodb"}'
+
+step "oplog shipping: contiguous chunks under oplog/<replicaSetId>/"
+rsid=$(grep -o '"replica_set_id": "[0-9a-f]*"' /tmp/b.json | cut -d'"' -f4)
+chunks() { curl -sf "$FILER/backups/dev/db1/mongodb/oplog/$1/?limit=10000&pretty=y" | grep -o '[0-9]\{10\}\.[0-9]\{10\}-[0-9]\{10\}\.[0-9]\{10\}\.bson\.gz' | sort -u || true; }
+shipped_until() { chunks "$1" | tail -1 | cut -c23-32; }   # seconds of the newest chunk's last entry
+wait_shipped() { # wait_shipped <rsid> <epoch seconds>
+  for _ in $(seq 120); do [ "$(shipped_until "$1")" -ge "$2" ] 2>/dev/null && return 0; sleep 1; done
+  echo "oplog of $1 not shipped up to $2"; chunks "$1"; journalctl -u dba-agent -n 20 --no-pager; return 1
+}
+msh app --eval 'db.t.insertOne({_id: 4, v: "d"})' >/dev/null
+wait_shipped "$rsid" "$(date +%s)"
+chunks "$rsid" | tee /tmp/chunks
+prev=""; while read -r c; do a=${c%%-*}; l=${c#*-}; l=${l%.bson.gz}; [ -z "$prev" ] || [ "$a" = "$prev" ]; prev=$l; done < /tmp/chunks
+wait_for "dba_pitr_lag_seconds{engine=mongodb}" "curl -sf http://127.0.0.1:9900/metrics | grep -q '^dba_pitr_lag_seconds{engine=\"mongodb\"} '"
+
+step "PITR target: _id 4 and 5 before it, 6 after"
+msh app --eval 'db.t.insertOne({_id: 5, v: "e"})' >/dev/null
+sleep 2; until=$(date -u +%Y-%m-%dT%H:%M:%SZ); sleep 2
+msh app --eval 'db.t.insertOne({_id: 6, v: "f"})' >/dev/null
+wait_shipped "$rsid" "$(( $(date +%s) + 1 ))"
+
+step "new-host is refused on a server with application databases"
+as_alice "dbactl restore run --host db1 --backup $id --mode new-host --wait" 2>&1 | tee /tmp/r.out || true
+grep -q 'use in-place' /tmp/r.out
+
+step "in-place needs --confirm"
+as_alice "dbactl restore run --host db1 --backup $id --mode in-place --until $until" 2>&1 | tee /tmp/r.out || true
+grep -q 'requires --confirm db1' /tmp/r.out
+
+step "in-place restore of $id, PITR until $until"
+as_alice "dbactl restore run --host db1 --backup $id --mode in-place --until $until --confirm db1 --wait" 2>&1 | tee /tmp/r.out || true
+grep -q '^restored ' /tmp/r.out || { journalctl -u dba-agent -n 40 --no-pager; tail -20 /data/mongodb/logs/mongod.log; exit 1; }
+grep -q 'replayed [1-9][0-9]* oplog chunk' /tmp/r.out
+[ "$(msh app --eval 'db.t.find().sort({_id: 1}).toArray().map(d => d._id).join(",")')" = "1,2,3,4,5" ]
+[ "$(msh admin --eval 'db.getUser("app") ? 1 : 0')" = 1 ]
+msh admin --eval 'db.getUsers().users.map(u => u.user).sort().join(",")' | grep -x 'app,dba_admin,dba_backup,dba_exporter'
+ls -d /data/mongodb/data.before-restore-*
+rsid2=$(msh --eval 'rs.conf().settings.replicaSetId.toHexString()')
+[ "$rsid2" != "$rsid" ]   # a new replica set: its oplog ships under a new prefix
+msh --eval 'rs.status().members[0].stateStr' | grep -x PRIMARY
+curl -sf localhost:9216/metrics | grep -E '^mongodb_up(\{.*\})? 1$'
+wait_shipped "$rsid2" "$(date +%s)"
+
+step "partial: one collection back from the backup (replaces it)"
+msh app --eval 'db.t.drop(); db.u.insertOne({_id: 1})' >/dev/null
+as_alice "dbactl restore run --host db1 --backup $id --mode partial --include app.t --wait"
+[ "$(msh app --eval 'db.t.find().sort({_id: 1}).toArray().map(d => d._id).join(",")')" = "1,2,3" ]
+[ "$(msh app --eval 'db.u.countDocuments()')" = 1 ]   # other collections are left alone
 
 echo; echo "mongodb: OK"

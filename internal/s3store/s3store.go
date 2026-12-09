@@ -133,6 +133,19 @@ func (s *Store) Download(ctx context.Context, key string, w io.Writer) error {
 	return err
 }
 
+// Open streams an object; the caller closes it.
+func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
+	if err != nil {
+		var nk *types.NoSuchKey
+		if errors.As(err, &nk) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("get s3://%s/%s: %w", s.Bucket, key, err)
+	}
+	return out.Body, nil
+}
+
 // List returns the objects under prefix.
 func (s *Store) List(ctx context.Context, prefix string) ([]Object, error) {
 	var out []Object

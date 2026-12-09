@@ -100,6 +100,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
 	var engines []func(context.Context) *api.Instance
 	var ship *mysqleng.Shipper
+	var oplogShip *mongoeng.Shipper
 	var scheds []*backupScheduler
 	for _, b := range loadLastBackups(cfg.StateDir) {
 		m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
@@ -157,10 +158,13 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 		mg := &mongoeng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: mpaths, TmpDir: tmp, Lock: &sync.Mutex{}}
 		install[api.EngineMongoDB] = mongoeng.Install{Engine: mg}
-		update[api.EngineMongoDB] = mongoeng.Update{Engine: mg}
+		oplogShip = &mongoeng.Shipper{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
+			StateFile: filepath.Join(cfg.StateDir, "oplog-shipped.json"), Every: cfg.OplogEvery, Log: log}
+		update[api.EngineMongoDB] = mongoeng.Update{Engine: mg, Pause: oplogShip.Pause}
 		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Record: record}
 		backup[api.EngineMongoDB] = mgBackup
 		schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do)
+		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
 		engines = append(engines, mg.Detect)
 
 		runner.Register("install", install)
@@ -171,7 +175,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 
 	out.onState = m.Contact
 	if ship != nil {
-		m.PITRLag(ship.Lag)
+		m.PITRLag(api.EngineMySQL, ship.Lag)
+	}
+	if oplogShip != nil {
+		m.PITRLag(api.EngineMongoDB, oplogShip.Lag)
 	}
 	metricsPort := 0
 	var metricsLn net.Listener
@@ -208,6 +215,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	if ship != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); ship.Run(ctx, 30*time.Second) }()
+	}
+	if oplogShip != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); oplogShip.Run(ctx, 30*time.Second) }()
 	}
 	for _, sc := range scheds {
 		wg.Add(1)

@@ -80,8 +80,8 @@ obj="http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/binlog/$uuid/$c
 for _ in $(seq 90); do curl -sf -o /tmp/shipped "$obj" && cmp -s /tmp/shipped "/data/mysql/binlog/$cur" && break; sleep 1; done
 cmp /tmp/shipped "/data/mysql/binlog/$cur"  # the shipper runs every 30s
 curl -sf "http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/binlog/$uuid/?pretty=y" | grep -o "mysql-bin.[0-9]*" | sort -u || true
-wait_for "dba_pitr_lag_seconds" "curl -sf http://127.0.0.1:9900/metrics | grep -q '^dba_pitr_lag_seconds '"
-curl -sf http://127.0.0.1:9900/metrics | grep '^dba_pitr_lag_seconds '
+wait_for "dba_pitr_lag_seconds" "curl -sf http://127.0.0.1:9900/metrics | grep -q '^dba_pitr_lag_seconds{engine=\"mysql\"} '"
+curl -sf http://127.0.0.1:9900/metrics | grep '^dba_pitr_lag_seconds{engine="mysql"} '
 
 step "PITR target: rows 4 and 5 before it, row 6 after"
 q "INSERT INTO app.t VALUES (5,'e')"
@@ -120,7 +120,8 @@ grep -q '(default)' /tmp/p.out
 as_alice "dbactl backup policy set --env dev --cron '0 4 * * *' --keep-daily 5"
 as_alice "dbactl backup policy set --env dev --host db1 --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
 as_alice "dbactl backup policy list --env dev"
-wait_for "agent caches the policy" "grep -q '\*/2' /var/lib/dba-agent/backup-policy-mysql.json"
+for _ in $(seq 90); do grep -q '\*/2' /var/lib/dba-agent/backup-policy-mysql.json 2>/dev/null && break; sleep 1; done
+grep '\*/2' /var/lib/dba-agent/backup-policy-mysql.json   # the agent fetches the policy every minute
 
 step "the agent's own schedule takes a backup (D5)"
 n0=$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)

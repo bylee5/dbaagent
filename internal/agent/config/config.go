@@ -46,6 +46,8 @@ type Config struct {
 	InventoryInterval time.Duration `yaml:"inventory_interval"`
 	// Backup is the S3 bucket backups and binary logs go to (DESIGN 8); empty disables them.
 	Backup s3store.Config `yaml:"backup"`
+	// OplogEvery is how often new MongoDB oplog entries are shipped (DESIGN 7.8): the RPO.
+	OplogEvery time.Duration `yaml:"oplog_every"`
 }
 
 // Default returns production defaults.
@@ -57,6 +59,7 @@ func Default() Config {
 		CertRenewCheck:    time.Hour,
 		MetricsListen:     ":9900",
 		InventoryInterval: 5 * time.Minute,
+		OplogEvery:        5 * time.Minute,
 	}
 }
 
@@ -104,8 +107,8 @@ func (c *Config) Validate() error {
 	if err := c.Backup.Validate(); err != nil {
 		return err
 	}
-	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 || c.InventoryInterval <= 0 {
-		return errors.New("heartbeat_interval, poll_wait, cert_renew_check and inventory_interval must be positive")
+	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 || c.InventoryInterval <= 0 || c.OplogEvery <= 0 {
+		return errors.New("heartbeat_interval, poll_wait, cert_renew_check, inventory_interval and oplog_every must be positive")
 	}
 	return nil
 }

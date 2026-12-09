@@ -75,12 +75,13 @@ func (m *Metrics) BackupDone(engine string, started, finished time.Time, stored 
 	m.backupBytes.WithLabelValues(engine).Set(float64(stored))
 }
 
-// PITRLag exports dba_pitr_lag_seconds from lag; nothing is exported while ok is false (no
-// binlog shipping on this host), so the alert does not fire for hosts without PITR.
-func (m *Metrics) PITRLag(lag func() (time.Duration, bool)) {
+// PITRLag exports dba_pitr_lag_seconds{engine} from lag; nothing is exported while ok is false
+// (no binlog or oplog shipping on this host), so the alert does not fire for hosts without PITR.
+func (m *Metrics) PITRLag(engine string, lag func() (time.Duration, bool)) {
 	m.reg.MustRegister(optionalGauge{
 		desc: prometheus.NewDesc("dba_pitr_lag_seconds",
-			"Seconds since the backup bucket last held every binary log event the server had written.", nil, nil),
+			"Seconds since the backup bucket last held every binary log event (oplog entry) the server had written.",
+			nil, prometheus.Labels{"engine": engine}),
 		value: func() (float64, bool) { d, ok := lag(); return d.Seconds(), ok },
 	})
 }
