@@ -137,7 +137,11 @@ func (s *Slack) Run(ctx context.Context) {
 	for {
 		select {
 		case e := <-s.queue:
-			send(ctx, e)
+			// shutdown does not abandon an event being sent (it may be waiting to retry):
+			// like the queued ones it gets a bounded time to go out
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			send(c, e)
+			cancel()
 		case <-ctx.Done():
 			fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
