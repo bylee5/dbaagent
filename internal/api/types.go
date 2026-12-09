@@ -488,7 +488,8 @@ type InstallParams struct {
 	Version string `json:"version,omitempty"` // default: the latest in the repository
 	// Settings are [mysqld] options written to my.cnf before the first start, for the values
 	// that cannot change after initialization (lower_case_table_names, innodb_page_size) and
-	// any other server option.
+	// any other server option. MongoDB: dotted mongod.conf keys (net.bindIp,
+	// replication.oplogSizeMB, storage.wiredTiger.engineConfig.cacheSizeGB).
 	Settings map[string]string `json:"settings,omitempty"`
 	// NoBinlog leaves the binary log off: no PITR (dev only, by choice).
 	NoBinlog bool `json:"no_binlog,omitempty"`
@@ -501,6 +502,8 @@ type InstallResult struct {
 	Tool     string `json:"tool,omitempty"`     // backup tool EVR (mysql-shell)
 	Exporter string `json:"exporter,omitempty"` // exporter EVR
 	Binlog   bool   `json:"binlog"`
+	// Member is the replica set member's host:port (MongoDB).
+	Member string `json:"member,omitempty"`
 	// Secrets escrowed on the controller, name@version.
 	Secrets []string `json:"secrets,omitempty"`
 }
@@ -529,6 +532,17 @@ type BackupPosition struct {
 	BinlogFile   string `json:"binlog_file,omitempty"`
 	BinlogPos    int64  `json:"binlog_pos,omitempty"`
 	ServerUUID   string `json:"server_uuid,omitempty"` // binlog/<server_uuid>/ in the bucket
+	// MongoDB: the last oplog entry before the dump started ("t.i") and the replica set whose
+	// oplog chunks continue from it (oplog/<replica_set_id>/ in the bucket).
+	OplogTS      string `json:"oplog_ts,omitempty"`
+	ReplicaSetID string `json:"replica_set_id,omitempty"`
+}
+
+// ManifestPart is one object of a backup the agent uploaded itself (MongoDB archive parts).
+type ManifestPart struct {
+	Key    string `json:"key"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
 }
 
 // Manifest describes a finished full backup. It is uploaded last, as manifest.json next to
@@ -553,6 +567,8 @@ type Manifest struct {
 	DataBytes     int64          `json:"data_bytes"`   // uncompressed table data
 	StoredBytes   int64          `json:"stored_bytes"` // objects in the bucket
 	Objects       int            `json:"objects"`
+	// Parts are the archive parts in order (MongoDB): restore concatenates them.
+	Parts []ManifestPart `json:"parts,omitempty"`
 }
 
 // Backup states.
@@ -614,6 +630,7 @@ type RestoreResult struct {
 	Source       string     `json:"source"` // s3://bucket/prefix
 	Until        *time.Time `json:"until,omitempty"`
 	Binlogs      int        `json:"binlogs,omitempty"`     // binary log files replayed
+	Oplogs       int        `json:"oplogs,omitempty"`      // oplog chunks replayed (MongoDB)
 	OldDatadir   string     `json:"old_datadir,omitempty"` // the replaced data, to delete when no longer needed
 	GTIDExecuted string     `json:"gtid_executed,omitempty"`
 	Schemas      int        `json:"schemas"` // application schemas after the restore

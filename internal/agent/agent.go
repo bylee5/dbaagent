@@ -17,6 +17,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
 	"github.com/bylee5/dbaagent/internal/agent/engine"
+	mongoeng "github.com/bylee5/dbaagent/internal/agent/engine/mongodb"
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
 	"github.com/bylee5/dbaagent/internal/agent/inventory"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
@@ -43,6 +44,8 @@ type Options struct {
 	Version string
 	// MySQLPaths replaces the MySQL file locations (tests).
 	MySQLPaths *mysqleng.Paths
+	// MongoPaths replaces the MongoDB file locations (tests).
+	MongoPaths *mongoeng.Paths
 }
 
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
@@ -122,26 +125,48 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			return err
 		}
+		install, update, backup, restore := engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}
+		schedule := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) {
+			scheds = append(scheds, &backupScheduler{engine: eng, env: cfg.Env, fetch: c.BackupPolicy,
+				managed: managed, file: policyFile(cfg.StateDir, eng), log: log,
+				run: func(ctx context.Context, p api.BackupPolicy) error {
+					if !cfg.Backup.Enabled() {
+						return errors.New("no backup bucket in agent.yaml")
+					}
+					_, err := do(ctx, api.BackupParams{Engine: eng, Threads: p.Threads}, "", func(string, float64) {})
+					return err
+				}})
+		}
+
 		my := &mysqleng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: paths, TmpDir: tmp, Lock: &sync.Mutex{}}
-		runner.Register("install", engine.ByEngine{api.EngineMySQL: mysqleng.Install{Engine: my}})
+		install[api.EngineMySQL] = mysqleng.Install{Engine: my}
 		ship = &mysqleng.Shipper{Engine: my, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "binlog-shipped.json"), Log: log}
-		runner.Register("update", engine.ByEngine{api.EngineMySQL: mysqleng.Update{Engine: my, Pause: ship.Pause}})
+		update[api.EngineMySQL] = mysqleng.Update{Engine: my, Pause: ship.Pause}
 		myBackup := mysqleng.Backup{Engine: my, Bucket: bucket.open,
 			Env: cfg.Env, Host: cfg.Hostname, Record: record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
-		runner.Register("backup", engine.ByEngine{api.EngineMySQL: myBackup})
-		scheds = append(scheds, &backupScheduler{engine: api.EngineMySQL, env: cfg.Env, fetch: c.BackupPolicy,
-			managed: my.Managed, file: policyFile(cfg.StateDir, api.EngineMySQL), log: log,
-			run: func(ctx context.Context, p api.BackupPolicy) error {
-				if !cfg.Backup.Enabled() {
-					return errors.New("no backup bucket in agent.yaml")
-				}
-				_, err := myBackup.Do(ctx, api.BackupParams{Engine: api.EngineMySQL, Threads: p.Threads}, "", func(string, float64) {})
-				return err
-			}})
-		runner.Register("restore", engine.ByEngine{api.EngineMySQL: mysqleng.Restore{Engine: my, Bucket: bucket.open,
-			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}})
+		backup[api.EngineMySQL] = myBackup
+		schedule(api.EngineMySQL, my.Managed, myBackup.Do)
+		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open,
+			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}
 		engines = append(engines, my.Detect)
+
+		mpaths := mongoeng.DefaultPaths
+		if opt.MongoPaths != nil {
+			mpaths = *opt.MongoPaths
+		}
+		mg := &mongoeng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: mpaths, TmpDir: tmp, Lock: &sync.Mutex{}}
+		install[api.EngineMongoDB] = mongoeng.Install{Engine: mg}
+		update[api.EngineMongoDB] = mongoeng.Update{Engine: mg}
+		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Record: record}
+		backup[api.EngineMongoDB] = mgBackup
+		schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do)
+		engines = append(engines, mg.Detect)
+
+		runner.Register("install", install)
+		runner.Register("update", update)
+		runner.Register("backup", backup)
+		runner.Register("restore", restore)
 	}
 
 	out.onState = m.Contact

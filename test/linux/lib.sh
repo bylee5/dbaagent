@@ -113,3 +113,27 @@ build_mysql_rpms() {
   repo.sh add mysqld-exporter0 /root/rpmbuild/RPMS/x86_64/mysqld-exporter-*.rpm
   cd - >/dev/null
 }
+
+# build_mongo_rpms : rpmbuilder 의 mongodb83·mongodb-tools100·mongosh2·mongodb-exporter0 spec 으로 rpm 을 만들어 저장소에 넣음.
+#   소스 tarball 은 run.sh 가 /root/rpmbuild/SOURCES 에 넣어 둔다 (MONGO_VERS, MONGO_TOOLS_VER, MONGOSH_VER, MONGODB_EXPORTER_VER).
+build_mongo_rpms() {
+  local raw=https://raw.githubusercontent.com/bylee5/rpmbuilder/main/packages
+  mkdir -p /root/mg && cd /root/mg
+  curl -sfO $raw/mongodb/mongodb83/mongodb83.spec
+  curl -sfO $raw/mongodb/mongodb-tools100/mongodb-tools100.spec
+  curl -sfO $raw/mongodb/mongosh2/mongosh2.spec
+  curl -sfO $raw/prometheus/mongodb-exporter0/mongodb-exporter0.spec
+  for f in mongod.conf mongod.service; do curl -sf -o /root/rpmbuild/SOURCES/$f $raw/mongodb/common/$f; done
+  for f in mongodb_exporter.service mongodb-exporter.env; do curl -sf -o /root/rpmbuild/SOURCES/$f $raw/prometheus/mongodb-exporter0/$f; done
+  for v in $MONGO_VERS; do
+    rpmbuild -bb --define "dist .DBA" --define "mongo_ver $v" mongodb83.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  done
+  rpmbuild -bb --define "dist .DBA" --define "tools_ver $MONGO_TOOLS_VER" mongodb-tools100.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  rpmbuild -bb --define "dist .DBA" --define "msh_ver $MONGOSH_VER" mongosh2.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  rpmbuild -bb --define "dist .DBA" --define "app_ver $MONGODB_EXPORTER_VER" mongodb-exporter0.spec >/tmp/rb.log 2>&1 || { tail -30 /tmp/rb.log; exit 1; }
+  repo.sh add mongodb83 /root/rpmbuild/RPMS/x86_64/mongodb-8*.rpm
+  repo.sh add mongodb-tools100 /root/rpmbuild/RPMS/x86_64/mongodb-tools-*.rpm
+  repo.sh add mongosh2 /root/rpmbuild/RPMS/x86_64/mongosh-*.rpm
+  repo.sh add mongodb-exporter0 /root/rpmbuild/RPMS/x86_64/mongodb-exporter-*.rpm
+  cd - >/dev/null
+}

@@ -7,6 +7,7 @@
 #   sh test/linux/run.sh exporter     rpmbuilder node-exporter1 spec 으로 만든 rpm 을 exporter_install/update
 #   sh test/linux/run.sh monitoring   controller http_sd·/metrics 를 실제 Prometheus·Alertmanager·Grafana 로 수집
 #   sh test/linux/run.sh mysql        실제 MySQL 8.4 rpm 으로 install·update (공식 tarball 을 bin/linux-test/cache 에 받음)
+#   sh test/linux/run.sh mongodb      실제 MongoDB 8.3 rpm 으로 install·update·백업·oplog·복구 (공식 tarball 을 같은 곳에 받음)
 #
 # docker 와 go 가 필요하다. 컨테이너 이름: dbaagent-linux-test (끝나면 지움, KEEP=1 이면 남김)
 # =============================================================================
@@ -29,11 +30,11 @@ cleanup() {
 }
 cleanup
 netargs=()
-if [ "${1:-}" = monitoring ] || [ "${1:-}" = mysql ]; then
+if [ "${1:-}" = monitoring ] || [ "${1:-}" = mysql ] || [ "${1:-}" = mongodb ]; then
   docker network create "$NET" >/dev/null
   netargs=(--network "$NET" --hostname dbatest --network-alias dbatest)
 fi
-if [ "${1:-}" = mysql ]; then
+if [ "${1:-}" = mysql ] || [ "${1:-}" = mongodb ]; then
   # S3 for backups: SeaweedFS (S3 API on :9000) on the same network, bucket dba-backups
   # (agent.yaml backup.endpoint). MinIO no longer publishes public images.
   docker run -d --name dbaagent-minio --network "$NET" --network-alias minio --entrypoint sh     -e 'CFG={"identities":[{"name":"dbatest","credentials":[{"accessKey":"dbatest","secretKey":"dbatest-secret"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'     chrislusf/seaweedfs:latest -c 'mkdir -p /data && printf %s "$CFG" > /s3.json && exec weed server -dir=/data -s3 -s3.port=9000 -s3.config=/s3.json' >/dev/null
@@ -72,6 +73,31 @@ mysql_sources() {
   done
 }
 
+# MongoDB 시험 재료 (공식 배포본, AL2023 빌드). 같은 캐시를 쓴다.
+MONGO_VERS="8.3.16 8.3.17"
+MONGO_TOOLS_VER=100.20.1
+MONGOSH_VER=2.14.3
+MONGODB_EXPORTER_VER=0.55.0
+mongo_sources() {
+  local cache="$OUT/cache" dcache u f urls=()
+  mkdir -p "$cache"
+  dcache="$(cd "$cache" && (pwd -W 2>/dev/null || pwd))"
+  for v in $MONGO_VERS; do urls+=("https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-amazon2023-$v.tgz"); done
+  urls+=("https://fastdl.mongodb.org/tools/db/mongodb-database-tools-amazon2023-x86_64-$MONGO_TOOLS_VER.tgz")
+  urls+=("https://downloads.mongodb.com/compass/mongosh-$MONGOSH_VER-linux-x64-openssl3.tgz")
+  urls+=("https://github.com/percona/mongodb_exporter/releases/download/v$MONGODB_EXPORTER_VER/mongodb_exporter-$MONGODB_EXPORTER_VER.linux-amd64.tar.gz")
+  docker exec "$NAME" mkdir -p /root/rpmbuild/SOURCES
+  for u in "${urls[@]}"; do
+    f="$(basename "$u")"
+    if [ ! -s "$cache/$f" ]; then
+      echo "downloading $f"
+      curl -sfL -o "$dcache/$f.part" "$u"
+      mv "$cache/$f.part" "$cache/$f"
+    fi
+    docker cp "$dcache/$f" "$NAME:/root/rpmbuild/SOURCES/"
+  done
+}
+
 put() { # put <local file> <container path>
   docker exec -i "$NAME" bash -c "cat > '$2' && chmod +x '$2'" < "$1"
 }
@@ -91,8 +117,9 @@ case "${1:-}" in
       MODE=unsigned repo.sh fake unsigned0 unsigned-pkg 1.0'
     docker exec -e DBA_TEST_DNF_BASE=http://127.0.0.1:8080 "$NAME" \
       pkgmgr.test -test.run 'Integration' -test.v ;;
-  agentupdate|exporter|monitoring|mysql)
+  agentupdate|exporter|monitoring|mysql|mongodb)
     if [ "$1" = mysql ]; then mysql_sources; fi
+    if [ "$1" = mongodb ]; then mongo_sources; fi
     # release tarballs, then rpms built in the container from packaging/rpm
     vers="0.1.0 0.1.1"
     for v in $vers; do (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null); done
@@ -103,7 +130,9 @@ case "${1:-}" in
     put "$ROOT/packaging/rpm/dba-controller0/dba-controller0.spec" /root/specs/dba-controller0.spec
     put "$ROOT/test/linux/lib.sh" /usr/local/bin/lib.sh
     put "$ROOT/test/linux/$1.sh" "/usr/local/bin/$1.sh"
-    docker exec -e MYSQL_VERS="$MYSQL_VERS" -e MYSQLSH_VER="$MYSQLSH_VER" -e MYSQLD_EXPORTER_VER="$MYSQLD_EXPORTER_VER" "$NAME" "$1.sh"
+    docker exec -e MYSQL_VERS="$MYSQL_VERS" -e MYSQLSH_VER="$MYSQLSH_VER" -e MYSQLD_EXPORTER_VER="$MYSQLD_EXPORTER_VER" \
+      -e MONGO_VERS="$MONGO_VERS" -e MONGO_TOOLS_VER="$MONGO_TOOLS_VER" -e MONGOSH_VER="$MONGOSH_VER" \
+      -e MONGODB_EXPORTER_VER="$MONGODB_EXPORTER_VER" "$NAME" "$1.sh"
     if [ "$1" = monitoring ]; then bash "$ROOT/test/linux/monitoring-host.sh" "$NAME" "$NET" "$OUT/mon"; fi ;;
-  *) sed -n '3,13p' "$0"; exit 1 ;;
+  *) sed -n '3,14p' "$0"; exit 1 ;;
 esac

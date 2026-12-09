@@ -66,7 +66,7 @@ func backupCmd() *cobra.Command {
 		},
 	}
 
-	var host string
+	var host, runEngine string
 	var threads int
 	var inconsistent, wait bool
 	run := &cobra.Command{
@@ -75,7 +75,7 @@ func backupCmd() *cobra.Command {
 		Long: `Creates a backup job: the same dump the host's backup schedule takes. Use it before
 risky changes; update jobs do not take one themselves.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			params, _ := json.Marshal(api.BackupParams{Engine: api.EngineMySQL, Threads: threads, Inconsistent: inconsistent})
+			params, _ := json.Marshal(api.BackupParams{Engine: runEngine, Threads: threads, Inconsistent: inconsistent})
 			j, err := cl().CreateJob(cmd.Context(), api.CreateJobRequest{Hostname: host, Type: "backup", Params: params})
 			if err != nil {
 				return err
@@ -98,6 +98,7 @@ risky changes; update jobs do not take one themselves.`,
 		},
 	}
 	run.Flags().StringVar(&host, "host", "", "host to back up")
+	run.Flags().StringVar(&runEngine, "engine", api.EngineMySQL, "mysql or mongodb")
 	run.Flags().IntVar(&threads, "threads", 0, "dump threads (default 4)")
 	run.Flags().BoolVar(&inconsistent, "inconsistent", false, "no global read lock (not in prod; no PITR)")
 	run.Flags().BoolVar(&wait, "wait", false, "wait for the job and print the backup")
