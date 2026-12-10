@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>설정 이력 · dba-agent 웹 UI 시안</title>
+<!-- 시안(mockup)입니다. 데이터는 모두 예시입니다. 외부 글꼴·스크립트를 쓰지 않습니다(폐쇄망). 테마는 오른쪽 위 화이트/어두운 선택 -->
+<style>
+:root{--bg:#F4F5F7;--surface:#FFFFFF;--surface2:#FFFFFF;--chip-bg:#F1F3F6;--hover:#E9ECF0;--sel:#EEF4FC;--line:#E6E8EC;--line2:#E2E5EA;--border:#D4D8DF;--ink:#16181D;--ink2:#3D4350;--ink3:#4A5160;--muted:#5B6270;--link:#1F5FBF;--accent:#1F5FBF;--primary:#1F5FBF;--code-bg:#F4F5F7;--ok:#1E7A46;--ok-bg:#E7F3EC;--ok-bd:#B9DCC7;--ok-bg2:#E7F3EC;--ok-fill:#2E9D63;--run:#1F4F99;--run-bg:#E8F0FC;--run-bd:#BCD0F0;--bad:#B42318;--bad-bg:#FDECEC;--bad-bd:#F3C1BC;--bad-bg2:#FDECEC;--warn:#8A5A00;--warn-bg:#FFF4DB;--warn-bd:#EBD3A0;--warn-bg2:#FFF4DB;--danger:#B42318;--danger-bg:#FFF7F6;--danger-bd:#E3A29B;color-scheme:light}
+:root:has(#theme-dark:checked){--bg:#111418;--surface:#15181D;--surface2:#171B21;--chip-bg:#1C2129;--hover:#232933;--sel:#1A2333;--line:#262B33;--line2:#2A2F38;--border:#2F3540;--ink:#E6E8EC;--ink2:#C3CAD6;--ink3:#B7BFCC;--muted:#9AA3B2;--link:#7DB2FF;--accent:#5B9BFF;--primary:#2F6FDB;--code-bg:#0B0D10;--ok:#7FE0A8;--ok-bg:#14271D;--ok-bd:#24513A;--ok-bg2:#1E3A2A;--ok-fill:#4CC38A;--run:#8DBBFF;--run-bg:#14213A;--run-bd:#25457A;--bad:#FF9A90;--bad-bg:#2A1715;--bad-bd:#5C2A27;--bad-bg2:#3A1714;--warn:#F2C46B;--warn-bg:#2A2112;--warn-bd:#5A4620;--warn-bg2:#3A2C10;--danger:#B4342A;--danger-bg:#1A1312;--danger-bd:#8A2F27;color-scheme:dark}
+.theme{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;font-size:12.5px}
+.theme input{position:absolute;opacity:0;pointer-events:none}
+.theme label{padding:5px 10px;color:var(--muted);cursor:pointer}
+.theme input:checked+label{background:var(--chip-bg);color:var(--ink);font-weight:600}
+.theme input:focus-visible+label{outline:2px solid var(--accent)}
+body{margin:0;background:var(--bg)}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+.mono{font-family:'Consolas','D2Coding',ui-monospace,monospace}
+.muted{color:var(--muted)}
+.card{border:1px solid var(--line2);background:var(--surface);border-radius:8px}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{border-bottom:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.t thead th{font-size:12px;letter-spacing:.04em;color:var(--muted);font-weight:600}
+.t tbody th{font-weight:500}
+.sel{background:var(--sel)}
+.chip{display:inline-block;border:1px solid var(--border);background:var(--chip-bg);color:var(--ink2);border-radius:4px;padding:1px 7px;margin:0 4px 4px 0;font-size:12.5px}
+.ok{border-color:var(--ok-bd);background:var(--ok-bg);color:var(--ok);font-weight:600}
+.run{border-color:var(--run-bd);background:var(--run-bg);color:var(--run);font-weight:600}
+.bad{border-color:var(--bad-bd);background:var(--bad-bg);color:var(--bad);font-weight:600}
+.warn{border-color:var(--warn-bd);background:var(--warn-bg);color:var(--warn);font-weight:600}
+.btn{font:inherit;color:var(--ink);background:var(--chip-bg);border:1px solid var(--border);border-radius:6px;padding:7px 13px;display:inline-block}
+.btn{white-space:nowrap}
+.input.mono{font-family:'Consolas','D2Coding',ui-monospace,monospace}
+.btn:hover{text-decoration:none;background:var(--hover)}
+.primary{background:var(--primary);border-color:var(--primary);color:#FFFFFF;font-weight:600}
+.danger{background:var(--danger);border-color:var(--danger);color:#FFFFFF;font-weight:600}
+.field{display:flex;flex-direction:column;gap:6px}
+.field span{font-weight:600;font-size:13.5px}
+.input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:9px 10px}
+.facet{display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:13.5px}
+.facet span:last-child{margin-left:auto;color:var(--muted)}
+.fh{font-size:13.5px;font-weight:600;color:var(--ink);margin:14px 0 4px}
+.ver{display:inline-block;border-radius:4px;padding:2px 8px;font-weight:600;font-size:13px}
+.env-prod{border-color:var(--bad-bd);color:var(--bad)}
+.env-stg{border-color:var(--warn-bd);color:var(--warn)}
+pre{margin:0;background:#12151B;border:1px solid #262B33;color:#D5DAE3;border-radius:6px;padding:12px 14px;font:12.5px/1.7 'Consolas','D2Coding',ui-monospace,monospace;overflow-x:auto;white-space:pre}
+</style>
+</head>
+<body>
+<div style="min-height: 100vh; display: flex; flex-direction: column; font-family: -apple-system, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; color: var(--ink); font-size: 14px; background: var(--bg)">
+  <header style="display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px 20px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--surface)">
+    <div style="display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; padding: 12px 0">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--link)" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+      dba-agent
+    </div>
+    <nav aria-label="주 메뉴" style="display: flex; flex-wrap: wrap; align-items: stretch">
+      <a href="servers.html" style="color: var(--ink3); padding: 15px 14px 12px">서버</a><a href="jobs.html" style="color: var(--ink3); padding: 15px 14px 12px">Job</a><a href="backups.html" style="color: var(--ink3); padding: 15px 14px 12px">백업</a><a href="config.html" style="color: var(--ink); font-weight: 600; padding: 15px 14px 12px; border-bottom: 3px solid var(--accent)">설정 이력</a><a href="policies.html" style="color: var(--ink3); padding: 15px 14px 12px">정책·일정</a><a href="audit.html" style="color: var(--ink3); padding: 15px 14px 12px">감사 로그</a>
+    </nav>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 8px 0">
+      <a href="jobs.html" style="display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; color: var(--ink)"><span style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent)"></span>실행 중 Job 1 <span style="color: var(--link)">모두 보기</span></a>
+      <div class="theme" role="radiogroup" aria-label="테마"><input type="radio" name="theme" id="theme-light" checked><label for="theme-light">화이트</label><input type="radio" name="theme" id="theme-dark"><label for="theme-dark">어두운</label></div>
+      <span style="color: var(--muted); font-size: 13px">alice · prod admin</span>
+      <a href="login.html" style="font-size: 13px">로그아웃</a>
+    </div>
+  </header>
+  <div style="flex: 1; display: flex; flex-wrap: wrap">
+    <aside aria-label="필터" style="flex: 1 1 230px; max-width: 100%; padding: 16px 18px; border-right: 1px solid var(--line); box-sizing: border-box; color: var(--ink2)">
+      <label style="display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 0 10px; background: var(--surface)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input placeholder="서버 찾기" aria-label="서버 찾기" style="font: inherit; color: var(--ink); background: transparent; border: 0; outline: none; padding: 8px 0; width: 100%">
+      </label>
+      <div class="fh">서버</div>
+      <label class="facet"><input type="checkbox" checked> <span>db-prod-01</span><span>3</span></label>
+      <label class="facet"><input type="checkbox"> <span>db-prod-02</span><span>2</span></label>
+      <label class="facet"><input type="checkbox"> <span>db-stg-01</span><span>2</span></label>
+      <label class="facet"><input type="checkbox"> <span>db-dev-01</span><span>1</span></label>
+      <div class="fh">누가</div>
+      <label class="facet"><input type="checkbox" checked> <span style="color: var(--warn)">손 수정</span><span>1</span></label>
+      <label class="facet"><input type="checkbox" checked> <span>Job</span><span>2</span></label>
+      <div class="fh">기간</div>
+      <label class="facet"><input type="checkbox" checked> <span>최근 400일</span><span>3</span></label>
+    </aside>
+    <main style="flex: 999 1 640px; min-width: 0; padding: 18px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px">
+        <h1 style="margin: 0; font-size: 20px">설정 이력 · <span class="mono">db-prod-01</span> <span class="chip">mysql · /etc/my.cnf</span></h1>
+        <span class="muted" style="font-size: 13px">5분마다 확인 · 마지막 확인 1분 전</span>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+        <div class="card" style="flex: 1 1 420px; min-width: 0; overflow-x: auto">
+          <table class="t" style="width: 100%; min-width: 420px; font-size: 13.5px">
+            <thead><tr><th scope="col" style="width: 10%; white-space: nowrap"><span class="muted">비교</span></th><th scope="col" style="width: 26%">감지</th><th scope="col" style="width: 30%">누가</th><th scope="col" style="width: 16%">변경</th><th scope="col" style="width: 18%">sha</th></tr></thead>
+            <tbody>
+              <tr class="sel"><td><input type="checkbox" checked aria-label="c9e1a0f4 비교"></td><th scope="row">12-10 01:22</th><td><span class="chip warn">손 수정</span></td><td>~1 +1</td><td class="mono">c9e1a0f4</td></tr>
+              <tr class="sel"><td><input type="checkbox" checked aria-label="5b20d7e3 비교"></td><th scope="row">11-28 14:05</th><td>update <a href="jobs.html" class="mono">j-…a91c</a></td><td>~2</td><td class="mono">5b20d7e3</td></tr>
+              <tr><td><input type="checkbox" aria-label="1f88c2b0 비교"></td><th scope="row">10-02 10:41</th><td>install <a href="jobs.html" class="mono">j-…03fe</a></td><td>처음</td><td class="mono">1f88c2b0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <section class="card" aria-label="비교" style="flex: 1.3 1 480px; min-width: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px">
+            <h2 style="margin: 0; font-size: 15px"><span class="mono">5b20d7e3</span> → <span class="mono">c9e1a0f4</span></h2>
+            <div role="group" aria-label="보기" style="display: flex; gap: 4px"><button class="btn primary" style="padding: 5px 11px">옵션별</button><button class="btn" style="padding: 5px 11px">파일 diff</button><a href="config.html" class="btn" style="padding: 5px 11px">파일 전체</a></div>
+          </div>
+          <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font: 13px/1.6 'Consolas','D2Coding',ui-monospace,monospace">
+            <li style="background: var(--warn-bg); border-left: 3px solid var(--warn); padding: 7px 12px"><b style="color: var(--warn)">~</b> [mysqld] max_connections = 300 → 321</li>
+            <li style="background: var(--ok-bg); border-left: 3px solid var(--ok); padding: 7px 12px"><b style="color: var(--ok)">+</b> [mysqld] slow_query_log_file = /data/mysql/log/slow.log</li>
+          </ul>
+          <pre aria-label="파일 diff">--- my.cnf  5b20d7e3  (11-28 14:05 update)
++++ my.cnf  c9e1a0f4  (12-10 01:22 손 수정)
+@@ [mysqld]
+<span style="color: #FF9A90">-max_connections = 300</span>
+<span style="color: #7FE0A8">+max_connections = 321</span>
+<span style="color: #7FE0A8">+slow_query_log_file = /data/mysql/log/slow.log</span>
+ password = ***</pre>
+          <div class="muted" style="font-size: 12.5px">비밀 값은 agent가 올리기 전에 <span class="mono">***</span>로 가립니다. prod 손 수정은 Slack Warning으로 알렸습니다 (12-10 01:22).</div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>서버 · dba-agent 웹 UI 시안</title>
+<!-- 시안(mockup)입니다. 데이터는 모두 예시입니다. 외부 글꼴·스크립트를 쓰지 않습니다(폐쇄망). 테마는 오른쪽 위 화이트/어두운 선택 -->
+<style>
+:root{--bg:#F4F5F7;--surface:#FFFFFF;--surface2:#FFFFFF;--chip-bg:#F1F3F6;--hover:#E9ECF0;--sel:#EEF4FC;--line:#E6E8EC;--line2:#E2E5EA;--border:#D4D8DF;--ink:#16181D;--ink2:#3D4350;--ink3:#4A5160;--muted:#5B6270;--link:#1F5FBF;--accent:#1F5FBF;--primary:#1F5FBF;--code-bg:#F4F5F7;--ok:#1E7A46;--ok-bg:#E7F3EC;--ok-bd:#B9DCC7;--ok-bg2:#E7F3EC;--ok-fill:#2E9D63;--run:#1F4F99;--run-bg:#E8F0FC;--run-bd:#BCD0F0;--bad:#B42318;--bad-bg:#FDECEC;--bad-bd:#F3C1BC;--bad-bg2:#FDECEC;--warn:#8A5A00;--warn-bg:#FFF4DB;--warn-bd:#EBD3A0;--warn-bg2:#FFF4DB;--danger:#B42318;--danger-bg:#FFF7F6;--danger-bd:#E3A29B;color-scheme:light}
+:root:has(#theme-dark:checked){--bg:#111418;--surface:#15181D;--surface2:#171B21;--chip-bg:#1C2129;--hover:#232933;--sel:#1A2333;--line:#262B33;--line2:#2A2F38;--border:#2F3540;--ink:#E6E8EC;--ink2:#C3CAD6;--ink3:#B7BFCC;--muted:#9AA3B2;--link:#7DB2FF;--accent:#5B9BFF;--primary:#2F6FDB;--code-bg:#0B0D10;--ok:#7FE0A8;--ok-bg:#14271D;--ok-bd:#24513A;--ok-bg2:#1E3A2A;--ok-fill:#4CC38A;--run:#8DBBFF;--run-bg:#14213A;--run-bd:#25457A;--bad:#FF9A90;--bad-bg:#2A1715;--bad-bd:#5C2A27;--bad-bg2:#3A1714;--warn:#F2C46B;--warn-bg:#2A2112;--warn-bd:#5A4620;--warn-bg2:#3A2C10;--danger:#B4342A;--danger-bg:#1A1312;--danger-bd:#8A2F27;color-scheme:dark}
+.theme{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;font-size:12.5px}
+.theme input{position:absolute;opacity:0;pointer-events:none}
+.theme label{padding:5px 10px;color:var(--muted);cursor:pointer}
+.theme input:checked+label{background:var(--chip-bg);color:var(--ink);font-weight:600}
+.theme input:focus-visible+label{outline:2px solid var(--accent)}
+body{margin:0;background:var(--bg)}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+.mono{font-family:'Consolas','D2Coding',ui-monospace,monospace}
+.muted{color:var(--muted)}
+.card{border:1px solid var(--line2);background:var(--surface);border-radius:8px}
+.t{border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{border-bottom:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.t thead th{font-size:12px;letter-spacing:.04em;color:var(--muted);font-weight:600}
+.t tbody th{font-weight:500}
+.sel{background:var(--sel)}
+.chip{display:inline-block;border:1px solid var(--border);background:var(--chip-bg);color:var(--ink2);border-radius:4px;padding:1px 7px;margin:0 4px 4px 0;font-size:12.5px}
+.ok{border-color:var(--ok-bd);background:var(--ok-bg);color:var(--ok);font-weight:600}
+.run{border-color:var(--run-bd);background:var(--run-bg);color:var(--run);font-weight:600}
+.bad{border-color:var(--bad-bd);background:var(--bad-bg);color:var(--bad);font-weight:600}
+.warn{border-color:var(--warn-bd);background:var(--warn-bg);color:var(--warn);font-weight:600}
+.btn{font:inherit;color:var(--ink);background:var(--chip-bg);border:1px solid var(--border);border-radius:6px;padding:7px 13px;display:inline-block}
+.btn{white-space:nowrap}
+.input.mono{font-family:'Consolas','D2Coding',ui-monospace,monospace}
+.btn:hover{text-decoration:none;background:var(--hover)}
+.primary{background:var(--primary);border-color:var(--primary);color:#FFFFFF;font-weight:600}
+.danger{background:var(--danger);border-color:var(--danger);color:#FFFFFF;font-weight:600}
+.field{display:flex;flex-direction:column;gap:6px}
+.field span{font-weight:600;font-size:13.5px}
+.input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:9px 10px}
+.facet{display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:13.5px}
+.facet span:last-child{margin-left:auto;color:var(--muted)}
+.fh{font-size:13.5px;font-weight:600;color:var(--ink);margin:14px 0 4px}
+.ver{display:inline-block;border-radius:4px;padding:2px 8px;font-weight:600;font-size:13px}
+.env-prod{border-color:var(--bad-bd);color:var(--bad)}
+.env-stg{border-color:var(--warn-bd);color:var(--warn)}
+pre{margin:0;background:#12151B;border:1px solid #262B33;color:#D5DAE3;border-radius:6px;padding:12px 14px;font:12.5px/1.7 'Consolas','D2Coding',ui-monospace,monospace;overflow-x:auto;white-space:pre}
+</style>
+</head>
+<body>
+<div style="min-height: 100vh; display: flex; flex-direction: column; font-family: -apple-system, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; color: var(--ink); font-size: 14px; background: var(--bg)">
+  <header style="display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px 20px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--surface)">
+    <div style="display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; padding: 12px 0">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--link)" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+      dba-agent
+    </div>
+    <nav aria-label="주 메뉴" style="display: flex; flex-wrap: wrap; align-items: stretch">
+      <a href="servers.html" style="color: var(--ink); font-weight: 600; padding: 15px 14px 12px; border-bottom: 3px solid var(--accent)">서버</a><a href="jobs.html" style="color: var(--ink3); padding: 15px 14px 12px">Job</a><a href="backups.html" style="color: var(--ink3); padding: 15px 14px 12px">백업</a><a href="config.html" style="color: var(--ink3); padding: 15px 14px 12px">설정 이력</a><a href="policies.html" style="color: var(--ink3); padding: 15px 14px 12px">정책·일정</a><a href="audit.html" style="color: var(--ink3); padding: 15px 14px 12px">감사 로그</a>
+    </nav>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 8px 0">
+      <a href="jobs.html" style="display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; color: var(--ink)"><span style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent)"></span>실행 중 Job 1 <span style="color: var(--link)">모두 보기</span></a>
+      <div class="theme" role="radiogroup" aria-label="테마"><input type="radio" name="theme" id="theme-light" checked><label for="theme-light">화이트</label><input type="radio" name="theme" id="theme-dark"><label for="theme-dark">어두운</label></div>
+      <span style="color: var(--muted); font-size: 13px">alice · prod admin</span>
+      <a href="login.html" style="font-size: 13px">로그아웃</a>
+    </div>
+  </header>
+  <div style="display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--line); font-size: 13.5px">
+    <span style="color: var(--muted)">저장된 보기</span>
+    <button style="font: inherit; color: var(--ink); background: var(--chip-bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px">전체 서버</button>
+    <button style="font: inherit; color: var(--ink3); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 5px 12px">prod mysql</button>
+    <button style="font: inherit; color: var(--ink3); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 5px 12px">문제 있는 서버</button>
+    <button style="font: inherit; color: var(--link); background: transparent; border: 0; padding: 5px 8px">+ 현재 필터 저장</button>
+  </div>
+  <div style="flex: 1; display: flex; flex-wrap: wrap">
+    <aside aria-label="필터" style="flex: 1 1 230px; max-width: 100%; padding: 16px 18px; border-right: 1px solid var(--line); box-sizing: border-box; color: var(--ink2)">
+      <label style="display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 0 10px; background: var(--surface)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input placeholder="필터 찾기" aria-label="필터 찾기" style="font: inherit; color: var(--ink); background: transparent; border: 0; outline: none; padding: 8px 0; width: 100%">
+      </label>
+      <div class="fh">상태</div>
+      <label class="facet"><input type="checkbox" checked> <span>온라인</span><span>4</span></label>
+      <label class="facet"><input type="checkbox" checked> <span style="color: var(--bad)">오프라인</span><span>1</span></label>
+      <div class="fh">env</div>
+      <label class="facet"><input type="checkbox" checked> <span>prod</span><span>2</span></label>
+      <label class="facet"><input type="checkbox" checked> <span>stg</span><span>2</span></label>
+      <label class="facet"><input type="checkbox" checked> <span>dev</span><span>1</span></label>
+      <div class="fh">엔진</div>
+      <label class="facet"><input type="checkbox" checked> <span>mysql 8.4.13.1</span><span>3</span></label>
+      <label class="facet"><input type="checkbox" checked> <span>mysql 8.4.13</span><span>1</span></label>
+      <label class="facet"><input type="checkbox" checked> <span>mongodb 8.3.17</span><span>1</span></label>
+      <div class="fh">agent 버전</div>
+      <label class="facet"><input type="checkbox" checked> <span>0.1.1 (최신)</span><span>4</span></label>
+      <label class="facet"><input type="checkbox" checked> <span style="color: var(--warn)">0.1.0</span><span>1</span></label>
+      <div class="fh">백업</div>
+      <label class="facet"><input type="checkbox" checked> <span>24시간 안 성공</span><span>3</span></label>
+      <label class="facet"><input type="checkbox" checked> <span style="color: var(--warn)">24시간 넘음</span><span>1</span></label>
+      <label class="facet"><input type="checkbox" checked> <span>정책 끔</span><span>1</span></label>
+      <div class="fh">문제</div>
+      <label class="facet"><input type="checkbox"> <span>PITR 지연 1분 이상</span><span>1</span></label>
+      <label class="facet"><input type="checkbox"> <span>인증서 30일 이내</span><span>1</span></label>
+      <label class="facet"><input type="checkbox"> <span>exporter 멈춤</span><span>0</span></label>
+      <label class="facet"><input type="checkbox"> <span>설정 확인 멈춤</span><span>0</span></label>
+    </aside>
+    <main style="flex: 999 1 640px; min-width: 0; padding: 18px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px">
+        <h1 style="margin: 0; font-size: 20px">DB 서버 한눈에 보기</h1>
+        <span style="color: var(--muted); font-size: 13px">30초 전 갱신 · 서버 5대</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px">
+        <section style="border: 1px solid var(--line2); background: var(--surface2); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 12px">
+            <div style="flex: none; width: 36px; height: 36px; border-radius: 6px; background: var(--warn-bg2); display: grid; place-items: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="2" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></div>
+            <div><div style="font-weight: 600">업데이트 대상 3대</div><div style="color: var(--muted); font-size: 13px; margin-top: 2px">agent 0.1.0 → 0.1.1 1대 · mysql 8.4.14 나옴 2대</div></div>
+          </div>
+          <div style="display: flex; justify-content: space-between; font-size: 13.5px"><a href="servers.html">대상만 보기</a><a href="jobs.html">업데이트 예약 →</a></div>
+        </section>
+        <section style="border: 1px solid var(--line2); background: var(--surface2); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 12px">
+            <div style="flex: none; width: 36px; height: 36px; border-radius: 6px; background: var(--bad-bg2); display: grid; place-items: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--bad)" stroke-width="2" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+            <div><div style="font-weight: 600">문제 있는 서버 3대</div><div style="color: var(--muted); font-size: 13px; margin-top: 2px">오프라인 1 · PITR 지연 1 · 인증서 만료 임박 1 · 백업 늦음 1</div></div>
+          </div>
+          <div style="display: flex; justify-content: space-between; font-size: 13.5px"><a href="servers.html">문제 <span style="background: var(--bad-bg2); color: var(--bad); border-radius: 999px; padding: 0 7px; font-weight: 600">4</span></a><a href="servers.html">알림 기록 →</a></div>
+        </section>
+        <section style="border: 1px solid var(--line2); background: var(--surface2); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 12px">
+            <svg width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="백업 정상 4대 중 3대" style="flex: none"><circle cx="18" cy="18" r="14" fill="none" stroke="var(--line2)" stroke-width="6"/><circle cx="18" cy="18" r="14" fill="none" stroke="var(--ok-fill)" stroke-width="6" stroke-dasharray="66 88" transform="rotate(-90 18 18)"/></svg>
+            <div><div style="font-weight: 600">백업 정상 3 / 4대 · 복구 시험 통과 1대</div><div style="color: var(--muted); font-size: 13px; margin-top: 2px">db-dev-01 백업이 25시간 전 · 시험 서버 제외</div></div>
+          </div>
+          <div style="display: flex; justify-content: space-between; font-size: 13.5px"><a href="backups.html">백업 보기</a><a href="backups.html">복구 시험 예약 →</a></div>
+        </section>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 6px; background: var(--surface)">
+        <label style="flex: 1 1 360px; display: flex; align-items: center; gap: 8px; padding: 0 12px">
+          <span style="white-space: nowrap; color: var(--muted); font-size: 13px; border-right: 1px solid var(--border); padding-right: 12px">검색</span>
+          <input class="mono" value="env:prod engine:mysql" aria-label="검색식" style="font-size: 13.5px; color: var(--ink); background: transparent; border: 0; outline: none; padding: 10px 0; width: 100%">
+        </label>
+        <label style="display: flex; align-items: center; gap: 8px; padding: 0 12px; border-left: 1px solid var(--border)">
+          <span style="color: var(--muted); font-size: 13px">묶기</span>
+          <select style="font: inherit; color: var(--ink); background: var(--surface); border: 0; padding: 9px 4px"><option>없음</option><option>env</option><option>엔진 버전</option><option>agent 버전</option></select>
+        </label>
+      </div>
+      <div style="border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); overflow-x: auto">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px">
+          <span style="font-weight: 600">2대 선택됨</span>
+          <button style="font: inherit; color: #FFFFFF; background: var(--primary); border: 0; border-radius: 6px; padding: 6px 12px">agent 업데이트</button>
+          <button style="font: inherit; color: var(--ink); background: var(--chip-bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px">엔진 업데이트</button>
+          <button style="font: inherit; color: var(--ink); background: var(--chip-bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px">백업 실행</button>
+          <button style="font: inherit; color: var(--muted); background: transparent; border: 0; padding: 6px 4px">선택 해제</button>
+          <span style="margin-left: auto; display: flex; gap: 16px"><a href="servers.html">CSV 내려받기</a><a href="servers.html">열 고르기</a></span>
+        </div>
+        <table class="t" style="width: 100%; min-width: 980px; font-size: 13.5px">
+          <thead><tr>
+            <th scope="col" style="width: 3%"><input type="checkbox" aria-label="모두 선택"></th>
+            <th scope="col" style="width: 19%">서버</th>
+            <th scope="col" style="width: 8%">agent</th>
+            <th scope="col" style="width: 42%">상태·기능</th>
+            <th scope="col" style="width: 17%">마지막 백업</th>
+            <th scope="col" style="width: 11%">Job</th>
+          </tr></thead>
+          <tbody>
+            <tr>
+              <td><input type="checkbox" checked aria-label="db-prod-01 선택"></td>
+              <th scope="row" style="font-weight: 500"><a href="servers.html" class="mono">db-prod-01</a> <span class="chip" style="border-color: var(--bad-bd); color: var(--bad)">prod</span><div style="color: var(--muted); font-size: 12.5px; margin-top: 2px">AL2023 · 12초 전</div></th>
+              <td><span class="ver" style="background: var(--ok-bg2); color: var(--ok)">0.1.1</span></td>
+              <td><span class="chip warn">업데이트 8.4.14</span><br><span class="chip">mysql 8.4.13.1</span><span class="chip">binlog</span><span class="chip">node_exporter</span><span class="chip">mysqld_exporter</span><span class="chip">설정 추적</span><span class="chip">백업 정책</span></td>
+              <td>오늘 03:00 · 41분<div style="color: var(--muted); font-size: 12.5px">PITR 18초</div></td>
+              <td><span style="color: var(--muted)">—</span></td>
+            </tr>
+            <tr>
+              <td><input type="checkbox" aria-label="db-prod-02 선택"></td>
+              <th scope="row" style="font-weight: 500"><a href="servers.html" class="mono">db-prod-02</a> <span class="chip" style="border-color: var(--bad-bd); color: var(--bad)">prod</span><div style="color: var(--muted); font-size: 12.5px; margin-top: 2px">AL2023 · 8초 전</div></th>
+              <td><span class="ver" style="background: var(--ok-bg2); color: var(--ok)">0.1.1</span></td>
+              <td><span class="chip warn">PITR 지연 2분 10초</span><br><span class="chip">mongodb 8.3.17</span><span class="chip">rs0</span><span class="chip">oplog</span><span class="chip">node_exporter</span><span class="chip">mongodb_exporter</span><span class="chip">설정 추적</span><span class="chip">백업 정책</span></td>
+              <td>오늘 03:30 · 1시간 52분<div style="color: var(--warn); font-size: 12.5px">PITR 2분 10초</div></td>
+              <td><span style="color: var(--muted)">—</span></td>
+            </tr>
+            <tr>
+              <td><input type="checkbox" checked aria-label="db-stg-01 선택"></td>
+              <th scope="row" style="font-weight: 500"><a href="servers.html" class="mono">db-stg-01</a> <span class="chip" style="border-color: var(--warn-bd); color: var(--warn)">stg</span><div style="color: var(--muted); font-size: 12.5px; margin-top: 2px">AL2023 · 5초 전</div></th>
+              <td><span class="ver" style="background: var(--ok-bg2); color: var(--ok)">0.1.1</span></td>
+              <td><span class="chip warn">업데이트 8.4.14</span><span class="chip warn">인증서 11일 남음</span><br><span class="chip">mysql 8.4.13.1</span><span class="chip">binlog</span><span class="chip">node_exporter</span><span class="chip">mysqld_exporter</span><span class="chip">설정 추적</span></td>
+              <td>오늘 04:00 · 6분<div style="color: var(--muted); font-size: 12.5px">PITR 21초</div></td>
+              <td><span style="color: var(--muted)">—</span></td>
+            </tr>
+            <tr>
+              <td><input type="checkbox" aria-label="db-stg-restore 선택"></td>
+              <th scope="row" style="font-weight: 500"><a href="servers.html" class="mono">db-stg-restore</a> <span class="chip" style="border-color: var(--warn-bd); color: var(--warn)">stg</span><div style="color: var(--muted); font-size: 12.5px; margin-top: 2px">AL2023 · 3초 전 · 시험 서버</div></th>
+              <td><span class="ver" style="background: var(--ok-bg2); color: var(--ok)">0.1.1</span></td>
+              <td><span class="chip">mysql 8.4.13.1</span><span class="chip">node_exporter</span><span class="chip">mysqld_exporter</span><span class="chip">백업 끔</span></td>
+              <td><span style="color: var(--muted)">—</span></td>
+              <td><a href="jobs.html">restore_test 62%</a></td>
+            </tr>
+            <tr>
+              <td><input type="checkbox" aria-label="db-dev-01 선택"></td>
+              <th scope="row" style="font-weight: 500"><a href="servers.html" class="mono">db-dev-01</a> <span class="chip">dev</span><div style="color: var(--muted); font-size: 12.5px; margin-top: 2px">AL2023 · 14분 전</div></th>
+              <td><span class="ver" style="background: var(--warn-bg2); color: var(--warn)">0.1.0</span></td>
+              <td><span class="chip bad">오프라인 14분</span><span class="chip warn">백업 25시간 전</span><br><span class="chip">mysql 8.4.13</span><span class="chip">binlog</span><span class="chip">node_exporter</span><span class="chip">mysqld_exporter</span><span class="chip">설정 추적</span><span class="chip">백업 정책</span></td>
+              <td>어제 03:00 · 3분</td>
+              <td><a href="jobs.html" style="color: var(--bad)">update 실패</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)">
+        <label for="pp">페이지당</label>
+        <select id="pp" style="font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px"><option>100</option></select>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
