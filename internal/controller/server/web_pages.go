@@ -37,14 +37,25 @@ func (s *Server) appPage(r *http.Request, active string, data any) appPage {
 	for i := range nav {
 		nav[i].Active = nav[i].Href == active
 	}
-	return appPage{Asset: s.web.asset, CSRF: webSessFrom(r).CSRF, User: o.User, RoleSummary: roleSummary(o.Roles),
+	p := appPage{Asset: s.web.asset, CSRF: webSessFrom(r).CSRF, User: o.User, RoleSummary: roleSummary(o.Roles),
 		Nav: nav, Roles: o.Roles, Data: data}
+	var jobs []api.Job
+	if err := s.apiGet(r, "/v1/jobs?limit=200", &jobs); err == nil {
+		for _, j := range jobs {
+			if !j.State.Terminal() && j.State != api.JobPending {
+				p.Running++
+			}
+		}
+	}
+	return p
 }
 
 // webPages registers the app pages; all need a full session.
 func (s *Server) webPages(mux *http.ServeMux) {
 	page := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireWeb(false, h)) }
-	page("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		s.render(w, http.StatusOK, "layout", "home", s.appPage(r, "", nil))
-	})
+	page("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/servers") })
+	page("GET /servers", s.handleServersPage)
+	page("GET /servers.csv", s.handleServersCSV)
+	page("GET /jobs", s.handleJobsPage)
+	page("GET /jobs/{id}", s.handleJobPage)
 }

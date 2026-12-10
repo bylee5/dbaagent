@@ -76,6 +76,7 @@ var webAPI = []string{
 // webState is the web UI's runtime state.
 type webState struct {
 	once     sync.Once
+	op       http.Handler // the operator API, for pages that read through it
 	pages    map[string]*template.Template
 	asset    string // hash of the static files, appended to their URLs
 	proxies  []*net.IPNet
@@ -186,6 +187,7 @@ func (s *Server) WebHandler() (http.Handler, error) {
 
 func (s *Server) initWeb() error {
 	s.web.once.Do(func() {
+		s.web.op = s.operatorMux()
 		s.web.pwSlots = make(chan struct{}, webPasswordSlots)
 		s.web.limiter = ipLimiter{m: map[string]*ipWindow{}}
 		for _, p := range s.cfg.Web.TrustedProxies {
@@ -509,6 +511,75 @@ func (l *ipLimiter) sweep(now time.Time) {
 
 var templateFuncs = template.FuncMap{
 	"since": func(t time.Time) string { return humanSince(time.Since(t)) },
+	"when":  whenKST,
+	"utc":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
+	"kst":   func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
+	"dur":   func(a, b time.Time) string { return longDur(b.Sub(a)) },
+	"bytes": humanBytes,
+	"list":  func(v ...int) []int { return v },
+	"short": func(s string, n int) string {
+		if len(s) > n {
+			return s[:n]
+		}
+		return s
+	},
+	"ptime": func(t *time.Time) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		return *t
+	},
+}
+
+// whenKST is a short KST time: 오늘 03:00, 어제 03:00, 12-08 03:00, 2025-12-08.
+func whenKST(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	k := t.In(kstZone)
+	now := time.Now().In(kstZone)
+	y1, m1, d1 := k.Date()
+	y2, m2, d2 := now.Date()
+	switch {
+	case y1 == y2 && m1 == m2 && d1 == d2:
+		return "오늘 " + k.Format("15:04")
+	case k.Add(24*time.Hour).Format("20060102") == now.Format("20060102"):
+		return "어제 " + k.Format("15:04")
+	case y1 == y2:
+		return k.Format("01-02 15:04")
+	}
+	return k.Format("2006-01-02")
+}
+
+func longDur(d time.Duration) string {
+	if d < 0 {
+		return "—"
+	}
+	h, m, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%d시간 %d분", h, m)
+	case h > 0:
+		return fmt.Sprintf("%d시간", h)
+	case m > 0 && d < 10*time.Minute && s > 0:
+		return fmt.Sprintf("%d분 %d초", m, s)
+	case m > 0:
+		return fmt.Sprintf("%d분", m)
+	}
+	return fmt.Sprintf("%d초", s)
+}
+
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 func humanSince(d time.Duration) string {

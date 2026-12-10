@@ -1,0 +1,135 @@
+{{define "title"}}서버{{end}}
+{{define "content"}}{{with .Data}}
+<div class="views" data-views="servers">
+  <span class="muted">저장된 보기</span>
+  <a class="view" href="/servers">전체 서버</a>
+  <a class="view" href="/servers?env=prod">prod</a>
+  <a class="view" href="{{.ProblemURL}}">문제 있는 서버</a>
+  <span class="user-views"></span>
+  <button type="button" class="linkbtn" data-save-view>+ 현재 필터 저장</button>
+</div>
+<div class="split">
+  <aside class="facets" aria-label="필터">
+    <form method="get" action="/servers" data-autosubmit id="filters">
+      {{range .Facets}}
+      <fieldset class="facet-group"{{if ne .Key "problem"}} data-all-is-none{{end}}><legend class="fh">{{.Label}}</legend>
+        {{$key := .Key}}{{range .Values}}
+        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}">{{.Label}}</span><span class="count">{{.Count}}</span></label>
+        {{end}}
+      </fieldset>
+      {{end}}
+      <noscript><button class="btn">적용</button></noscript>
+      <p class="small"><a href="/servers">필터 지우기</a></p>
+    </form>
+  </aside>
+  <main class="main">
+    {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+    <div class="head-row">
+      <h1>DB 서버 한눈에 보기</h1>
+      <span class="muted small">서버 {{.Shown}} / {{.Total}}대 · <span title="{{utc .Now}}">{{when .Now}}</span> 기준</span>
+    </div>
+    <div class="cards" id="server-cards" data-live="10">
+      <section class="card-s">
+        <div class="card-top"><div class="ico warn-bg">{{template "i-up"}}</div>
+          <div><div class="b">업데이트 대상 {{.UpdateCount}}대</div><div class="muted small">{{if .AgentOld}}agent → {{.AgentLatest}} {{.AgentOld}}대{{else}}agent는 모두 최신{{if .AgentLatest}} ({{.AgentLatest}}){{end}}{{end}}</div></div></div>
+        <div class="card-links"><a href="/servers?problem=update">대상만 보기</a>{{if .CanOperate}}<a href="/servers?problem=update" data-hint="표에서 서버를 고른 뒤 agent 업데이트를 누르세요">업데이트 예약 →</a>{{end}}</div>
+      </section>
+      <section class="card-s">
+        <div class="card-top"><div class="ico bad-bg">{{template "i-warn"}}</div>
+          <div><div class="b">문제 있는 서버 {{.ProblemCount}}대</div><div class="muted small">{{if .ProblemSummary}}{{.ProblemSummary}}{{else}}문제 없음{{end}}</div></div></div>
+        <div class="card-links"><a href="{{.ProblemURL}}">문제 보기</a><a href="/audit">감사 로그 →</a></div>
+      </section>
+      <section class="card-s">
+        <div class="card-top"><svg width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="백업 정상 {{.BackupN}}대 중 {{.BackupOK}}대" class="donut"><circle cx="18" cy="18" r="14" class="donut-bg"/><circle cx="18" cy="18" r="14" class="donut-fg" stroke-dasharray="{{.DonutDash}}" transform="rotate(-90 18 18)"/></svg>
+          <div><div class="b">백업 정상 {{.BackupOK}} / {{.BackupN}}대 · 복구 시험 통과 {{.Verified}}대</div><div class="muted small">{{if .BackupNote}}{{.BackupNote}}{{else}}26시간 안에 모두 성공{{end}}</div></div></div>
+        <div class="card-links"><a href="/backups">백업 보기</a><a href="/policies">백업 정책 →</a></div>
+      </section>
+    </div>
+    <div class="search">
+      <label class="search-q"><span class="search-k">검색</span><input class="mono" name="q" form="filters" value="{{.Query}}" placeholder="env:prod engine:mysql version:8.4.* host:db-*" aria-label="검색식"></label>
+      <label class="search-g"><span class="muted small">묶기</span><select name="group" form="filters" data-autosubmit-select>
+        <option value=""{{if eq .Group ""}} selected{{end}}>없음</option>
+        <option value="env"{{if eq .Group "env"}} selected{{end}}>env</option>
+        <option value="engine"{{if eq .Group "engine"}} selected{{end}}>엔진 버전</option>
+        <option value="agent"{{if eq .Group "agent"}} selected{{end}}>agent 버전</option></select></label>
+      <button class="btn" form="filters">찾기</button>
+    </div>
+    <div class="table-card" data-select-table data-csrf-required>
+      <div class="table-bar">
+        <span class="b" data-selected-count>선택 없음</span>
+        {{if .CanOperate}}
+        <button type="button" class="btn primary sm" data-bulk="agent_update" disabled>agent 업데이트</button>
+        <button type="button" class="btn sm" data-bulk="update" disabled>엔진 업데이트</button>
+        <button type="button" class="btn sm" data-bulk="backup" disabled>백업 실행</button>
+        <button type="button" class="linkbtn muted" data-clear-selection>선택 해제</button>
+        {{end}}
+        <span class="bar-right"><a href="{{.CSVURL}}">CSV 내려받기</a><button type="button" class="linkbtn" data-columns>열 고르기</button></span>
+      </div>
+      <div class="col-picker" hidden data-col-picker>
+        <label><input type="checkbox" value="agent" checked> agent</label>
+        <label><input type="checkbox" value="status" checked> 상태·기능</label>
+        <label><input type="checkbox" value="backup" checked> 마지막 백업</label>
+        <label><input type="checkbox" value="job" checked> Job</label>
+      </div>
+      <div class="scroll" id="server-table" data-live="10">
+      <table class="t wide" data-cols="servers">
+        <thead><tr>
+          <th scope="col" class="w-check"><input type="checkbox" aria-label="모두 선택" data-select-all></th>
+          <th scope="col" class="w-host">서버</th>
+          <th scope="col" class="w-agent" data-col="agent">agent</th>
+          <th scope="col" data-col="status">상태·기능</th>
+          <th scope="col" class="w-backup" data-col="backup">마지막 백업</th>
+          <th scope="col" class="w-job" data-col="job">Job</th>
+        </tr></thead>
+        {{range .Groups}}
+        <tbody>
+          {{if .Label}}<tr class="group-row"><th colspan="6" scope="rowgroup">{{.Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+          {{range .Rows}}
+          <tr>
+            <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
+            <th scope="row" class="host"><a href="/jobs?host={{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span>
+              <div class="muted small">{{.OS}} · <span title="{{utc .LastSeen}}">{{since .LastSeen}}</span>{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}}</div></th>
+            <td data-col="agent">{{if .AgentVersion}}<span class="ver {{if .AgentLatest}}ver-ok{{else}}ver-old{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="status">{{range .Problems}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{if .Problems}}<br>{{end}}{{range .Features}}<span class="chip {{.Class}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Text}}</span>{{end}}</td>
+            <td data-col="backup">{{with .LastBackup}}<span title="{{utc .Manifest.StartedAt}}">{{when .Manifest.StartedAt}}</span>{{if eq .Status "ok"}} · {{dur .Manifest.StartedAt .Manifest.FinishedAt}}{{end}}
+              {{if eq .Status "failed"}}<div class="t-bad small">실패{{if .Message}}: {{short .Message 60}}{{end}}</div>{{else}}<div class="muted small">{{bytes .Manifest.StoredBytes}}{{if .VerifiedAt}} · 복구 시험 통과{{end}}</div>{{end}}
+              {{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="job">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a> <span class="muted small">{{.ActiveJob.State}}</span>{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+        {{else}}
+        <tbody><tr><td colspan="6" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
+        {{end}}
+      </table>
+      </div>
+    </div>
+    <div class="pager">
+      {{if .PrevURL}}<a href="{{.PrevURL}}">← 이전</a>{{end}}
+      <span class="muted">{{.Page}} / {{.Pages}}</span>
+      {{if .NextURL}}<a href="{{.NextURL}}">다음 →</a>{{end}}
+      <label class="muted" for="pp">페이지당</label>
+      <select id="pp" name="per" form="filters" data-autosubmit-select>{{$per := .Per}}{{range $n := list 25 50 100 200}}<option{{if eq $n $per}} selected{{end}}>{{$n}}</option>{{end}}</select>
+    </div>
+  </main>
+</div>
+{{template "bulk-dialog" .}}
+{{end}}{{end}}
+
+{{define "bulk-dialog"}}
+<dialog id="bulk-dialog" class="dialog" data-confirm-envs="{{range $i, $e := .ConfirmEnvs}}{{if $i}},{{end}}{{$e}}{{end}}">
+  <form method="dialog" class="dialog-body">
+    <h2 data-bulk-title>일괄 작업</h2>
+    <p class="muted small" data-bulk-desc></p>
+    <div data-bulk-plan></div>
+    <p class="err" data-bulk-error hidden></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn">취소</button>
+      <button type="button" class="btn primary" data-bulk-go>만들기</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+{{define "i-up"}}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>{{end}}
+{{define "i-warn"}}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>{{end}}

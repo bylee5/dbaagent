@@ -1,0 +1,77 @@
+{{define "title"}}Job{{end}}
+{{define "content"}}{{with .Data}}
+<div class="split">
+  <aside class="facets" aria-label="필터">
+    <form method="get" action="/jobs" data-autosubmit id="filters">
+      {{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}
+      {{range .Facets}}
+      <fieldset class="facet-group" data-all-is-none><legend class="fh">{{.Label}}</legend>
+        {{$key := .Key}}{{range .Values}}
+        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}">{{.Label}}</span><span class="count">{{.Count}}</span></label>
+        {{end}}
+      </fieldset>
+      {{end}}
+      <fieldset class="facet-group"><legend class="fh">기간</legend>
+        <select name="period" class="input sm-input" data-autosubmit-select>
+          <option value=""{{if eq .Period ""}} selected{{end}}>전체 (최근 500개)</option>
+          <option value="24h"{{if eq .Period "24h"}} selected{{end}}>최근 24시간</option>
+          <option value="7d"{{if eq .Period "7d"}} selected{{end}}>최근 7일</option>
+        </select>
+      </fieldset>
+      <noscript><button class="btn">적용</button></noscript>
+      <p class="small"><a href="/jobs">필터 지우기</a></p>
+    </form>
+  </aside>
+  <main class="main">
+    {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+    <div class="head-row">
+      <h1>Job{{if .Host}} · <span class="mono">{{.Host}}</span>{{end}}</h1>
+      <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span>{{if .CanCreate}} <a href="/jobs/new{{if .Host}}?host={{.Host}}{{end}}" class="btn primary">새 Job</a>{{end}}</span>
+    </div>
+    <div class="table-card scroll" id="job-table" data-live="10">
+      <table class="t">
+        <thead><tr><th scope="col" class="w-jid">Job ID</th><th scope="col">종류</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col" class="w-prog">진행</th><th scope="col">요청자</th><th scope="col">만든 시각</th></tr></thead>
+        <tbody>
+        {{range .Rows}}
+          <tr{{if .Selected}} class="sel"{{end}}>
+            <th scope="row"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
+            <td>{{.Type}}</td>
+            <td class="mono">{{.Hostname}} <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+            <td><span class="chip {{.StateClass}}">{{.State}}</span></td>
+            <td>{{if ge .Progress 0}}<div class="progress"><progress value="{{.Progress}}" max="100" aria-label="진행률"></progress>{{.Progress}}%</div>{{else}}<span class="{{.SumClass}}">{{.Summary}}</span>{{end}}</td>
+            <td>{{if .ScheduleID}}<a href="/policies?schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
+            <td><span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
+          </tr>
+        {{else}}
+          <tr><td colspan="7" class="empty">조건에 맞는 Job이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <div class="pager">
+      {{if .PrevURL}}<a href="{{.PrevURL}}">← 이전</a>{{end}}
+      <span class="muted">{{.Page}} / {{.Pages}}</span>
+      {{if .NextURL}}<a href="{{.NextURL}}">다음 →</a>{{end}}
+    </div>
+    {{with .Detail}}
+    <section class="card detail" aria-label="선택한 Job" id="job-detail" data-job="{{.Job.ID}}" data-events="{{.Events}}"{{if .Live}} data-job-live{{end}}>
+      <div class="head-row">
+        <h2><span class="mono">{{.Job.ID}}</span> · {{.Job.Type}} · <span class="mono">{{.Job.Hostname}}</span> <span class="chip env-{{.Job.Env}}">{{.Job.Env}}</span></h2>
+        <span class="head-actions">
+          {{if .CanCancel}}<button type="button" class="btn" data-cancel-job="{{.Job.ID}}">취소</button>
+          {{else if .Live}}<button type="button" class="btn" disabled title="PENDING·ACCEPTED일 때만 취소할 수 있습니다">취소 ({{.Job.State}}라 불가)</button>{{end}}
+        </span>
+      </div>
+      {{if or (eq .Job.State "FAILED") (eq .Job.State "ROLLED_BACK")}}<p class="err"><b>{{.Job.State}}</b> · {{.Job.Message}}</p>{{end}}
+      <div class="muted small">{{if .Context}}{{.Context}} · {{end}}요청 {{if .ScheduleID}}schedule (<a href="/policies?schedule={{.ScheduleID}}">{{.ScheduleID}}</a>, {{.Job.CreatedBy}}){{else}}{{.Job.CreatedBy}}{{end}} · <span title="{{utc .Job.CreatedAt}}">{{kst .Job.CreatedAt}} KST</span></div>
+      <ol class="steps" aria-label="단계">{{range .Steps}}<li class="chip {{.Class}}">{{.Label}}</li>{{end}}</ol>
+      <pre class="log" aria-label="로그" data-log>{{range .Log}}{{.}}
+{{else}}(아직 로그가 없습니다){{end}}</pre>
+      {{if .Live}}<div class="muted small">2초마다 새 로그만 받아 붙입니다. 끝나면 화면을 다시 읽습니다.</div>{{end}}
+      {{if .Params}}<details><summary class="small">params</summary><pre class="log">{{.Params}}</pre></details>{{end}}
+      {{if .Result}}<details><summary class="small">result</summary><pre class="log">{{.Result}}</pre></details>{{end}}
+    </section>
+    {{end}}
+  </main>
+</div>
+{{end}}{{end}}
