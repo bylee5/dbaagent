@@ -42,6 +42,7 @@ func TestScreenshots(t *testing.T) {
 	e := startController(t)
 	base := e.startWeb(t)
 	seedScreens(t, e)
+	now := time.Now()
 
 	out, _ := filepath.Abs(filepath.Join("out", "screenshots"))
 	_ = os.RemoveAll(out)
@@ -61,6 +62,12 @@ func TestScreenshots(t *testing.T) {
 		{"config", "/config?host=db-prod-01&engine=mysql", "설정 이력 · 옵션별"},
 		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "설정 이력 · 파일 diff"},
 		{"audit", "/audit", "감사 로그"},
+		{"policies", "/policies", "정책·일정"},
+		{"policy-edit", "/policies?edit=prod//mysql", "정책·일정 · 정책 수정"},
+		{"schedule", "/policies?schedule=stg-restore-test", "정책·일정 · 예약 run"},
+		{"schedule-new", "/policies?new_schedule=1", "정책·일정 · 예약 만들기"},
+		{"job-new", "/jobs/new?type=update&host=db-prod-01", "새 Job · update"},
+		{"job-new-restore", "/jobs/new?type=restore_test&source=db-prod-01&backup=20261210T180000Z-a1", "새 Job · 복구 시험"},
 	}
 	type role struct{ user, label string }
 	roles := []role{{"alice", "admin (모든 env)"}, {"vic", "dev operator · prod viewer"}}
@@ -158,6 +165,15 @@ func TestScreenshots(t *testing.T) {
 					chromedp.Click(chromedp.CSS(`button[data-bulk="agent_update"]`))) {
 					add(file, "서버 · 여러 대 agent 업데이트 확인 창 · "+theme)
 				}
+				file = "job-confirm-" + theme + ".jpg" // prod update: the hostname must be typed
+				if shoot(ctx, file, "/jobs/new?type=update&host=db-prod-01",
+					chromedp.WaitEnabled(chromedp.CSS(`select[name=version] option[value="2:8.4.5-1.DBA.amzn2023"]`)),
+					chromedp.SetValue(chromedp.CSS(`select[name=version]`), "2:8.4.5-1.DBA.amzn2023"),
+					chromedp.SetValue(chromedp.CSS(`input[name=not_before]`), now.In(time.FixedZone("KST", 9*3600)).Add(7*24*time.Hour).Format("2006-01-02")+"T02:00"),
+					chromedp.Click(chromedp.CSS(`button[data-next]`)),
+					chromedp.SendKeys(chromedp.CSS(`#confirm-dialog input[name=confirm]`), "db-prod-01")) {
+					add(file, "새 Job · prod update 확인 창 · "+theme)
+				}
 			}
 			cancel()
 		}
@@ -211,7 +227,7 @@ func webSessionFor(t *testing.T, e *env, user string) string {
 	raw := fmt.Sprintf("screenshot-%s-%d", user, now.UnixNano())
 	sum := sha256.Sum256([]byte(raw))
 	err := e.store.CreateWebSession(e.ctx, store.WebSession{IDHash: hex.EncodeToString(sum[:]), User: user,
-		Stage: store.SessionFull, CSRF: "screenshot-csrf-token-0000000000000000000000", CreatedAt: now, LastSeen: now,
+		Stage: store.SessionFull, CSRF: "screenshot-csrf-token-000000000000000000000", CreatedAt: now, LastSeen: now,
 		ExpiresAt: now.Add(time.Hour), IP: "127.0.0.1"})
 	if err != nil {
 		t.Fatal(err)
@@ -406,6 +422,75 @@ func seedScreens(t *testing.T, e *env) {
 			{State: api.JobSucceeded, Message: "backup 20261210T190000Z-c3", Time: at(2*time.Hour - 6*time.Minute)},
 		}, "", "")
 	job("j-pending", "agent-01", "db-prod-01", api.EnvProd, "agent_update", "alice", time.Minute, ``, nil, "", "")
+
+	// a pkg_versions job that just finished: the new job page reuses it for its version list
+	res, _ := json.Marshal(api.PkgVersionsResult{Repo: "mysql84", Name: "mysql", Installed: "2:8.4.4-1.DBA.amzn2023", Versions: []api.PkgVersion{
+		{EVR: "2:8.4.3-1.DBA.amzn2023", Arch: "x86_64", Backup: &api.BackupCompat{OK: true, Tool: "2:8.4.3-1.DBA"}},
+		{EVR: "2:8.4.4-1.DBA.amzn2023", Arch: "x86_64", Backup: &api.BackupCompat{OK: true, Tool: "2:8.4.4-1.DBA"}},
+		{EVR: "2:8.4.5-1.DBA.amzn2023", Arch: "x86_64", Backup: &api.BackupCompat{OK: true, Tool: "2:8.4.5-1.DBA"}},
+		{EVR: "2:8.4.6-1.DBA.amzn2023", Arch: "x86_64", Backup: &api.BackupCompat{Need: "mysql-shell >= 8.4.6 from mysqlsh", Reason: "no mysql-shell build for 8.4.6"}},
+	}})
+	must(st.CreateJob(ctx, api.Job{ID: "j-versions", Type: "pkg_versions", AgentID: "agent-01", Hostname: "db-prod-01", Env: api.EnvProd,
+		Params: json.RawMessage(`{"repo":"mysql84"}`), State: api.JobPending, CreatedBy: "alice", CreatedAt: at(2 * time.Minute)}))
+	prev := api.JobPending
+	for _, s := range []api.JobState{api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck, api.JobSucceeded} {
+		u := store.JobUpdate{From: prev, To: s, Time: at(time.Minute)}
+		if s == api.JobSucceeded {
+			u.Result = res
+		}
+		_, err := st.UpdateJob(ctx, "j-versions", u)
+		must(err)
+		prev = s
+	}
+
+	// policies: prod's own default and a host override, besides db-stg-restore's above
+	pol := func(env api.Env, host, engine, cron string, threads, d, w, m, logs int, by string, ago time.Duration) {
+		must(st.PutBackupPolicy(ctx, api.BackupPolicy{Env: env, Hostname: host, Engine: engine, Enabled: true, Cron: cron, TZ: "Asia/Seoul",
+			Threads: threads, Retention: api.Retention{Daily: d, Weekly: w, Monthly: m}, BinlogDays: logs, UpdatedBy: by, UpdatedAt: now.Add(-ago)}))
+	}
+	pol(api.EnvProd, "", "mysql", "0 3 * * *", 8, 7, 4, 6, 14, "alice", 20*24*time.Hour)
+	pol(api.EnvProd, "db-prod-02", "mongodb", "30 3 * * *", 4, 7, 4, 6, 14, "alice", 20*24*time.Hour)
+	pol(api.EnvDev, "", "mysql", "0 3 * * *", 2, 3, 0, 0, 3, "bob", 69*24*time.Hour)
+
+	// schedules: a nightly restore test with a run in progress, a prod update next week, and
+	// a dev agent update that halted
+	kst := time.FixedZone("KST", 9*3600)
+	tomorrow4 := time.Date(now.In(kst).Year(), now.In(kst).Month(), now.In(kst).Day()+1, 4, 0, 0, 0, kst)
+	sched := func(sc api.Schedule, fired time.Time, status string, jobs []api.Job) {
+		sc.TZ, sc.Window, sc.Misfire, sc.Enabled, sc.CreatedAt = "Asia/Seoul", 4*time.Hour, api.MisfireSkip, true, now.Add(-10*24*time.Hour)
+		next := *sc.NextRunAt
+		if !fired.IsZero() {
+			sc.NextRunAt = &fired
+		}
+		must(st.CreateSchedule(ctx, sc))
+		if fired.IsZero() {
+			return
+		}
+		var nn *time.Time
+		if sc.Kind == api.ScheduleCron {
+			nn = &next
+		}
+		runID := "r-" + sc.ID
+		for i := range jobs {
+			jobs[i].ScheduleID, jobs[i].RunID = sc.ID, runID
+		}
+		must(st.FireSchedule(ctx, store.Fire{ScheduleID: sc.ID, ExpectedNext: fired, NewNext: nn, Jobs: jobs,
+			Run: api.ScheduleRun{ID: runID, ScheduleID: sc.ID, RunAt: fired, FiredAt: fired, Status: status, MaxParallel: sc.MaxParallel, HaltOnFailure: sc.HaltOnFailure}}))
+	}
+	sched(api.Schedule{ID: "s-stg-rt", Name: "stg-restore-test", Kind: api.ScheduleCron, Cron: "0 4 * * *", JobType: "restore_test",
+		Params: json.RawMessage(`{"engine":"mysql","source_host":"db-prod-01","source_env":"prod"}`),
+		Target: api.Target{Env: api.EnvStg, Hosts: []string{"db-stg-restore"}}, MaxParallel: 1, HaltOnFailure: true, CreatedBy: "alice", NextRunAt: &tomorrow4},
+		tomorrow4.Add(-24*time.Hour), api.RunStarted, []api.Job{{ID: "j-sched-rt", Type: "restore_test", AgentID: "agent-04", Hostname: "db-stg-restore",
+			Env: api.EnvStg, State: api.JobPending, CreatedBy: "schedule", CreatedAt: tomorrow4.Add(-24 * time.Hour),
+			Params: json.RawMessage(`{"engine":"mysql","source_host":"db-prod-01","source_env":"prod"}`)}})
+	week := tomorrow4.Add(6*24*time.Hour - 2*time.Hour)
+	sched(api.Schedule{ID: "s-prod-up", Name: "prod-mysql-8.4.5", Kind: api.ScheduleOnce, RunAt: &week, JobType: "update",
+		Params: json.RawMessage(`{"engine":"mysql","version":"8.4.5"}`), Target: api.Target{Env: api.EnvProd},
+		MaxParallel: 1, HaltOnFailure: true, CreatedBy: "alice", NextRunAt: &week}, time.Time{}, "", nil)
+	past := now.Add(-9 * 24 * time.Hour).Truncate(time.Hour)
+	sched(api.Schedule{ID: "s-dev-agent", Name: "dev-agent-0.1.1", Kind: api.ScheduleOnce, RunAt: &past, JobType: "agent_update",
+		Target: api.Target{Env: api.EnvDev}, MaxParallel: 2, HaltOnFailure: true, CreatedBy: "bob", NextRunAt: &past}, past, api.RunHalted, nil)
+	must(st.SetScheduleEnabled(ctx, "s-dev-agent", false, nil))
 
 	for _, a := range []store.AuditEntry{
 		{Time: at(30 * time.Hour), Actor: "alice", Action: "secret.read", Target: "db-prod-01", Env: api.EnvProd, Params: json.RawMessage(`{"name":"mysql-root","version":3}`)},

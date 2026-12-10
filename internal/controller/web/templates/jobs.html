@@ -3,7 +3,7 @@
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/jobs" data-autosubmit id="filters">
-      {{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}
+      {{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}{{if .Run}}<input type="hidden" name="run" value="{{.Run}}">{{end}}
       {{range .Facets}}
       <fieldset class="facet-group" data-all-is-none><legend class="fh">{{.Label}}</legend>
         {{$key := .Key}}{{range .Values}}
@@ -25,7 +25,7 @@
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row">
-      <h1>Job{{if .Host}} · <span class="mono">{{.Host}}</span>{{end}}</h1>
+      <h1>Job{{if .Host}} · <span class="mono">{{.Host}}</span>{{end}}{{if .Run}} · 예약 run <span class="mono">{{.Run}}</span>{{end}}</h1>
       <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span>{{if .CanCreate}} <a href="/jobs/new{{if .Host}}?host={{.Host}}{{end}}" class="btn primary">새 Job</a>{{end}}</span>
     </div>
     <div class="table-card scroll" id="job-table" data-live="10">

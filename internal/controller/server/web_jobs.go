@@ -92,7 +92,7 @@ type jobsView struct {
 	Period           string
 	Detail           *jobDetailView
 	CanCreate        bool
-	Host             string
+	Host, Run        string
 	Errors           []string
 }
 
@@ -113,10 +113,13 @@ func (s *Server) renderJobs(w http.ResponseWriter, r *http.Request, selected str
 	if h := q.Get("host"); h != "" {
 		path += "&host=" + url.QueryEscape(h)
 	}
+	if run := q.Get("run"); run != "" {
+		path += "&run=" + url.QueryEscape(run)
+	}
 	if err := s.apiGet(r, path, &jobs); err != nil {
 		errs = append(errs, err.Error())
 	}
-	v := jobsView{Total: len(jobs), Period: q.Get("period"), Host: q.Get("host"), Errors: errs}
+	v := jobsView{Total: len(jobs), Period: q.Get("period"), Host: q.Get("host"), Run: q.Get("run"), Errors: errs}
 	for _, e := range allEnvs {
 		if o.can(e, api.RoleOperator) {
 			v.CanCreate = true

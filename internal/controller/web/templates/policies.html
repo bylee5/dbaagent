@@ -1,0 +1,167 @@
+{{define "title"}}정책·일정{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" data-rules="{{.Rules}}">
+  <div class="head-row"><h1>백업 정책·일정</h1></div>
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+
+  <section class="table-card scroll" aria-labelledby="pol-h">
+    <div class="table-bar">
+      <h2 id="pol-h">백업 정책</h2><span class="muted small">agent가 직접 실행 · 호스트 행이 env 기본 행을 덮어씀</span>
+      {{if .CanAdd}}<span class="bar-right"><a href="/policies?new=1" class="btn primary sm">정책 추가</a></span>{{end}}
+    </div>
+    <table class="t">
+      <thead><tr><th scope="col">env</th><th scope="col">호스트</th><th scope="col">엔진</th><th scope="col">실행 (KST)</th><th scope="col">threads</th><th scope="col">보존 일·주·월</th><th scope="col">binlog·oplog</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
+      <tbody>
+      {{range .Policies}}
+        <tr{{if .On}} class="sel"{{end}}>
+          <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
+          <th scope="row">{{if .Hostname}}<span class="mono">{{.Hostname}}</span>{{else}}<span class="muted">(env 기본)</span>{{end}}</th>
+          <td>{{.Engine}}</td>
+          {{if .Enabled}}
+          <td class="mono">{{.Cron}}{{if ne .TZ "Asia/Seoul"}} <span class="muted small">{{.TZ}}</span>{{end}}</td>
+          <td>{{.Threads}}</td>
+          <td>{{.Retention.Daily}} · {{.Retention.Weekly}} · {{.Retention.Monthly}}</td>
+          <td>{{.BinlogDays}}일</td>
+          {{else}}
+          <td><span class="chip">끔</span></td><td>—</td><td>—</td><td>—</td>
+          {{end}}
+          <td>{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
+          <td>{{if .CanEdit}}<a href="/policies?edit={{.Key}}">수정</a>{{end}}</td>
+        </tr>
+      {{else}}
+        <tr><td colspan="9" class="empty">정책이 없습니다. 엔진이 있는 서버에는 기본값(매일 03:00, 7·4·12, 7일)이 적용됩니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <div class="pol-split">
+    <section class="table-card scroll" id="schedules" aria-labelledby="sch-h">
+      <div class="table-bar">
+        <h2 id="sch-h">예약</h2><span class="muted small">controller가 Job을 만듦 · restore는 예약 불가</span>
+        {{if .CanAdd}}<span class="bar-right"><a href="/policies?new_schedule=1#schedules" class="btn sm">예약 만들기</a></span>{{end}}
+      </div>
+      <table class="t">
+        <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">Job</th><th scope="col">실행</th><th scope="col">동시·실패</th><th scope="col">다음</th><th scope="col">마지막</th><th scope="col"><span class="hidden">켜기·끄기</span></th></tr></thead>
+        <tbody>
+        {{range .Schedules}}
+          <tr class="{{if .On}}sel{{end}}{{if not .Enabled}} off{{end}}">
+            <th scope="row"><a href="/policies?schedule={{.ID}}#schedules" class="mono">{{.Name}}</a></th>
+            <td><span class="chip env-{{.Target.Env}}">{{.Target.Env}}</span></td>
+            <td>{{.JobType}}</td>
+            <td>{{if .Cron}}<span class="mono">{{.Cron}}</span>{{else}}한 번 <span title="{{utc (ptime .RunAt)}}">{{when (ptime .RunAt)}}</span>{{end}}</td>
+            <td class="nowrap">{{.MaxParallel}} · {{if .HaltOnFailure}}중단{{else}}계속{{end}}</td>
+            <td class="nowrap">{{if and .Enabled .NextRunAt}}<span title="{{utc (ptime .NextRunAt)}}">{{when (ptime .NextRunAt)}}</span>{{else}}—{{end}}</td>
+            <td>{{if .Last}}<span class="chip {{.LastClass}}">{{.LastText}}</span>{{else}}—{{end}}</td>
+            <td>{{if .CanToggle}}<button type="button" class="btn sm" data-schedule-toggle="{{.ID}}" data-enable="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}끄기{{else}}켜기{{end}}</button>{{end}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="8" class="empty">예약이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+      {{if .ScheduleNote}}<p class="err">{{.ScheduleNote}}</p>{{end}}
+    </section>
+
+    {{with .Form}}
+    <section class="card pad-card" aria-labelledby="form-h">
+      <form class="stack" data-policy-form{{if .Stored}} data-stored="1"{{end}}>
+        <div class="head-row"><h2 id="form-h">{{.Title}}</h2></div>
+        {{if .New}}
+        <div class="row3">
+          <label class="field"><span>env</span><select class="input" name="env">{{range .Envs}}<option{{if eq . $.Data.Form.Env}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+          <label class="field"><span>호스트</span><select class="input" name="host"><option value="">(env 기본)</option>{{range $env, $hs := .Hosts}}{{range $hs}}<option data-env="{{$env}}">{{.}}</option>{{end}}{{end}}</select></label>
+          <label class="field"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option></select></label>
+        </div>
+        {{else}}
+        <input type="hidden" name="env" value="{{.Env}}"><input type="hidden" name="host" value="{{.Hostname}}"><input type="hidden" name="engine" value="{{.Engine}}">
+        {{end}}
+        <label class="check"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> 백업 실행</label>
+        <label class="field"><span>실행 (cron, <span data-tz-label>{{if eq .TZ "Asia/Seoul"}}KST{{else}}{{.TZ}}{{end}}</span>)</span><input class="input mono" name="cron" value="{{.Cron}}" required data-cron-preview autocomplete="off"></label>
+        <input type="hidden" name="tz" value="{{.TZ}}">
+        <p class="muted small" data-cron-next>{{if .NextErr}}<span class="t-bad">{{.NextErr}}</span>{{else}}다음 실행: {{range $i, $t := .Next}}{{if $i}} · {{end}}{{$t}}{{end}}{{end}}</p>
+        <div class="row3">
+          <label class="field"><span>일</span><input class="input" type="number" min="1" name="daily" value="{{.Retention.Daily}}"></label>
+          <label class="field"><span>주</span><input class="input" type="number" min="0" name="weekly" value="{{.Retention.Weekly}}"></label>
+          <label class="field"><span>월</span><input class="input" type="number" min="0" name="monthly" value="{{.Retention.Monthly}}"></label>
+        </div>
+        <div class="row3">
+          <label class="field"><span>threads</span><input class="input" type="number" min="1" max="64" name="threads" value="{{.Threads}}"></label>
+          <label class="field"><span>binlog·oplog 보관 (일)</span><input class="input" type="number" min="1" name="binlog_days" value="{{.BinlogDays}}"></label>
+          <span></span>
+        </div>
+        {{if .Applies}}<p class="muted small">적용 대상: {{.Applies}}</p>{{end}}
+        <p class="err" data-form-error hidden></p>
+        <div class="dialog-actions">
+          {{if .Stored}}<button type="button" class="btn" data-policy-delete>삭제</button>{{end}}
+          <a href="/policies" class="btn">닫기</a>
+          <button class="btn primary">저장</button>
+        </div>
+      </form>
+    </section>
+    {{end}}
+
+    {{with .Detail}}
+    <section class="card pad-card stack" aria-labelledby="det-h">
+      <div class="head-row"><h2 id="det-h" class="mono">{{.Schedule.Name}}</h2><a href="/policies#schedules" class="small">닫기</a></div>
+      <dl class="kv">
+        <dt>Job</dt><dd>{{.Schedule.JobType}} · <span class="chip env-{{.Schedule.Target.Env}}">{{.Schedule.Target.Env}}</span> {{if .Schedule.Target.Hosts}}<span class="mono small">{{range $i, $h := .Schedule.Target.Hosts}}{{if $i}}, {{end}}{{$h}}{{end}}</span>{{else}}<span class="muted">env 전체 (실행 시점)</span>{{end}}</dd>
+        <dt>실행</dt><dd>{{if .Schedule.Cron}}<span class="mono">{{.Schedule.Cron}}</span> {{.Schedule.TZ}}{{else}}한 번 {{kst (ptime .Schedule.RunAt)}}{{end}} · 놓치면 {{if eq .Schedule.Misfire "run_once"}}한 번 실행{{else}}건너뜀{{end}}</dd>
+        <dt>동시·실패</dt><dd>{{.Schedule.MaxParallel}}대씩 · 실패하면 {{if .Schedule.HaltOnFailure}}중단{{else}}계속{{end}}</dd>
+        <dt>만든 사람</dt><dd>{{.Schedule.CreatedBy}} · {{when .Schedule.CreatedAt}}</dd>
+        {{if .Params}}<dt>params</dt><dd><pre class="pre small">{{.Params}}</pre></dd>{{end}}
+      </dl>
+      <table class="t">
+        <thead><tr><th scope="col">예정</th><th scope="col">실행</th><th scope="col">Job</th><th scope="col">결과</th></tr></thead>
+        <tbody>
+        {{$d := .}}
+        {{range .Runs}}
+          <tr>
+            <th scope="row" class="nowrap"><span title="{{utc .RunAt}}">{{when .RunAt}}</span></th>
+            <td class="nowrap"><span title="{{utc .FiredAt}}">{{when .FiredAt}}</span></td>
+            <td>{{if .Jobs}}<a href="/jobs?run={{.ID}}">{{.Jobs}}개</a>{{else}}—{{end}}</td>
+            <td><span class="chip {{$d.RunClass .}}">{{$d.RunText .}}</span>{{if .Message}} <span class="muted small">{{.Message}}</span>{{end}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="4" class="empty">아직 실행한 적이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </section>
+    {{end}}
+
+    {{with .NewSchedule}}
+    <section class="card pad-card" aria-labelledby="ns-h">
+      <form class="stack" data-schedule-form>
+        <div class="head-row"><h2 id="ns-h">예약 만들기</h2></div>
+        <div class="row3">
+          <label class="field"><span>env</span><select class="input" name="env">{{range .Envs}}<option>{{.}}</option>{{end}}</select></label>
+          <label class="field"><span>Job</span><select class="input" name="job_type">{{range .Types}}<option>{{.}}</option>{{end}}</select></label>
+          <label class="field" data-show-for="update backup restore_test"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option></select></label>
+        </div>
+        <label class="field"><span>이름</span><input class="input mono" name="name" required pattern="[a-z0-9][a-z0-9._\-]{0,99}" autocomplete="off" placeholder="stg-restore-test"></label>
+        <label class="field" data-show-for="restore_test"><span>원본 서버</span><select class="input" name="source_host">{{range $env, $hs := .Hosts}}{{range $hs}}<option data-env="{{$env}}">{{.}}</option>{{end}}{{end}}</select></label>
+        <fieldset class="field plain"><legend class="b small">대상 서버 <span class="muted">(고르지 않으면 실행 시점의 env 전체)</span></legend>
+          <div class="host-picks">{{range $env, $hs := .Hosts}}{{range $hs}}<label class="check" data-env="{{$env}}"><input type="checkbox" name="hosts" value="{{.}}"> <span class="mono small">{{.}}</span></label>{{end}}{{end}}</div>
+        </fieldset>
+        <div role="radiogroup" aria-label="실행" class="seg">
+          <label><input type="radio" name="when" value="cron" checked> 반복 (cron)</label>
+          <label><input type="radio" name="when" value="once"> 한 번</label>
+        </div>
+        <label class="field" data-when="cron"><span>cron (KST)</span><input class="input mono" name="cron" value="0 4 * * *" data-cron-preview autocomplete="off"></label>
+        <p class="muted small" data-when="cron" data-cron-next></p>
+        <label class="field" data-when="once" hidden><span>실행 시각 (KST)</span><input class="input" type="datetime-local" name="run_at"></label>
+        <div class="row3">
+          <label class="field"><span>동시 실행</span><input class="input" type="number" min="1" max="50" name="max_parallel" value="1"></label>
+          <label class="check"><input type="checkbox" name="halt" checked> 실패하면 중단</label>
+          <span></span>
+        </div>
+        <label class="field" data-confirm-box hidden><span class="t-bad">이 env에서는 예약 이름을 그대로 입력해야 만들어집니다</span><input class="input mono" name="confirm" autocomplete="off"></label>
+        <p class="err" data-form-error hidden></p>
+        <div class="dialog-actions"><a href="/policies#schedules" class="btn">닫기</a><button class="btn primary">만들기</button></div>
+      </form>
+    </section>
+    {{end}}
+  </div>
+</main>
+{{end}}{{end}}

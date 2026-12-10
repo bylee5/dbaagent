@@ -186,3 +186,33 @@ details pre{margin-top:6px}
 .audit .a-bad{color:var(--bad);font-weight:600}.audit .a-strong{color:var(--warn);font-weight:600}
 .audit details summary{color:var(--ink2);overflow-wrap:anywhere}
 .dl-add{color:#7FE0A8}.dl-del{color:#FF9A90}.dl-hunk{color:#8DBBFF}.dl-head{color:#9AA3B2}
+/* policies, new job */
+[hidden]{display:none!important}
+.pol-split{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.pol-split>.table-card{flex:1.4 1 560px;min-width:0}
+.pol-split>.card{flex:1 1 380px;min-width:0}
+.pad-card{padding:16px 18px}
+.stack{display:flex;flex-direction:column;gap:12px;margin:0}
+.row2,.row3{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+.row3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.check{display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;font-size:13.5px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;min-width:0}
+.plain{border:0;padding:0;margin:0;min-width:0}
+.host-picks{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px}
+.t tr.off td,.t tr.off th{color:var(--muted)}
+.seg label{border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:13px}
+.newjob{max-width:760px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tabs input{position:absolute;opacity:0;pointer-events:none}
+.tabs span{display:inline-block;border:1px solid var(--border);background:var(--chip-bg);border-radius:6px;padding:7px 13px;cursor:pointer}
+.tabs input:checked+span{background:var(--primary);border-color:var(--primary);color:#FFFFFF;font-weight:600}
+.tabs input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+textarea.input{resize:vertical}
+.cmd{display:flex;flex-direction:column;gap:4px;background:var(--code-bg);border:1px solid var(--line2);border-radius:6px;padding:10px 12px}
+.cmd code{font-size:12.5px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap}
+.note-warn{margin:0;padding:8px 10px;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--warn);border-radius:6px;font-size:13px}
+.c-list{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+.danger-dialog{border-color:var(--danger-bd);background:var(--danger-bg)}
+.danger-dialog h2{color:var(--bad)}
+.input.mono{font-family:'Consolas','D2Coding',ui-monospace,monospace}

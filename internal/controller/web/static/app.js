@@ -373,3 +373,394 @@ document.addEventListener('DOMContentLoaded', function () {
   at.addEventListener('input', update);
   update();
 });
+
+// ---------- shared by the form pages ----------
+function rulesOf(node) {
+  try { return JSON.parse((node && node.dataset.rules) || '{}'); } catch (e) { return {}; }
+}
+function clearNode(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+// datetime-local values are KST wall clock
+function kstISO(v) { return v ? new Date(v + (v.length === 16 ? ':00' : '') + '+09:00').toISOString() : ''; }
+function kstParts(d) { var k = new Date(d.getTime() + 9 * 3600e3); return k; }
+function kstText(d) {
+  var k = kstParts(d);
+  return pad(k.getUTCMonth() + 1) + '-' + pad(k.getUTCDate()) + ' ' + pad(k.getUTCHours()) + ':' + pad(k.getUTCMinutes());
+}
+function kstRFC3339(d) {
+  var k = kstParts(d);
+  return k.getUTCFullYear() + '-' + pad(k.getUTCMonth() + 1) + '-' + pad(k.getUTCDate()) + 'T' +
+    pad(k.getUTCHours()) + ':' + pad(k.getUTCMinutes()) + ':00+09:00';
+}
+// showFor shows the elements whose attr lists val, and hides the others
+function showFor(root, attr, val) {
+  $$('[' + attr + ']', root).forEach(function (x) { x.hidden = x.getAttribute(attr).split(' ').indexOf(val) < 0; });
+}
+function shortEVR(v) { return (v || '').replace(/^\d+:/, '').replace(/-.*$/, ''); }
+function showErr(node, msg) { node.textContent = msg; node.hidden = !msg; }
+
+// ---------- policies and schedules (docs/webui.md 6.6) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  $$('[data-cron-preview]').forEach(function (inp) {
+    var form = inp.form, out = $('[data-cron-next]', form), timer;
+    function run() {
+      var tz = form.elements.tz ? form.elements.tz.value : 'Asia/Seoul';
+      fetch('/policies/cron?expr=' + encodeURIComponent(inp.value) + '&tz=' + encodeURIComponent(tz),
+        { credentials: 'same-origin', headers: { 'X-Background': '1' } }).then(function (r) { return r.json(); }).then(function (j) {
+        clearNode(out);
+        if (j.error) out.appendChild(el('span', { class: 't-bad', text: j.error }));
+        else out.textContent = '다음 실행: ' + j.next.join(' · ');
+      }).catch(function () { /* keep the old line */ });
+    }
+    inp.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(run, 300); });
+    if (!out.textContent.trim()) run();
+  });
+
+  var pf = $('[data-policy-form]');
+  if (pf) {
+    var pe = pf.elements, perr = $('[data-form-error]', pf);
+    if (pe.env.tagName === 'SELECT') {
+      var filter = function () {
+        $$('option[data-env]', pe.host).forEach(function (o) {
+          o.hidden = o.dataset.env !== pe.env.value;
+          if (o.hidden && o.selected) pe.host.value = '';
+        });
+      };
+      pe.env.addEventListener('change', filter);
+      filter();
+    }
+    var num = function (n) { return parseInt(pe[n].value, 10) || 0; };
+    pf.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var body = { env: pe.env.value, hostname: pe.host.value, engine: pe.engine.value, enabled: pe.enabled.checked,
+        cron: pe.cron.value.trim(), tz: pe.tz.value, threads: num('threads'),
+        retention: { daily: num('daily'), weekly: num('weekly'), monthly: num('monthly') }, binlog_days: num('binlog_days') };
+      api('PUT', '/v1/backup-policies', body).then(function () { location.href = '/policies'; })
+        .catch(function (x) { showErr(perr, x.message); });
+    });
+    var del = $('[data-policy-delete]', pf);
+    if (del) del.addEventListener('click', function () {
+      if (!confirm('이 정책을 지울까요? ' + (pe.host.value ? 'env 기본 정책' : '기본값') + '이 적용됩니다.')) return;
+      api('DELETE', '/v1/backup-policies?env=' + encodeURIComponent(pe.env.value) + '&host=' +
+        encodeURIComponent(pe.host.value) + '&engine=' + encodeURIComponent(pe.engine.value))
+        .then(function () { location.href = '/policies'; }).catch(function (x) { showErr(perr, x.message); });
+    });
+  }
+
+  $$('[data-schedule-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      b.disabled = true;
+      api('POST', '/v1/schedules/' + encodeURIComponent(b.dataset.scheduleToggle) + (b.dataset.enable === '1' ? '/enable' : '/disable'))
+        .then(function () { location.reload(); }).catch(function (x) { alert(x.message); b.disabled = false; });
+    });
+  });
+
+  var sf = $('[data-schedule-form]');
+  if (!sf) return;
+  var rules = rulesOf($('[data-rules]'));
+  var se = sf.elements, serr = $('[data-form-error]', sf), cbox = $('[data-confirm-box]', sf);
+  function srcEnv() {
+    var o = se.source_host.options[se.source_host.selectedIndex];
+    return o ? o.dataset.env : '';
+  }
+  function when() { return $('input[name=when]:checked', sf).value; }
+  function sync() {
+    var t = se.job_type.value, env = se.env.value;
+    showFor(sf, 'data-show-for', t);
+    showFor(sf, 'data-when', when());
+    $$('.host-picks [data-env]', sf).forEach(function (l) {
+      l.hidden = l.dataset.env !== env;
+      if (l.hidden) $('input', l).checked = false;
+    });
+    var r = rules[t + '|' + env + '||' + (t === 'restore_test' ? (srcEnv() || env) : '')] || {};
+    cbox.hidden = !r.confirm;
+    showErr(serr, r.err || (r.role && !r.ok ? env + '에서 ' + r.role + ' 역할이 필요합니다' : ''));
+  }
+  sf.addEventListener('change', sync);
+  sync();
+  sf.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var t = se.job_type.value, env = se.env.value;
+    var hosts = $$('input[name=hosts]:checked', sf).map(function (c) { return c.value; });
+    if (t === 'restore_test' && !hosts.length) { showErr(serr, 'restore_test는 시험 서버를 골라야 합니다 (데이터가 지워집니다)'); return; }
+    var body = { name: se.name.value.trim(), job_type: t, tz: 'Asia/Seoul', target: { env: env, hosts: hosts },
+      max_parallel: parseInt(se.max_parallel.value, 10) || 1, no_halt: !se.halt.checked };
+    if (when() === 'cron') body.cron = se.cron.value.trim();
+    else body.run_at = kstISO(se.run_at.value);
+    if (t !== 'agent_update') body.params = { engine: se.engine.value };
+    if (t === 'restore_test') { body.params.source_host = se.source_host.value; body.params.source_env = srcEnv(); }
+    if (!cbox.hidden) body.confirm = se.confirm.value.trim();
+    api('POST', '/v1/schedules', body).then(function (sc) {
+      location.href = '/policies?schedule=' + encodeURIComponent(sc.id) + '#schedules';
+    }).catch(function (x) { showErr(serr, x.message); });
+  });
+});
+
+// ---------- new job (docs/webui.md 5.3, 6.3) ----------
+var jobTerminal = ['SUCCEEDED', 'FAILED', 'ROLLED_BACK', 'EXPIRED', 'CANCELED'];
+
+function waitJob(id, tries) {
+  return new Promise(function (resolve, reject) {
+    (function poll(n) {
+      api('GET', '/v1/jobs/' + encodeURIComponent(id), undefined, true).then(function (d) {
+        var j = d.job;
+        if (j.state === 'SUCCEEDED') return resolve(j.result);
+        if (jobTerminal.indexOf(j.state) >= 0) return reject(new Error(j.state + (j.message ? ': ' + j.message : '')));
+        if (n <= 0) return reject(new Error('agent가 응답하지 않습니다 (' + id + ')'));
+        setTimeout(function () { poll(n - 1); }, 1000);
+      }).catch(reject);
+    })(tries);
+  });
+}
+
+// pkgVersions lists a repository as host sees it: a pkg_versions job, or one that finished in
+// the last 10 minutes for the same host and repository.
+function pkgVersions(host, repo) {
+  return api('GET', '/v1/jobs?host=' + encodeURIComponent(host) + '&limit=100', undefined, true).then(function (js) {
+    var cut = Date.now() - 10 * 60e3;
+    var hit = (js || []).filter(function (j) {
+      return j.type === 'pkg_versions' && j.params && j.params.repo === repo && j.state === 'SUCCEEDED' &&
+        Date.parse(j.finished_at || j.created_at) > cut;
+    })[0];
+    if (hit) return hit.result;
+    return api('POST', '/v1/jobs', { hostname: host, type: 'pkg_versions', params: { repo: repo },
+      not_after: new Date(Date.now() + 10 * 60e3).toISOString() }).then(function (j) { return waitJob(j.id, 60); });
+  });
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  var page = $('[data-newjob-page]');
+  if (!page) return;
+  var f = $('[data-newjob]', page), e = f.elements, rules = rulesOf(page), user = page.dataset.user;
+  var msg = $('[data-rule-msg]', f), next = $('[data-next]', f), cmd = $('[data-cmd]', f), vnote = $('[data-versions-note]', f);
+  var wantBackup = f.dataset.backup;
+  var versionKey = '', backupKey = '';
+
+  function type() { return $('input[name=type]:checked', f).value; }
+  function info(sel) {
+    var o = sel.options[sel.selectedIndex];
+    return o ? { host: o.value, env: o.dataset.env, engine: o.dataset.engine || '', version: o.dataset.version || '',
+      repo: o.dataset.repo || '', offline: !!o.dataset.offline } : null;
+  }
+  function restoreLike(t) { return t === 'restore' || t === 'restore_test'; }
+  function rule(t, h) {
+    if (!h) return null;
+    var src = info(e.source);
+    return rules[t + '|' + h.env + '|' + (t === 'restore' ? e.mode.value : '') + '|' +
+      (restoreLike(t) ? (src ? src.env : h.env) : '')] || null;
+  }
+
+  function loadVersions() {
+    var t = type(), h = info(e.host);
+    if (['install', 'update', 'agent_update'].indexOf(t) < 0 || !h) return;
+    var repo = t === 'agent_update' ? f.dataset.agentRepo : t === 'install' ? e.repo.value.trim() : h.repo;
+    var key = t + '|' + h.host + '|' + repo;
+    if (key === versionKey) return;
+    versionKey = key;
+    var sel = e.version;
+    clearNode(sel);
+    sel.appendChild(el('option', { value: '', text: '저장소의 최신' }));
+    if (!repo) { vnote.textContent = '저장소를 정할 수 없습니다'; return; }
+    vnote.textContent = h.host + '에서 ' + repo + ' 목록을 불러오는 중…';
+    pkgVersions(h.host, repo).then(function (res) {
+      if (versionKey !== key) return;
+      var vs = (res.versions || []).slice().reverse(); // newest first
+      vs.forEach(function (v, i) {
+        var label = v.evr + (i === 0 ? ' · 최신' : '') + (v.evr === res.installed ? ' · 설치됨' : '');
+        var o = el('option', { value: v.evr });
+        if (v.backup && v.backup.ok) label += ' · ' + (v.backup.tool ? v.backup.tool + ' 호환' : '백업 도구 있음');
+        if (v.backup && !v.backup.ok) { label += ' · 백업 도구 없음' + (v.backup.need ? ' (' + v.backup.need + ')' : ''); o.disabled = true; }
+        o.textContent = label;
+        sel.appendChild(o);
+      });
+      vnote.textContent = res.name + ' · ' + res.repo + (res.installed ? ' · 설치됨 ' + res.installed : '') + ' · ' + vs.length + '개' +
+        (vs.some(function (v) { return v.backup && !v.backup.ok; }) ? ' · 백업 도구가 없는 버전은 고를 수 없습니다 (D15)' : '');
+      render();
+    }).catch(function (x) {
+      if (versionKey === key) vnote.textContent = '목록을 불러오지 못했습니다: ' + x.message + ' · 비워 두면 최신으로 갑니다';
+    });
+  }
+
+  function loadBackups() {
+    var t = type(), s = info(e.source);
+    if (!restoreLike(t) || !s) return;
+    var key = t + '|' + s.host;
+    if (key === backupKey) return;
+    backupKey = key;
+    var sel = e.backup;
+    clearNode(sel);
+    sel.appendChild(el('option', { value: '', text: t === 'restore_test' ? '최신 성공 백업 (실행 시점)' : '고르세요' }));
+    api('GET', '/v1/backups?host=' + encodeURIComponent(s.host) + '&status=ok&limit=50', undefined, true).then(function (bs) {
+      if (backupKey !== key) return;
+      (bs || []).forEach(function (b) {
+        var m = b.manifest;
+        sel.appendChild(el('option', { value: b.id, 'data-engine': m.engine,
+          text: kstText(new Date(m.started_at)) + ' · ' + b.id + (b.verified_at ? ' · 시험 통과' : '') }));
+      });
+      if (!bs || !bs.length) sel.options[0].textContent = '성공한 백업이 없습니다';
+      if (wantBackup) {
+        sel.value = wantBackup;
+        if (sel.value !== wantBackup) sel.selectedIndex = 0;
+        wantBackup = '';
+      }
+      render();
+    }).catch(function (x) { sel.options[0].textContent = '불러오지 못함: ' + x.message; });
+  }
+
+  function build() {
+    var t = type(), h = info(e.host), src = info(e.source), p = null;
+    var r = { hostname: h ? h.host : '', type: t };
+    switch (t) {
+      case 'install':
+        p = { engine: e.engine.value, repo: e.repo.value.trim() };
+        if (e.version.value) p.version = e.version.value;
+        var st = {};
+        e.settings.value.split('\n').forEach(function (l) {
+          var i = l.indexOf('=');
+          if (i > 0) st[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+        });
+        if (Object.keys(st).length) p.settings = st;
+        if (e.no_binlog.checked) p.no_binlog = true;
+        break;
+      case 'update':
+        p = { engine: h ? h.engine : '' };
+        if (e.version.value) p.version = e.version.value;
+        if (e.allow_downgrade.checked) p.allow_downgrade = true;
+        break;
+      case 'agent_update':
+        if (e.version.value) p = { version: e.version.value };
+        if (e.allow_downgrade.checked) { p = p || {}; p.allow_downgrade = true; }
+        break;
+      case 'backup':
+        p = { engine: h ? h.engine : '' };
+        break;
+      case 'restore':
+      case 'restore_test':
+        var bo = e.backup.options[e.backup.selectedIndex];
+        p = { engine: (bo && bo.dataset.engine) || (src ? src.engine : ''), source_host: src ? src.host : '', source_env: src ? src.env : '' };
+        if (e.backup.value) p.backup_id = e.backup.value;
+        if (e.until.value) p.until = kstISO(e.until.value);
+        if (t === 'restore') {
+          p.mode = e.mode.value;
+          if (p.mode === 'partial') p.include = e.include.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        }
+        break;
+    }
+    if (p) r.params = p;
+    var nb = e.not_before.value ? new Date(kstISO(e.not_before.value)) : null;
+    if (nb) r.not_before = nb.toISOString();
+    if (e.not_after.value) r.not_after = new Date((nb || new Date()).getTime() + parseInt(e.not_after.value, 10) * 3600e3).toISOString();
+    return r;
+  }
+
+  function render() {
+    var t = type(), h = info(e.host);
+    showFor(f, 'data-for', t);
+    $$('[data-mode]', f).forEach(function (x) { if (!x.hidden) x.hidden = e.mode.value !== x.dataset.mode; });
+    $('[data-host-label]', f).textContent = t === 'restore_test' ? '시험 서버 (데이터가 지워집니다)' : t === 'restore' ? '복구할 서버' : '대상 서버';
+    var needEngine = t === 'update' || t === 'backup';
+    $$('option', e.host).forEach(function (o) { o.disabled = needEngine && !o.dataset.engine; });
+    var r = rule(t, h), stop = [], warn = [];
+    if (!h) stop.push('고를 수 있는 서버가 없습니다');
+    else {
+      if (r && r.err) stop.push(r.err);
+      else if (r && !r.ok) stop.push(h.env + '에서 ' + r.role + ' 역할이 필요합니다');
+      if (needEngine && !h.engine) stop.push(h.host + '에는 엔진이 없습니다');
+      if (t === 'install' && h.engine) stop.push(h.host + '에는 이미 ' + h.engine + '가 있습니다');
+      var src = info(e.source);
+      if (t === 'restore_test' && src && src.host === h.host) stop.push('원본과 다른 서버를 시험 서버로 고르세요');
+      if (restoreLike(t) && src && h.engine && src.engine !== h.engine) stop.push(h.host + '는 ' + h.engine + ' 서버입니다. 원본은 ' + src.engine);
+      if (t === 'restore_test' && h.env === 'prod') warn.push('prod 서버 ' + h.host + '의 데이터가 지워집니다');
+      if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
+    }
+    if (t === 'restore' && !e.backup.value) stop.push('원본 백업을 고르세요');
+    if (t === 'install' && !e.repo.value.trim()) stop.push('저장소를 입력하세요');
+    showErr(msg, stop.concat(warn).join(' · '));
+    msg.className = stop.length ? 'err' : 'note-warn';
+    next.disabled = stop.length > 0;
+
+    var req = build();
+    var parts = ['dbactl job create --type ' + t, '--host ' + req.hostname];
+    if (req.params) parts.push("--params '" + JSON.stringify(req.params) + "'");
+    if (req.not_before) parts.push('--not-before ' + kstRFC3339(new Date(req.not_before)));
+    if (e.not_after.value) parts.push('--not-after ' + (req.not_before ? kstRFC3339(new Date(req.not_after)) : '+' + e.not_after.value));
+    if (r && r.confirm) parts.push('--confirm ' + req.hostname);
+    cmd.textContent = parts.join(' ');
+  }
+
+  function what(t, h, req) {
+    var p = req.params || {};
+    switch (t) {
+      case 'install': return p.engine + ' ' + (p.version ? shortEVR(p.version) : p.repo + '의 최신') + ' 설치';
+      case 'update': return h.engine + ' ' + shortEVR(h.version) + ' → ' + (p.version ? shortEVR(p.version) : '최신');
+      case 'agent_update': return 'dba-agent → ' + (p.version ? shortEVR(p.version) : '최신');
+      case 'backup': return h.engine + ' 전체 백업';
+      case 'restore': return p.source_host + '의 백업 ' + (p.backup_id || '') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + ' · ' + p.mode;
+      case 'restore_test': return p.source_host + '의 ' + (p.backup_id ? '백업 ' + p.backup_id : '최신 백업') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + '으로 시험';
+    }
+    return t;
+  }
+  function impact(t, h, req) {
+    var p = req.params || {};
+    switch (t) {
+      case 'install': return (p.engine === 'mongodb' ? 'mongod' : 'mysqld') + '를 설치하고 시작합니다. 만든 비밀번호는 controller에 맡겨집니다';
+      case 'update': return h.engine === 'mongodb' ? 'mongod가 다시 시작됩니다' : 'mysqld가 다시 시작되고 binlog 수집이 잠시 멈춥니다';
+      case 'agent_update': return 'dba-agent만 다시 시작됩니다. DB는 영향이 없습니다';
+      case 'backup': return h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : '서비스는 멈추지 않습니다';
+      case 'restore':
+        if (p.mode === 'in-place') return '지금 데이터 디렉터리를 옆으로 옮기고 백업으로 바꿉니다. 그동안 서비스가 멈춥니다';
+        if (p.mode === 'partial') return '고른 스키마·테이블만 실행 중인 서버에 불러옵니다';
+        return '응용 스키마가 없는 서버에 백업을 불러옵니다';
+      case 'restore_test': return h.host + '의 데이터를 지우고 백업을 불러온 뒤 점검합니다';
+    }
+    return '';
+  }
+
+  var dlg = $('#confirm-dialog');
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (next.disabled) return;
+    var t = type(), h = info(e.host), r = rule(t, h) || {}, req = build(), later = !!req.not_before;
+    $('[data-c-title]', dlg).textContent = h.env + ' 서버에 ' + t + '를 ' + (later ? '예약합니다' : '실행합니다');
+    dlg.classList.toggle('danger-dialog', !!r.confirm);
+    var ul = $('[data-c-list]', dlg);
+    clearNode(ul);
+    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + what(t, h, req)]));
+    ul.appendChild(el('li', { text: (later ? kstText(new Date(req.not_before)) + ' KST에 시작' : '지금 시작') +
+      (req.not_after ? ', ' + kstText(new Date(req.not_after)) + '까지 시작하지 못하면 만료' : '') }));
+    ul.appendChild(el('li', { text: impact(t, h, req) }));
+    ul.appendChild(el('li', {}, ['감사 로그에 ', el('b', { text: user + ' (웹)' }), '으로 남습니다']));
+    var box = $('[data-c-confirm]', dlg), inp = $('input', box), go = $('[data-c-go]', dlg), err = $('[data-c-error]', dlg);
+    box.hidden = !r.confirm;
+    inp.value = '';
+    showErr(err, '');
+    $('[data-c-host]', dlg).textContent = h.host;
+    go.textContent = later ? '예약' : '실행';
+    go.className = 'btn ' + (r.confirm ? 'danger' : 'primary');
+    var ready = function () { go.disabled = !!r.confirm && inp.value.trim() !== h.host; };
+    inp.oninput = ready;
+    ready();
+    go.onclick = function () {
+      go.disabled = true;
+      var body = build();
+      if (r.confirm) body.confirm = inp.value.trim();
+      api('POST', '/v1/jobs', body).then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+        .catch(function (x) { showErr(err, x.message); go.disabled = false; });
+    };
+    dlg.showModal();
+    if (r.confirm) inp.focus();
+  });
+
+  f.addEventListener('change', function () { loadVersions(); loadBackups(); render(); });
+  f.addEventListener('input', render);
+  // a restore test needs a server other than its source
+  if (type() === 'restore_test' && e.host.value === e.source.value) {
+    var src0 = info(e.source), cands = $$('option', e.host).filter(function (o) {
+      return src0 && o.value !== src0.host && o.dataset.engine === src0.engine;
+    });
+    var other = cands.filter(function (o) { return o.dataset.env !== 'prod'; })[0] || cands[0];
+    if (other) e.host.value = other.value;
+  }
+  render();
+  loadVersions();
+  loadBackups();
+});
