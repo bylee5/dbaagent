@@ -1,0 +1,77 @@
+{{define "title"}}백업{{end}}
+{{define "content"}}{{with .Data}}
+<div class="split">
+  <aside class="facets" aria-label="필터">
+    <form method="get" action="/backups" data-autosubmit id="filters">
+      {{range .Facets}}
+      <fieldset class="facet-group" data-all-is-none><legend class="fh">{{.Label}}</legend>
+        {{$key := .Key}}{{range .Values}}
+        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}{{if eq $key "host"}} mono{{end}}">{{.Label}}</span><span class="count">{{.Count}}</span></label>
+        {{end}}
+      </fieldset>
+      {{end}}
+      <noscript><button class="btn">적용</button></noscript>
+      <p class="small"><a href="/backups">필터 지우기</a></p>
+    </form>
+  </aside>
+  <main class="main">
+    {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+    <div class="head-row">
+      <h1>백업</h1>
+      <span class="muted small">보존은 백업 정책을 따릅니다 · <a href="/policies">정책 보기</a></span>
+    </div>
+    <section class="card detail" aria-label="PITR 가능 범위">
+      <div class="head-row">
+        <h2>시점 복구(PITR) 가능 범위 · 최근 7일</h2>
+        <span class="muted small legend"><span class="lg lg-ok"></span> 복구 가능 <span class="lg lg-full"></span> 전체 백업 <span class="lg lg-no"></span> 불가</span>
+      </div>
+      {{if .PITRError}}<p class="muted small">PITR 범위를 읽지 못했습니다: {{.PITRError}}</p>
+      {{else if not .Bars}}<p class="muted small">아직 백업이 없습니다.</p>
+      {{else}}
+      <div class="pitr">
+        {{range .Bars}}
+        <span class="mono">{{.Host}}</span>
+        <svg class="pitr-bar" viewBox="0 -5 1000 24" preserveAspectRatio="none" role="img" aria-label="{{.Host}} PITR 범위">
+          <rect x="0" y="0" width="1000" height="14" rx="3" class="pb-no"/>
+          {{range .Rects}}<rect x="{{.X}}" y="0" width="{{.W}}" height="14" class="pb-ok"/>{{end}}
+          {{range .Ticks}}<rect x="{{.}}" y="-4" width="3" height="22" class="pb-full"/>{{end}}
+        </svg>
+        <span class="small {{.NoteClass}}">{{.Note}}</span>
+        {{end}}
+        <div class="pitr-axis muted small">{{range .Axis}}<span>{{.}}</span>{{end}}</div>
+      </div>
+      <div class="pitr-pick" data-pitr-pick>
+        <label class="inline-field"><span class="muted small">서버</span><select class="input sm-input" data-pitr-host>
+          {{range .Bars}}<option value="{{.Host}}" data-ranges="{{.Ranges}}">{{.Host}} ({{.Env}})</option>{{end}}</select></label>
+        <label class="inline-field"><span class="muted small">시점 (KST)</span><input class="input sm-input" type="datetime-local" step="1" data-pitr-at></label>
+        <span class="chip" data-pitr-state>시점을 고르세요</span>
+        <span class="bar-right"><a class="btn primary" data-pitr-go="restore_test" href="/jobs/new?type=restore_test">이 시점으로 복구 시험…</a><a class="btn" data-pitr-go="restore" href="/jobs/new?type=restore">복구…</a></span>
+      </div>
+      {{end}}
+    </section>
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">백업 ID</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col">걸린 시간</th><th scope="col">크기</th><th scope="col">복구 시험</th><th scope="col">설정</th><th scope="col"></th></tr></thead>
+        <tbody>
+        {{range .Rows}}
+          <tr>
+            <th scope="row" class="mono">{{.ID}}</th>
+            <td class="mono">{{.Manifest.Hostname}} <span class="chip env-{{.Manifest.Env}}">{{.Manifest.Env}}</span></td>
+            <td><span class="chip {{if eq .Status "ok"}}ok{{else if eq .Status "failed"}}bad{{end}}">{{.Status}}</span>{{if and (eq .Status "ok") (not .Manifest.Consistent)}} <span class="chip warn" title="PITR 불가">inconsistent</span>{{end}}</td>
+            <td><span title="{{utc .Manifest.StartedAt}}">{{when .Manifest.StartedAt}}</span></td>
+            <td>{{if .Took}}{{.Took}}{{else}}—{{end}}</td>
+            <td>{{if eq .Status "ok"}}<span title="데이터 {{bytes .Manifest.DataBytes}}">{{bytes .Manifest.StoredBytes}}</span>{{else}}—{{end}}</td>
+            <td>{{if .TestJob}}<a href="/jobs/{{.TestJob.ID}}" class="chip run">진행 중</a>{{else if .VerifiedAt}}<span class="chip ok" title="{{utc (ptime .VerifiedAt)}}">통과</span> <span class="muted small">{{when (ptime .VerifiedAt)}}</span>{{else if eq .Status "failed"}}<span class="t-bad small">{{short .Message 60}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td>{{if .Manifest.ConfigSHA256}}<a href="/config?host={{.Manifest.Hostname}}&engine={{.Manifest.Engine}}&key={{.Manifest.ConfigKey}}" class="mono" title="{{.Manifest.ConfigSHA256}}">{{short .Manifest.ConfigSHA256 4}}…</a>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td class="nowrap">{{if .CanRestore}}<a href="/jobs/new?type=restore_test&source={{.Manifest.Hostname}}&backup={{.ID}}">시험…</a> · <a href="/jobs/new?type=restore&source={{.Manifest.Hostname}}&backup={{.ID}}">복구…</a>{{end}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="9" class="empty">조건에 맞는 백업이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <div class="pager"><span class="muted">{{.Shown}} / {{.Total}}개</span>{{if .More}}<a href="{{.More}}">더 보기</a>{{end}}</div>
+  </main>
+</div>
+{{end}}{{end}}

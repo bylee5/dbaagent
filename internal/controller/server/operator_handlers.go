@@ -46,6 +46,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/compat/{pkg}/{series}", s.handleDeleteCompat)
 	mux.HandleFunc("GET /v1/backups", s.handleListBackups)
 	mux.HandleFunc("GET /v1/backups/{id}", s.handleGetBackup)
+	mux.HandleFunc("GET /v1/pitr", s.handlePITR)
 	mux.HandleFunc("GET /v1/backup-policies", s.handleListBackupPolicies)
 	mux.HandleFunc("GET /v1/backup-policies/effective", s.handleEffectiveBackupPolicy)
 	mux.HandleFunc("PUT /v1/backup-policies", s.handlePutBackupPolicy)

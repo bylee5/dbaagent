@@ -20,7 +20,9 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/s3store/s3test"
 )
 
 // TestScreenshots photographs every web page per theme and role (docs/webui.md 11) into
@@ -55,6 +57,10 @@ func TestScreenshots(t *testing.T) {
 		{"jobs", "/jobs", "Job"},
 		{"job-running", "/jobs/j-running", "Job · 실행 중"},
 		{"job-failed", "/jobs/j-failed", "Job · 실패"},
+		{"backups", "/backups", "백업"},
+		{"config", "/config?host=db-prod-01&engine=mysql", "설정 이력 · 옵션별"},
+		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "설정 이력 · 파일 diff"},
+		{"audit", "/audit", "감사 로그"},
 	}
 	type role struct{ user, label string }
 	roles := []role{{"alice", "admin (모든 env)"}, {"vic", "dev operator · prod viewer"}}
@@ -286,7 +292,9 @@ func seedScreens(t *testing.T, e *env) {
 		b := api.Backup{ID: id, AgentID: agent, Status: status, RecordedAt: start.Add(took),
 			Manifest: api.Manifest{BackupID: id, Env: env, Hostname: host, Engine: engine, EngineVersion: "8.4.4-1.DBA",
 				Tool: "mysqlsh", StartedAt: start, FinishedAt: start.Add(took), Consistent: true,
-				DataBytes: 412 << 30, StoredBytes: 131 << 30, Objects: 2200}}
+				DataBytes: 412 << 30, StoredBytes: 131 << 30, Objects: 2200, Bucket: "dba-backups",
+				// hourly binlog files numbered back from 1000 (see the bucket below)
+				Position: api.BackupPosition{ServerUUID: "uuid-" + host, BinlogFile: fmt.Sprintf("mysql-bin.%06d", 1000-int(ago.Hours()))}}}
 		if status == api.BackupFailed {
 			b.Message = "mysqlsh: dump failed: disk quota exceeded"
 		}
@@ -302,6 +310,57 @@ func seedScreens(t *testing.T, e *env) {
 	backup("20261210T190000Z-c3", "agent-03", "db-stg-01", api.EnvStg, "mysql", 1*time.Hour+40*time.Minute, 6*time.Minute, api.BackupOK, false)
 	backup("20261209T180000Z-e5", "agent-05", "db-dev-01", api.EnvDev, "mysql", 30*time.Hour, 3*time.Minute, api.BackupOK, false)
 	backup("20261210T180000Z-e5", "agent-05", "db-dev-01", api.EnvDev, "mysql", 5*time.Hour, 2*time.Minute, api.BackupFailed, false)
+	for d := 2; d <= 6; d++ { // older daily backups: the PITR bars' full-backup ticks
+		ago := time.Duration(d)*24*time.Hour + 2*time.Hour + 40*time.Minute
+		backup(fmt.Sprintf("old-%d-a1", d), "agent-01", "db-prod-01", api.EnvProd, "mysql", ago, 40*time.Minute, api.BackupOK, false)
+		backup(fmt.Sprintf("old-%d-c3", d), "agent-03", "db-stg-01", api.EnvStg, "mysql", ago-time.Hour, 6*time.Minute, api.BackupOK, false)
+		backup(fmt.Sprintf("old-%d-e5", d), "agent-05", "db-dev-01", api.EnvDev, "mysql", ago+time.Hour, 3*time.Minute, api.BackupOK, false)
+	}
+	// the bucket: hourly binlog files; db-stg-01 lost some hours three days ago, db-dev-01
+	// stopped shipping when it went offline
+	s3 := s3test.New(t)
+	e.srv.SetBucket(s3.Store(t, "dba-backups"))
+	// my.cnf of db-prod-01: installed by a job, changed by an update, then edited by hand
+	cnf := []string{
+		"[mysqld]\ndatadir = /data/mysql\nmax_connections = 300\nlog_bin = /data/mysql/binlog/mysql-bin\n\n[client]\npassword = ***\n",
+		"[mysqld]\ndatadir = /data/mysql\nmax_connections = 300\ninnodb_buffer_pool_size = 48G\nlog_bin = /data/mysql/binlog/mysql-bin\n\n[client]\npassword = ***\n",
+		"[mysqld]\ndatadir = /data/mysql\nmax_connections = 321\ninnodb_buffer_pool_size = 48G\nlog_bin = /data/mysql/binlog/mysql-bin\nslow_query_log_file = /data/mysql/log/slow.log\n\n[client]\npassword = ***\n",
+	}
+	prefix := configfile.Prefix("prod", "db-prod-01", "mysql")
+	for i, c := range cnf {
+		at := now.Add(-time.Duration(3-i) * 24 * time.Hour * time.Duration(5-2*i)).Truncate(time.Second)
+		sha := configfile.SHA256(c)
+		snap := api.ConfigSnapshot{Engine: "mysql", Path: "/etc/my.cnf", SHA256: sha, Size: int64(len(c)), Mode: "0644",
+			MTime: at, DetectedAt: at, CheckedAt: now, Change: []string{api.ConfigInitial, api.ConfigModified, api.ConfigModified}[i],
+			JobID: []string{"j-install", "j-update", ""}[i], Content: c, Key: configfile.HistoryKey(prefix, at, sha)}
+		b, _ := json.Marshal(snap)
+		s3.Put("dba-backups", snap.Key, b, at)
+		if i == len(cnf)-1 {
+			s3.Put("dba-backups", configfile.CurrentKey(prefix), b, now)
+		}
+	}
+	for _, h := range []struct {
+		host string
+		env  api.Env
+		hole []int
+		stop time.Duration
+	}{{"db-prod-01", api.EnvProd, nil, 20 * time.Second}, {"db-stg-01", api.EnvStg, []int{928, 929, 930, 931, 932}, 40 * time.Second},
+		{"db-dev-01", api.EnvDev, nil, 14 * time.Minute}} {
+		skip := map[int]bool{}
+		for _, n := range h.hole {
+			skip[n] = true
+		}
+		for n := 1000 - 8*24; n <= 1000; n++ {
+			mod := now.Add(-time.Duration(1000-n-1) * time.Hour)
+			if last := now.Add(-h.stop); mod.After(last) {
+				mod = last
+			}
+			if skip[n] {
+				continue
+			}
+			s3.Put("dba-backups", fmt.Sprintf("backups/%s/%s/mysql/binlog/uuid-%s/mysql-bin.%06d", h.env, h.host, h.host, n), []byte("x"), mod)
+		}
+	}
 
 	job := func(id, agent, host string, env api.Env, typ, by string, ago time.Duration, params string, events []api.JobEvent, final api.JobState, msg string) {
 		created := now.Add(-ago)
@@ -347,4 +406,16 @@ func seedScreens(t *testing.T, e *env) {
 			{State: api.JobSucceeded, Message: "backup 20261210T190000Z-c3", Time: at(2*time.Hour - 6*time.Minute)},
 		}, "", "")
 	job("j-pending", "agent-01", "db-prod-01", api.EnvProd, "agent_update", "alice", time.Minute, ``, nil, "", "")
+
+	for _, a := range []store.AuditEntry{
+		{Time: at(30 * time.Hour), Actor: "alice", Action: "secret.read", Target: "db-prod-01", Env: api.EnvProd, Params: json.RawMessage(`{"name":"mysql-root","version":3}`)},
+		{Time: at(20 * time.Hour), Actor: "carol", Action: "web.login_failed", Target: "carol", Params: json.RawMessage(`{"stage":"password","via":"web","ip":"10.20.3.77"}`)},
+		{Time: at(20 * time.Hour), Actor: "carol", Action: "web.lock", Target: "carol", Params: json.RawMessage(`{"until":"2026-12-09T09:18:27Z","via":"web","ip":"10.20.3.77"}`)},
+		{Time: at(9 * time.Hour), Actor: "bob", Action: "job.create", Target: "db-dev-01", Env: api.EnvDev, Params: json.RawMessage(`{"type":"update","job":"j-failed","via":"web","ip":"10.20.3.12"}`)},
+		{Time: at(3 * time.Hour), Actor: "agent:db-prod-01", Action: "config.changed", Target: "db-prod-01", Env: api.EnvProd, Params: json.RawMessage(`{"change":"modified","summary":"~ max_connections=300→321, + slow_query_log_file"}`)},
+		{Time: at(40 * time.Minute), Actor: "alice", Action: "job.create", Target: "db-stg-restore", Env: api.EnvStg, Params: json.RawMessage(`{"type":"restore_test","job":"j-running"}`)},
+		{Time: at(time.Minute), Actor: "alice", Action: "job.create", Target: "db-prod-01", Env: api.EnvProd, Params: json.RawMessage(`{"type":"agent_update","job":"j-pending","confirm":"db-prod-01","via":"web","ip":"10.20.3.41"}`)},
+	} {
+		must(st.AppendAudit(ctx, a))
+	}
 }

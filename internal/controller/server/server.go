@@ -44,6 +44,7 @@ type Server struct {
 	sourceGrants sync.Map
 	configSeen   sync.Map // config change keys already reported (DESIGN 8.2)
 	web          webState
+	pitr         pitrCache
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.

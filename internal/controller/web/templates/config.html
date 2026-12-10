@@ -1,0 +1,66 @@
+{{define "title"}}설정 이력{{end}}
+{{define "content"}}{{with .Data}}
+<div class="split">
+  <aside class="facets" aria-label="서버">
+    <div class="fh">서버</div>
+    <nav class="host-list">
+      {{range .Hosts}}<a href="/config?host={{.Host}}&engine={{.Engine}}"{{if .On}} class="on" aria-current="page"{{end}}><span class="mono">{{.Host}}</span> <span class="muted small">{{.Engine}} · {{.Env}}</span></a>{{else}}<span class="muted small">없음</span>{{end}}
+    </nav>
+  </aside>
+  <main class="main">
+    <div class="head-row">
+      <h1>설정 이력{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Engine}} · {{.File}}</span>{{end}}{{end}}</h1>
+      {{if .LastChecked}}<span class="muted small">마지막 변경 감지 {{.LastChecked}}</span>{{end}}
+    </div>
+    {{if .Error}}<p class="err">{{.Error}}</p>{{else}}
+    <div class="config-split">
+      <div class="table-card scroll config-list">
+        <table class="t" data-compare>
+          <thead><tr><th scope="col" class="nowrap"><span class="muted">비교</span></th><th scope="col">감지</th><th scope="col">누가</th><th scope="col">변경</th><th scope="col">sha</th></tr></thead>
+          <tbody>
+          {{range .Rows}}
+            <tr{{if .Sel}} class="sel"{{end}}>
+              <td><input type="checkbox" value="{{.Key}}" aria-label="{{short .SHA256 8}} 비교"{{if .Sel}} checked{{end}}></td>
+              <th scope="row" class="nowrap"><span title="{{utc .DetectedAt}}">{{when .DetectedAt}}</span></th>
+              <td>{{if .JobID}}{{if .JobType}}{{.JobType}} {{end}}<a href="/jobs/{{.JobID}}" class="mono">{{short .JobID 14}}…</a>{{else}}<span class="chip {{.WhoClass}}">{{.Who}}</span>{{end}}</td>
+              <td class="nowrap">{{if eq .Change "deleted"}}<span class="t-bad">파일 삭제</span>{{else}}{{.Sum}}{{end}}</td>
+              <td class="mono">{{if .SHA256}}{{short .SHA256 8}}{{else}}—{{end}}</td>
+            </tr>
+          {{else}}
+            <tr><td colspan="5" class="empty">아직 기록이 없습니다.</td></tr>
+          {{end}}
+          </tbody>
+        </table>
+        {{if .HiddenEntries}}<p class="muted small pad">이전 기록 {{.HiddenEntries}}개는 <span class="mono">dbactl config history</span>로 봅니다.</p>{{end}}
+      </div>
+      {{with .To}}
+      <section class="card detail config-diff" aria-label="비교">
+        <div class="head-row">
+          <h2>{{with $.Data.From}}<span class="mono">{{short .SHA256 8}}</span> → {{end}}<span class="mono">{{short .SHA256 8}}</span></h2>
+          <div role="group" aria-label="보기" class="seg">
+            {{if $.Data.From}}<a href="{{$.Data.OptionsURL}}" class="btn sm{{if eq $.Data.View "options"}} primary{{end}}">옵션별</a><a href="{{$.Data.DiffURL}}" class="btn sm{{if eq $.Data.View "diff"}} primary{{end}}">파일 diff</a>{{end}}<a href="{{$.Data.FileURL}}" class="btn sm{{if eq $.Data.View "file"}} primary{{end}}">파일 전체</a>
+          </div>
+        </div>
+        {{if $.Data.DiffError}}<p class="err">{{$.Data.DiffError}}</p>{{end}}
+        {{if eq $.Data.View "options"}}
+          <ul class="opts">
+          {{range $.Data.Options}}
+            <li class="opt-{{.Kind}}">{{if eq .Kind "changed"}}<b>~</b> {{.Key}} = {{.Old}} → {{.New}}{{else if eq .Kind "added"}}<b>+</b> {{.Key}} = {{.New}}{{else}}<b>-</b> {{.Key}} = {{.Old}}{{end}}</li>
+          {{else}}
+            <li class="muted">옵션 값은 같습니다 (주석이나 순서만 바뀜). 파일 diff를 보세요.</li>
+          {{end}}
+          </ul>
+        {{else if eq $.Data.View "diff"}}
+          <pre class="log" aria-label="파일 diff">{{range $.Data.Lines}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre>
+        {{else}}
+          <pre class="log" aria-label="파일 전체">{{$.Data.Content}}</pre>
+        {{end}}
+        <div class="muted small">비밀 값은 agent가 올리기 전에 <span class="mono">***</span>로 가립니다.</div>
+      </section>
+      {{end}}
+    </div>
+    {{end}}
+  </main>
+</div>
+{{end}}{{end}}

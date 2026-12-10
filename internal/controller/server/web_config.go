@@ -1,0 +1,234 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/configfile"
+)
+
+// The config history page (docs/webui.md 6.5): a server's engine configuration file, its
+// copies newest first with who changed it, and two copies compared option by option or as a
+// unified diff. Secrets arrive masked from the agent (DESIGN 8.2).
+
+const configRows = 30
+
+type hostLink struct {
+	Host, Engine string
+	Env          api.Env
+	On           bool
+}
+
+type configRow struct {
+	api.ConfigEntry
+	Who, WhoClass, JobType string
+	Sum                    string
+	Sel                    bool
+}
+
+type diffLine struct{ Text, Class string }
+
+type configView struct {
+	Hosts         []hostLink
+	Host, Engine  string
+	Env           api.Env
+	File          string
+	Rows          []configRow
+	From, To      *configRow
+	Options       []api.ConfigOption
+	Lines         []diffLine
+	Content       string
+	View          string
+	DiffError     string
+	Error         string
+	LastChecked   string
+	OptionsURL    string
+	DiffURL       string
+	FileURL       string
+	HiddenEntries int
+}
+
+func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), View: q.Get("view")}
+	if v.View != "diff" && v.View != "file" {
+		v.View = "options"
+	}
+	var agents []api.Agent
+	_ = s.apiGet(r, "/v1/agents", &agents)
+	for _, a := range agents {
+		if a.Inventory == nil {
+			continue
+		}
+		for _, in := range a.Inventory.Instances {
+			if configfile.Name(in.Engine) == "" {
+				continue
+			}
+			if v.Host == "" {
+				v.Host = a.Hostname
+			}
+			if a.Hostname == v.Host && v.Engine == "" {
+				v.Engine = in.Engine
+			}
+			if a.Hostname == v.Host {
+				v.Env = a.Env
+			}
+			v.Hosts = append(v.Hosts, hostLink{Host: a.Hostname, Engine: in.Engine, Env: a.Env,
+				On: a.Hostname == v.Host && in.Engine == v.Engine})
+		}
+	}
+	if v.Host == "" {
+		v.Error = "설정을 추적하는 서버가 없습니다."
+		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+		return
+	}
+	v.File = configfile.Name(v.Engine)
+	base := "?host=" + url.QueryEscape(v.Host) + "&engine=" + url.QueryEscape(v.Engine)
+	var hist []api.ConfigEntry
+	if err := s.apiGet(r, "/v1/config/history"+base, &hist); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			v.Error = ae.Msg
+		} else {
+			v.Error = err.Error()
+		}
+		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+		return
+	}
+	// newest first, the latest configRows
+	for i, j := 0, len(hist)-1; i < j; i, j = i+1, j-1 {
+		hist[i], hist[j] = hist[j], hist[i]
+	}
+	if len(hist) > configRows {
+		v.HiddenEntries = len(hist) - configRows
+		hist = hist[:configRows]
+	}
+	var jobs []api.Job
+	_ = s.apiGet(r, "/v1/jobs?limit=500&host="+url.QueryEscape(v.Host), &jobs)
+	jobType := map[string]string{}
+	for _, j := range jobs {
+		jobType[j.ID] = j.Type
+	}
+	ctx := r.Context()
+	for i, e := range hist {
+		row := configRow{ConfigEntry: e}
+		switch {
+		case e.JobID != "":
+			row.Who, row.JobType = "Job", jobType[e.JobID]
+		case e.Change == api.ConfigInitial:
+			row.Who = "처음 확인"
+		default:
+			row.Who, row.WhoClass = "손 수정", "warn"
+		}
+		switch {
+		case i == len(hist)-1 && v.HiddenEntries == 0:
+			row.Sum = "처음"
+		case i < len(hist)-1:
+			d := s.diffKeys(ctx, v.Engine, hist[i+1].Key, e.Key, false)
+			row.Sum = changeCounts(d)
+		}
+		v.Rows = append(v.Rows, row)
+	}
+	if len(v.Rows) > 0 {
+		v.LastChecked = whenKST(v.Rows[0].DetectedAt)
+	}
+
+	// the pair compared: ?from=&to= (keys), ?key= (a backup's copy), default the last change
+	find := func(key string) int {
+		for i, row := range v.Rows {
+			if row.Key == key {
+				return i
+			}
+		}
+		return -1
+	}
+	from, to := find(q.Get("from")), find(q.Get("to"))
+	if k := q.Get("key"); k != "" && to < 0 {
+		to = find(k)
+	}
+	if to < 0 {
+		to = 0
+	}
+	if from < 0 && to+1 < len(v.Rows) {
+		from = to + 1
+	}
+	if from >= 0 && from < to { // keep from the older one
+		from, to = to, from
+	}
+	if to < len(v.Rows) {
+		v.Rows[to].Sel = true
+		v.To = &v.Rows[to]
+	}
+	if from >= 0 && from < len(v.Rows) {
+		v.Rows[from].Sel = true
+		v.From = &v.Rows[from]
+	}
+	pair := base
+	if v.From != nil {
+		pair += "&from=" + url.QueryEscape(v.From.Key)
+	}
+	if v.To != nil {
+		pair += "&to=" + url.QueryEscape(v.To.Key)
+	}
+	v.OptionsURL, v.DiffURL, v.FileURL = "/config"+pair, "/config"+pair+"&view=diff", "/config"+pair+"&view=file"
+	switch {
+	case v.To == nil:
+	case v.View == "file" || v.From == nil:
+		v.View = "file"
+		b, err := s.requireBucket(ctx)
+		if err == nil {
+			snap, err := readSnapshot(ctx, b, v.To.Key)
+			if err == nil {
+				v.Content = snap.Content
+			} else {
+				v.DiffError = err.Error()
+			}
+		} else {
+			v.DiffError = err.Error()
+		}
+	default:
+		d := s.diffKeys(ctx, v.Engine, v.From.Key, v.To.Key, v.View == "diff")
+		v.Options, v.DiffError = d.Options, d.Error
+		for _, l := range strings.Split(strings.TrimRight(d.Unified, "\n"), "\n") {
+			cls := ""
+			switch {
+			case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"):
+				cls = "dl-head"
+			case strings.HasPrefix(l, "@@"):
+				cls = "dl-hunk"
+			case strings.HasPrefix(l, "+"):
+				cls = "dl-add"
+			case strings.HasPrefix(l, "-"):
+				cls = "dl-del"
+			}
+			if l != "" || cls != "" {
+				v.Lines = append(v.Lines, diffLine{Text: l, Class: cls})
+			}
+		}
+	}
+	s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+}
+
+func changeCounts(d api.ConfigDiff) string {
+	if d.Error != "" {
+		return "?"
+	}
+	n := map[string]int{}
+	for _, o := range d.Options {
+		n[o.Kind]++
+	}
+	var parts []string
+	for _, k := range []struct{ kind, sym string }{{"changed", "~"}, {"added", "+"}, {"removed", "-"}} {
+		if n[k.kind] > 0 {
+			parts = append(parts, fmt.Sprintf("%s%d", k.sym, n[k.kind]))
+		}
+	}
+	if len(parts) == 0 {
+		return "옵션 같음"
+	}
+	return strings.Join(parts, " ")
+}

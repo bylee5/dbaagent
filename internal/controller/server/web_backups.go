@@ -1,0 +1,206 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+// The backup page (docs/webui.md 6.4): PITR spans per server over the last days, a point
+// picker that leads to a restore test, and the backup list.
+
+const pitrDays = 7
+
+type pitrBar struct {
+	Host, Engine string
+	Env          api.Env
+	Rects        []svgSpan
+	Ticks        []float64
+	Note         string
+	NoteClass    string
+	Ranges       string // JSON of the spans, for the point picker
+}
+
+type svgSpan struct{ X, W float64 }
+
+type backupRow struct {
+	api.Backup
+	Took       string
+	TestJob    *api.Job // a restore test of this backup still running
+	CanRestore bool
+}
+
+type backupsView struct {
+	PITRError string
+	Bars      []pitrBar
+	Axis      []string
+	Facets    []facet
+	Rows      []backupRow
+	Shown     int
+	Total     int
+	More      string
+	Errors    []string
+	Now       time.Time
+}
+
+func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	q := r.URL.Query()
+	now := s.now()
+	v := backupsView{Now: now}
+
+	var infos []api.PITRInfo
+	if err := s.apiGet(r, "/v1/pitr?days="+strconv.Itoa(pitrDays), &infos); err != nil {
+		v.PITRError = err.Error()
+		var ae *apiError
+		if errors.As(err, &ae) {
+			v.PITRError = ae.Msg
+		}
+	}
+	since := now.Add(-pitrDays * 24 * time.Hour)
+	span := now.Sub(since).Seconds()
+	x := func(t time.Time) float64 {
+		f := t.Sub(since).Seconds() / span * 1000
+		return min(max(f, 0), 1000)
+	}
+	for _, in := range infos {
+		bar := pitrBar{Host: in.Hostname, Env: in.Env, Engine: in.Engine}
+		for _, rg := range in.Ranges {
+			bar.Rects = append(bar.Rects, svgSpan{X: x(rg.From), W: max(x(rg.To)-x(rg.From), 2)})
+		}
+		for _, f := range in.Fulls {
+			bar.Ticks = append(bar.Ticks, x(f))
+		}
+		switch {
+		case in.Error != "":
+			bar.Note, bar.NoteClass = in.Error, "t-bad"
+		case len(in.Ranges) == 0:
+			bar.Note, bar.NoteClass = "로그가 없어 전체 백업 시점으로만 복구", "muted"
+		default:
+			first, last := in.Ranges[0], in.Ranges[len(in.Ranges)-1]
+			bar.Note = first.From.In(kstZone).Format("01-02 15:04") + " ~ " + shortDur(now.Sub(last.To)) + " 전"
+			if now.Sub(last.To) > 15*time.Minute {
+				bar.NoteClass = "t-warn"
+			}
+			if gaps := len(in.Ranges) - 1; gaps > 0 {
+				g := in.Ranges[len(in.Ranges)-2].To
+				bar.Note = fmt.Sprintf("빈 구간 %d · %s~%s · ", gaps, g.In(kstZone).Format("01-02 15:04"),
+					in.Ranges[len(in.Ranges)-1].From.In(kstZone).Format("01-02 15:04")) + bar.Note
+				bar.NoteClass = "t-bad"
+			}
+		}
+		b, _ := json.Marshal(in.Ranges)
+		bar.Ranges = string(b)
+		v.Bars = append(v.Bars, bar)
+	}
+	for i := 0; i <= 4; i++ {
+		t := since.Add(time.Duration(i) * now.Sub(since) / 4)
+		if i == 4 {
+			v.Axis = append(v.Axis, "지금")
+		} else {
+			v.Axis = append(v.Axis, t.In(kstZone).Format("01-02"))
+		}
+	}
+
+	// the list
+	limit := 200
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 && n <= 2000 {
+		limit = n
+	}
+	var all []api.Backup
+	if err := s.apiGet(r, "/v1/backups?limit=2000", &all); err != nil {
+		v.Errors = append(v.Errors, err.Error())
+	}
+	var jobs []api.Job
+	_ = s.apiGet(r, "/v1/jobs?limit=500", &jobs)
+	testing := map[string]*api.Job{}
+	for i, j := range jobs {
+		if j.Type == "restore_test" && !j.State.Terminal() {
+			var p api.RestoreTestParams
+			if json.Unmarshal(j.Params, &p) == nil && p.BackupID != "" {
+				testing[p.BackupID] = &jobs[i]
+			}
+		}
+	}
+	sel := map[string]map[string]bool{}
+	for _, k := range []string{"host", "status", "env", "engine"} {
+		for _, val := range q[k] {
+			if sel[k] == nil {
+				sel[k] = map[string]bool{}
+			}
+			sel[k][val] = true
+		}
+	}
+	val := func(b api.Backup, k string) string {
+		switch k {
+		case "host":
+			return b.Manifest.Hostname
+		case "status":
+			return b.Status
+		case "env":
+			return string(b.Manifest.Env)
+		}
+		return b.Manifest.Engine
+	}
+	match := func(b api.Backup, skip string) bool {
+		for k, m := range sel {
+			if k != skip && len(m) > 0 && !m[val(b, k)] {
+				return false
+			}
+		}
+		return true
+	}
+	for _, fd := range []struct{ key, label string }{{"status", "상태"}, {"env", "env"}, {"engine", "엔진"}, {"host", "서버"}} {
+		counts := map[string]int{}
+		seen := map[string]bool{}
+		for _, b := range all {
+			seen[val(b, fd.key)] = true
+			if match(b, fd.key) {
+				counts[val(b, fd.key)]++
+			}
+		}
+		var keys []string
+		for k := range seen {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		fc := facet{Key: fd.key, Label: fd.label}
+		for _, k := range keys {
+			cls := ""
+			if k == api.BackupFailed {
+				cls = "t-bad"
+			}
+			fc.Values = append(fc.Values, facetValue{Value: k, Label: k, Class: cls, Count: counts[k],
+				Checked: sel[fd.key][k] || len(sel[fd.key]) == 0})
+		}
+		v.Facets = append(v.Facets, fc)
+	}
+	v.Total = len(all)
+	for _, b := range all {
+		if !match(b, "") {
+			continue
+		}
+		v.Shown++
+		if len(v.Rows) >= limit {
+			continue
+		}
+		row := backupRow{Backup: b, TestJob: testing[b.ID],
+			CanRestore: b.Status == api.BackupOK && o.can(b.Manifest.Env, api.RoleOperator)}
+		if b.Status == api.BackupOK {
+			row.Took = longDur(b.Manifest.FinishedAt.Sub(b.Manifest.StartedAt))
+		}
+		v.Rows = append(v.Rows, row)
+	}
+	if v.Shown > len(v.Rows) {
+		qq := cloneValues(q)
+		qq.Set("limit", strconv.Itoa(limit*2))
+		v.More = "/backups?" + qq.Encode()
+	}
+	s.render(w, http.StatusOK, "layout", "backups", s.appPage(r, "/backups", v))
+}

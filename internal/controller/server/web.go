@@ -57,6 +57,7 @@ var webAPI = []string{
 	"POST /v1/jobs/{id}/cancel",
 	"GET /v1/backups",
 	"GET /v1/backups/{id}",
+	"GET /v1/pitr",
 	"GET /v1/backup-policies",
 	"GET /v1/backup-policies/effective",
 	"PUT /v1/backup-policies",

@@ -319,3 +319,57 @@ function logLine(e) {
   if (e.progress > 0) s += '  ' + Math.floor(e.progress * 100) + '%';
   return s.replace(/\s+$/, '');
 }
+
+// ---------- config history: two checked copies are compared ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var t = $('table[data-compare]');
+  if (!t) return;
+  var order = $$('input[type=checkbox]:checked', t).map(function (c) { return c.value; });
+  t.addEventListener('change', function (ev) {
+    var c = ev.target;
+    order = order.filter(function (v) { return v !== c.value; });
+    if (c.checked) order.push(c.value);
+    while (order.length > 2) {
+      var drop = order.shift();
+      $$('input[type=checkbox]', t).forEach(function (x) { if (x.value === drop) x.checked = false; });
+    }
+    if (order.length === 2) {
+      var u = new URL(location.href);
+      u.searchParams.set('from', order[0]);
+      u.searchParams.set('to', order[1]);
+      u.searchParams.delete('key');
+      if (u.searchParams.get('view') === 'file') u.searchParams.delete('view');
+      location.href = u.pathname + u.search;
+    }
+  });
+});
+
+// ---------- backups: is the chosen point inside a PITR span? ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var box = $('[data-pitr-pick]');
+  if (!box) return;
+  var host = $('[data-pitr-host]', box), at = $('[data-pitr-at]', box), state = $('[data-pitr-state]', box);
+  function update() {
+    var opt = host.options[host.selectedIndex];
+    var ranges = [];
+    try { ranges = JSON.parse(opt.dataset.ranges || '[]'); } catch (e) { /* none */ }
+    var iso = '';
+    state.className = 'chip';
+    if (!at.value) {
+      state.textContent = '시점을 고르세요';
+    } else {
+      var t = new Date(at.value + (at.value.length === 16 ? ':00' : '') + '+09:00');
+      iso = t.toISOString().replace('.000Z', 'Z');
+      var ok = ranges.some(function (r) { return new Date(r.from) <= t && t <= new Date(r.to); });
+      state.textContent = ok ? '이 시점으로 복구 가능' : '이 시점은 로그가 없어 복구할 수 없음';
+      state.className = 'chip ' + (ok ? 'ok' : 'bad');
+    }
+    $$('[data-pitr-go]', box).forEach(function (a) {
+      a.href = '/jobs/new?type=' + a.dataset.pitrGo + '&source=' + encodeURIComponent(host.value) +
+        (iso ? '&until=' + encodeURIComponent(iso) : '');
+    });
+  }
+  host.addEventListener('change', update);
+  at.addEventListener('input', update);
+  update();
+});

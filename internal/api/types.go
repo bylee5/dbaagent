@@ -845,3 +845,21 @@ type AuditEntry struct {
 	Env    Env             `json:"env,omitempty"`
 	Params json.RawMessage `json:"params,omitempty"`
 }
+
+// PITRRange is a span of time a server can be restored to any point of (docs/webui.md 7).
+type PITRRange struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// PITRInfo is what GET /v1/pitr reports for one server and engine.
+type PITRInfo struct {
+	Hostname string      `json:"hostname"`
+	Env      Env         `json:"env"`
+	Engine   string      `json:"engine"`
+	Fulls    []time.Time `json:"fulls"`  // consistent full backups in the period
+	Ranges   []PITRRange `json:"ranges"` // newest last; a gap between two is a hole in the logs
+	// LastUpload is the newest log upload: the end of the last range, and roughly the lag.
+	LastUpload *time.Time `json:"last_upload,omitempty"`
+	Error      string     `json:"error,omitempty"`
+}
