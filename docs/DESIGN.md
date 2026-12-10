@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.19 (2026-12-10)
+- 상태: 초안 v0.5.20 (2026-12-10)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.20 | **Q12 결정**(D22, 11.2): 로그는 마스킹 없이 AI에 넘기고, 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. 첫 기능은 알림 시 관련 로그 요약. 미결정 항목 없음 |
 | v0.5.19 | **미결정 항목 정리**(12): Q13 웹 UI는 controller 자체 계정(ID·비밀번호 + TOTP, D19, 3.3). Q10 큰 DB RTO는 실측 후 best effort 합의, 이중화는 서비스별 일정(8.1). Q5 `major_upgrade`는 엔진 패키지를 지우고 새 메이저를 설치(D20, 11.2). Q11 MSSQL만 `BACKUP DATABASE` 허용(D21, 7.9). Q7 DBA 개인 DB 계정은 관리하지 않음(7.1). Q12는 별도 로그 분석 시스템 + AI 분석으로 방향을 바꾸고 저장소는 ClickHouse로 정함. 마스킹·모델 위치·첫 활용 범위는 남음 |
 | v0.5.18 | **로드맵 조정**(11): 웹 UI를 2차에서 1차 **M7**로 당김(D2, 3.3, 인증 방식은 Q13). 로그 수집(Q12)은 "추후"에서 **2차 로드맵**(11.2)으로 옮김. 2차 로드맵 표 신설. 웹 UI 스크린샷 테스트(3.3): 화면별·역할별 스크린샷과 갤러리 `index.html` |
 | v0.5.17 | **M6 설정 이력 구현**(8.2): agent configwatch(`config_every`, 기본 5분), 변경 보고 outbox, Job 귀속(install·update·restore·restore_test가 끝날 때 한 번 더 확인), manifest `config_sha256`·`config_key`, controller 옵션 diff·감사 로그·Slack, history 400일 보존, `dbactl config history\|show\|diff`, 지표·`DBAConfigCheckStale` 알림. 파서는 공용 `internal/configfile`로 옮겼다 |
@@ -59,6 +60,7 @@
 | D19 | 웹 UI 인증은 **controller 자체 계정(ID·비밀번호 + TOTP)**으로 한다(3.3). 계정 ID는 운영자의 OS 사용자 이름과 같게 둔다 | 외부 인증 시스템 의존 없음. CLI와 웹의 감사 로그가 같은 사람으로 남음 |
 | D20 | 메이저 업그레이드는 **엔진 패키지를 지우고 새 메이저를 설치**한다. rpm `%pre`의 메이저 차단은 건드리지 않는다(11.2) | 실수로 메이저를 넘는 `dnf update`는 계속 막힘 |
 | D21 | **MSSQL만 예외로 `BACKUP DATABASE`(엔진 고유 형식)를 허용**한다(7.9) | MSSQL에는 실용적인 논리 백업 도구가 없음 |
+| D22 | 로그는 **별도 로그 분석 시스템(ClickHouse)**에 모으고 AI로 분석한다. 로그는 **마스킹 없이** 넘긴다. 모델은 **외부 API로 시작**해 이후 **자체 로컬 LLM**으로 바꾼다. 첫 기능은 **알림이 왔을 때 관련 로그 요약**(11.2) | 집계·SQL 조회에 유리, 운영자 결정 |
 
 ---
 
@@ -933,7 +935,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(Q12). 이 시스템의 몫은 수집기 배포를 agent가 관리하는 것(exporter와 같은 방식)과 Job·감사·알림 이벤트를 보내는 것이다. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log | Q12 |
+| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 이 시스템의 몫은 수집기 배포를 agent가 관리하는 것(exporter와 같은 방식)과 Job·감사·설정 변경 이벤트를 보내는 것이다. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호 교체·재설정 | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단) | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 변경을 Job으로 적용하고 이력(8.2)에 실행자를 남긴다. 이력에서 이전 설정으로 되돌리기 | M6 |
 | 4 | 메이저 업그레이드 | `major_upgrade`(D20): 운영자가 대상 버전을 고르고, controller가 허용 경로(MySQL은 LTS→다음 LTS, MongoDB는 바로 다음 메이저만, FCV 선행)와 백업 도구 호환(D15)을 확인한다. 절차: 업그레이드 직전 전체 백업 → 엔진 중지 → 엔진 패키지만 제거(데이터 디렉터리 유지, `.rpmsave`가 된 설정 복원) → 저장소 교체 → 새 메이저 설치·기동 → 사후 확인. 되돌리기는 다운그레이드가 아니라 직전 백업으로 복구한다. 시작 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다 | D20 |
@@ -949,7 +951,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 
 | # | 항목 | 영향 |
 |---|---|---|
-| Q12 | 로그 분석: **별도 로그 분석 시스템을 만들고 AI를 붙인다**(방향 결정). 저장소는 **ClickHouse**로 정했다(SQL 집계가 빠르고 압축률이 높으며, AI가 SQL로 직접 조회할 수 있고 Grafana 플러그인으로 기존 Grafana에서 본다. 보존은 테이블 TTL). 남은 결정: ② AI에 넘기기 전 마스킹 범위(slow log의 쿼리 문자열, 사용자 이름·IP)와 모델 실행 위치(외부 API 또는 VPC 안), ③ 첫 활용 범위(알림 시 관련 로그 요약, slow log 패턴 분석 등). 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. 그때까지는 각 서버의 journald와 엔진 로그 파일을 그대로 쓴다 | 2차(11.2) |
+| — | 현재 없음 | |
 
 ### 해결된 항목
 
@@ -966,4 +968,5 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | Q10 | restore_test 실측 후 1TB 초과 DB는 best effort로 서비스 담당자와 합의. 이중화는 서비스별 일정 | 8.1 |
 | Q11 | MSSQL만 예외로 `BACKUP DATABASE` 허용 | D21, 7.9 |
 | Q13 | 웹 UI는 controller 자체 계정(ID·비밀번호 + TOTP) | D19, 3.3 |
+| Q12 | 별도 로그 분석 시스템(ClickHouse) + AI. 마스킹 없이 넘김, 모델은 외부 API로 시작해 자체 로컬 LLM으로 전환, 첫 기능은 알림 시 관련 로그 요약 | D22, 11.2 |
 | — | EBS snapshot 미사용 | D6 |
