@@ -54,9 +54,10 @@ type serverRow struct {
 	Offline           bool
 	AgentVersion      string
 	AgentLatest       bool
-	EngineUpdate      string // "mysql → 8.4.5" when the repository has a newer build
-	Engine            string // engine of the first instance, "" when none
-	EngineLabel       string // "mysql 8.4.13"
+	EngineUpdate      string   // "mysql → 8.4.5" when the repository has a newer build
+	ToolUpdates       []string // "mysql-shell → 9.1.0"
+	Engine            string   // engine of the first instance, "" when none
+	EngineLabel       string   // "mysql 8.4.13"
 	Problems          []chip
 	Features          []chip
 	ProblemKeys       map[string]bool
@@ -192,6 +193,14 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				}
 				if in.Binlog {
 					row.Features = append(row.Features, chip{Text: "binlog"})
+				}
+			}
+			// tools that came with the engines (tool_update)
+			for _, t := range catalog.Tools {
+				if p := packageOf(inv, t.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
+					row.ToolUpdates = append(row.ToolUpdates, t.Package+" → "+shortEVR(p.Latest))
+					add(probUpdate, chip{Text: t.Package + " " + shortEVR(p.Latest) + " 있음", Class: "warn",
+						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
 				}
 			}
 			for _, e := range inv.Exporters {
@@ -548,6 +557,9 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 	for _, row := range rows {
 		if row.EngineUpdate != "" {
 			engineUpd[row.EngineUpdate]++
+		}
+		for _, t := range row.ToolUpdates {
+			engineUpd[t]++
 		}
 		if !row.AgentLatest {
 			v.AgentOld++

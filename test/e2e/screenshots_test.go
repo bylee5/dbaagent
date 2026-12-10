@@ -67,6 +67,7 @@ func TestScreenshots(t *testing.T) {
 		{"schedule", "/policies?schedule=stg-restore-test", "정책·일정 · 예약 run"},
 		{"schedule-new", "/policies?new_schedule=1", "정책·일정 · 예약 만들기"},
 		{"job-new", "/jobs/new?type=update&host=db-prod-01", "새 Job · update"},
+		{"job-new-tool", "/jobs/new?type=tool_update&host=db-prod-02", "새 Job · 도구 업데이트"},
 		{"job-new-restore", "/jobs/new?type=restore_test&source=db-prod-01&backup=20261210T180000Z-a1", "새 Job · 복구 시험"},
 	}
 	type role struct{ user, label string }
@@ -259,7 +260,8 @@ func seedScreens(t *testing.T, e *env) {
 		return api.Inventory{OSRelease: "Amazon Linux 2023.6.20250203", Kernel: "6.1.127",
 			Instances: []api.Instance{{Engine: "mysql", Version: ver + "-1.DBA.amzn2023", Port: 3306, Active: true, Managed: true, Binlog: binlog}},
 			// the repository has 8.4.5: an engine update for every MySQL host below it
-			Packages: []api.InstalledPackage{{Name: "mysql", EVR: "2:" + ver + "-1.DBA.amzn2023", Arch: "x86_64", Latest: "2:8.4.5-1.DBA.amzn2023"}},
+			Packages: []api.InstalledPackage{{Name: "mysql", EVR: "2:" + ver + "-1.DBA.amzn2023", Arch: "x86_64", Latest: "2:8.4.5-1.DBA.amzn2023"},
+				{Name: "mysql-shell", EVR: "2:9.1.0-1.DBA.amzn2023", Arch: "x86_64", Latest: "2:9.1.0-1.DBA.amzn2023"}},
 			Exporters: []api.ExporterStatus{{Name: "node_exporter", Port: 9100, Active: true, Enabled: true},
 				{Name: "mysqld_exporter", Port: 9104, Active: exporterUp, Enabled: true}}}
 	}
@@ -275,6 +277,9 @@ func seedScreens(t *testing.T, e *env) {
 	mi := func(v string, b, x bool) *api.Inventory { i := mysqlInv(v, b, x); return &i }
 	mongo := api.Inventory{OSRelease: "Amazon Linux 2023.6.20250203",
 		Instances: []api.Instance{{Engine: "mongodb", Version: "8.0.4-1.DBA.amzn2023", Port: 27017, Active: true, Managed: true}},
+		Packages: []api.InstalledPackage{{Name: "mongodb", EVR: "2:8.0.4-1.DBA.amzn2023", Latest: "2:8.0.4-1.DBA.amzn2023"},
+			{Name: "mongodb-tools", EVR: "2:100.10.0-1.DBA.amzn2023", Latest: "2:100.14.0-1.DBA.amzn2023"},
+			{Name: "mongosh", EVR: "2:2.3.1-1.DBA.amzn2023", Latest: "2:2.5.0-1.DBA.amzn2023"}},
 		Exporters: []api.ExporterStatus{{Name: "node_exporter", Port: 9100, Active: true, Enabled: true}, {Name: "mongodb_exporter", Port: 9216, Active: true, Enabled: true}}}
 	hosts := []host{
 		{"db-prod-01", api.EnvProd, "0.1.1", 12 * time.Second, false, 80 * 24 * time.Hour, mi("8.4.4", true, true)},

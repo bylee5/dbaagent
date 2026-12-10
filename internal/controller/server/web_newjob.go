@@ -49,10 +49,11 @@ type newJobView struct {
 	Repos    []string
 	CanAny   bool
 	AgentPkg string
+	Tools    []catalog.Tool
 }
 
 var newJobTypes = []string{policy.JobInstall, policy.JobUpdate, policy.JobBackup, policy.JobRestore,
-	policy.JobRestoreTest, policy.JobAgentUpdate}
+	policy.JobRestoreTest, policy.JobAgentUpdate, policy.JobToolUpdate}
 
 // installRepos are offered for install; any other repository ID can be typed.
 var installRepos = []string{"mysql84", "mysql97", "mysql2610", "mongodb80", "mongodb70"}
@@ -74,7 +75,7 @@ func (s *Server) handleNewJobPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	o := opFrom(r)
 	v := newJobView{Type: q.Get("type"), Types: newJobTypes, Host: q.Get("host"), Source: q.Get("source"),
-		Backup: q.Get("backup"), Rules: webRules(o), User: o.User, Repos: installRepos, AgentPkg: catalog.AgentRepo}
+		Backup: q.Get("backup"), Rules: webRules(o), User: o.User, Repos: installRepos, AgentPkg: catalog.AgentRepo, Tools: catalog.Tools}
 	if !webJobTypes[v.Type] || v.Type == policy.JobPkgVersions {
 		v.Type = policy.JobUpdate
 	}

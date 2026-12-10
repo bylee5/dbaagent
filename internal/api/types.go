@@ -469,6 +469,31 @@ type ExporterParams struct {
 	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
 }
 
+// ToolUpdateParams are the params of a tool_update job: the command-line tools the agent
+// installs with an engine (mysql-shell; mongodb-tools, mongosh). An empty Tool updates every
+// one installed on the host to the newest build of its repository.
+type ToolUpdateParams struct {
+	Tool           string `json:"tool,omitempty"`    // package name: mysql-shell, mongodb-tools, mongosh
+	Version        string `json:"version,omitempty"` // only with Tool; default: the newest
+	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
+}
+
+// ToolChange is one tool of a tool_update result.
+type ToolChange struct {
+	Tool    string `json:"tool"`
+	Repo    string `json:"repo"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Changed bool   `json:"changed"`
+	// Reported is the first line the tool prints for --version after the change.
+	Reported string `json:"reported,omitempty"`
+}
+
+// ToolUpdateResult is the result of a tool_update job.
+type ToolUpdateResult struct {
+	Tools []ToolChange `json:"tools"`
+}
+
 // ExporterResult is the result of exporter_install and exporter_update jobs.
 type ExporterResult struct {
 	Exporter string `json:"exporter"`

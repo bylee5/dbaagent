@@ -38,6 +38,16 @@ dbactl job create --host db1 --type update --wait --params '{"engine":"mongodb"}
 - 새 버전이 primary로 돌아오지 않으면 이전 빌드로 되돌린다. 낮은 빌드로 내리려면 `"allow_downgrade":true`.
 - 메이저 변경(8.3 → 9.0)은 featureCompatibilityVersion 절차가 필요하며 2차 범위다.
 
+### mongodb-tools·mongosh만 올리기
+
+```sh
+dbactl job create --host db1 --type tool_update --wait                                            # 설치된 도구 모두 저장소 최신으로
+dbactl job create --host db1 --type tool_update --wait --params '{"tool":"mongodb-tools","version":"100.14.0"}'
+```
+
+- mongod는 다시 시작하지 않는다. mongodb-tools는 백업 도구라서 백업·복구가 끝날 때까지 기다렸다가 바꾸고, 호환표(D15)의 최소 버전 아래로는 내리지 않는다.
+- 바꾼 뒤 `mongodump --version`(mongosh는 `mongosh --version`)이 새 버전을 말해야 성공이다. prod는 `--confirm <host>`가 필요하다.
+
 ## 3. 백업
 
 ```sh

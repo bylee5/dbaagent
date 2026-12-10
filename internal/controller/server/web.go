@@ -43,7 +43,7 @@ const (
 // feeds the version list of the new job page.
 var webJobTypes = map[string]bool{
 	policy.JobInstall: true, policy.JobUpdate: true, policy.JobBackup: true, policy.JobRestore: true,
-	policy.JobRestoreTest: true, policy.JobAgentUpdate: true, policy.JobPkgVersions: true,
+	policy.JobRestoreTest: true, policy.JobAgentUpdate: true, policy.JobToolUpdate: true, policy.JobPkgVersions: true,
 }
 
 // webAPI is the allowlist of operator API routes opened to the web (5.1). Anything else

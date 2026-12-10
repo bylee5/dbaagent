@@ -41,6 +41,21 @@ dbactl job create --host db1 --type update --wait --params '{"engine":"mysql","v
 - 새 버전이 기동하지 않으면 이전 빌드로 되돌린다. 되돌리기도 실패하면 Job 메시지가 백업 복구가 필요하다고 알려 준다.
 - 낮은 빌드로 내리려면 `"allow_downgrade":true`가 필요하다.
 
+### mysql-shell만 올리기
+
+서버는 그대로 두고 Shell만 바꿀 때는 `tool_update`를 쓴다. mysqld는 다시 시작하지 않는다.
+
+```sh
+dbactl job create --host db1 --type tool_update --wait --params '{"tool":"mysql-shell"}'                    # 저장소 최신
+dbactl job create --host db1 --type tool_update --wait --params '{"tool":"mysql-shell","version":"9.1.0"}'
+dbactl pkg versions --host db1 --repo mysqlsh                                                              # 고를 수 있는 빌드
+```
+
+- 서버 버전보다 낮은 Shell로는 내리지 않는다(D15). 그러면 백업이 실패하기 때문이다.
+- 백업이나 복구가 돌고 있으면 끝날 때까지 기다렸다가 바꾼다.
+- 바꾼 뒤 `mysqlsh --version`이 새 버전을 말해야 성공이다.
+- prod는 `--confirm <host>`가 필요하다. 웹 서버 화면에서 여러 대를 골라 "도구 업데이트"를 누르면 env마다 예약으로 만든다.
+
 ## 3. 백업
 
 ```sh

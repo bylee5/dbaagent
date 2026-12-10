@@ -110,7 +110,7 @@ type policiesView struct {
 }
 
 // scheduleTypes may be scheduled from the web: restore cannot be scheduled at all (DESIGN 5.3).
-var scheduleTypes = []string{policy.JobUpdate, policy.JobAgentUpdate, policy.JobBackup, policy.JobRestoreTest}
+var scheduleTypes = []string{policy.JobUpdate, policy.JobAgentUpdate, policy.JobToolUpdate, policy.JobBackup, policy.JobRestoreTest}
 
 func policyKey(p api.BackupPolicy) string {
 	return string(p.Env) + "/" + p.Hostname + "/" + p.Engine

@@ -48,6 +48,8 @@ type Options struct {
 	MySQLPaths *mysqleng.Paths
 	// MongoPaths replaces the MongoDB file locations (tests).
 	MongoPaths *mongoeng.Paths
+	// ToolExec runs the tools' --version after tool_update (tests); nil runs them.
+	ToolExec pkgmgr.Runner
 }
 
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
@@ -191,6 +193,15 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			watch.Files = []configwatch.File{{Engine: api.EngineMySQL, Path: paths.MyCnf, Managed: my.Managed},
 				{Engine: api.EngineMongoDB, Path: mpaths.Conf, Managed: mg.Managed}}
 		}
+
+		// the tools that come with the engines; backup tools change under the instance lock
+		runner.Register("tool_update", pkgjobs.ToolUpdate{Pkg: pkg, Compat: c, Exec: opt.ToolExec,
+			Locks: map[string]*sync.Mutex{api.EngineMySQL: my.Lock, api.EngineMongoDB: mg.Lock},
+			VersionCmd: map[string][]string{
+				"mysql-shell":   {paths.Mysqlsh, "--version"},
+				"mongodb-tools": {filepath.Join(mpaths.ToolsBin, "mongodump"), "--version"},
+				"mongosh":       {"mongosh", "--version"},
+			}})
 
 		// the jobs that hold the instance and may change its configuration file
 		runner.Register("install", configHeld(install, watch))

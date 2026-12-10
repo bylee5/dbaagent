@@ -184,7 +184,7 @@ document.addEventListener('DOMContentLoaded', function () {
   update();
 });
 
-var bulkLabels = { agent_update: 'agent 업데이트', update: '엔진 업데이트', backup: '백업 실행' };
+var bulkLabels = { agent_update: 'agent 업데이트', update: '엔진 업데이트', tool_update: '도구 업데이트', backup: '백업 실행' };
 
 // openBulk shows what will be created: updates become one schedule per env (and engine),
 // run now, one host at a time, stopping at the first failure (docs/webui.md 6.1).
@@ -197,7 +197,7 @@ function openBulk(kind, hosts) {
   var skipped = [];
   hosts.forEach(function (h) {
     if (kind !== 'agent_update' && !h.engine) { skipped.push(h.host); return; }
-    var k = kind === 'agent_update' ? h.env : h.env + '/' + h.engine;
+    var k = kind === 'agent_update' || kind === 'tool_update' ? h.env : h.env + '/' + h.engine;
     if (!plans[k]) plans[k] = { env: h.env, engine: h.engine, hosts: [] };
     plans[k].hosts.push(h.host);
   });
@@ -205,7 +205,8 @@ function openBulk(kind, hosts) {
   $('[data-bulk-title]', d).textContent = bulkLabels[kind] + ' · ' + hosts.length + '대';
   $('[data-bulk-desc]', d).textContent = kind === 'backup'
     ? '서버마다 backup Job을 지금 만듭니다.'
-    : 'env마다 예약을 하나씩 만들어 지금 실행합니다. 한 번에 1대씩, 실패하면 멈춥니다. 버전은 저장소의 최신입니다.';
+    : 'env마다 예약을 하나씩 만들어 지금 실행합니다. 한 번에 1대씩, 실패하면 멈춥니다. 버전은 저장소의 최신입니다.' +
+      (kind === 'tool_update' ? ' 서버에 설치된 도구(mysql-shell, mongodb-tools, mongosh)를 모두 올리고, DB는 다시 시작하지 않습니다.' : '');
   var box = $('[data-bulk-plan]', d);
   while (box.firstChild) box.removeChild(box.firstChild);
   list.forEach(function (p) {
@@ -551,15 +552,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function loadVersions() {
     var t = type(), h = info(e.host);
-    if (['install', 'update', 'agent_update'].indexOf(t) < 0 || !h) return;
-    var repo = t === 'agent_update' ? f.dataset.agentRepo : t === 'install' ? e.repo.value.trim() : h.repo;
+    if (['install', 'update', 'agent_update', 'tool_update'].indexOf(t) < 0 || !h) return;
+    var tool = e.tool.options[e.tool.selectedIndex];
+    var repo = t === 'agent_update' ? f.dataset.agentRepo : t === 'install' ? e.repo.value.trim() :
+      t === 'tool_update' ? (tool && tool.value ? tool.dataset.repo : '') : h.repo;
     var key = t + '|' + h.host + '|' + repo;
     if (key === versionKey) return;
     versionKey = key;
     var sel = e.version;
     clearNode(sel);
     sel.appendChild(el('option', { value: '', text: '저장소의 최신' }));
-    if (!repo) { vnote.textContent = '저장소를 정할 수 없습니다'; return; }
+    e.version.disabled = t === 'tool_update' && !repo;
+    if (!repo) { vnote.textContent = t === 'tool_update' ? '도구를 하나 고르면 버전을 고를 수 있습니다' : '저장소를 정할 수 없습니다'; return; }
     vnote.textContent = h.host + '에서 ' + repo + ' 목록을 불러오는 중…';
     pkgVersions(h.host, repo).then(function (res) {
       if (versionKey !== key) return;
@@ -633,6 +637,11 @@ document.addEventListener('DOMContentLoaded', function () {
       case 'backup':
         p = { engine: h ? h.engine : '' };
         break;
+      case 'tool_update':
+        if (e.tool.value) p = { tool: e.tool.value };
+        if (e.tool.value && e.version.value) p.version = e.version.value;
+        if (e.allow_downgrade.checked) { p = p || {}; p.allow_downgrade = true; }
+        break;
       case 'restore':
       case 'restore_test':
         var bo = e.backup.options[e.backup.selectedIndex];
@@ -657,7 +666,7 @@ document.addEventListener('DOMContentLoaded', function () {
     showFor(f, 'data-for', t);
     $$('[data-mode]', f).forEach(function (x) { if (!x.hidden) x.hidden = e.mode.value !== x.dataset.mode; });
     $('[data-host-label]', f).textContent = t === 'restore_test' ? '시험 서버 (데이터가 지워집니다)' : t === 'restore' ? '복구할 서버' : '대상 서버';
-    var needEngine = t === 'update' || t === 'backup';
+    var needEngine = t === 'update' || t === 'backup' || t === 'tool_update';
     $$('option', e.host).forEach(function (o) { o.disabled = needEngine && !o.dataset.engine; });
     var r = rule(t, h), stop = [], warn = [];
     if (!h) stop.push('고를 수 있는 서버가 없습니다');
@@ -694,6 +703,7 @@ document.addEventListener('DOMContentLoaded', function () {
       case 'update': return h.engine + ' ' + shortEVR(h.version) + ' → ' + (p.version ? shortEVR(p.version) : '최신');
       case 'agent_update': return 'dba-agent → ' + (p.version ? shortEVR(p.version) : '최신');
       case 'backup': return h.engine + ' 전체 백업';
+      case 'tool_update': return p.tool ? p.tool + ' → ' + (p.version ? shortEVR(p.version) : '최신') : '설치된 도구 모두 → 저장소 최신';
       case 'restore': return p.source_host + '의 백업 ' + (p.backup_id || '') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + ' · ' + p.mode;
       case 'restore_test': return p.source_host + '의 ' + (p.backup_id ? '백업 ' + p.backup_id : '최신 백업') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + '으로 시험';
     }
@@ -705,6 +715,7 @@ document.addEventListener('DOMContentLoaded', function () {
       case 'install': return (p.engine === 'mongodb' ? 'mongod' : 'mysqld') + '를 설치하고 시작합니다. 만든 비밀번호는 controller에 맡겨집니다';
       case 'update': return h.engine === 'mongodb' ? 'mongod가 다시 시작됩니다' : 'mysqld가 다시 시작되고 binlog 수집이 잠시 멈춥니다';
       case 'agent_update': return 'dba-agent만 다시 시작됩니다. DB는 영향이 없습니다';
+      case 'tool_update': return '도구 패키지만 바꿉니다. DB는 다시 시작하지 않습니다. 백업·복구가 돌고 있으면 끝난 뒤 바꿉니다';
       case 'backup': return h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : '서비스는 멈추지 않습니다';
       case 'restore':
         if (p.mode === 'in-place') return '지금 데이터 디렉터리를 옆으로 옮기고 백업으로 바꿉니다. 그동안 서비스가 멈춥니다';

@@ -21,6 +21,7 @@ const (
 	JobExporterInstall = "exporter_install"
 	JobExporterUpdate  = "exporter_update"
 	JobAgentUpdate     = "agent_update"
+	JobToolUpdate      = "tool_update"
 	JobMajorUpgrade    = "major_upgrade"
 	JobPkgVersions     = "pkg_versions"
 )
@@ -28,7 +29,7 @@ const (
 var knownTypes = map[string]bool{
 	JobNoop: true, JobInstall: true, JobUpdate: true, JobBackup: true, JobRestore: true,
 	JobRestoreTest: true, JobExporterInstall: true, JobExporterUpdate: true,
-	JobAgentUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
+	JobAgentUpdate: true, JobToolUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -58,7 +59,7 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 	prod := env == api.EnvProd
 
 	switch jobType {
-	case JobInstall, JobUpdate, JobExporterInstall, JobExporterUpdate, JobAgentUpdate:
+	case JobInstall, JobUpdate, JobExporterInstall, JobExporterUpdate, JobAgentUpdate, JobToolUpdate:
 		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "changes packages"}, nil
 
 	case JobMajorUpgrade:

@@ -38,7 +38,7 @@ func nevra(name, ver string) pkgmgr.NEVRA {
 func TestRepoOf(t *testing.T) {
 	for _, c := range []struct{ name, ver, want string }{
 		{"mysql", "8.4.4", "mysql84"}, {"mysql", "26.10.0", "mysql2610"}, {"mongodb", "8.0.4", "mongodb80"},
-		{"dba-agent", "0.1.1", "dba-agent0"}, {"mysql-shell", "8.4.4", ""}, {"mysql", "8", ""},
+		{"dba-agent", "0.1.1", "dba-agent0"}, {"mysql-shell", "8.4.4", "mysqlsh"}, {"mongosh", "2.3.1", "mongosh2"}, {"node-exporter", "1.8.0", ""}, {"mysql", "8", ""},
 	} {
 		if got := RepoOf(c.name, nevra(c.name, c.ver)); got != c.want {
 			t.Errorf("RepoOf(%s %s) = %q, want %q", c.name, c.ver, got, c.want)
@@ -54,6 +54,7 @@ func TestLatestCachesAndRetries(t *testing.T) {
 		versions: map[string][]pkgmgr.NEVRA{
 			"mysql84":    {nevra("mysql", "8.4.3"), nevra("mysql", "8.4.10"), nevra("mysql", "8.4.5")},
 			"dba-agent0": {nevra("dba-agent", "0.1.1"), nevra("dba-agent", "0.2.0")},
+			"mysqlsh":    {nevra("mysql-shell", "9.1.0")},
 		},
 	}
 	l := &Latest{Pkg: f, Now: func() time.Time { return now }}
@@ -67,33 +68,33 @@ func TestLatestCachesAndRetries(t *testing.T) {
 	}
 
 	got := latest(c.Collect(context.Background()))
-	if got["mysql"] != "2:8.4.10-1.DBA" || got["dba-agent"] != "2:0.2.0-1.DBA" || got["mysql-shell"] != "" {
+	if got["mysql"] != "2:8.4.10-1.DBA" || got["dba-agent"] != "2:0.2.0-1.DBA" || got["mysql-shell"] != "2:9.1.0-1.DBA" {
 		t.Fatalf("latest = %v", got)
 	}
-	if f.calls != 2 {
-		t.Fatalf("calls = %d, want 2 (mysql, dba-agent)", f.calls)
+	if f.calls != 3 {
+		t.Fatalf("calls = %d, want 3 (mysql, dba-agent, mysql-shell)", f.calls)
 	}
 
 	// within 6 hours: from memory, even when the repository is gone
 	f.fail = true
 	now = now.Add(5 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 2 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 3 {
 		t.Fatalf("cached: latest = %v, calls = %d", got, f.calls)
 	}
 	// after 6 hours it asks again; a failure keeps the old answer and retries in 30 minutes
 	now = now.Add(2 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 4 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 6 {
 		t.Fatalf("failed refresh: latest = %v, calls = %d", got, f.calls)
 	}
 	now = now.Add(10 * time.Minute)
 	c.Collect(context.Background())
-	if f.calls != 4 {
+	if f.calls != 6 {
 		t.Fatalf("asked again before the retry: calls = %d", f.calls)
 	}
 	f.fail = false
 	f.versions["mysql84"] = append(f.versions["mysql84"], nevra("mysql", "8.4.11"))
 	now = now.Add(25 * time.Minute)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 6 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 9 {
 		t.Fatalf("after retry: latest = %v, calls = %d", got, f.calls)
 	}
 }

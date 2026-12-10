@@ -69,6 +69,33 @@ func ExporterByName(name string) (Exporter, bool) {
 	return Exporter{}, false
 }
 
+// Tool is a command-line tool the agent installs with an engine and updates with tool_update.
+type Tool struct {
+	Package string // mysql-shell
+	Repo    string // its repository: mysqlsh
+	Engine  string // the engine it comes with: mysql
+	// Backup tools must stay new enough for the installed server (D15); the controller's
+	// pkg_compat rule for the server, when there is one, names their repository and minimum.
+	Backup bool
+}
+
+// Tools are the tools tool_update knows (DESIGN 6.3, 7.2, 7.6).
+var Tools = []Tool{
+	{Package: "mysql-shell", Repo: "mysqlsh", Engine: "mysql", Backup: true},
+	{Package: "mongodb-tools", Repo: "mongodb-tools100", Engine: "mongodb", Backup: true},
+	{Package: "mongosh", Repo: "mongosh2", Engine: "mongodb"},
+}
+
+// ToolByPackage finds a tool by its package name.
+func ToolByPackage(name string) (Tool, bool) {
+	for _, t := range Tools {
+		if t.Package == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
 // TrackedPackages are reported in the agent inventory when installed.
 var TrackedPackages = []string{
 	"dba-agent", "mysql", "mysql-shell", "mongodb", "mongodb-tools", "mongosh",

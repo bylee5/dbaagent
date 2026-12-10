@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.21 (2026-12-10)
+- 상태: 초안 v0.5.22 (2026-12-10)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.22 | **`tool_update` Job**(5.1): 엔진과 함께 설치한 도구(mysql-shell, mongodb-tools, mongosh)를 엔진 update 없이 올린다. 백업 도구는 D15 최소 버전 아래로 내려가지 않고, 인스턴스 잠금을 잡아 실행 중인 백업·복구와 겹치지 않는다. 인벤토리 `latest`에 도구도 포함, 웹 서버 화면에 "도구 업데이트" |
 | v0.5.21 | **M7 웹 UI 구현**: 상세 설계는 [webui.md](webui.md), 운영 절차는 [operations.md 5장](operations.md#5-웹-ui). 웹 포트 예시는 8444(8443은 agent). 새 API `GET /v1/audit`(dbactl `audit list`)·`GET /v1/pitr`·`GET /v1/jobs/{id}?after=`. agent 인벤토리에 저장소 최신 빌드(`packages[].latest`, 6시간마다 조회) |
 | v0.5.20 | **Q12 결정**(D22, 11.2): 로그는 마스킹 없이 AI에 넘기고, 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. 첫 기능은 알림 시 관련 로그 요약. 미결정 항목 없음 |
 | v0.5.19 | **미결정 항목 정리**(12): Q13 웹 UI는 controller 자체 계정(ID·비밀번호 + TOTP, D19, 3.3). Q10 큰 DB RTO는 실측 후 best effort 합의, 이중화는 서비스별 일정(8.1). Q5 `major_upgrade`는 엔진 패키지를 지우고 새 메이저를 설치(D20, 11.2). Q11 MSSQL만 `BACKUP DATABASE` 허용(D21, 7.9). Q7 DBA 개인 DB 계정은 관리하지 않음(7.1). Q12는 별도 로그 분석 시스템 + AI 분석으로 방향을 바꾸고 저장소는 ClickHouse로 정함. 마스킹·모델 위치·첫 활용 범위는 남음 |
@@ -341,6 +342,7 @@ audit_log(ts, actor, action, target, env, params JSON)
 | `restore_test` | ✅ | 테스트 서버에 복구한 뒤 검증하고 RTO 측정 |
 | `exporter_install` / `exporter_update` | ✅ | params `{"exporter":"node_exporter", "version", "repo", "allow_downgrade"}`. 저장소(`node-exporter1` 등)에서 NEVRA 고정 설치 → `systemctl enable --now` → `127.0.0.1:<포트>/metrics`가 30초 안에 응답해야 성공. mysqld_exporter, mongodb_exporter는 DB 계정이 필요해서 엔진 install이 설치한다(update만 이 Job으로) |
 | `agent_update` | ✅ | 자체 업데이트 |
+| `tool_update` | ✅ | params `{"tool", "version", "allow_downgrade"}`. 엔진과 함께 설치한 도구(`mysql-shell`, `mongodb-tools`, `mongosh`)를 저장소의 다른 빌드로 바꾼다. `tool`을 비우면 설치된 도구를 모두 저장소 최신으로 올린다(내리지는 않음). 백업 도구의 저장소와 최소 버전은 호환표(D15) 규칙을 따르고, 서버에 필요한 버전 아래로는 내리지 않는다. 백업 도구는 인스턴스 잠금을 잡고 바꾼다(실행 중인 백업·복구가 끝날 때까지 기다림). DB는 다시 시작하지 않는다. 바꾼 뒤 설치된 빌드와 `--version` 출력을 확인한다. 권한·확인 규칙은 `agent_update`와 같다(prod는 `confirm`) |
 | `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
 | `credential_rotate` / `credential_reset` | 2차 | 비밀번호 교체 / 분실 시 재설정 |
 | `major_upgrade` | 2차 | 8.4→9.7, 8.3→9.0 |
