@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.18 (2026-12-10)
-- 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 수집, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
+- 상태: 초안 v0.5.19 (2026-12-10)
+- 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.19 | **미결정 항목 정리**(12): Q13 웹 UI는 controller 자체 계정(ID·비밀번호 + TOTP, D19, 3.3). Q10 큰 DB RTO는 실측 후 best effort 합의, 이중화는 서비스별 일정(8.1). Q5 `major_upgrade`는 엔진 패키지를 지우고 새 메이저를 설치(D20, 11.2). Q11 MSSQL만 `BACKUP DATABASE` 허용(D21, 7.9). Q7 DBA 개인 DB 계정은 관리하지 않음(7.1). Q12는 별도 로그 분석 시스템 + AI 분석으로 방향을 바꾸고 저장소는 ClickHouse로 정함. 마스킹·모델 위치·첫 활용 범위는 남음 |
 | v0.5.18 | **로드맵 조정**(11): 웹 UI를 2차에서 1차 **M7**로 당김(D2, 3.3, 인증 방식은 Q13). 로그 수집(Q12)은 "추후"에서 **2차 로드맵**(11.2)으로 옮김. 2차 로드맵 표 신설. 웹 UI 스크린샷 테스트(3.3): 화면별·역할별 스크린샷과 갤러리 `index.html` |
 | v0.5.17 | **M6 설정 이력 구현**(8.2): agent configwatch(`config_every`, 기본 5분), 변경 보고 outbox, Job 귀속(install·update·restore·restore_test가 끝날 때 한 번 더 확인), manifest `config_sha256`·`config_key`, controller 옵션 diff·감사 로그·Slack, history 400일 보존, `dbactl config history\|show\|diff`, 지표·`DBAConfigCheckStale` 알림. 파서는 공용 `internal/configfile`로 옮겼다 |
 | v0.5.16 | **엔진 설정 파일 이력(계획, M6)**(8.2): agent가 `my.cnf`·`mongod.conf`를 5분마다 비교해 바뀌면 S3 `config/`에 사본을 남기고, 하루 1회 확인 기록을 남긴다. controller가 옵션 단위 diff를 Slack·감사 로그로 알린다. dbactl `config history|show|diff`. API(3.2), 지표·알림(9.2·9.3·9.6), 로드맵(11) |
@@ -42,7 +43,7 @@
 | D3 | 패키지는 **rpmbuilder 규칙과 S3 레이아웃을 그대로** 따른다 | 별도 저장소 규약을 만들지 않음 |
 | D4 | agent가 controller로 **나가는 연결만** 쓴다. REST + long-poll | 인바운드 포트는 exporter용뿐 |
 | D5 | 반복 백업은 **agent가 직접 실행**한다(정책은 controller가 배포). 1회성 작업은 **controller가 예약** | controller 장애와 무관하게 백업 수행 |
-| D6 | **백업과 복구는 논리 방식만 쓴다.** MySQL은 **MySQL Shell**(`util.dumpInstance` / `util.loadDump`), MongoDB는 **mongodump / mongorestore**. xtrabackup, Clone plugin, EBS snapshot 같은 물리 백업은 쓰지 않는다 | 엔진 제공 도구, 버전 의존성 최소화 |
+| D6 | **백업과 복구는 논리 방식만 쓴다.** MySQL은 **MySQL Shell**(`util.dumpInstance` / `util.loadDump`), MongoDB는 **mongodump / mongorestore**. xtrabackup, Clone plugin, EBS snapshot 같은 물리 백업은 쓰지 않는다. 예외: MSSQL(D21) | 엔진 제공 도구, 버전 의존성 최소화 |
 | D7 | MongoDB는 **단일 멤버 replica set(rs0)**으로 설치 | `--oplog` 일관성, PITR, 이중화 확장 |
 | D8 | **Secrets Manager는 쓰지 않는다.** agent는 **DB 계정과 비밀번호**로 접속하고, 비밀번호는 `/etc/dba-agent/secrets/<엔진>.cnf`(root 0600)에 둔다. auth_socket은 쓰지 않는다. 모든 비밀은 **controller에 암호화해 사본을 보관(escrow)**한다 | 엔진 공통 모델, 외부 비밀 저장소 의존 제거 |
 | D9 | **백업 삭제 권한은 controller만** 갖는다. agent 역할에는 `s3:DeleteObject`가 없음 | agent가 탈취되어도 백업 보존 |
@@ -55,6 +56,9 @@
 | D16 | RPO/RTO 기본 목표는 8.1의 표를 따른다 | |
 | D17 | KMS를 쓰지 않는다. vault master key는 controller의 파일로 관리한다(3.5.5) | KMS 사용 불가 |
 | D18 | 환경 이름은 **`prod` / `stg` / `dev`** 세 가지로 고정한다(3.6) | 경로, IAM, 라벨, 안전 규칙의 기준 |
+| D19 | 웹 UI 인증은 **controller 자체 계정(ID·비밀번호 + TOTP)**으로 한다(3.3). 계정 ID는 운영자의 OS 사용자 이름과 같게 둔다 | 외부 인증 시스템 의존 없음. CLI와 웹의 감사 로그가 같은 사람으로 남음 |
+| D20 | 메이저 업그레이드는 **엔진 패키지를 지우고 새 메이저를 설치**한다. rpm `%pre`의 메이저 차단은 건드리지 않는다(11.2) | 실수로 메이저를 넘는 `dnf update`는 계속 막힘 |
+| D21 | **MSSQL만 예외로 `BACKUP DATABASE`(엔진 고유 형식)를 허용**한다(7.9) | MSSQL에는 실용적인 논리 백업 도구가 없음 |
 
 ---
 
@@ -150,7 +154,11 @@
   - 전제 조건: **운영자마다 관리 서버에 개인 OS 계정**이 있어야 한다. `ec2-user` 같은 공용 계정은 쓰지 않는다. 그래야 감사 로그에 실제 사람 이름이 남는다.
   - sudo로 root가 되어 실행하면 `SUDO_USER`가 아니라 root로 인식된다. root는 역할 매핑이 없으면 거부한다.
 - 역할은 `viewer`, `operator`, `admin`. 역할은 **환경별로** 줄 수 있다(예: dev는 operator, prod는 viewer). `user_roles`의 `user_id`는 OS 사용자 이름이다.
-- 웹 UI(M7)는 별도 HTTPS 리스너와 별도 인증(SSO 등, Q13)으로 연다. 이때도 unix socket 경로는 그대로 둔다.
+- 웹 UI(M7)는 별도 HTTPS 리스너와 **controller 자체 계정**(D19)으로 연다. 이때도 unix socket 경로는 그대로 둔다.
+  - 계정: ID는 운영자의 OS 사용자 이름과 같게 둔다. 그래서 `user_roles`를 dbactl과 함께 쓰고, 감사 로그에 같은 사람으로 남는다. 계정 생성·잠금 해제·비밀번호 초기화는 admin이 dbactl로 한다(`dbactl web user add|reset|disable`). 처음 받은 임시 비밀번호는 첫 로그인 때 바꿔야 한다.
+  - 비밀번호: 메타DB에 argon2id 해시로만 저장한다. 12자 이상. 5회 연속 실패하면 15분 잠근다.
+  - OTP: **TOTP(RFC 6238) 필수**. 첫 로그인 때 등록하고, 등록 전에는 다른 화면을 쓸 수 없다. TOTP 비밀은 vault master key로 암호화해 저장한다(3.5.5). 기기를 잃으면 admin이 초기화한다.
+  - 세션: HttpOnly·Secure 쿠키, 유휴 30분, 최대 12시간. 로그인 성공·실패, 잠금, 초기화는 감사 로그에 남긴다.
   - 권한은 dbactl과 같다: `viewer`·`operator`·`admin`을 환경별로 매핑하고, 위험 작업은 `confirm=<hostname>` 입력과 감사 로그를 똑같이 요구한다(3.6).
   - `secret get`(비밀 조회)은 웹에서 제공하지 않는다. dbactl로만 한다.
   - **스크린샷 테스트**: e2e 테스트(`test/e2e`)가 headless Chrome(Go의 chromedp, D1)으로 화면마다 스크린샷을 찍는다. 참고용이며 픽셀 비교로 테스트를 실패시키지는 않는다.
@@ -474,7 +482,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 | 비상 | `root@localhost` — 무작위 비밀번호, **escrow에만 보관** | `dba_admin`이 겸함 |
 | exporter | `exporter@localhost` — `PROCESS, REPLICATION CLIENT, SELECT`, `max_user_connections 3` | `dba_exporter` — `clusterMonitor`, `read@local` |
 | Datadog | `datadog@localhost` — exporter와 같은 권한 | `datadog` — `clusterMonitor`, `read@local` |
-| 사람 (DBA) | **범위 밖**(2차 검토) | 같음 |
+| 사람 (DBA) | **범위 밖**(Q7: 이 시스템에서 관리하지 않음) | 같음 |
 
 ### 7.2 MySQL install
 1. 사전 확인: 다른 mysql이 없는지, `/data/mysql` 여유 공간, 포트 3306이 비어 있는지, **호환되는 mysqlsh가 저장소에 있는지(D15)**.
@@ -628,7 +636,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 ### 7.9 MSSQL (2차, 메모)
 - SQL Server 2022의 `BACKUP TO URL`(S3)은 **정적 access key를 `CREDENTIAL`에 저장해야** 한다. 3.4 원칙에 어긋나므로 쓰지 않는다.
 - 대신 `BACKUP DATABASE ... TO DISK`(로컬 또는 staging 볼륨)로 받고, agent가 Instance Role로 S3에 올린다.
-- MSSQL의 `BACKUP DATABASE`는 엔진 고유 형식의 전체 백업이다. 1차의 "논리 백업만" 원칙(D6)을 MSSQL에 어떻게 적용할지는 2차에서 정한다. MSSQL에는 실용적인 논리 백업 도구가 사실상 없다.
+- MSSQL의 `BACKUP DATABASE`는 엔진 고유 형식의 전체 백업이다. MSSQL에는 실용적인 논리 백업 도구가 사실상 없으므로 **MSSQL만 예외로 `BACKUP DATABASE`를 허용한다**(D21). "논리 백업만" 원칙(D6)의 다른 엔진 적용은 그대로다. 대신 restore_test로 실제 복구를 검증하는 것을 조건으로 둔다.
 
 ---
 
@@ -689,6 +697,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 
 - **논리 복구는 데이터를 다시 적재하고 인덱스를 다시 만들기 때문에 물리 복구보다 수 배 느리다.** 위 수치는 출발점이다. M3와 M4의 restore_test에서 실제 처리량(GB/시간)을 측정해 확정한다.
 - **1TB를 넘는 DB의 RTO를 줄이는 현실적인 방법은 이중화 계획**이다. replica를 승격하면 RTO가 분 단위가 된다. 이중화 전까지 큰 DB는 best effort라는 점을 서비스 담당자와 합의해야 한다.
+- **결정(Q10)**: restore_test로 실제 처리량(GB/시간)을 측정한 뒤, 1TB를 넘는 DB는 그 실측 RTO와 "best effort"를 서비스 담당자와 문서로 합의한다. 그런 DB가 있는 서비스는 이중화(11.2) 일정을 서비스별로 따로 잡는다.
 - 전제 조건: 데이터 볼륨 gp3 처리량은 load 속도에 직접 영향을 준다(권장 500MB/s 이상). install의 사전 확인에서 경고한다.
 
 ### 8.2 엔진 설정 파일 이력 (M6)
@@ -916,7 +925,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | M4 MongoDB | 4주 | rs0 install(keyFile, escrow), update, mongodump, oplog 5분 수집, restore와 PITR |
 | M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 백업 계속 도는지 등), master key 복구 연습, 문서화 |
 | M6 설정 추적 | 1주 | `my.cnf`·`mongod.conf` 이력(8.2): agent configwatch(5분 비교, 하루 1회 `current.json`, 비밀 가리기), S3 `config/` 레이아웃, controller 변경 보고·옵션 diff·Slack·감사 로그, history 400일 보존, manifest `config_sha256`, dbactl `config history|show|diff`, 지표·알림, e2e(MinIO) |
-| M7 웹 UI | 3주 | 인증 방식 결정(Q13) → controller HTTPS 리스너와 웹 인증, 사용자↔역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, 백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업 정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외. **화면 스크린샷 테스트**(3.3): 모든 화면을 찍어 갤러리 페이지로 모아 본다 |
+| M7 웹 UI | 3주 | controller HTTPS 리스너, 자체 계정(ID·비밀번호 + TOTP, D19)과 `dbactl web user`, 역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, 백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업 정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외. **화면 스크린샷 테스트**(3.3): 모든 화면을 찍어 갤러리 페이지로 모아 본다 |
 
 ### 11.2 2차
 
@@ -924,16 +933,15 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 수집 | 방식 결정(Q12) → 수집기 배포를 agent가 관리(exporter와 같은 방식) → 보존 기간과 알림 규칙. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log | Q12 |
+| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(Q12). 이 시스템의 몫은 수집기 배포를 agent가 관리하는 것(exporter와 같은 방식)과 Job·감사·알림 이벤트를 보내는 것이다. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log | Q12 |
 | 2 | 비밀번호 교체·재설정 | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단) | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 변경을 Job으로 적용하고 이력(8.2)에 실행자를 남긴다. 이력에서 이전 설정으로 되돌리기 | M6 |
-| 4 | 메이저 업그레이드 | `major_upgrade`: MySQL 8.4→9.7, MongoDB 8.3→9.0(FCV 단계 상향). 업그레이드 전 백업·restore_test 확인을 조건으로 둔다 | Q5 |
+| 4 | 메이저 업그레이드 | `major_upgrade`(D20): 운영자가 대상 버전을 고르고, controller가 허용 경로(MySQL은 LTS→다음 LTS, MongoDB는 바로 다음 메이저만, FCV 선행)와 백업 도구 호환(D15)을 확인한다. 절차: 업그레이드 직전 전체 백업 → 엔진 중지 → 엔진 패키지만 제거(데이터 디렉터리 유지, `.rpmsave`가 된 설정 복원) → 저장소 교체 → 새 메이저 설치·기동 → 사후 확인. 되돌리기는 다운그레이드가 아니라 직전 백업으로 복구한다. 시작 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다 | D20 |
 | 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
 | 6 | 다른 환경 복구 마스킹 | prod → stg/dev 복구 때 개인정보 마스킹 훅 | 3.6 |
 | 7 | PostgreSQL | 설치·업데이트·논리 백업·PITR(WAL)·복구, postgres_exporter | D6 |
-| 8 | Windows(MSSQL) | WindowsProvider(6.2), 백업 방식 결정(Q11), windows_exporter·sql_exporter | Q11 |
+| 8 | Windows(MSSQL) | WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter | D21 |
 | 9 | 지표 장기 보관 | Thanos 또는 Mimir (9.1) | |
-| 10 | 사람 계정 관리 | DBA 개인 DB 계정의 발급·회수 | Q7 |
 
 ---
 
@@ -941,12 +949,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 
 | # | 항목 | 영향 |
 |---|---|---|
-| Q5 | mysql spec의 %pre 메이저 차단을 해제하는 공식 방법 | 2차 major_upgrade |
-| Q7 | 사람(DBA) 계정 관리를 이 시스템 범위에 넣을지 | 2차 |
-| Q10 | 1TB 초과 DB의 RTO가 best effort(24시간 이상 가능)라는 점을 서비스 담당자와 합의할지, 이중화를 앞당길지 | 8.1 |
-| Q11 | MSSQL에 "논리 백업만" 원칙을 어떻게 적용할지 (`BACKUP DATABASE` 허용 여부) | 2차 |
-| Q12 | 로그 수집 방식: Loki + Alloy(모니터링 EC2에 직접 운영) 또는 Datadog Logs. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. **1차 범위가 아니며 2차 로드맵 첫 항목으로 정한다(11.2).** 그때까지는 각 서버의 journald와 엔진 로그 파일을 그대로 쓴다 | 2차 |
-| Q13 | 웹 UI 인증 방식: 사내 SSO(OIDC 등) 연동 가능 여부, 웹 사용자 ID와 `user_roles`의 OS 사용자 이름을 어떻게 맞출지 | M7 |
+| Q12 | 로그 분석: **별도 로그 분석 시스템을 만들고 AI를 붙인다**(방향 결정). 저장소는 **ClickHouse**로 정했다(SQL 집계가 빠르고 압축률이 높으며, AI가 SQL로 직접 조회할 수 있고 Grafana 플러그인으로 기존 Grafana에서 본다. 보존은 테이블 TTL). 남은 결정: ② AI에 넘기기 전 마스킹 범위(slow log의 쿼리 문자열, 사용자 이름·IP)와 모델 실행 위치(외부 API 또는 VPC 안), ③ 첫 활용 범위(알림 시 관련 로그 요약, slow log 패턴 분석 등). 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. 그때까지는 각 서버의 journald와 엔진 로그 파일을 그대로 쓴다 | 2차(11.2) |
 
 ### 해결된 항목
 
@@ -958,4 +961,9 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | Q4 | rpmbuilder `mongod.conf`에 replica set과 keyFile 기본 포함 | 7.6 |
 | Q6 | 환경 이름 `prod` / `stg` / `dev` | D18, 3.6 |
 | Q8 | KMS 사용 불가 → 파일 기반 master key | D17, 3.5.5 |
+| Q5 | 메이저 업그레이드는 엔진 패키지를 지우고 새 메이저를 설치. `%pre` 차단은 해제하지 않음 | D20, 11.2 |
+| Q7 | DBA 개인 DB 계정은 이 시스템에서 관리하지 않음 | 7.1 |
+| Q10 | restore_test 실측 후 1TB 초과 DB는 best effort로 서비스 담당자와 합의. 이중화는 서비스별 일정 | 8.1 |
+| Q11 | MSSQL만 예외로 `BACKUP DATABASE` 허용 | D21, 7.9 |
+| Q13 | 웹 UI는 controller 자체 계정(ID·비밀번호 + TOTP) | D19, 3.3 |
 | — | EBS snapshot 미사용 | D6 |
