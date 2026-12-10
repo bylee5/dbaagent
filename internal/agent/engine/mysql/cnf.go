@@ -6,41 +6,16 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/bylee5/dbaagent/internal/configfile"
 )
 
-// optKey normalizes an option name the way mysqld does: dashes and underscores are the same.
-func optKey(k string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "-", "_")
-}
+// The option file syntax is shared with the config history (DESIGN 8.2).
+func optKey(k string) string { return configfile.OptKey(k) }
 
-// cnfLine splits an option line of an option file into key and value. ok is false for blank
-// lines, comments, section headers and !include directives.
-func cnfLine(line string) (key, val string, ok bool) {
-	t := strings.TrimSpace(line)
-	if t == "" || t[0] == '#' || t[0] == ';' || t[0] == '[' || t[0] == '!' {
-		return "", "", false
-	}
-	k, v, hasValue := strings.Cut(t, "=")
-	if !hasValue { // bare option, maybe with a trailing comment: "disable_log_bin   #기본:켜짐"
-		if i := strings.Index(k, "#"); i >= 0 {
-			k = k[:i]
-		}
-	}
-	v = strings.TrimSpace(v)
-	// trailing comment: rpmbuilder's my.cnf annotates every line ("= 3306  #기본:3306")
-	if i := strings.Index(v, "#"); i >= 0 && !strings.HasPrefix(v, "\"") {
-		v = strings.TrimSpace(v[:i])
-	}
-	return optKey(k), strings.Trim(v, `"'`), true
-}
+func cnfLine(line string) (key, val string, ok bool) { return configfile.CnfLine(line) }
 
-func section(line string) (string, bool) {
-	t := strings.TrimSpace(line)
-	if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
-		return strings.ToLower(strings.TrimSpace(t[1 : len(t)-1])), true
-	}
-	return "", false
-}
+func section(line string) (string, bool) { return configfile.CnfSection(line) }
 
 // ServerOptions returns the [mysqld] options of an option file (the last value wins, like mysqld).
 func ServerOptions(content string) map[string]string {

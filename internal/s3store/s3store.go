@@ -80,6 +80,8 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Store, error) {
 		return nil, err
 	}
 	c := s3.NewFromConfig(ac, func(o *s3.Options) {
+		// S3-compatible stores and the source proxy answer without checksums: not worth a log line
+		o.DisableLogOutputChecksumValidationSkipped = true
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 			o.UsePathStyle = true
