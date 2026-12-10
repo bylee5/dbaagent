@@ -38,7 +38,7 @@ func nevra(name, ver string) pkgmgr.NEVRA {
 func TestRepoOf(t *testing.T) {
 	for _, c := range []struct{ name, ver, want string }{
 		{"mysql", "8.4.4", "mysql84"}, {"mysql", "26.10.0", "mysql2610"}, {"mongodb", "8.0.4", "mongodb80"},
-		{"dba-agent", "0.1.1", "dba-agent0"}, {"mysql-shell", "8.4.4", "mysqlsh"}, {"mongosh", "2.3.1", "mongosh2"}, {"node-exporter", "1.8.0", ""}, {"mysql", "8", ""},
+		{"dba-agent", "0.1.1", "dba-agent0"}, {"mysql-shell", "8.4.4", "mysqlsh"}, {"mongosh", "2.3.1", "mongosh2"}, {"node-exporter", "1.8.0", "node-exporter1"}, {"mysqld-exporter", "0.16.0", "mysqld-exporter0"}, {"unknown", "1.0", ""}, {"mysql", "8", ""},
 	} {
 		if got := RepoOf(c.name, nevra(c.name, c.ver)); got != c.want {
 			t.Errorf("RepoOf(%s %s) = %q, want %q", c.name, c.ver, got, c.want)

@@ -18,7 +18,7 @@ const (
 )
 
 // RepoOf names the repository whose newest build is reported for an installed package: the
-// installed major's for the engines, dba-agent's own, the tools' (tool_update). "" for the
+// installed major's for the engines, dba-agent's own, the tools' (tool_update), the exporters'. "" for the
 // packages not looked up.
 func RepoOf(name string, n pkgmgr.NEVRA) string {
 	switch name {
@@ -31,6 +31,11 @@ func RepoOf(name string, n pkgmgr.NEVRA) string {
 	}
 	if t, ok := catalog.ToolByPackage(name); ok {
 		return t.Repo
+	}
+	for _, e := range catalog.Exporters {
+		if e.Package == name {
+			return e.Repo
+		}
 	}
 	return ""
 }

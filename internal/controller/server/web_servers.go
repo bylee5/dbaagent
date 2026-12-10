@@ -55,7 +55,7 @@ type serverRow struct {
 	AgentVersion      string
 	AgentLatest       bool
 	EngineUpdate      string   // "mysql → 8.4.5" when the repository has a newer build
-	ToolUpdates       []string // "mysql-shell → 9.1.0"
+	ToolUpdates       []string // "mysql-shell → 9.1.0", "node_exporter → 1.9.1"
 	Engine            string   // engine of the first instance, "" when none
 	EngineLabel       string   // "mysql 8.4.13"
 	Problems          []chip
@@ -172,7 +172,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			add(probCert, chip{Text: fmt.Sprintf("인증서 %d일 남음", int(left.Hours()/24)), Class: "warn"})
 		}
 		if !row.AgentLatest {
-			add(probUpdate, chip{Text: "agent → " + agentLatest, Class: "warn", Title: "agent " + agentLatest + " 있음 · 설치됨 " + a.AgentVersion})
+			add(probUpdate, chip{Text: "agent " + a.AgentVersion + " → " + agentLatest, Class: "warn", Title: "agent " + agentLatest + " 있음 · 설치됨 " + a.AgentVersion})
 		}
 		inv := a.Inventory
 		if inv != nil {
@@ -183,7 +183,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				// an engine update within the installed major (the agent looks it up every 6h)
 				if p := packageOf(inv, in.Engine); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 					row.EngineUpdate = in.Engine + " → " + shortEVR(p.Latest)
-					add(probUpdate, chip{Text: in.Engine + " → " + shortEVR(p.Latest), Class: "warn",
+					add(probUpdate, chip{Text: in.Engine + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
 						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
 				}
 				// the first instance has its own column; others and a stopped one show here
@@ -201,17 +201,24 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			for _, t := range catalog.Tools {
 				if p := packageOf(inv, t.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 					row.ToolUpdates = append(row.ToolUpdates, t.Package+" → "+shortEVR(p.Latest))
-					add(probUpdate, chip{Text: t.Package + " → " + shortEVR(p.Latest), Class: "warn",
+					add(probUpdate, chip{Text: t.Package + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
 						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
 				}
 			}
 			for _, e := range inv.Exporters {
-				c := chip{Text: strings.TrimSuffix(e.Name, "_exporter"), Title: e.Name}
+				// a newer build in the exporter's repository (exporter_update)
+				if x, ok := catalog.ExporterByName(e.Name); ok {
+					if p := packageOf(inv, x.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
+						row.ToolUpdates = append(row.ToolUpdates, e.Name+" → "+shortEVR(p.Latest))
+						add(probUpdate, chip{Text: e.Name + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
+							Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
+					}
+				}
 				if e.Enabled && !e.Active {
 					add(probExporter, chip{Text: e.Name + " 멈춤", Class: "bad"})
 					continue
 				}
-				row.Features = append(row.Features, c)
+				row.Features = append(row.Features, chip{Text: e.Name})
 			}
 		}
 		// backup: only hosts with an engine are expected to have one
