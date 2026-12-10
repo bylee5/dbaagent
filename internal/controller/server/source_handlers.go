@@ -78,7 +78,7 @@ func (s *Server) handleAgentSourceObjects(w http.ResponseWriter, r *http.Request
 	if _, ok := s.sourceJob(w, r, prefix); !ok {
 		return
 	}
-	bucket, err := s.backupBucket(r.Context())
+	bucket, err := s.requireBucket(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -100,7 +100,7 @@ func (s *Server) handleAgentSourceURL(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.sourceJob(w, r, key); !ok {
 		return
 	}
-	bucket, err := s.backupBucket(r.Context())
+	bucket, err := s.requireBucket(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -58,6 +59,15 @@ func (s *Server) backupBucket(ctx context.Context) (*s3store.Store, error) {
 	}
 	s.ret.bucket = b
 	return b, nil
+}
+
+// requireBucket is backupBucket for the APIs that cannot work without one.
+func (s *Server) requireBucket(ctx context.Context) (*s3store.Store, error) {
+	b, err := s.backupBucket(ctx)
+	if err == nil && b == nil {
+		err = errors.New("no backup bucket in controller.yaml (backup.bucket)")
+	}
+	return b, err
 }
 
 func (s *Server) runRetention(ctx context.Context) {
