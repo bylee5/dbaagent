@@ -29,6 +29,8 @@ type Backup struct {
 	Host   string
 	// Record sends the backup record to the controller (through the agent's outbox).
 	Record func(b api.Backup)
+	// Config checks the configuration file and returns its copy (DESIGN 8.2); nil: not recorded.
+	Config func(ctx context.Context) (sha256, key string)
 	// ShellHome is MYSQLSH_USER_CONFIG_HOME (mysqlsh writes its log and history there).
 	ShellHome string
 	Now       func() time.Time
@@ -208,6 +210,9 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	m.FinishedAt = time.Now().UTC()
 	if h.Now != nil {
 		m.FinishedAt = h.Now().UTC()
+	}
+	if h.Config != nil {
+		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	if err := bucket.PutBytes(ctx, m.Prefix+"manifest.json", b); err != nil {

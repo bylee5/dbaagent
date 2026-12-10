@@ -37,6 +37,8 @@ type Backup struct {
 	Host   string
 	// Record sends the backup record to the controller (through the agent's outbox).
 	Record func(b api.Backup)
+	// Config checks the configuration file and returns its copy (DESIGN 8.2); nil: not recorded.
+	Config func(ctx context.Context) (sha256, key string)
 	Now    func() time.Time
 	// PartSize splits the archive (default 10 GiB, DESIGN 8: one S3 upload stays far below
 	// the 10000-part limit).
@@ -229,6 +231,9 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 		m.StoredBytes += pt.Size
 	}
 	m.FinishedAt = h.now().UTC()
+	if h.Config != nil {
+		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
+	}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	if err := bucket.PutBytes(ctx, m.Prefix+"manifest.json", b); err != nil {
 		return err

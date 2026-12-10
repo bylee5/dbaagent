@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/retention"
 	"github.com/bylee5/dbaagent/internal/controller/store"
@@ -26,8 +27,10 @@ type RetentionStats struct {
 	Err            string
 	Backups        int // backups deleted
 	BinlogObjects  int // binlog files deleted
+	ConfigObjects  int // config history copies deleted (DESIGN 8.2)
 	TotalBackups   int // backups deleted since the controller started
 	TotalBinlogs   int
+	TotalConfigs   int
 	CatalogBackups int // successful backups kept
 }
 
@@ -87,8 +90,8 @@ func (s *Server) runRetention(ctx context.Context) {
 		if err != nil {
 			s.log.Error("retention", "err", err)
 			s.alert(api.EnvProd, notify.Warning, "backup retention failed: %v", err)
-		} else if st.Backups+st.BinlogObjects > 0 {
-			s.log.Info("retention", "backups", st.Backups, "binlog_objects", st.BinlogObjects)
+		} else if st.Backups+st.BinlogObjects+st.ConfigObjects > 0 {
+			s.log.Info("retention", "backups", st.Backups, "binlog_objects", st.BinlogObjects, "config_objects", st.ConfigObjects)
 		}
 		t.Reset(every)
 	}
@@ -104,6 +107,7 @@ func (s *Server) RetentionPass(ctx context.Context) (RetentionStats, error) {
 	s.ret.mu.Lock()
 	st.TotalBackups = s.ret.last.TotalBackups + st.Backups
 	st.TotalBinlogs = s.ret.last.TotalBinlogs + st.BinlogObjects
+	st.TotalConfigs = s.ret.last.TotalConfigs + st.ConfigObjects
 	s.ret.last = st
 	s.ret.mu.Unlock()
 	return st, err
@@ -184,6 +188,9 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 		st.BinlogObjects += len(doomed)
 		s.audit(ctx, "dba-controller", "retention.binlogs", host, env, map[string]any{"engine": engine, "deleted": len(doomed), "first": doomed[0], "last": doomed[len(doomed)-1]})
 	}
+	if err := s.configRetention(ctx, bucket, all, st); err != nil {
+		errs = append(errs, err.Error())
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%d deletion(s) failed: %s", len(errs), strings.Join(errs, "; "))
 	}
@@ -215,5 +222,49 @@ func (s *Server) deleteBackup(ctx context.Context, bucket *s3store.Store, b api.
 		return err
 	}
 	s.audit(ctx, "dba-controller", "retention.backup", b.ID, b.Manifest.Env, map[string]any{"host": b.Manifest.Hostname, "status": b.Status, "objects": len(keys)})
+	return nil
+}
+
+// configRetention deletes copies of the configuration files older than 400 days, keeping each
+// file's newest copy and the copies kept backups were taken with (DESIGN 8.2).
+func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, backups []api.Backup, st *RetentionStats) error {
+	referenced := map[string]bool{}
+	for _, b := range backups {
+		if b.Status != api.BackupDeleted && b.Manifest.ConfigKey != "" {
+			referenced[b.Manifest.ConfigKey] = true
+		}
+	}
+	agents, err := s.store.ListAgents(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, a := range agents {
+		for _, engine := range []string{api.EngineMySQL, api.EngineMongoDB} {
+			prefix := configfile.Prefix(string(a.Env), a.Hostname, engine) + "history/"
+			objs, err := bucket.List(ctx, prefix)
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+				continue
+			}
+			ro := make([]retention.Object, len(objs))
+			for i, o := range objs {
+				ro[i] = retention.Object{Key: o.Key, LastModified: o.LastModified}
+			}
+			doomed := retention.ConfigHistory(ro, retention.ConfigDays, s.now(), referenced)
+			if len(doomed) == 0 {
+				continue
+			}
+			if err := bucket.Delete(ctx, doomed); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+				continue
+			}
+			st.ConfigObjects += len(doomed)
+			s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, map[string]any{"engine": engine, "deleted": len(doomed), "first": doomed[0], "last": doomed[len(doomed)-1]})
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
 	return nil
 }

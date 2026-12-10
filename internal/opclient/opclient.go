@@ -275,3 +275,44 @@ func (c *Client) RunRetention(ctx context.Context) (api.RetentionResult, error) 
 	var out api.RetentionResult
 	return out, c.do(ctx, http.MethodPost, "/v1/retention/run", nil, &out)
 }
+
+// ConfigQuery names a host's configuration file and a copy of it (DESIGN 8.2).
+type ConfigQuery struct {
+	Host, Engine string
+	Since        string // history: RFC 3339
+	At, Backup   string // show: a time or a backup id; both empty for the current copy
+	From, To     string // diff: times; To empty for the current copy
+	Unified      bool
+}
+
+func (q ConfigQuery) values() string {
+	v := url.Values{}
+	for k, s := range map[string]string{"host": q.Host, "engine": q.Engine, "since": q.Since, "at": q.At,
+		"backup": q.Backup, "from": q.From, "to": q.To} {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	if q.Unified {
+		v.Set("unified", "1")
+	}
+	return v.Encode()
+}
+
+// ConfigHistory lists the changes of a host's configuration file, oldest first.
+func (c *Client) ConfigHistory(ctx context.Context, q ConfigQuery) ([]api.ConfigEntry, error) {
+	var out []api.ConfigEntry
+	return out, c.do(ctx, http.MethodGet, "/v1/config/history?"+q.values(), nil, &out)
+}
+
+// ConfigShow reads one copy (secrets masked).
+func (c *Client) ConfigShow(ctx context.Context, q ConfigQuery) (api.ConfigSnapshot, error) {
+	var out api.ConfigSnapshot
+	return out, c.do(ctx, http.MethodGet, "/v1/config/show?"+q.values(), nil, &out)
+}
+
+// ConfigDiff compares two copies.
+func (c *Client) ConfigDiff(ctx context.Context, q ConfigQuery) (api.ConfigDiff, error) {
+	var out api.ConfigDiff
+	return out, c.do(ctx, http.MethodGet, "/v1/config/diff?"+q.values(), nil, &out)
+}

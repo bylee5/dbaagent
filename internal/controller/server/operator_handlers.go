@@ -47,6 +47,9 @@ func (s *Server) OperatorHandler() http.Handler {
 	mux.HandleFunc("PUT /v1/backup-policies", s.handlePutBackupPolicy)
 	mux.HandleFunc("DELETE /v1/backup-policies", s.handleDeleteBackupPolicy)
 	mux.HandleFunc("POST /v1/retention/run", s.handleRunRetention)
+	mux.HandleFunc("GET /v1/config/history", s.handleConfigHistory)
+	mux.HandleFunc("GET /v1/config/show", s.handleConfigShow)
+	mux.HandleFunc("GET /v1/config/diff", s.handleConfigDiff)
 	return s.requireOperator(mux)
 }
 

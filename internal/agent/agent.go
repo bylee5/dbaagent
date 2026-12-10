@@ -16,6 +16,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
+	"github.com/bylee5/dbaagent/internal/agent/configwatch"
 	"github.com/bylee5/dbaagent/internal/agent/engine"
 	mongoeng "github.com/bylee5/dbaagent/internal/agent/engine/mongodb"
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
@@ -112,7 +113,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	bucket := &bucketOpener{cfg: cfg.Backup}
 	source := &sourceOpener{ctx: ctx, up: c, cfg: cfg.Backup}
-	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), c.PutBackup, log)
+	box, err := newOutbox(filepath.Join(cfg.StateDir, "outbox"), func(b api.Backup) string { return b.ID }, c.PutBackup, log)
 	if err != nil {
 		return err
 	}
@@ -122,6 +123,18 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
 			saveLastBackup(cfg.StateDir, b)
 		}
+	}
+	cfgBox, err := newOutbox(filepath.Join(cfg.StateDir, "outbox-config"), func(ch api.ConfigChange) string {
+		return ch.DetectedAt.UTC().Format("20060102T150405.000000000Z") + "-" + ch.Engine
+	}, c.PostConfigChange, log)
+	if err != nil {
+		return err
+	}
+	var watch *configwatch.Watcher // nil without a bucket: the copies have nowhere to go
+	if cfg.Backup.Enabled() {
+		watch = &configwatch.Watcher{Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
+			StateFile: configwatch.DefaultStateFile(cfg.StateDir), Report: cfgBox.Record,
+			Checked: m.ConfigChecked, Changed: m.ConfigChanged, Every: cfg.ConfigEvery, Log: log}
 	}
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
@@ -151,7 +164,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			StateFile: filepath.Join(cfg.StateDir, "binlog-shipped.json"), Log: log}
 		update[api.EngineMySQL] = mysqleng.Update{Engine: my, Pause: ship.Pause}
 		myBackup := mysqleng.Backup{Engine: my, Bucket: bucket.open,
-			Env: cfg.Env, Host: cfg.Hostname, Record: record, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
+			Env: cfg.Env, Host: cfg.Hostname, Record: record, Config: configRef(watch, api.EngineMySQL), ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
 		backup[api.EngineMySQL] = myBackup
 		schedule(api.EngineMySQL, my.Managed, myBackup.Do)
 		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open, Source: source.open,
@@ -167,18 +180,25 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		oplogShip = &mongoeng.Shipper{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "oplog-shipped.json"), Every: cfg.OplogEvery, Log: log}
 		update[api.EngineMongoDB] = mongoeng.Update{Engine: mg, Pause: oplogShip.Pause}
-		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Record: record}
+		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Record: record,
+			Config: configRef(watch, api.EngineMongoDB)}
 		backup[api.EngineMongoDB] = mgBackup
 		schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do)
 		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
 		engines = append(engines, mg.Detect)
 
-		runner.Register("install", install)
-		runner.Register("update", update)
+		if watch != nil {
+			watch.Files = []configwatch.File{{Engine: api.EngineMySQL, Path: paths.MyCnf, Managed: my.Managed},
+				{Engine: api.EngineMongoDB, Path: mpaths.Conf, Managed: mg.Managed}}
+		}
+
+		// the jobs that hold the instance and may change its configuration file
+		runner.Register("install", configHeld(install, watch))
+		runner.Register("update", configHeld(update, watch))
 		runner.Register("backup", backup)
-		runner.Register("restore", restore)
-		runner.Register("restore_test", restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
-			done: m.RestoreTested, log: log, now: time.Now})
+		runner.Register("restore", configHeld(restore, watch))
+		runner.Register("restore_test", configHeld(restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
+			done: m.RestoreTested, log: log, now: time.Now}, watch))
 	}
 
 	out.onState = m.Contact
@@ -218,8 +238,13 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		wg.Add(1)
 		go func() { defer wg.Done(); m.Serve(ctx, metricsLn, log) }()
 	}
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); box.loop(ctx, time.Minute) }()
+	go func() { defer wg.Done(); cfgBox.loop(ctx, time.Minute) }()
+	if watch != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); watch.Run(ctx) }()
+	}
 	if ship != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); ship.Run(ctx, 30*time.Second) }()
@@ -465,4 +490,43 @@ func (b *bucketOpener) open(ctx context.Context) (*s3store.Store, error) {
 	}
 	b.st = st
 	return st, nil
+}
+
+// configRef gives a backup the copy of the configuration file it was taken with (DESIGN 8.2).
+func configRef(w *configwatch.Watcher, engine string) func(context.Context) (string, string) {
+	if w == nil {
+		return nil
+	}
+	return func(ctx context.Context) (string, string) {
+		r, err := w.Check(ctx, engine)
+		if err != nil {
+			w.Log.Warn("config check for the backup manifest", "engine", engine, "err", err)
+		}
+		return r.SHA256, r.Key
+	}
+}
+
+// configHeld attributes a change of the configuration file found while a job runs, or right
+// after it, to that job (DESIGN 8.2).
+func configHeld(h jobrunner.Handler, w *configwatch.Watcher) jobrunner.Handler {
+	if w == nil {
+		return h
+	}
+	return heldHandler{Handler: h, w: w}
+}
+
+type heldHandler struct {
+	jobrunner.Handler
+	w *configwatch.Watcher
+}
+
+func (h heldHandler) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (json.RawMessage, error) {
+	var p struct {
+		Engine string `json:"engine"`
+	}
+	_ = json.Unmarshal(j.Params, &p)
+	if p.Engine != "" {
+		defer h.w.Hold(ctx, p.Engine, j.ID)()
+	}
+	return h.Handler.Run(ctx, j, prog)
 }

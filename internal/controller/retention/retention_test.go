@@ -107,3 +107,22 @@ func TestOplogs(t *testing.T) {
 		t.Fatalf("no backups: %v", got)
 	}
 }
+
+func TestConfigHistory(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	p := "backups/prod/db1/mysql/config/my.cnf/history/"
+	objs := []Object{
+		{Key: p + "20251001T000000Z-aaaaaaaa.json"}, // 435 days: goes
+		{Key: p + "20251002T000000Z-bbbbbbbb.json"}, // old but a kept backup names it
+		{Key: p + "20251104T000000Z-cccccccc.json"}, // 400 days and a bit: goes
+		{Key: p + "20251111T000000Z-dddddddd.json"}, // within 400 days
+	}
+	got := ConfigHistory(objs, ConfigDays, now, map[string]bool{p + "20251002T000000Z-bbbbbbbb.json": true})
+	if strings.Join(got, ",") != p+"20251001T000000Z-aaaaaaaa.json,"+p+"20251104T000000Z-cccccccc.json" {
+		t.Fatal(got)
+	}
+	// a file unchanged for two years keeps its only copy
+	if got := ConfigHistory(objs[:1], ConfigDays, now, nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+}

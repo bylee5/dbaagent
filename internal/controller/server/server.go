@@ -42,6 +42,7 @@ type Server struct {
 	ret       retentionState
 	// sourceGrants marks restore jobs whose first source read was audited
 	sourceGrants sync.Map
+	configSeen   sync.Map // config change keys already reported (DESIGN 8.2)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.

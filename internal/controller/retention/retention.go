@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/oplog"
 )
 
@@ -126,6 +127,34 @@ func Oplogs(objs []Object, kept []api.Backup, days int, now time.Time) []string 
 		}
 		if _, last, ok := oplog.ParseName(o.Key); ok && oldest != nil &&
 			path.Base(path.Dir(o.Key)) == oldest.Position.ReplicaSetID && pos.Before(last) {
+			continue
+		}
+		out = append(out, o.Key)
+	}
+	return out
+}
+
+// ConfigDays is how long copies of a configuration file are kept (DESIGN 8.2).
+const ConfigDays = 400
+
+// ConfigHistory returns the copies of one file's history to delete: those detected more than
+// days ago, except the newest copy (it describes the file now) and the copies a kept backup
+// names. objs are the objects under one config/<file>/history/ prefix.
+func ConfigHistory(objs []Object, days int, now time.Time, referenced map[string]bool) []string {
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	newest := ""
+	for _, o := range objs {
+		if o.Key > newest {
+			newest = o.Key
+		}
+	}
+	var out []string
+	for _, o := range objs {
+		at, ok := configfile.HistoryTime(o.Key)
+		if !ok {
+			at = o.LastModified
+		}
+		if o.Key == newest || referenced[o.Key] || !at.Before(cutoff) {
 			continue
 		}
 		out = append(out, o.Key)

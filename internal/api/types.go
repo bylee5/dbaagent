@@ -569,6 +569,10 @@ type Manifest struct {
 	Objects       int            `json:"objects"`
 	// Parts are the archive parts in order (MongoDB): restore concatenates them.
 	Parts []ManifestPart `json:"parts,omitempty"`
+	// Config is the engine configuration file when the backup was taken (DESIGN 8.2): the sha256
+	// of its masked copy and the history key of that copy. Empty when not watched.
+	ConfigSHA256 string `json:"config_sha256,omitempty"`
+	ConfigKey    string `json:"config_key,omitempty"`
 }
 
 // Backup states.
@@ -657,6 +661,69 @@ type SourceURL struct {
 	Expires time.Time `json:"expires"`
 }
 
+// Config file changes (DESIGN 8.2).
+const (
+	ConfigInitial  = "initial" // first seen (after install, or when the history started)
+	ConfigModified = "modified"
+	ConfigCreated  = "created" // back after deleted
+	ConfigDeleted  = "deleted"
+)
+
+// ConfigSnapshot is one copy of an engine's configuration file in the bucket:
+// backups/<env>/<host>/<engine>/config/<file>/history/<ts>-<sha8>.json and current.json.
+type ConfigSnapshot struct {
+	Engine     string    `json:"engine"`
+	Path       string    `json:"path"`
+	SHA256     string    `json:"sha256"` // of Content; "" when deleted
+	Size       int64     `json:"size"`   // of the file on disk
+	Mode       string    `json:"mode"`
+	MTime      time.Time `json:"mtime"`
+	DetectedAt time.Time `json:"detected_at"`
+	CheckedAt  time.Time `json:"checked_at"` // current.json: the last check that found it so
+	Change     string    `json:"change"`
+	JobID      string    `json:"job_id"`  // the job that held the instance at the time; "" = by hand
+	Content    string    `json:"content"` // the file with its secrets masked
+	Key        string    `json:"key"`     // the history key of this copy
+}
+
+// ConfigChange is what the agent reports when a file changes (POST /v1/agents/{id}/config-changes).
+type ConfigChange struct {
+	Engine     string    `json:"engine"`
+	Path       string    `json:"path"`
+	Change     string    `json:"change"`
+	OldKey     string    `json:"old_key,omitempty"` // the previous copy; "" for initial
+	NewKey     string    `json:"new_key"`
+	SHA256     string    `json:"sha256"`
+	JobID      string    `json:"job_id,omitempty"`
+	DetectedAt time.Time `json:"detected_at"`
+}
+
+// ConfigEntry is one row of a host's config history.
+type ConfigEntry struct {
+	Key        string    `json:"key"`
+	DetectedAt time.Time `json:"detected_at"`
+	Change     string    `json:"change"`
+	SHA256     string    `json:"sha256"`
+	JobID      string    `json:"job_id,omitempty"`
+}
+
+// ConfigDiff compares two copies.
+type ConfigDiff struct {
+	From    ConfigEntry    `json:"from"`
+	To      ConfigEntry    `json:"to"`
+	Options []ConfigOption `json:"options"`           // option by option
+	Unified string         `json:"unified,omitempty"` // line by line, when asked
+	Error   string         `json:"error,omitempty"`   // a copy could not be parsed: options are missing
+}
+
+// ConfigOption is one option that differs (kind added, removed or changed).
+type ConfigOption struct {
+	Key  string `json:"key"`
+	Old  string `json:"old,omitempty"`
+	New  string `json:"new,omitempty"`
+	Kind string `json:"kind"`
+}
+
 // RestoreTestParams are the params of a restore_test job (DESIGN 8): a backup of SourceHost
 // is restored onto the job's host, a test server, verified and timed against the RTO target.
 type RestoreTestParams struct {
@@ -733,5 +800,6 @@ type RetentionResult struct {
 	At            time.Time `json:"at"`
 	Backups       int       `json:"backups_deleted"`
 	BinlogObjects int       `json:"binlog_objects_deleted"`
+	ConfigObjects int       `json:"config_objects_deleted"`
 	Kept          int       `json:"backups_kept"`
 }

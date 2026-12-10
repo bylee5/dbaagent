@@ -516,6 +516,15 @@ func (c *Client) PutBackup(ctx context.Context, b api.Backup) error {
 	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/backups", body, nil)
 }
 
+// PostConfigChange reports a configuration file change (DESIGN 8.2).
+func (c *Client) PostConfigChange(ctx context.Context, ch api.ConfigChange) error {
+	body, err := json.Marshal(ch)
+	if err != nil {
+		return err
+	}
+	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/config-changes", body, nil)
+}
+
 // BackupPolicy fetches the backup policy that applies to this host (D5).
 func (c *Client) BackupPolicy(ctx context.Context, engine string) (api.BackupPolicy, error) {
 	var out api.BackupPolicy

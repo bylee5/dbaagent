@@ -27,6 +27,8 @@ type Metrics struct {
 	restoreDur  *prometheus.GaugeVec
 	restoreRTO  *prometheus.GaugeVec
 	restoreOK   *prometheus.GaugeVec
+	cfgChecked  *prometheus.GaugeVec
+	cfgChanged  *prometheus.GaugeVec
 }
 
 // New registers the agent metrics. certNotAfter reports the client certificate's expiry.
@@ -65,6 +67,12 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 	m.restoreOK = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "dba_restore_last_success_timestamp_seconds", Help: "When the last successful restore_test finished.",
 	}, []string{"engine", "source"})
+	m.cfgChecked = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_config_last_check_timestamp_seconds", Help: "When the engine configuration file was last compared and recorded (DESIGN 8.2).",
+	}, []string{"engine"})
+	m.cfgChanged = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_config_last_change_timestamp_seconds", Help: "When a change of the engine configuration file was last found.",
+	}, []string{"engine"})
 	info := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "dba_agent_info", Help: "Agent build.",
 		ConstLabels: prometheus.Labels{"version": version},
@@ -74,7 +82,7 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 		Name: "dba_agent_cert_expiry_timestamp_seconds", Help: "When the agent's client certificate expires.",
 	}, func() float64 { return float64(certNotAfter().Unix()) })
 	reg.MustRegister(m.jobs, m.connected, m.lastContact, info, cert, m.backupOK, m.backupDur, m.backupBytes,
-		m.restoreDur, m.restoreRTO, m.restoreOK,
+		m.restoreDur, m.restoreRTO, m.restoreOK, m.cfgChecked, m.cfgChanged,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -87,6 +95,16 @@ func (m *Metrics) BackupDone(engine string, started, finished time.Time, stored 
 	m.backupOK.WithLabelValues(engine).Set(float64(finished.Unix()))
 	m.backupDur.WithLabelValues(engine).Set(finished.Sub(started).Seconds())
 	m.backupBytes.WithLabelValues(engine).Set(float64(stored))
+}
+
+// ConfigChecked records a successful config check.
+func (m *Metrics) ConfigChecked(engine string, at time.Time) {
+	m.cfgChecked.WithLabelValues(engine).Set(float64(at.Unix()))
+}
+
+// ConfigChanged records a config change.
+func (m *Metrics) ConfigChanged(engine string, at time.Time) {
+	m.cfgChanged.WithLabelValues(engine).Set(float64(at.Unix()))
 }
 
 // RestoreTested records a successful restore_test of a backup of source.

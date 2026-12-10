@@ -178,5 +178,5 @@ func (s *Server) handleRunRetention(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, api.RetentionResult{At: st.At, Backups: st.Backups, BinlogObjects: st.BinlogObjects, Kept: st.CatalogBackups})
+	writeJSON(w, http.StatusOK, api.RetentionResult{At: st.At, Backups: st.Backups, BinlogObjects: st.BinlogObjects, ConfigObjects: st.ConfigObjects, Kept: st.CatalogBackups})
 }

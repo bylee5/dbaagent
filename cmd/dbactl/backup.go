@@ -115,7 +115,7 @@ risky changes; update jobs do not take one themselves.`,
 			if asJSON {
 				return printJSON(r)
 			}
-			fmt.Printf("deleted %d backup(s) and %d binlog/oplog object(s); %d backup(s) kept\n", r.Backups, r.BinlogObjects, r.Kept)
+			fmt.Printf("deleted %d backup(s), %d binlog/oplog object(s) and %d config copies; %d backup(s) kept\n", r.Backups, r.BinlogObjects, r.ConfigObjects, r.Kept)
 			return nil
 		},
 	}
