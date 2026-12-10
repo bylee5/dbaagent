@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 
 // Duration is a time.Duration that also accepts a "d" (day) suffix in YAML, e.g. "90d".
 type Duration time.Duration
+
+// D returns d as a time.Duration.
+func (d Duration) D() time.Duration { return time.Duration(d) }
 
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	v, err := ParseDuration(n.Value)
@@ -74,6 +78,54 @@ type Config struct {
 	Backup s3store.Config `yaml:"backup"`
 	// RetentionInterval is how often retention runs (default 24h).
 	RetentionInterval Duration `yaml:"retention_interval"`
+	// Web is the web UI listener (docs/webui.md 3.4); empty Listen disables it.
+	Web WebConfig `yaml:"web"`
+}
+
+// WebConfig is the web UI's HTTPS listener and sessions.
+type WebConfig struct {
+	// Listen, e.g. ":8444". Empty: no web UI (the default).
+	Listen string `yaml:"listen"`
+	// CertFile and KeyFile are a certificate from the company CA. Empty: the controller's
+	// internal CA issues one for ServerNames.
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+	// ServerNames are the names operators type in the browser (default: server_names).
+	ServerNames []string `yaml:"server_names"`
+	// SessionIdle ends a session after this long without a request (default 30m).
+	SessionIdle Duration `yaml:"session_idle"`
+	// SessionMax ends a session this long after login (default 12h).
+	SessionMax Duration `yaml:"session_max"`
+	// TrustedProxies are load balancer addresses or CIDRs whose X-Forwarded-For is believed.
+	TrustedProxies []string `yaml:"trusted_proxies"`
+}
+
+// Names returns the web certificate names.
+func (w WebConfig) Names(fallback []string) []string {
+	if len(w.ServerNames) > 0 {
+		return w.ServerNames
+	}
+	return fallback
+}
+
+func (w WebConfig) validate() error {
+	if w.Listen == "" {
+		return nil
+	}
+	if (w.CertFile == "") != (w.KeyFile == "") {
+		return errors.New("web.cert_file and web.key_file go together")
+	}
+	if w.SessionIdle <= 0 || w.SessionMax < w.SessionIdle {
+		return errors.New("web.session_idle must be positive and not longer than web.session_max")
+	}
+	for _, p := range w.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				return fmt.Errorf("web.trusted_proxies: %q is not an IP or CIDR", p)
+			}
+		}
+	}
+	return nil
 }
 
 // PrometheusConfig is the listener the monitoring EC2 scrapes; empty Listen disables it.
@@ -113,6 +165,7 @@ func Default() Config {
 		OfflineAfter:      Duration(5 * time.Minute),
 		MonitorInterval:   Duration(30 * time.Second),
 		RetentionInterval: Duration(24 * time.Hour),
+		Web:               WebConfig{SessionIdle: Duration(30 * time.Minute), SessionMax: Duration(12 * time.Hour)},
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -138,6 +191,9 @@ func Load(path string) (Config, error) {
 func (c Config) Validate() error {
 	if err := c.Backup.Validate(); err != nil {
 		return fmt.Errorf("backup: %w", err)
+	}
+	if err := c.Web.validate(); err != nil {
+		return err
 	}
 	switch {
 	case c.AgentListen == "":

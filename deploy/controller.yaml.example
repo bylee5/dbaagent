@@ -68,3 +68,15 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #  bucket: dba-backups          # 기본: 없음 — 비우면 보존 정리 끔
 #  region: ap-northeast-2       # 기본: 없음 — bucket 을 지정하면 필수
 #retention_interval: 24h        # 기본: 24h — 보존 정리 실행 주기
+
+# ── 웹 UI (docs/webui.md) ───────────────────────────────────────────────────────
+# 기본으로 꺼져 있습니다. 보안 그룹으로 사무실·VPN 대역에서만 이 포트에 닿게 하세요.
+# 계정은 dbactl web user add <OS 사용자> 로 만듭니다 (역할이 먼저 있어야 함).
+#web:
+#  listen: ":8444"              # 기본: 없음 — 비우면 끔. agent_listen 과 다른 포트
+#  cert_file: /etc/dba-controller/web.crt   # 기본: 없음 — 사내 CA 인증서. 비우면 내부 CA로 발급
+#  key_file: /etc/dba-controller/web.key
+#  server_names: [dba-controller.internal]  # 기본: server_names — 내부 CA로 발급할 때 인증서 이름
+#  session_idle: 30m            # 기본: 30m
+#  session_max: 12h             # 기본: 12h
+#  trusted_proxies: []          # 기본: 없음 — 앞에 LB를 둘 때만. X-Forwarded-For 를 믿을 주소

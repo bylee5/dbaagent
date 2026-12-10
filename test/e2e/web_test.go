@@ -1,0 +1,293 @@
+package e2e
+
+import (
+	"crypto/tls"
+	"encoding/base32"
+	"html"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/webauth"
+	"github.com/bylee5/dbaagent/internal/opclient"
+)
+
+// webClient is a browser stand-in: cookies, Origin on POST, CSRF from the last page.
+type webClient struct {
+	t    *testing.T
+	base string
+	c    *http.Client
+	csrf string
+	body string
+	code int
+	at   string // path of the final URL
+}
+
+func (e *env) startWeb(t *testing.T) string {
+	t.Helper()
+	tc, err := e.srv.WebTLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go e.srv.ServeWeb(e.ctx, ln)
+	return "https://localhost:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+}
+
+func (e *env) newWebClient(t *testing.T, base string) *webClient {
+	jar, _ := cookiejar.New(nil)
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: e.ca.Pool(), ServerName: "localhost"}}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &webClient{t: t, base: base, c: &http.Client{Jar: jar, Transport: tr, Timeout: 20 * time.Second}}
+}
+
+var (
+	reCSRF   = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+	reEnroll = regexp.MustCompile(`name="enroll" value="([^"]+)"`)
+	reSecret = regexp.MustCompile(`<span class="mono ink">([A-Z2-7 ]+)</span>`)
+)
+
+func (w *webClient) do(req *http.Request) *http.Response {
+	w.t.Helper()
+	resp, err := w.c.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	w.body, w.code, w.at = string(b), resp.StatusCode, resp.Request.URL.RequestURI()
+	if m := reCSRF.FindStringSubmatch(w.body); m != nil {
+		w.csrf = html.UnescapeString(m[1])
+	}
+	return resp
+}
+
+func (w *webClient) get(path string) *http.Response {
+	req, _ := http.NewRequest("GET", w.base+path, nil)
+	return w.do(req)
+}
+
+// post sends a form like a browser: same Origin, the page's CSRF token.
+func (w *webClient) post(path string, form url.Values) *http.Response {
+	if w.csrf != "" && form.Get("csrf") == "" {
+		form.Set("csrf", w.csrf)
+	}
+	req, _ := http.NewRequest("POST", w.base+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", w.base)
+	return w.do(req)
+}
+
+// api calls /api/v1 like app.js: JSON, X-CSRF-Token and Origin on writes.
+func (w *webClient) api(method, path, body string, csrf bool) int {
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, w.base+"/api"+path, rd)
+	if method != "GET" {
+		req.Header.Set("Origin", w.base)
+		req.Header.Set("Content-Type", "application/json")
+		if csrf {
+			req.Header.Set("X-CSRF-Token", w.csrf)
+		}
+	}
+	w.do(req)
+	return w.code
+}
+
+func (w *webClient) expect(code int, at, contains string) {
+	w.t.Helper()
+	if w.code != code || (at != "" && !strings.HasPrefix(w.at, at)) || !strings.Contains(w.body, contains) {
+		w.t.Fatalf("got %d at %s, want %d at %s containing %q:\n%.600s", w.code, w.at, code, at, contains, w.body)
+	}
+}
+
+func (w *webClient) login(user, pw string) {
+	w.t.Helper()
+	w.csrf = ""
+	w.post("/auth/login", url.Values{"user": {user}, "password": {pw}})
+}
+
+func totpNow(secret []byte, ahead int64) string {
+	return webauth.Code(secret, webauth.Step(time.Now())+ahead)
+}
+
+func TestWebLoginFlow(t *testing.T) {
+	e := startController(t)
+	base := e.startWeb(t)
+	if err := e.op.SetRole(e.ctx, api.UserRole{User: "alice", Env: api.EnvDev, Role: api.RoleOperator}); err != nil {
+		t.Fatal(err)
+	}
+	temp, err := e.op.CreateWebUser(e.ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := e.newWebClient(t, base)
+
+	// not logged in: API is 401, pages go to the login page; security headers everywhere
+	if w.api("GET", "/v1/whoami", "", false) != 401 {
+		t.Fatalf("whoami without session: %d", w.code)
+	}
+	resp := w.get("/")
+	w.expect(200, "/auth/login", "계정 확인")
+	for _, h := range []string{"Content-Security-Policy", "Strict-Transport-Security", "X-Frame-Options"} {
+		if resp.Header.Get(h) == "" {
+			t.Errorf("missing header %s", h)
+		}
+	}
+	w.get("/static/app.css")
+	w.expect(200, "", "--surface")
+
+	// login without Origin is refused; wrong password gives the one message
+	req, _ := http.NewRequest("POST", base+"/auth/login", strings.NewReader("user=alice&password=x"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w.do(req)
+	w.expect(403, "", "")
+	w.login("alice", "wrong-password-123")
+	w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다")
+	w.login("nobody", "wrong-password-123")
+	w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다")
+
+	// temporary password → new password → OTP registration → home
+	w.login("alice", temp.TempPassword)
+	w.expect(200, "/auth/password", "임시 비밀번호입니다")
+	if w.api("GET", "/v1/whoami", "", false) != 401 {
+		t.Fatalf("partial session reached the API: %d", w.code)
+	}
+	w.post("/auth/password", url.Values{"new": {"short"}, "confirm": {"short"}})
+	w.expect(400, "", "12자 이상")
+	w.post("/auth/password", url.Values{"new": {"alice-is-here-1"}, "confirm": {"alice-is-here-1"}})
+	w.expect(400, "", "ID를 포함하지")
+	const pw = "correct horse battery"
+	w.post("/auth/password", url.Values{"new": {pw}, "confirm": {pw}})
+	w.expect(200, "/auth/enroll", "OTP 앱")
+	m := reSecret.FindStringSubmatch(w.body)
+	if m == nil || reEnroll.FindStringSubmatch(w.body) == nil {
+		t.Fatalf("enroll page: %.800s", w.body)
+	}
+	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(m[1], " ", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := html.UnescapeString(reEnroll.FindStringSubmatch(w.body)[1])
+	w.post("/auth/totp", url.Values{"code": {"000000"}}) // not enrolled yet: sent back to enroll
+	w.expect(200, "/auth/enroll", "")
+	w.post("/auth/enroll", url.Values{"enroll": {token}, "code": {"12345"}})
+	w.expect(401, "", "코드가 맞지 않습니다")
+	w.post("/auth/enroll", url.Values{"enroll": {token}, "code": {totpNow(secret, 0)}})
+	w.expect(200, "/", "alice")
+
+	// the allowlisted API with session identity
+	if w.api("GET", "/v1/whoami", "", false) != 200 || !strings.Contains(w.body, `"alice"`) {
+		t.Fatalf("whoami: %d %s", w.code, w.body)
+	}
+	w.get("/") // page carries the CSRF token
+	for path, want := range map[string]int{"/v1/secrets": 404, "/v1/vault/rekey": 404, "/v1/web/users": 404, "/v1/agents": 200} {
+		if got := w.api("GET", path, "", false); got != want {
+			t.Errorf("GET %s: %d, want %d", path, got, want)
+		}
+	}
+	if got := w.api("POST", "/v1/jobs", `{"hostname":"db1","type":"backup"}`, false); got != 403 {
+		t.Errorf("POST without CSRF: %d", got)
+	}
+	if got := w.api("POST", "/v1/jobs", `{"hostname":"db1","type":"exporter_install"}`, true); got != 403 || !strings.Contains(w.body, "not available on the web") {
+		t.Errorf("exporter_install from the web: %d %s", got, w.body)
+	}
+	if got := w.api("POST", "/v1/jobs", `{"hostname":"db1","type":"backup"}`, true); got != 404 {
+		t.Errorf("backup of an unknown host: %d %s", got, w.body)
+	}
+
+	// audit: web actions carry via=web and the IP
+	logins, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Actor: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acts []string
+	for _, a := range logins {
+		acts = append(acts, a.Action)
+		if !strings.Contains(string(a.Params), `"via":"web"`) || !strings.Contains(string(a.Params), `"ip":"127.0.0.1"`) {
+			t.Errorf("%s params: %s", a.Action, a.Params)
+		}
+	}
+	if got := strings.Join(acts, ","); got != "web.login,web.totp_enroll,web.login_failed,web.password,web.login_failed" {
+		t.Errorf("audit: %s", got)
+	}
+
+	// logout ends the session
+	w.post("/auth/logout", url.Values{})
+	w.expect(200, "/auth/login", "로그아웃했습니다")
+	if w.api("GET", "/v1/whoami", "", false) != 401 {
+		t.Fatalf("whoami after logout: %d", w.code)
+	}
+
+	// second login: the TOTP step used at enrollment is not accepted again
+	w.login("alice", pw)
+	w.expect(200, "/auth/totp", "OTP 앱의 6자리")
+	w.post("/auth/totp", url.Values{"code": {totpNow(secret, 1)}})
+	w.expect(200, "/", "alice")
+
+	// dbactl reset ends the web session
+	if _, err := e.op.ResetWebUser(e.ctx, "alice", false); err != nil {
+		t.Fatal(err)
+	}
+	if w.api("GET", "/v1/whoami", "", false) != 401 {
+		t.Fatalf("whoami after reset: %d", w.code)
+	}
+}
+
+func TestWebLockout(t *testing.T) {
+	e := startController(t)
+	base := e.startWeb(t)
+	if err := e.op.SetRole(e.ctx, api.UserRole{User: "bob", Env: api.EnvProd, Role: api.RoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+	temp, err := e.op.CreateWebUser(e.ctx, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := e.newWebClient(t, base)
+	for i := 0; i < 4; i++ {
+		w.login("bob", "wrong-password-123")
+		w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다")
+	}
+	w.login("bob", "wrong-password-123")
+	w.expect(401, "", "15분 동안 잠겼습니다")
+	w.login("bob", "wrong-password-123")
+	w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다") // a stranger learns nothing
+	w.login("bob", temp.TempPassword)
+	w.expect(401, "", "계정이 잠겨 있습니다")
+	if ev := e.alerts.wait(t, "web login locked"); ev.Env != api.EnvProd {
+		t.Errorf("lock alert env: %s", ev.Env)
+	}
+	locks, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "web.lock"})
+	if err != nil || len(locks) != 1 {
+		t.Fatalf("web.lock audit: %v %+v", err, locks)
+	}
+	// the per-IP limit: 10 attempts a minute (7 used above)
+	for i := 0; i < 3; i++ {
+		w.login("x", "y")
+	}
+	w.login("x", "y")
+	w.expect(429, "", "너무 많습니다")
+
+	// reset unlocks
+	if _, err := e.op.ResetWebUser(e.ctx, "bob", false); err != nil {
+		t.Fatal(err)
+	}
+	u, err := e.store.GetWebUser(e.ctx, "bob")
+	if err != nil || u.Locked(time.Now()) || u.FailedCount != 0 {
+		t.Fatalf("after reset: %v %+v", err, u)
+	}
+}

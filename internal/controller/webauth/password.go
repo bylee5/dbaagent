@@ -73,14 +73,20 @@ func VerifyPassword(encoded, pw string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
+// Password rule violations.
+var (
+	ErrPasswordShort   = fmt.Errorf("the password must be at least %d characters", MinPasswordLen)
+	ErrPasswordHasUser = errors.New("the password must not contain the user ID")
+)
+
 // CheckPassword applies the password rule: at least MinPasswordLen characters and not
 // containing the user ID. There are no composition rules (docs/webui.md 4.3).
 func CheckPassword(user, pw string) error {
 	if utf8.RuneCountInString(pw) < MinPasswordLen {
-		return fmt.Errorf("the password must be at least %d characters", MinPasswordLen)
+		return ErrPasswordShort
 	}
 	if user != "" && strings.Contains(strings.ToLower(pw), strings.ToLower(user)) {
-		return errors.New("the password must not contain the user ID")
+		return ErrPasswordHasUser
 	}
 	return nil
 }

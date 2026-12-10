@@ -1,0 +1,8 @@
+{{define "title"}}로그인{{end}}
+{{define "content"}}
+<div class="muted small">1 / 2 · 계정 확인</div>
+<label class="field"><span>ID</span><input class="input" name="user" value="{{.Form.user}}" autocomplete="username" required autofocus></label>
+<label class="field"><span>비밀번호</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+<button class="btn primary big">다음</button>
+<p class="muted small help">5회 실패하면 15분 잠깁니다. 계정은 admin이 <span class="mono">dbactl web user add</span>로 만듭니다.</p>
+{{end}}

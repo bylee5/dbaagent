@@ -43,6 +43,7 @@ type Server struct {
 	// sourceGrants marks restore jobs whose first source read was audited
 	sourceGrants sync.Map
 	configSeen   sync.Map // config change keys already reported (DESIGN 8.2)
+	web          webState
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -114,6 +115,19 @@ func (s *Server) Run(ctx context.Context) error {
 			return err
 		}
 		go s.ServePrometheus(ctx, promLn, s.promToken)
+	}
+	if s.cfg.Web.Listen != "" {
+		wc, err := s.WebTLSConfig()
+		if err != nil {
+			return err
+		}
+		webLn, err := tls.Listen("tcp", s.cfg.Web.Listen, wc)
+		if err != nil {
+			agentLn.Close()
+			opLn.Close()
+			return err
+		}
+		go s.ServeWeb(ctx, webLn)
 	}
 	return s.Serve(ctx, agentLn, opLn)
 }

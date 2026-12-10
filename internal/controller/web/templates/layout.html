@@ -1,0 +1,54 @@
+{{define "layout"}}<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} · dba-agent</title>
+<link rel="stylesheet" href="/static/app.css?v={{.Asset}}">
+<script src="/static/app.js?v={{.Asset}}"></script>
+</head>
+<body data-csrf="{{.CSRF}}">
+<div class="app">
+  <header class="top">
+    <a class="brand" href="/">{{template "logo"}}dba-agent</a>
+    <nav aria-label="주 메뉴" class="nav">
+      {{range .Nav}}<a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+    </nav>
+    <div class="top-right">
+      {{if .Running}}<a class="pill" href="/jobs?state=RUNNING"><span class="dot"></span>실행 중 Job {{.Running}}</a>{{end}}
+      {{template "theme"}}
+      <span class="muted small">{{.User}} · {{.RoleSummary}}</span>
+      <form method="post" action="/auth/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="linkbtn small">로그아웃</button></form>
+    </div>
+  </header>
+  {{template "content" .}}
+</div>
+</body>
+</html>{{end}}
+
+{{define "auth"}}<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} · dba-agent</title>
+<link rel="stylesheet" href="/static/app.css?v={{.Asset}}">
+<script src="/static/app.js?v={{.Asset}}"></script>
+</head>
+<body>
+<div class="auth">
+  <div class="auth-theme">{{template "theme"}}</div>
+  <form method="post" class="card auth-card" autocomplete="off">
+    <div class="brand">{{template "logo"}}dba-agent</div>
+    {{if .CSRF}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}
+    {{template "content" .}}
+    {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+    {{if .Notice}}<p class="note" role="status">{{.Notice}}</p>{{end}}
+  </form>
+</div>
+</body>
+</html>{{end}}
+
+{{define "logo"}}<svg class="logo" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>{{end}}
+
+{{define "theme"}}<div class="theme" role="radiogroup" aria-label="테마"><input type="radio" name="theme" id="theme-light" value="light"><label for="theme-light">화이트</label><input type="radio" name="theme" id="theme-dark" value="dark"><label for="theme-dark">어두운</label></div>{{end}}
