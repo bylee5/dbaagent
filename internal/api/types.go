@@ -803,3 +803,45 @@ type RetentionResult struct {
 	ConfigObjects int       `json:"config_objects_deleted"`
 	Kept          int       `json:"backups_kept"`
 }
+
+// ---------- web UI accounts (docs/webui.md 4.1) ----------
+
+// WebUser is a web UI account as dbactl lists it.
+type WebUser struct {
+	User               string     `json:"user"`
+	Disabled           bool       `json:"disabled"`
+	MustChangePassword bool       `json:"must_change_password"`
+	Enrolled           bool       `json:"totp_enrolled"`
+	LockedUntil        *time.Time `json:"locked_until,omitempty"`
+	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
+	Sessions           int        `json:"sessions"`
+	CreatedBy          string     `json:"created_by"`
+	CreatedAt          time.Time  `json:"created_at"`
+}
+
+// WebUserRequest creates a web account for an operator who already has a role.
+type WebUserRequest struct {
+	User string `json:"user"`
+}
+
+// WebUserResetRequest sets a new temporary password; TOTP also clears the authenticator.
+type WebUserResetRequest struct {
+	TOTP bool `json:"totp,omitempty"`
+}
+
+// WebUserPassword carries a temporary password, shown once.
+type WebUserPassword struct {
+	User         string `json:"user"`
+	TempPassword string `json:"temp_password"`
+}
+
+// AuditEntry is one audit log row (GET /v1/audit).
+type AuditEntry struct {
+	ID     int64           `json:"id"`
+	Time   time.Time       `json:"time"`
+	Actor  string          `json:"actor"`
+	Action string          `json:"action"`
+	Target string          `json:"target,omitempty"`
+	Env    Env             `json:"env,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+}

@@ -913,7 +913,8 @@ func (m *MySQL) ListSecrets(ctx context.Context, agentID string) ([]SecretRecord
 }
 
 func (m *MySQL) SecretKeyIDs(ctx context.Context) ([]string, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT DISTINCT key_id FROM secrets ORDER BY key_id`)
+	rows, err := m.db.QueryContext(ctx, `SELECT key_id FROM secrets
+		UNION SELECT totp_key_id FROM web_users WHERE totp_cipher IS NOT NULL ORDER BY key_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -960,6 +961,33 @@ func (m *MySQL) RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (st
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE secrets SET key_id=?, wrapped_dek=? WHERE id=?`, id, w, x.id); err != nil {
+				return err
+			}
+			n++
+		}
+		users, err := tx.QueryContext(ctx, "SELECT "+webUserCols+" FROM web_users WHERE totp_cipher IS NOT NULL FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		var enrolled []WebUser
+		for users.Next() {
+			u, err := scanWebUser(users)
+			if err != nil {
+				users.Close()
+				return err
+			}
+			enrolled = append(enrolled, u)
+		}
+		users.Close()
+		if err := users.Err(); err != nil {
+			return err
+		}
+		for _, u := range enrolled {
+			id, w, err := rewrap(TOTPRecord(u))
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE web_users SET totp_key_id=?, totp_wrapped=? WHERE `user`=?", id, w, u.User); err != nil {
 				return err
 			}
 			n++

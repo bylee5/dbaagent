@@ -18,7 +18,11 @@ import (
 )
 
 // OperatorHandler is the unix-socket API used by dbactl (DESIGN 3.3).
-func (s *Server) OperatorHandler() http.Handler {
+func (s *Server) OperatorHandler() http.Handler { return s.requireOperator(s.operatorMux()) }
+
+// operatorMux routes the operator API. The web UI serves an allowlist of the same routes
+// with the caller taken from its session instead of SO_PEERCRED (docs/webui.md 3.3).
+func (s *Server) operatorMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/whoami", s.handleWhoAmI)
 	mux.HandleFunc("POST /v1/tokens", s.handleCreateToken)
@@ -50,7 +54,13 @@ func (s *Server) OperatorHandler() http.Handler {
 	mux.HandleFunc("GET /v1/config/history", s.handleConfigHistory)
 	mux.HandleFunc("GET /v1/config/show", s.handleConfigShow)
 	mux.HandleFunc("GET /v1/config/diff", s.handleConfigDiff)
-	return s.requireOperator(mux)
+	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
+	mux.HandleFunc("GET /v1/web/users", s.handleListWebUsers)
+	mux.HandleFunc("POST /v1/web/users", s.handleCreateWebUser)
+	mux.HandleFunc("POST /v1/web/users/{user}/reset", s.handleResetWebUser)
+	mux.HandleFunc("POST /v1/web/users/{user}/disable", s.handleSetWebUserDisabled(true))
+	mux.HandleFunc("POST /v1/web/users/{user}/enable", s.handleSetWebUserDisabled(false))
+	return mux
 }
 
 type operator struct {
@@ -82,11 +92,15 @@ func (s *Server) requireOperator(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("user %q has no role; ask an admin to run: dbactl role set %s <env> <role>", user, user))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), opCtxKey{}, operator{User: user, Roles: roles})))
+		next.ServeHTTP(w, withOperator(r, operator{User: user, Roles: roles}))
 	})
 }
 
 func opFrom(r *http.Request) operator { return r.Context().Value(opCtxKey{}).(operator) }
+
+func withOperator(r *http.Request, o operator) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), opCtxKey{}, o))
+}
 
 func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	o := opFrom(r)
@@ -251,6 +265,10 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.storeErr(w, err)
 		return
+	}
+	// ?after=n skips the first n events: a page polling a long job fetches only new lines
+	if n, err := strconv.Atoi(r.URL.Query().Get("after")); err == nil && n > 0 {
+		ev = ev[min(n, len(ev)):]
 	}
 	writeJSON(w, http.StatusOK, api.JobDetail{Job: j, Events: ev})
 }

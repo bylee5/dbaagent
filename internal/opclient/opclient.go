@@ -316,3 +316,64 @@ func (c *Client) ConfigDiff(ctx context.Context, q ConfigQuery) (api.ConfigDiff,
 	var out api.ConfigDiff
 	return out, c.do(ctx, http.MethodGet, "/v1/config/diff?"+q.values(), nil, &out)
 }
+
+// ---------- web accounts and audit (docs/webui.md 4.1, 7) ----------
+
+func (c *Client) ListWebUsers(ctx context.Context) ([]api.WebUser, error) {
+	var out []api.WebUser
+	return out, c.do(ctx, http.MethodGet, "/v1/web/users", nil, &out)
+}
+
+func (c *Client) CreateWebUser(ctx context.Context, user string) (api.WebUserPassword, error) {
+	var out api.WebUserPassword
+	return out, c.do(ctx, http.MethodPost, "/v1/web/users", api.WebUserRequest{User: user}, &out)
+}
+
+func (c *Client) ResetWebUser(ctx context.Context, user string, totp bool) (api.WebUserPassword, error) {
+	var out api.WebUserPassword
+	return out, c.do(ctx, http.MethodPost, "/v1/web/users/"+url.PathEscape(user)+"/reset", api.WebUserResetRequest{TOTP: totp}, &out)
+}
+
+func (c *Client) SetWebUserDisabled(ctx context.Context, user string, disabled bool) error {
+	verb := "enable"
+	if disabled {
+		verb = "disable"
+	}
+	return c.do(ctx, http.MethodPost, "/v1/web/users/"+url.PathEscape(user)+"/"+verb, nil, nil)
+}
+
+// AuditQuery filters ListAudit; zero values mean "any".
+type AuditQuery struct {
+	Actor, Action, Target string
+	Env                   api.Env
+	Since, Until          time.Time
+	Before                int64
+	Limit                 int
+}
+
+func (c *Client) ListAudit(ctx context.Context, q AuditQuery) ([]api.AuditEntry, error) {
+	v := url.Values{}
+	set := func(k, s string) {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	set("actor", q.Actor)
+	set("action", q.Action)
+	set("target", q.Target)
+	set("env", string(q.Env))
+	if !q.Since.IsZero() {
+		v.Set("since", q.Since.Format(time.RFC3339))
+	}
+	if !q.Until.IsZero() {
+		v.Set("until", q.Until.Format(time.RFC3339))
+	}
+	if q.Before > 0 {
+		v.Set("before", strconv.FormatInt(q.Before, 10))
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var out []api.AuditEntry
+	return out, c.do(ctx, http.MethodGet, "/v1/audit?"+v.Encode(), nil, &out)
+}

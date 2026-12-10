@@ -73,8 +73,9 @@ type SecretRecord struct {
 // SealFunc encrypts a secret value for the version about to be written.
 type SealFunc func(version int) (keyID string, wrapped, ciphertext []byte, err error)
 
-// AuditEntry records who did what (DESIGN 4, audit_log).
+// AuditEntry records who did what (DESIGN 4, audit_log). ID is set when read back.
 type AuditEntry struct {
+	ID     int64
 	Time   time.Time
 	Actor  string
 	Action string
@@ -130,6 +131,10 @@ type Store interface {
 	SetUserRole(ctx context.Context, r api.UserRole) error
 
 	AppendAudit(ctx context.Context, e AuditEntry) error
+	// ListAudit lists entries newest first (docs/webui.md 7).
+	ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error)
+
+	WebStore
 
 	CreateSchedule(ctx context.Context, sc api.Schedule) error // ErrConflict on a taken name
 	// GetSchedule finds a schedule by ID or by name.
@@ -153,10 +158,12 @@ type Store interface {
 	GetSecret(ctx context.Context, agentID, name string, version int) (SecretRecord, error)
 	// ListSecrets lists every version, without sealed bytes; agentID "" lists all agents.
 	ListSecrets(ctx context.Context, agentID string) ([]SecretRecord, error)
-	// SecretKeyIDs lists the distinct master key IDs secrets are sealed with.
+	// SecretKeyIDs lists the distinct master key IDs secrets are sealed with, web users' TOTP
+	// secrets included.
 	SecretKeyIDs(ctx context.Context) ([]string, error)
 	// RewrapSecrets replaces the wrapped data key of every secret in one transaction
-	// (master key rotation) and returns how many were rewrapped.
+	// (master key rotation) and returns how many were rewrapped. Web users' TOTP secrets are
+	// rewrapped too; they are passed as TOTPRecord gives them.
 	RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (keyID string, wrapped []byte, err error)) (int, error)
 
 	// ListCompat lists the backup tool compatibility rules (D15), ordered by package and series.
@@ -182,6 +189,18 @@ type Store interface {
 	// ListBackupPolicies lists the stored policies of env ("" for all), env policies first.
 	ListBackupPolicies(ctx context.Context, env api.Env) ([]api.BackupPolicy, error)
 	DeleteBackupPolicy(ctx context.Context, env api.Env, hostname, engine string) error
+}
+
+// AuditFilter narrows ListAudit. Zero values mean "any"; BeforeID pages backwards.
+type AuditFilter struct {
+	Actor    string
+	Action   string
+	Target   string
+	Env      api.Env
+	Since    time.Time
+	Until    time.Time
+	BeforeID int64
+	Limit    int // default and maximum 500
 }
 
 // BackupFilter narrows ListBackups. Zero values mean "any".

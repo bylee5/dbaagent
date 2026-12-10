@@ -25,6 +25,8 @@ type Mem struct {
 	compat map[[2]string]api.CompatRule
 	backup map[string]api.Backup
 	policy map[[3]string]api.BackupPolicy
+	webU   map[string]*WebUser
+	webS   map[string]WebSession
 }
 
 // NewMem returns an empty in-memory store.
@@ -39,6 +41,8 @@ func NewMem() *Mem {
 		roles:  map[string]map[api.Env]api.Role{},
 		backup: map[string]api.Backup{},
 		policy: map[[3]string]api.BackupPolicy{},
+		webU:   map[string]*WebUser{},
+		webS:   map[string]WebSession{},
 		compat: map[[2]string]api.CompatRule{
 			{DefaultCompat.ServerPackage, DefaultCompat.Series}: DefaultCompat,
 		},
@@ -365,8 +369,39 @@ func (m *Mem) SetUserRole(_ context.Context, r api.UserRole) error {
 func (m *Mem) AppendAudit(_ context.Context, e AuditEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	e.ID = int64(len(m.audit) + 1)
 	m.audit = append(m.audit, e)
 	return nil
+}
+
+func (m *Mem) ListAudit(_ context.Context, f AuditFilter) ([]AuditEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	limit := auditLimit(f.Limit)
+	out := []AuditEntry{}
+	for i := len(m.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		e := m.audit[i]
+		switch {
+		case f.BeforeID > 0 && e.ID >= f.BeforeID,
+			f.Actor != "" && e.Actor != f.Actor,
+			f.Action != "" && e.Action != f.Action,
+			f.Target != "" && e.Target != f.Target,
+			f.Env != "" && e.Env != f.Env,
+			!f.Since.IsZero() && e.Time.Before(f.Since),
+			!f.Until.IsZero() && !e.Time.Before(f.Until):
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// auditLimit applies ListAudit's default and maximum.
+func auditLimit(n int) int {
+	if n <= 0 || n > 500 {
+		return 500
+	}
+	return n
 }
 
 // Audit returns a copy of the audit log (tests only).
@@ -594,6 +629,12 @@ func (m *Mem) SecretKeyIDs(_ context.Context) ([]string, error) {
 			out = append(out, r.KeyID)
 		}
 	}
+	for _, u := range m.webU {
+		if u.Enrolled() && !seen[u.TOTPKeyID] {
+			seen[u.TOTPKeyID] = true
+			out = append(out, u.TOTPKeyID)
+		}
+	}
 	sort.Strings(out)
 	return out, nil
 }
@@ -609,8 +650,27 @@ func (m *Mem) RewrapSecrets(_ context.Context, rewrap func(SecretRecord) (string
 		}
 		next[i].KeyID, next[i].WrappedDEK = id, w
 	}
+	type rewrapped struct {
+		u       *WebUser
+		id      string
+		wrapped []byte
+	}
+	var users []rewrapped
+	for _, u := range m.webU {
+		if !u.Enrolled() {
+			continue
+		}
+		id, w, err := rewrap(TOTPRecord(*u))
+		if err != nil {
+			return 0, err
+		}
+		users = append(users, rewrapped{u, id, w})
+	}
 	m.secs = next
-	return len(next), nil
+	for _, x := range users {
+		x.u.TOTPKeyID, x.u.TOTPWrapped = x.id, x.wrapped
+	}
+	return len(next) + len(users), nil
 }
 
 func (m *Mem) ListCompat(_ context.Context) ([]api.CompatRule, error) {

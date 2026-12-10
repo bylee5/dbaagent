@@ -244,8 +244,34 @@ func newID(prefix string, t time.Time) string {
 	return prefix + t.UTC().Format("20060102T150405") + "-" + hex.EncodeToString(b)
 }
 
+// auditVia marks requests made through the web UI: their audit rows carry "via":"web" and the
+// client address, so the audit log tells web and dbactl apart (docs/webui.md 3.3).
+type auditVia struct {
+	Via string
+	IP  string
+}
+
+type auditViaKey struct{}
+
+func withAuditVia(ctx context.Context, v auditVia) context.Context {
+	return context.WithValue(ctx, auditViaKey{}, v)
+}
+
 func (s *Server) audit(ctx context.Context, actor, action, target string, env api.Env, params any) {
 	raw, _ := json.Marshal(params)
+	if v, ok := ctx.Value(auditViaKey{}).(auditVia); ok {
+		m := map[string]any{}
+		if len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &m); err != nil {
+				m = map[string]any{"params": json.RawMessage(raw)} // not an object
+			}
+		}
+		m["via"] = v.Via
+		if v.IP != "" {
+			m["ip"] = v.IP
+		}
+		raw, _ = json.Marshal(m)
+	}
 	if err := s.store.AppendAudit(ctx, store.AuditEntry{
 		Time: s.now(), Actor: actor, Action: action, Target: target, Env: env, Params: raw,
 	}); err != nil {
