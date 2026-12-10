@@ -172,7 +172,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			add(probCert, chip{Text: fmt.Sprintf("인증서 %d일 남음", int(left.Hours()/24)), Class: "warn"})
 		}
 		if !row.AgentLatest {
-			add(probUpdate, chip{Text: "agent " + agentLatest + " 있음", Class: "warn"})
+			add(probUpdate, chip{Text: "agent → " + agentLatest, Class: "warn", Title: "agent " + agentLatest + " 있음 · 설치됨 " + a.AgentVersion})
 		}
 		inv := a.Inventory
 		if inv != nil {
@@ -183,13 +183,15 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				// an engine update within the installed major (the agent looks it up every 6h)
 				if p := packageOf(inv, in.Engine); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 					row.EngineUpdate = in.Engine + " → " + shortEVR(p.Latest)
-					add(probUpdate, chip{Text: in.Engine + " " + shortEVR(p.Latest) + " 있음", Class: "warn",
+					add(probUpdate, chip{Text: in.Engine + " → " + shortEVR(p.Latest), Class: "warn",
 						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
 				}
-				row.Features = append(row.Features, chip{Text: in.Engine + " " + shortEVR(in.Version)})
+				// the first instance has its own column; others and a stopped one show here
+				if row.EngineLabel != in.Engine+" "+shortEVR(in.Version) {
+					row.Features = append(row.Features, chip{Text: in.Engine + " " + shortEVR(in.Version)})
+				}
 				if !in.Active {
-					row.Features[len(row.Features)-1].Class = "warn"
-					row.Features[len(row.Features)-1].Title = "서비스가 멈춰 있음"
+					row.Features = append(row.Features, chip{Text: in.Engine + " 멈춤", Class: "warn", Title: "서비스가 멈춰 있음"})
 				}
 				if in.Binlog {
 					row.Features = append(row.Features, chip{Text: "binlog"})
@@ -199,12 +201,12 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			for _, t := range catalog.Tools {
 				if p := packageOf(inv, t.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 					row.ToolUpdates = append(row.ToolUpdates, t.Package+" → "+shortEVR(p.Latest))
-					add(probUpdate, chip{Text: t.Package + " " + shortEVR(p.Latest) + " 있음", Class: "warn",
+					add(probUpdate, chip{Text: t.Package + " → " + shortEVR(p.Latest), Class: "warn",
 						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
 				}
 			}
 			for _, e := range inv.Exporters {
-				c := chip{Text: e.Name}
+				c := chip{Text: strings.TrimSuffix(e.Name, "_exporter"), Title: e.Name}
 				if e.Enabled && !e.Active {
 					add(probExporter, chip{Text: e.Name + " 멈춤", Class: "bad"})
 					continue
@@ -221,7 +223,6 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				row.BackupFacet = "off"
 				row.Features = append(row.Features, chip{Text: "백업 끔"})
 			default:
-				row.Features = append(row.Features, chip{Text: "백업 정책", Title: pol.Cron + " " + pol.TZ})
 				b := lastOK(d.Backups, a.Hostname)
 				switch {
 				case b == nil:
