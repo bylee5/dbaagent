@@ -1,63 +1,70 @@
 # /etc/dba-controller/controller.yaml
-agent_listen: ":8443"
-# Names agents use to reach the controller (go into the server certificate)
-server_names:
+#
+# 형식: 옵션명: 값                    # 기본: 기본값 — 설명
+#   - "기본: 없음" 은 비워 두면 해당 기능이 꺼지거나 시작이 거부되는 항목입니다.
+#   - 시간 값은 Go duration 형식이며 일 단위(예: 90d)도 쓸 수 있습니다 (예: 10s, 5m, 24h).
+#   - 최상위 옵션은 들여쓰지 않고, 하위 옵션만 공백 2칸 들여씁니다.
+
+# ── 에이전트 연결 ────────────────────────────────────────────────────────────
+agent_listen: ":8443"           # 기본: ":8443" — 에이전트용 mTLS 리스너
+server_names:                   # 기본: 없음(필수) — 에이전트가 컨트롤러에 접속할 때 쓰는 이름(서버 인증서에 들어감)
   - dba-controller.internal.example
-controller_url: https://dba-controller.internal.example:8443
+controller_url: https://dba-controller.internal.example:8443  # 기본: 없음 — `dbactl agent token` 출력에 함께 찍히는 주소
+agent_cert_validity: 90d        # 기본: 90d — 에이전트 클라이언트 인증서 유효 기간
 
-# dbactl talks to this socket; only members of operator_group can use it (DESIGN 3.3)
-operator_socket: /run/dba-controller/api.sock
-operator_group: dba-operators
+# ── 운영자 접근 (DESIGN 3.3) ──────────────────────────────────────────────────
+operator_socket: /run/dba-controller/api.sock  # 기본: /run/dba-controller/api.sock — dbactl 이 접속하는 유닉스 소켓
+operator_group: dba-operators   # 기본: dba-operators — 이 그룹 멤버만 소켓 사용 가능 (0660)
+admins:                         # 기본: 없음 — 기동 시 prod, stg, dev 모두에 admin 권한을 받는 이 서버의 OS 사용자
+  - dba-admin1
+# insecure_dev_operator: ""     # 기본: 없음 — 개발 전용(Windows/macOS), SO_PEERCRED 대신 쓸 호출자. Linux 에서는 무시
 
-# CA (ca.crt, ca.key). Back it up separately from the metadata DB (DESIGN 3.5.5)
-state_dir: /var/lib/dba-controller
-agent_cert_validity: 90d
-scheduler_interval: 10s   # how often due schedules are looked for
-# vault master key (0400, created on first start). Back it up with `dbactl vault export`;
-# without it the escrowed DB passwords cannot be decrypted.
-master_key_file: /etc/dba-controller/keys/master.key
+# ── 상태 · 키 ────────────────────────────────────────────────────────────────
+state_dir: /var/lib/dba-controller  # 기본: /var/lib/dba-controller — CA(ca.crt, ca.key) 위치. 메타데이터 DB 와 따로 백업 (DESIGN 3.5.5)
+# vault 마스터 키(0400, 첫 기동 때 생성). `dbactl vault export` 로 백업해 둘 것.
+# 이 키가 없으면 보관된 DB 비밀번호를 복호화할 수 없습니다.
+master_key_file: /etc/dba-controller/keys/master.key  # 기본: /etc/dba-controller/keys/master.key
 
-# Metadata DB (MySQL 8.4 on this server). The cnf file is a [client] option file, 0600,
-# owned by dba-controller, e.g.:
+# ── 메타데이터 DB (이 서버의 MySQL 8.4) ─────────────────────────────────────────
+# cnf 파일은 [client] 옵션 파일이며 0600, 소유자 dba-controller. 예:
 #   [client]
 #   user=dba_controller
 #   password=...
 #   socket=/data/mysql/tmp/mysql.sock
-# Grant: ALL ON dba_controller.* TO dba_controller@localhost  (schema is migrated at startup;
-# see docs/deploy-controller.md)
+# 권한: ALL ON dba_controller.* TO dba_controller@localhost  (스키마는 기동 시 자동 마이그레이션,
+# docs/deploy-controller.md 참고)
 store:
-  type: mysql
-  mysql_cnf: /etc/dba-controller/secrets/mysql.cnf
-  database: dba_controller
+  type: mysql                   # 기본: mysql — mysql | memory(개발 전용, 재시작하면 모두 사라짐)
+  mysql_cnf: /etc/dba-controller/secrets/mysql.cnf  # 기본: /etc/dba-controller/secrets/mysql.cnf — type 이 mysql 이면 필수
+  database: dba_controller      # 기본: dba_controller — cnf 에 적힌 DB 이름보다 우선
 
-# OS users of this server granted admin in prod, stg and dev at startup
-admins:
-  - dba-admin1
+# ── 주기 작업 · 감시 ─────────────────────────────────────────────────────────
+scheduler_interval: 10s         # 기본: 10s — 실행할 스케줄을 찾는 주기
+monitor_interval: 30s           # 기본: 30s — 오프라인 에이전트, 만료 작업, 만료 임박 인증서 확인 주기
+offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가 없으면 에이전트 오프라인 알림
 
-# Controller events to Slack (DESIGN 9.6). Uncomment once the file exists: the controller
-# refuses to start if it is set but missing. The file holds incoming webhook URLs, 0600
-# dba-controller, e.g.:
+# ── Slack 알림 (DESIGN 9.6) ─────────────────────────────────────────────────
+# 파일을 만든 뒤 주석을 해제할 것: 설정했는데 파일이 없으면 컨트롤러가 기동을 거부합니다.
+# 파일에는 incoming webhook URL 을 적습니다 (0600, dba-controller). 예:
 #   default: https://hooks.slack.com/services/...
 #   prod:    https://hooks.slack.com/services/...
 #slack:
-#  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml
-offline_after: 5m       # no heartbeat for this long -> agent offline alert
-monitor_interval: 30s
+#  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml  # 기본: 없음 — 비우면 Slack 알림 끔
 
-# Prometheus on the monitoring EC2 reads scrape targets (http_sd) and the controller's own
-# /metrics here (DESIGN 9.2, docs/deploy-monitoring.md). TLS with the controller certificate
-# (Prometheus pins ca.crt) and a bearer token; open the port only to the monitoring EC2.
-# Create the token first; the controller refuses to start without it:
+# ── Prometheus 연동 (DESIGN 9.2, docs/deploy-monitoring.md) ────────────────────
+# 모니터링 EC2 의 Prometheus 가 여기서 scrape 대상(http_sd)과 컨트롤러 자체 /metrics 를 읽습니다.
+# 컨트롤러 인증서로 TLS(Prometheus 는 ca.crt 를 고정)와 bearer 토큰을 쓰며, 포트는 모니터링 EC2 에만
+# 열 것. 토큰을 먼저 만들 것 — 없으면 컨트롤러가 기동을 거부합니다:
 #   openssl rand -hex 32 > /etc/dba-controller/secrets/prometheus.token
 #   chown dba-controller: /etc/dba-controller/secrets/prometheus.token; chmod 600 ...
 #prometheus:
-#  listen: ":9443"
-#  token_file: /etc/dba-controller/secrets/prometheus.token
+#  listen: ":9443"              # 기본: 없음 — 비우면 끔
+#  token_file: /etc/dba-controller/secrets/prometheus.token  # 기본: 없음 — listen 을 지정하면 필수
 
-# Backup bucket for retention (DESIGN 8, D9): the controller deletes what the backup policies
-# no longer keep. Its role needs s3:ListBucket, s3:GetObject and s3:DeleteObject on the bucket.
-# Without a bucket, nothing is deleted.
+# ── 백업 보존 정리 (DESIGN 8, D9) ──────────────────────────────────────────────
+# 컨트롤러가 백업 정책상 더 이상 보관하지 않는 백업을 삭제합니다. 컨트롤러 Role 에 버킷에 대한
+# s3:ListBucket, s3:GetObject, s3:DeleteObject 권한이 필요합니다. 버킷이 없으면 아무것도 삭제하지 않습니다.
 #backup:
-#  bucket: dba-backups
-#  region: ap-northeast-2
-#retention_interval: 24h
+#  bucket: dba-backups          # 기본: 없음 — 비우면 보존 정리 끔
+#  region: ap-northeast-2       # 기본: 없음 — bucket 을 지정하면 필수
+#retention_interval: 24h        # 기본: 24h — 보존 정리 실행 주기

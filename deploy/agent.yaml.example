@@ -1,22 +1,36 @@
-# /etc/dba-agent/agent.yaml  (root:root 0600 while bootstrap_token is present)
-# `dbactl agent token --host <host> --env <env>` prints the five lines below ready to paste.
-controller_url: https://dba-controller.internal.example:8443
-env: prod                # prod | stg | dev — must match the token
-hostname: db-prod-01     # defaults to the OS hostname
-ca_fingerprint: 0000000000000000000000000000000000000000000000000000000000000000
-bootstrap_token: ""      # used once; remove after the first start
+# /etc/dba-agent/agent.yaml  (bootstrap_token 이 남아 있는 동안 root:root 0600)
+#
+# 형식: 옵션명: 값                    # 기본: 기본값 — 설명
+#   - "기본: 없음" 은 비워 두면 해당 기능이 꺼지거나 시작이 거부되는 항목입니다.
+#   - 시간 값은 Go duration 형식입니다 (예: 30s, 5m, 1h).
+#   - 최상위 옵션은 들여쓰지 않고, 하위 옵션만 공백 2칸 들여씁니다.
 
-state_dir: /var/lib/dba-agent
-heartbeat_interval: 30s
-poll_wait: 30s
-cert_renew_check: 1h     # the certificate is renewed when less than 1/3 of its lifetime is left
-# rpmbuilder repository root (auto.conf BASE_URL): <root>/repos/<id>.repo, <root>/keys/RPM-GPG-KEY-DBA
-repo_base_url: https://dba-repo.s3.ap-northeast-2.amazonaws.com
-metrics_listen: ":9900"  # /metrics for Prometheus; open it only to the monitoring EC2 (DESIGN 9.4)
-inventory_interval: 5m   # packages and exporters are reported when they change
-# Backup bucket (DESIGN 8). Credentials come from the EC2 Instance Role (IMDSv2); the role may
-# write only backups/<env>/* and cannot delete (D9). Without a bucket, backup jobs fail.
+# ── 컨트롤러 등록 ────────────────────────────────────────────────────────────
+# `dbactl agent token --host <host> --env <env>` 가 아래 다섯 줄을 그대로 붙여넣을 수 있게
+# 출력합니다.
+controller_url: https://dba-controller.internal.example:8443  # 기본: 없음(필수) — 컨트롤러 주소, https 만 허용
+env: prod                       # 기본: 없음(필수) — prod | stg | dev, 토큰을 발급한 env 와 같아야 함
+hostname: db-prod-01            # 기본: OS 호스트명 — 컨트롤러에 등록되는 이름
+ca_fingerprint: 0000000000000000000000000000000000000000000000000000000000000000  # 기본: 없음(필수) — 컨트롤러 CA 의 sha256(64자리 hex)
+bootstrap_token: ""             # 기본: 없음 — 최초 등록 때 한 번만 사용, 첫 기동 후 삭제
+
+# ── 동작 주기 ────────────────────────────────────────────────────────────────
+heartbeat_interval: 30s         # 기본: 30s — 컨트롤러로 heartbeat 를 보내는 주기
+poll_wait: 30s                  # 기본: 30s — 작업(jobs/next) long-poll 대기 시간
+cert_renew_check: 1h            # 기본: 1h — 인증서 만료 확인 주기, 수명이 1/3 미만 남으면 갱신
+inventory_interval: 5m          # 기본: 5m — 패키지·exporter 인벤토리 수집 주기, 바뀐 경우에만 보고
+
+# ── 로컬 경로 · 저장소 · 메트릭 ─────────────────────────────────────────────────
+state_dir: /var/lib/dba-agent   # 기본: /var/lib/dba-agent — 키, 인증서, 작업 상태 DB 위치
+# rpmbuilder 저장소 루트(auto.conf 의 BASE_URL): <루트>/repos/<id>.repo, <루트>/keys/RPM-GPG-KEY-DBA
+repo_base_url: https://dba-repo.s3.ap-northeast-2.amazonaws.com  # 기본: 없음 — 비우면 패키지 작업이 실패
+metrics_listen: ":9900"         # 기본: ":9900" — Prometheus 용 /metrics, "" 이면 끔. 모니터링 EC2 에만 열 것 (DESIGN 9.4)
+
+# ── 백업 (DESIGN 8) ─────────────────────────────────────────────────────────
+# 자격 증명은 EC2 Instance Role(IMDSv2)에서 가져옵니다. 이 Role 은 backups/<env>/* 에 쓰기만
+# 가능하고 삭제는 할 수 없습니다(D9). 버킷이 없으면 백업 작업은 실패합니다.
 backup:
-  bucket: ""             # e.g. dba-backups
-  region: ap-northeast-2
-oplog_every: 5m          # MongoDB oplog shipping interval: the PITR RPO (DESIGN 7.8)
+  bucket: ""                    # 기본: 없음 — 백업 버킷 (예: dba-backups), 비우면 백업·binlog 업로드 끔
+  region: ap-northeast-2        # 기본: 없음 — bucket 을 지정하면 필수
+oplog_every: 5m                 # 기본: 5m — MongoDB oplog 전송 주기, 곧 PITR 의 RPO (DESIGN 7.8)
+config_every: 5m                # 기본: 5m — my.cnf / mongod.conf 변경 비교 주기 (DESIGN 8.2), backup.bucket 필요
