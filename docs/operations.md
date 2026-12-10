@@ -1,4 +1,4 @@
-# 운영 점검 (restore_test · 장애 시 동작 · 키 복구 연습 · 설정 이력)
+# 운영 점검 (restore_test · 장애 시 동작 · 키 복구 연습 · 설정 이력 · 웹 UI)
 
 M5·M6에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운영자 계정으로 실행한다(`sudo -iu <운영자> dbactl ...`). 설계 근거는 DESIGN 8(검증), 8.1(RTO), 3.1.2(통신 장애), 3.5.5(보관소)에 있다.
 
@@ -126,3 +126,72 @@ dbactl config show --host db-prod-01 --engine mysql --backup <backup_id>        
 - **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 설정 이력을 남기지 않는다.
 - **보존:** 사본은 400일 보관한다. 파일마다 가장 최근 사본과 보존 중인 백업이 가리키는 사본은 지우지 않는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle(400일)이 지우지 않게 한다.
 - **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, exporter 설정, keyFile. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이도 보지 않는다.
+
+## 5. 웹 UI
+
+설계는 [webui.md](webui.md)에 있다. 웹은 dbactl과 같은 운영자 API를 쓰고, 같은 역할(`dbactl role`)과 같은 확인 규칙(DESIGN 3.6)을 따른다. 비밀 조회, vault, 역할·토큰 발급, 호환표 수정, 보존 수동 실행은 웹에 없다. 이런 작업은 dbactl로만 한다.
+
+### 켜기
+
+`controller.yaml`에 `web:`을 넣고 controller를 다시 시작한다. 기본은 꺼져 있다.
+
+```yaml
+web:
+  listen: ":8444"                              # 8443은 agent용(agent_listen). 다른 포트를 쓴다
+  cert_file: /etc/dba-controller/web.crt       # 사내 CA 인증서. 비우면 내부 CA로 발급
+  key_file: /etc/dba-controller/web.key
+  server_names: [dba.internal.example]         # 내부 CA로 발급할 때 인증서에 넣을 이름
+  session_idle: 30m
+  session_max: 12h
+  trusted_proxies: []                          # 앞에 LB가 있을 때만. X-Forwarded-For를 믿을 주소
+```
+
+- **보안 그룹:** 8444는 사무실·VPN 대역에서만 열어 둔다. 평문 HTTP 포트는 없다.
+- **시계:** OTP는 서버 시계로 계산한다. controller 서버에 NTP(AWS는 `169.254.169.123`)가 돌고 있는지 확인한다. 시계가 30초 넘게 틀어지면 모든 사람의 OTP가 실패한다.
+- **동작 확인:** 브라우저로 `https://<이름>:8444/`를 연다. 로그인 화면이 나오고, 브라우저 개발자 도구의 네트워크 탭에 controller 밖으로 나가는 요청이 없어야 한다.
+
+### 인증서
+
+| 방법 | 할 일 |
+|---|---|
+| **사내 인증서**(권장) | `cert_file`·`key_file`에 사내 CA가 발급한 인증서와 키를 둔다. 키는 `dba-controller` 사용자만 읽게(0400) 한다. 운영자 PC는 이미 사내 CA를 믿으므로 따로 할 일이 없다. 인증서를 바꾸면 controller를 다시 시작한다 |
+| **내부 CA로 발급** | `cert_file`을 비운다. controller가 내부 CA(`/var/lib/dba-controller/ca.crt`)로 `server_names`에 대한 인증서를 만든다. 운영자 PC에 `ca.crt`를 "신뢰할 수 있는 루트 인증 기관"으로 설치해야 경고 없이 열린다. 이 CA는 agent mTLS에도 쓰이므로 **`ca.key`는 절대 옮기지 않는다** |
+
+### 계정
+
+계정 ID는 운영자의 OS 사용자 이름이다. 역할이 먼저 있어야 계정을 만들 수 있다. 계정 관리는 admin만 한다.
+
+```bash
+dbactl role set alice prod operator         # 역할이 먼저
+dbactl web user add alice                   # 임시 비밀번호를 한 번만 보여 준다. 본인에게 따로 전한다
+dbactl web user list                        # 상태, OTP 등록, 세션 수, 마지막 로그인
+dbactl web user reset alice                 # 비밀번호를 잊었을 때·잠금 해제. 새 임시 비밀번호
+dbactl web user reset alice --totp          # 휴대폰을 잃어버렸을 때: OTP도 다시 등록
+dbactl web user disable alice               # 퇴사·휴직. enable로 되돌린다
+```
+
+- 처음 로그인하면 새 비밀번호(12자 이상, ID를 포함하지 않음)를 정하고, OTP 앱에 QR을 등록한다. QR을 찍을 수 없으면 화면의 Base32 문자열을 입력한다. 휴대폰을 쓸 수 없는 곳에서는 하드웨어 TOTP 토큰이나 PC용 OTP 프로그램을 쓴다.
+- `reset`·`disable`은 그 사람의 웹 세션을 바로 끊는다. 역할이 모두 없어진 계정은 다음 요청에서 세션이 끊긴다. 역할을 바꾸면 다음 요청부터 바뀐 역할로 동작한다.
+- 비밀번호와 OTP를 합쳐 5번 틀리면 15분 동안 잠긴다. prod 역할이 있는 계정이 잠기면 Slack Warning이 온다. 본인이 아니라면 그 IP를 감사 로그에서 확인한다. 기다리지 않고 풀려면 `reset`을 쓴다.
+- 30분 동안 아무것도 하지 않으면 로그아웃된다. 화면 자동 갱신은 시간을 늘리지 않는다. 로그인 뒤 12시간이 지나도 로그아웃된다.
+
+### 감사 로그
+
+웹에서 한 일은 감사 로그 `params`에 `via: "web"`과 IP가 붙는다. 웹의 감사 로그 화면에서는 "웹" 칩으로 보인다. CLI로도 볼 수 있다.
+
+```bash
+dbactl audit list --actor alice --since -24h
+dbactl audit list --action web.login_failed --since -7d
+dbactl audit list --env prod --action job.create --limit 200
+dbactl audit list --before <id>            # 더 오래된 쪽으로 넘기기
+```
+
+| 확인할 것 | action |
+|---|---|
+| 로그인 실패·잠금 | `web.login_failed`, `web.lock` |
+| 계정 관리 | `web.user_add`, `web.user_reset`, `web.user_disable`, `web.user_enable` |
+| 웹에서 만든 Job·예약·정책 변경 | `job.create`, `job.cancel`, `schedule.create`, `backup_policy.put` (params의 `via`) |
+
+### 화면 확인 (개발·배포 전)
+
+`go test ./test/e2e/ -run Screenshots`로 화면을 역할(admin, dev operator·prod viewer)과 테마별로 찍는다. 결과는 `test/e2e/out/screenshots/index.html`에서 본다. 이 테스트는 CSP 위반, JS 오류, controller 밖으로 나간 요청이 하나라도 있으면 실패한다. 웹을 바꾼 뒤에는 이 갤러리를 한 번 훑어본다.

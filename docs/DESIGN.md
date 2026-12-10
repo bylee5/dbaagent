@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.20 (2026-12-10)
+- 상태: 초안 v0.5.21 (2026-12-10)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.21 | **M7 웹 UI 구현**: 상세 설계는 [webui.md](webui.md), 운영 절차는 [operations.md 5장](operations.md#5-웹-ui). 웹 포트 예시는 8444(8443은 agent). 새 API `GET /v1/audit`(dbactl `audit list`)·`GET /v1/pitr`·`GET /v1/jobs/{id}?after=`. agent 인벤토리에 저장소 최신 빌드(`packages[].latest`, 6시간마다 조회) |
 | v0.5.20 | **Q12 결정**(D22, 11.2): 로그는 마스킹 없이 AI에 넘기고, 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. 첫 기능은 알림 시 관련 로그 요약. 미결정 항목 없음 |
 | v0.5.19 | **미결정 항목 정리**(12): Q13 웹 UI는 controller 자체 계정(ID·비밀번호 + TOTP, D19, 3.3). Q10 큰 DB RTO는 실측 후 best effort 합의, 이중화는 서비스별 일정(8.1). Q5 `major_upgrade`는 엔진 패키지를 지우고 새 메이저를 설치(D20, 11.2). Q11 MSSQL만 `BACKUP DATABASE` 허용(D21, 7.9). Q7 DBA 개인 DB 계정은 관리하지 않음(7.1). Q12는 별도 로그 분석 시스템 + AI 분석으로 방향을 바꾸고 저장소는 ClickHouse로 정함. 마스킹·모델 위치·첫 활용 범위는 남음 |
 | v0.5.18 | **로드맵 조정**(11): 웹 UI를 2차에서 1차 **M7**로 당김(D2, 3.3, 인증 방식은 Q13). 로그 수집(Q12)은 "추후"에서 **2차 로드맵**(11.2)으로 옮김. 2차 로드맵 표 신설. 웹 UI 스크린샷 테스트(3.3): 화면별·역할별 스크린샷과 갤러리 `index.html` |
@@ -156,7 +157,7 @@
   - 전제 조건: **운영자마다 관리 서버에 개인 OS 계정**이 있어야 한다. `ec2-user` 같은 공용 계정은 쓰지 않는다. 그래야 감사 로그에 실제 사람 이름이 남는다.
   - sudo로 root가 되어 실행하면 `SUDO_USER`가 아니라 root로 인식된다. root는 역할 매핑이 없으면 거부한다.
 - 역할은 `viewer`, `operator`, `admin`. 역할은 **환경별로** 줄 수 있다(예: dev는 operator, prod는 viewer). `user_roles`의 `user_id`는 OS 사용자 이름이다.
-- 웹 UI(M7)는 별도 HTTPS 리스너와 **controller 자체 계정**(D19)으로 연다. 이때도 unix socket 경로는 그대로 둔다.
+- 웹 UI(M7)는 별도 HTTPS 리스너와 **controller 자체 계정**(D19)으로 연다. 이때도 unix socket 경로는 그대로 둔다. 상세 설계는 [webui.md](webui.md)에 있다.
   - 계정: ID는 운영자의 OS 사용자 이름과 같게 둔다. 그래서 `user_roles`를 dbactl과 함께 쓰고, 감사 로그에 같은 사람으로 남는다. 계정 생성·잠금 해제·비밀번호 초기화는 admin이 dbactl로 한다(`dbactl web user add|reset|disable`). 처음 받은 임시 비밀번호는 첫 로그인 때 바꿔야 한다.
   - 비밀번호: 메타DB에 argon2id 해시로만 저장한다. 12자 이상. 5회 연속 실패하면 15분 잠근다.
   - OTP: **TOTP(RFC 6238) 필수**. 첫 로그인 때 등록하고, 등록 전에는 다른 화면을 쓸 수 없다. TOTP 비밀은 vault master key로 암호화해 저장한다(3.5.5). 기기를 잃으면 admin이 초기화한다.

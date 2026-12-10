@@ -1,6 +1,6 @@
 # dba-agent 웹 UI 설계 (M7)
 
-- 상태: 초안 v0.1 (2026-12-10), 개발 전 검토용
+- 상태: v0.2 (2026-12-10), M7 구현 완료. 운영 절차는 [operations.md 5장](operations.md#5-웹-ui)
 - 관련: [DESIGN.md](DESIGN.md) D2, D19, 3.3(운영자 API와 웹 UI), 3.6(환경별 안전 규칙), 11.1 M7
 - 시안: [webui/screens/](webui/screens/)(화이트)와 [webui/screens/dark/](webui/screens/dark/)(어두운)의 PNG, [webui/mockups/](webui/mockups/)의 HTML. HTML은 브라우저로 열면 상단 탭으로 화면을 옮겨 다니고, 오른쪽 위에서 테마를 바꿀 수 있다. 데이터는 모두 예시다.
 
@@ -31,7 +31,7 @@ dbactl만 할 수 있는 동작은 사고가 났을 때 피해가 크거나 자�
 ### 3.1 리스너와 TLS
 
 ```
-브라우저 ──HTTPS──▶ controller  web 리스너 (예: :8443)
+브라우저 ──HTTPS──▶ controller  web 리스너 (예: :8444)
                                 ├─ /            화면 (서버 렌더링 HTML)
                                 ├─ /static/     CSS·JS·글꼴 (embed)
                                 ├─ /auth/       로그인·OTP·로그아웃·비밀번호 변경
@@ -40,7 +40,7 @@ dbactl ────unix socket──▶ controller  운영자 API (기존 그대
 agent  ────mTLS────────▶ controller  agent API (기존 그대로)
 ```
 
-- web 리스너는 **기본으로 꺼져 있다.** `web.listen`을 설정해야 열린다.
+- web 리스너는 **기본으로 꺼져 있다.** `web.listen`을 설정해야 열린다. 8443은 agent 리스너(`agent_listen`)가 쓰므로 다른 포트(예: 8444)를 쓴다.
 - 접근 제어는 보안 그룹으로 한다. 사무실·VPN 대역에서만 web 포트에 닿게 한다.
 - TLS 인증서를 마련하는 방법은 두 가지다.
   - **사내 인증서 사용**(권장): `web.cert_file`·`web.key_file`에 사내 CA가 발급한 인증서를 둔다. 운영자 PC가 이미 그 CA를 신뢰한다.
@@ -71,14 +71,14 @@ agent  ────mTLS────────▶ controller  agent API (기존
 
 ### 3.3 운영자 API 재사용
 
-현재 `requireOperator`(operator_handlers.go)는 unix socket의 `SO_PEERCRED`로 사용자를 알아낸 뒤 `user_roles`를 읽는다. 이 부분을 "사용자를 알아내는 함수"만 바꿀 수 있게 나눈다.
+unix socket과 웹은 **같은 라우터(`operatorMux`)**를 쓰고, 사용자를 알아내는 앞단만 다르다.
 
 ```go
-type identify func(*http.Request) (user string, via string, err error)
-
-s.operatorMux(peerIdentity)        // unix socket: SO_PEERCRED, via=""
-s.operatorMux(sessionIdentity)     // web: 세션 쿠키 + CSRF, via="web"
+s.requireOperator(s.operatorMux())   // unix socket: SO_PEERCRED → user_roles
+s.requireWeb(true, allowlist(mux))   // web: 세션 쿠키(+쓰기는 CSRF·Origin) → user_roles, via="web"
 ```
+
+- 화면도 데이터를 같은 라우터에서 읽는다(프로세스 안 호출, `apiGet`). 그래서 역할에 따라 걸러지는 결과가 API와 화면에서 같다.
 
 - web의 `/api/v1/`는 **allowlist**에 있는 경로만 연결한다(5.1). 목록에 없는 경로는 404다.
 - 감사 로그의 `params`에 `via: "web"`과 클라이언트 IP를 넣는다. 감사 로그 화면은 이 값으로 "웹 / CLI"를 구분해 보여 준다.
@@ -88,7 +88,7 @@ s.operatorMux(sessionIdentity)     // web: 세션 쿠키 + CSRF, via="web"
 
 ```yaml
 web:
-  listen: ":8443"            # 비우면 웹 UI를 열지 않는다 (기본)
+  listen: ":8444"            # 비우면 웹 UI를 열지 않는다 (기본). agent_listen(8443)과 다른 포트
   cert_file: ""              # 비우면 내부 CA로 발급
   key_file: ""
   server_names: [dba-controller.internal]
@@ -246,7 +246,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 - **상태·기능 칩**: 윗줄은 문제 칩(빨강·노랑)이다. 오프라인, PITR 지연, 인증서 만료 임박, 백업 늦음, 업데이트 있음이 여기에 온다. 아랫줄은 기능 칩이다. 엔진·버전, binlog·oplog 수집, exporter, 설정 추적, 백업 정책이 여기에 온다.
 - **데이터**: 모두 `GET /v1/agents`(heartbeat·인벤토리)와 `/v1/backups`, `/v1/jobs?state=RUNNING`에서 온다. 필터 개수는 controller 메모리에서 센다. 서버 수백 대 규모에서는 새 테이블이 필요 없다.
-- **업데이트 대상 판단(agent 기능 추가)**: 지금은 저장소의 버전 목록을 보려면 그 서버에 `pkg_versions` Job을 띄워야 한다(`dbactl pkg versions`). 카드를 위해 Job을 반복해서 만들지는 않는다. 대신 agent가 인벤토리를 보낼 때, 설치된 엔진·agent 패키지의 저장소 최신 EVR을 함께 보내게 한다. 조회 방식은 `pkg_versions`와 같이 조회 전용 reposdir을 쓰고, 6시간마다 한 번 조회한다. 그 전까지 카드에는 agent 버전 비교만 나온다.
+- **업데이트 대상 판단(agent 기능 추가)**: 지금은 저장소의 버전 목록을 보려면 그 서버에 `pkg_versions` Job을 띄워야 한다(`dbactl pkg versions`). 카드를 위해 Job을 반복해서 만들지는 않는다. 대신 agent가 인벤토리를 보낼 때, 설치된 엔진·agent 패키지의 저장소 최신 EVR을 함께 보내게 한다. 조회 방식은 `pkg_versions`와 같이 조회 전용 reposdir을 쓰고, 6시간마다 한 번 조회한다. 조회에 실패하면 이전 값을 두고 30분 뒤 다시 묻는다. 결과는 인벤토리 `packages[].latest`로 오고, 카드와 칩에 "mysql 8.4.5 있음"처럼 나온다.
 - **2차로 미룬 것**: agent가 없는 EC2 호스트 비율. controller 역할에 `ec2:DescribeInstances`가 필요해서 1차에는 넣지 않는다.
 
 ### 6.2 Job
@@ -404,7 +404,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 
 | # | 항목 | 제안 |
 |---|---|---|
-| W1 | web 포트와 접근 대역 | `:8443`. 사무실·VPN 대역만 보안 그룹으로 허용 |
+| W1 | web 포트와 접근 대역 | `:8444`(8443은 agent용). 사무실·VPN 대역만 보안 그룹으로 허용 |
 | W2 | TLS 인증서 | 사내 CA 인증서가 있으면 그것을 쓴다. 없으면 내부 CA로 발급하고, 운영자 PC에 CA를 배포한다 |
 | W3 | 한 사용자의 동시 세션 | 제한하지 않는다(브라우저 여러 개 허용). 대신 `dbactl web user list`에 세션 수를 보여 준다 |
 | W4 | 웹에서 역할·계정 관리 | 1차에서는 하지 않는다(dbactl만). 필요하면 2차에 admin 전용 화면 |
