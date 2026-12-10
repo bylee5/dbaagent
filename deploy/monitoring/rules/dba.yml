@@ -121,3 +121,11 @@ groups:
         annotations:
           summary: "{{ $labels.source }}: {{ $labels.engine }} 복구 시험이 8일 넘게 성공하지 않음"
           description: "{{ $labels.hostname }}의 주 1회 restore_test가 {{ $value | humanizeDuration }} 동안 성공하지 않았습니다. dbactl schedule get 과 dbactl job list --host {{ $labels.hostname }} 로 실패 사유를 확인하세요."
+
+      - alert: DBAConfigCheckStale
+        expr: time() - dba_config_last_check_timestamp_seconds > 1800
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.hostname }}: {{ $labels.engine }} 설정 파일 확인이 멈춤"
+          description: "{{ $labels.hostname }}의 agent가 {{ $value | humanizeDuration }} 동안 {{ $labels.engine }} 설정 파일을 비교·기록하지 못했습니다(5분 주기, DESIGN 8.2). journalctl -u dba-agent 에서 config check 오류(S3 권한, 파일 읽기)를 확인하세요."

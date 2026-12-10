@@ -1,6 +1,6 @@
-# 운영 점검 (restore_test · 장애 시 동작 · 키 복구 연습)
+# 운영 점검 (restore_test · 장애 시 동작 · 키 복구 연습 · 설정 이력)
 
-M5에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운영자 계정으로 실행한다(`sudo -iu <운영자> dbactl ...`). 설계 근거는 DESIGN 8(검증), 8.1(RTO), 3.1.2(통신 장애), 3.5.5(보관소)에 있다.
+M5·M6에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운영자 계정으로 실행한다(`sudo -iu <운영자> dbactl ...`). 설계 근거는 DESIGN 8(검증), 8.1(RTO), 3.1.2(통신 장애), 3.5.5(보관소)에 있다.
 
 ## 1. restore_test와 RTO 측정
 
@@ -64,6 +64,7 @@ RTO 목표는 DESIGN 8.1 표를 따른다(백업의 원본 데이터 크기 기�
 | **S3 장애** | 백업은 실패로 기록되고 Slack 경고가 간다. binlog/oplog 업로드는 재시도하고, 15분 넘게 밀리면 `DBAPITRLagHigh` | `dbactl backup list --status failed` |
 | **Slack 장애** | 알림은 큐(1000건)에 쌓여 3회 재시도 뒤 버려진다. controller 동작에는 영향이 없다 | controller 로그 |
 | **master key·CA 분실** | controller가 기동을 거부한다. 새 CA를 만들지 않는다. 3절 순서로 키 백업에서 복원한다 | `journalctl -u dba-controller` |
+| **controller 중단 중 설정 변경** | agent는 설정 사본을 계속 S3에 남긴다. 변경 보고는 outbox(`outbox-config/`)에 쌓였다가 돌아오면 전달되고, 그때 diff와 Slack이 나간다 | `dbactl config history` |
 
 controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 실제 rpm 환경에서 확인한다. 정책 백업과 binlog 업로드가 이어지는지, controller가 돌아온 뒤 기록이 전달되는지, 실행 중인 Job이 agent 재시작에서 어떻게 보고되는지를 본다.
 
@@ -102,3 +103,26 @@ controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 �
 - 재기동 뒤 같은 CA인지, agent가 다시 등록하지 않고 붙는지, escrow 값을 읽을 수 있는지, Job이 도는지 확인한다.
 
 새 버전을 배포하기 전에 이 시험을 돌린다.
+
+## 4. 설정 파일 이력 (my.cnf · mongod.conf)
+
+agent가 엔진 설정 파일을 5분마다 비교해, 바뀌면 사본을 S3 `backups/<env>/<host>/<engine>/config/<파일>/`에 남기고 controller에 알린다(DESIGN 8.2). 이름에 `password`가 들어간 옵션의 값은 `***`로 가린 뒤 올린다. 비밀번호만 바뀐 것은 변경으로 치지 않는다.
+
+```bash
+dbactl config history --host db-prod-01 --engine mysql
+# DETECTED          CHANGE    BY                  SHA256
+# 20261201T031500Z  initial   j-20261201T031012-…  3fed65ee
+# 20261210T020500Z  modified  hand                9a1c0b77
+
+dbactl config diff --host db-prod-01 --engine mysql 20261201T031500Z           # 그때 → 지금, 옵션 단위
+dbactl config diff --host db-prod-01 --engine mysql 20261201T031500Z --unified # 줄 단위
+dbactl config show --host db-prod-01 --engine mysql                             # 지금 사본
+dbactl config show --host db-prod-01 --engine mysql 20261205T000000Z            # 그 시각에 유효했던 사본
+dbactl config show --host db-prod-01 --engine mysql --backup <backup_id>        # 그 백업을 뜰 때의 사본
+```
+
+- **누가 바꿨나:** `BY`가 Job id면 그 Job(install·update·restore·restore_test)이 바꾼 것이다. `hand`는 Job 밖에서 바뀐 것, 즉 **수동 변경**이다. prod의 수동 변경은 Slack warning, 그 밖은 info로 알린다. 모두 감사 로그 `config.changed`에 옵션 diff와 함께 남는다.
+- **복구할 때:** 백업을 다른 서버에 복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 설정을 되돌리는 기능은 없다(2차 `config_apply`). 필요하면 이 사본을 보고 손으로 맞춘다.
+- **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 설정 이력을 남기지 않는다.
+- **보존:** 사본은 400일 보관한다. 파일마다 가장 최근 사본과 보존 중인 백업이 가리키는 사본은 지우지 않는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle(400일)이 지우지 않게 한다.
+- **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, exporter 설정, keyFile. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이도 보지 않는다.

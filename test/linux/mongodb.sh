@@ -19,7 +19,8 @@ build_dba_rpms 0.1.1
 step "controller and agent"
 CTRL_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' CTRL_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret" setup_controller
 AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}
-oplog_every: 15s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
+oplog_every: 15s
+config_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
 
 step "no pkg_compat rule for mongodb yet: install is refused (D15)"
 as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mongodb\",\"repo\":\"mongodb83\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
@@ -69,6 +70,11 @@ step "a downgrade needs allow_downgrade"
 as_alice "dbactl job create --host db1 --type update --params '{\"engine\":\"mongodb\",\"version\":\"8.3.16\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
 grep -q 'allow_downgrade' /tmp/job.out
 
+step "config history: the first copy of mongod.conf is the install job's (DESIGN 8.2)"
+wait_for "first copy of mongod.conf" "as_alice 'dbactl config history --host db1 --engine mongodb' | grep -qE ' initial +j-'"
+as_alice "dbactl config history --host db1 --engine mongodb"
+as_alice "dbactl config show --host db1 --engine mongodb" | grep -q 'replSetName: rs0'
+
 step "backup (mongodump --archive --gzip --oplog → S3 parts, manifest last)"
 msh app --eval 'db.t.insertOne({_id: 3, v: "c"})' >/dev/null
 msh admin --eval 'db.createUser({user: "app", pwd: "app-pw-1", roles: [{role: "read", db: "app"}]})' >/dev/null
@@ -85,6 +91,7 @@ sum=$(grep -o '"sha256": "[0-9a-f]*"' /tmp/b.json | head -1 | cut -d'"' -f4)
 curl -sf -o /tmp/part0 "$FILER/backups/dev/db1/mongodb/full/$id/data/part-000000.archive.gz"
 [ "$(sha256sum < /tmp/part0 | cut -d' ' -f1)" = "$sum" ]
 curl -sf -o /dev/null "$FILER/backups/dev/db1/mongodb/full/$id/manifest.json"
+grep -q '"config_key": "backups/dev/db1/mongodb/config/mongod.conf/history/' /tmp/b.json
 curl -sf localhost:9900/metrics | grep '^dba_backup_last_success_timestamp_seconds{engine="mongodb"}'
 
 step "oplog shipping: contiguous chunks under oplog/<replicaSetId>/"

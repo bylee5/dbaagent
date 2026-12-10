@@ -172,3 +172,22 @@ tests:
             exp_annotations:
               summary: "db1: mysql 복구 시험이 8일 넘게 성공하지 않음"
               description: "rt1의 주 1회 restore_test가 9d 0h 0m 0s 동안 성공하지 않았습니다. dbactl schedule get 과 dbactl job list --host rt1 로 실패 사유를 확인하세요."
+
+  - interval: 1m
+    input_series:
+      - series: 'dba_config_last_check_timestamp_seconds{job="dba-agent",instance="db1",hostname="db1",env="prod",engine="mysql"}'
+        values: '0x60'
+      # checked every 5 minutes: never stale
+      - series: 'dba_config_last_check_timestamp_seconds{job="dba-agent",instance="db2",hostname="db2",env="prod",engine="mongodb"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: DBAConfigCheckStale
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: DBAConfigCheckStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dba-agent, instance: db1, hostname: db1, env: prod, engine: mysql}
+            exp_annotations:
+              summary: "db1: mysql 설정 파일 확인이 멈춤"
+              description: "db1의 agent가 40m 0s 동안 mysql 설정 파일을 비교·기록하지 못했습니다(5분 주기, DESIGN 8.2). journalctl -u dba-agent 에서 config check 오류(S3 권한, 파일 읽기)를 확인하세요."

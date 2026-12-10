@@ -12,7 +12,7 @@ build_dba_rpms 0.1.1
 
 step "controller and agent"
 CTRL_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' CTRL_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret" setup_controller
-AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
+AGENT_EXTRA=$'backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}\nconfig_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
 
 step "backup tool check (D15): the mysql * rule needs mysql-shell >= server"
 as_alice "dbactl pkg versions --host db1 --repo mysql84"
@@ -54,6 +54,23 @@ step "a downgrade needs allow_downgrade"
 as_alice "dbactl job create --host db1 --type update --params '{\"engine\":\"mysql\",\"version\":\"8.4.13\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
 grep -q 'allow_downgrade' /tmp/job.out
 
+step "config history (DESIGN 8.2): the install job wrote my.cnf, a manual edit is reported by hand"
+hist() { as_alice "dbactl config history --host db1 --engine mysql"; }
+wait_for "first copy of my.cnf" "hist | grep -qE ' initial +j-'"
+hist
+prev=$(hist | tail -1 | awk '{print $1}')
+printf '\n[mysqld]\nmax_connections = 321\n[mysqldump]\npassword = e2e-secret\n' >> /etc/mysql/my.cnf
+wait_for "manual change" "hist | tail -1 | grep -qE ' modified +hand '"
+hist
+as_alice "dbactl config diff --host db1 --engine mysql $prev" | tee /tmp/diff.out
+grep -qE '^[+~] \[mysqld\] max_connections = (.* → )?321$' /tmp/diff.out
+grep -q '^+ \[mysqldump\] password = \*\*\*$' /tmp/diff.out
+as_alice "dbactl config diff --host db1 --engine mysql $prev --unified" | grep -q '^+max_connections = 321$'
+as_alice "dbactl config show --host db1 --engine mysql" > /tmp/show.out
+grep -q '^password = \*\*\*$' /tmp/show.out
+if grep -q e2e-secret /tmp/show.out; then echo "secret in the copy"; exit 1; fi
+curl -sf localhost:9900/metrics | grep -E '^dba_config_last_(check|change)_timestamp_seconds\{engine="mysql"\} '
+
 step "backup (mysqlsh → S3, manifest last)"
 q "INSERT INTO app.t VALUES (3,'c')"
 q "CREATE USER 'app'@'%' IDENTIFIED BY 'app-pw-1'; GRANT SELECT ON app.* TO 'app'@'%'"
@@ -66,6 +83,8 @@ as_alice "dbactl backup get $id" > /tmp/b.json
 grep -q '"gtid_executed": "[0-9a-f-]*:1-' /tmp/b.json
 grep -q '"binlog_file": "mysql-bin.0000' /tmp/b.json
 grep -q '"consistent": true' /tmp/b.json
+grep -q '"config_key": "backups/dev/db1/mysql/config/my.cnf/history/' /tmp/b.json   # the my.cnf it was taken with
+[ "$(as_alice "dbactl config show --host db1 --engine mysql --backup $id" | head -1)" = "$(as_alice "dbactl config show --host db1 --engine mysql" | head -1)" ]
 
 step "an inconsistent dump is allowed in dev and recorded as such"
 as_alice "dbactl backup run --host db1 --inconsistent --threads 2 --wait"
