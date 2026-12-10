@@ -7,7 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
-| v0.5.18 | **로드맵 조정**(11): 웹 UI를 2차에서 1차 **M7**로 당김(D2, 3.3, 인증 방식은 Q13). 로그 수집(Q12)은 "추후"에서 **2차 로드맵**(11.2)으로 옮김. 2차 로드맵 표 신설 |
+| v0.5.18 | **로드맵 조정**(11): 웹 UI를 2차에서 1차 **M7**로 당김(D2, 3.3, 인증 방식은 Q13). 로그 수집(Q12)은 "추후"에서 **2차 로드맵**(11.2)으로 옮김. 2차 로드맵 표 신설. 웹 UI 스크린샷 테스트(3.3): 화면별·역할별 스크린샷과 갤러리 `index.html` |
 | v0.5.17 | **M6 설정 이력 구현**(8.2): agent configwatch(`config_every`, 기본 5분), 변경 보고 outbox, Job 귀속(install·update·restore·restore_test가 끝날 때 한 번 더 확인), manifest `config_sha256`·`config_key`, controller 옵션 diff·감사 로그·Slack, history 400일 보존, `dbactl config history\|show\|diff`, 지표·`DBAConfigCheckStale` 알림. 파서는 공용 `internal/configfile`로 옮겼다 |
 | v0.5.16 | **엔진 설정 파일 이력(계획, M6)**(8.2): agent가 `my.cnf`·`mongod.conf`를 5분마다 비교해 바뀌면 S3 `config/`에 사본을 남기고, 하루 1회 확인 기록을 남긴다. controller가 옵션 단위 diff를 Slack·감사 로그로 알린다. dbactl `config history|show|diff`. API(3.2), 지표·알림(9.2·9.3·9.6), 로드맵(11) |
 | v0.5.15 | **다른 env 백업 복구 구현**(3.4·7.5): agent가 127.0.0.1에 S3 프록시를 띄우고, controller가 Job 진행 중에만 원본 호스트 경로의 목록과 객체별 presigned URL(1시간)을 준다. restore·restore_test 모두 다른 env 백업을 읽을 수 있다. 권한은 그대로(prod → 비prod는 admin, 비prod → prod 금지) |
@@ -153,6 +153,11 @@
 - 웹 UI(M7)는 별도 HTTPS 리스너와 별도 인증(SSO 등, Q13)으로 연다. 이때도 unix socket 경로는 그대로 둔다.
   - 권한은 dbactl과 같다: `viewer`·`operator`·`admin`을 환경별로 매핑하고, 위험 작업은 `confirm=<hostname>` 입력과 감사 로그를 똑같이 요구한다(3.6).
   - `secret get`(비밀 조회)은 웹에서 제공하지 않는다. dbactl로만 한다.
+  - **스크린샷 테스트**: e2e 테스트(`test/e2e`)가 headless Chrome(Go의 chromedp, D1)으로 화면마다 스크린샷을 찍는다. 참고용이며 픽셀 비교로 테스트를 실패시키지는 않는다.
+    - 대상: 모든 화면을 역할(viewer·operator·admin)별로, 그리고 주요 상태(Job 진행 중·실패, 백업 없음, 오프라인 agent, `confirm` 입력창)까지 찍는다.
+    - 데이터: controller를 `store.type: memory`로 띄우고 가짜 데이터(예시 hostname, 가짜 비밀번호)를 넣는다. 실제 서버 이름이나 비밀은 쓰지 않는다.
+    - 결과: `test/e2e/out/screenshots/<화면>-<역할>.png`와, 이를 화면 이름·역할·찍은 시각과 함께 모아 보여주는 `index.html` 갤러리. 브라우저로 열어 바로 본다. 결과 폴더는 커밋하지 않는다(CI에서는 아티팩트로 남김).
+    - 실행: `go test ./test/e2e/ -run Screenshots`. Chrome이 없는 곳에서는 건너뛴다(skip). 화면을 바꾼 PR은 갤러리를 확인하고 바뀐 화면을 PR에 첨부한다.
 - 위험 작업은 `confirm=<hostname>`이 필요하고 감사 로그에 남긴다. 위험 작업의 범위는 3.6을 따른다.
 - `dbactl secret get`은 `admin`만 쓸 수 있고 매번 감사 로그와 Slack 알림을 남긴다.
 
@@ -911,7 +916,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | M4 MongoDB | 4주 | rs0 install(keyFile, escrow), update, mongodump, oplog 5분 수집, restore와 PITR |
 | M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 백업 계속 도는지 등), master key 복구 연습, 문서화 |
 | M6 설정 추적 | 1주 | `my.cnf`·`mongod.conf` 이력(8.2): agent configwatch(5분 비교, 하루 1회 `current.json`, 비밀 가리기), S3 `config/` 레이아웃, controller 변경 보고·옵션 diff·Slack·감사 로그, history 400일 보존, manifest `config_sha256`, dbactl `config history|show|diff`, 지표·알림, e2e(MinIO) |
-| M7 웹 UI | 3주 | 인증 방식 결정(Q13) → controller HTTPS 리스너와 웹 인증, 사용자↔역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, 백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업 정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외 |
+| M7 웹 UI | 3주 | 인증 방식 결정(Q13) → controller HTTPS 리스너와 웹 인증, 사용자↔역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, 백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업 정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외. **화면 스크린샷 테스트**(3.3): 모든 화면을 찍어 갤러리 페이지로 모아 본다 |
 
 ### 11.2 2차
 
