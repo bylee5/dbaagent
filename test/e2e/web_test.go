@@ -3,6 +3,7 @@ package e2e
 import (
 	"crypto/tls"
 	"encoding/base32"
+	"encoding/json"
 	"html"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/webauth"
 	"github.com/bylee5/dbaagent/internal/opclient"
@@ -290,4 +292,141 @@ func TestWebLockout(t *testing.T) {
 	if err != nil || u.Locked(time.Now()) || u.FailedCount != 0 {
 		t.Fatalf("after reset: %v %+v", err, u)
 	}
+}
+
+// webFirstLogin creates a web account and walks its first login: temporary password, new
+// password, OTP enrollment. It returns the logged-in client.
+func (e *env) webFirstLogin(t *testing.T, base, user string) *webClient {
+	t.Helper()
+	temp, err := e.op.CreateWebUser(e.ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := e.newWebClient(t, base)
+	w.login(user, temp.TempPassword)
+	w.expect(200, "/auth/password", "")
+	const pw = "correct horse battery staple"
+	w.post("/auth/password", url.Values{"new": {pw}, "confirm": {pw}})
+	w.expect(200, "/auth/enroll", "OTP 앱")
+	m, tok := reSecret.FindStringSubmatch(w.body), reEnroll.FindStringSubmatch(w.body)
+	if m == nil || tok == nil {
+		t.Fatalf("enroll page: %.800s", w.body)
+	}
+	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(m[1], " ", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.post("/auth/enroll", url.Values{"enroll": {html.UnescapeString(tok[1])}, "code": {totpNow(secret, 0)}})
+	w.expect(200, "/", user)
+	return w
+}
+
+// TestWebJobFlow follows a person through the web (docs/webui.md 11): first login, the
+// repository's newest build in the inventory, the new job page's version list from a
+// pkg_versions job, a prod update that needs the hostname typed, cancel, and the audit trail
+// marked via=web.
+func TestWebJobFlow(t *testing.T) {
+	e := startController(t)
+	base := e.startWeb(t)
+	fake := &fakePkg{
+		repos: map[string][]pkgmgr.NEVRA{
+			"mysql84": {build("mysql", "8.4.4"), build("mysql", "8.4.5")},
+			"mysqlsh": {build("mysql-shell", "8.4.5")},
+		},
+		installed: map[string]pkgmgr.NEVRA{"mysql": build("mysql", "8.4.4")},
+	}
+	e.startAgentWith(t, "db-prod-01", api.EnvProd, fake)
+	if err := e.op.SetRole(e.ctx, api.UserRole{User: "alice", Env: api.EnvProd, Role: api.RoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	w := e.webFirstLogin(t, base, "alice")
+
+	// the inventory carries the repository's newest build of the installed major (step 4)
+	waitInventory(t, e, "db-prod-01", func(inv *api.Inventory) bool {
+		for _, p := range inv.Packages {
+			if p.Name == "mysql" && p.Latest == "2:8.4.5-1.DBA" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// the new job page knows the host's repository and the rules
+	w.get("/jobs/new?type=update&host=db-prod-01")
+	w.expect(200, "/jobs/new", `value="db-prod-01" data-env="prod"`)
+	if !strings.Contains(w.body, "update|prod||") {
+		t.Fatalf("rules missing from the page")
+	}
+
+	// the version list: a pkg_versions job created and polled through the web API
+	jobID := func() string {
+		var j api.Job
+		if err := json.Unmarshal([]byte(w.body), &j); err != nil || j.ID == "" {
+			t.Fatalf("job: %v %s", err, w.body)
+		}
+		return j.ID
+	}
+	if w.api("POST", "/v1/jobs", `{"hostname":"db-prod-01","type":"pkg_versions","params":{"repo":"mysql84"}}`, true) != 201 {
+		t.Fatalf("pkg_versions: %d %s", w.code, w.body)
+	}
+	pv := jobID()
+	var d api.JobDetail
+	waitFor(t, func() bool {
+		if w.api("GET", "/v1/jobs/"+pv, "", false) != 200 {
+			t.Fatalf("poll: %d %s", w.code, w.body)
+		}
+		_ = json.Unmarshal([]byte(w.body), &d)
+		return d.Job.State.Terminal()
+	})
+	var res api.PkgVersionsResult
+	if d.Job.State != api.JobSucceeded || json.Unmarshal(d.Job.Result, &res) != nil || len(res.Versions) != 2 || res.Installed != "2:8.4.4-1.DBA" {
+		t.Fatalf("versions: %s %s %+v", d.Job.State, d.Job.Message, res)
+	}
+
+	// a prod update needs the hostname typed, exactly
+	w.get("/jobs/new") // a fresh CSRF token, as the page would have
+	nb := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	body := `{"hostname":"db-prod-01","type":"update","params":{"engine":"mysql","version":"2:8.4.5-1.DBA"},"not_before":"` + nb + `"`
+	if w.api("POST", "/v1/jobs", body+`}`, true) != 428 {
+		t.Fatalf("without confirm: %d %s", w.code, w.body)
+	}
+	if w.api("POST", "/v1/jobs", body+`,"confirm":"db-prod-1"}`, true) != 428 {
+		t.Fatalf("wrong confirm: %d %s", w.code, w.body)
+	}
+	if w.api("POST", "/v1/jobs", body+`,"confirm":"db-prod-01"}`, true) != 201 {
+		t.Fatalf("with confirm: %d %s", w.code, w.body)
+	}
+	up := jobID()
+	w.get("/jobs/" + up)
+	w.expect(200, "/jobs/"+up, "db-prod-01")
+	if !strings.Contains(w.body, "data-cancel-job") {
+		t.Fatalf("a pending job has no cancel button")
+	}
+	if w.api("POST", "/v1/jobs/"+up+"/cancel", "", true) != 200 {
+		t.Fatalf("cancel: %d %s", w.code, w.body)
+	}
+	if got := e.wait(t, up); got.Job.State != api.JobCanceled {
+		t.Fatalf("after cancel: %s", got.Job.State)
+	}
+
+	// the audit trail: every web action says so, with the address
+	as, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Actor: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, a := range as {
+		if !strings.HasPrefix(a.Action, "job.") {
+			continue
+		}
+		seen[a.Action]++
+		if !strings.Contains(string(a.Params), `"via":"web"`) || !strings.Contains(string(a.Params), `"ip":"127.0.0.1"`) {
+			t.Errorf("%s %s: %s", a.Action, a.Target, a.Params)
+		}
+	}
+	if seen["job.create"] != 2 || seen["job.cancel"] != 1 {
+		t.Errorf("job audit: %v", seen)
+	}
+	w.get("/audit?actor=alice")
+	w.expect(200, "/audit", "job.cancel")
 }
