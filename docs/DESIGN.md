@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.15 (2026-12-10)
+- 상태: 초안 v0.5.16 (2026-12-10)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB. 2차 = Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동, 웹 UI.
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.16 | **엔진 설정 파일 이력(계획, M6)**(8.2): agent가 `my.cnf`·`mongod.conf`를 5분마다 비교해 바뀌면 S3 `config/`에 사본을 남기고, 하루 1회 확인 기록을 남긴다. controller가 옵션 단위 diff를 Slack·감사 로그로 알린다. dbactl `config history|show|diff`. API(3.2), 지표·알림(9.2·9.3·9.6), 로드맵(11) |
 | v0.5.15 | **다른 env 백업 복구 구현**(3.4·7.5): agent가 127.0.0.1에 S3 프록시를 띄우고, controller가 Job 진행 중에만 원본 호스트 경로의 목록과 객체별 presigned URL(1시간)을 준다. restore·restore_test 모두 다른 env 백업을 읽을 수 있다. 권한은 그대로(prod → 비prod는 admin, 비prod → prod 금지) |
 | v0.5.14 | M5 운영 강화: **restore_test 구현**(8: 시험 서버에 최신 일관 백업을 복구·확인·시간 측정, 처음은 new-host·다음부터 restore_test가 넣은 데이터만 교체, 성공 시 `verified_at`), RTO 지표·알림(9.2·9.3), controller 기동 순서(키 백업 복원 전에는 새 CA를 만들지 않음)와 복원 파일 소유자(3.5.6), 장애 시 동작·키 복구 연습 절차(`docs/operations.md`) |
 | v0.5.13 | M4 MongoDB 구현 반영: 계정·파일 경로(3.5.2), 복구 때 계정 처리(3.5.4, 임시 사용자), install·update(7.6·7.7), **oplog는 agent가 드라이버로 직접 읽어 `oplog/<replicaSetId>/<after>-<last>.bson.gz`로 올림**(7.8), 백업 조각 10GiB·sha256, PITR 조건, 보존 주기의 oplog 규칙(8), `dba_pitr_lag_seconds{engine}`(9.2) |
@@ -135,6 +136,7 @@
 | GET | `/v1/agents/{id}/policies` | 백업 정책, exporter 설정 (ETag 캐시) |
 | POST | `/v1/backups` | 백업 완료 보고 (manifest 요약) |
 | POST | `/v1/backup-logs` | binlog·oplog 조각 업로드 보고 |
+| POST | `/v1/agents/{id}/config-changes` | 설정 파일 변경 보고 (M6 계획, 8.2). outbox로 보낸다 |
 | PUT | `/v1/agents/{id}/secrets/{name}` | 로컬에서 만든 비밀의 사본 보관(escrow) |
 | GET | `/v1/agents/{id}/secrets/{name}` | 비밀 받기. **해당 agent 소유 비밀, 또는 진행 중인 Job이 허가한 비밀만** |
 | POST | `/v1/agents/{id}/cert/renew` | 인증서 갱신 |
@@ -630,6 +632,8 @@ s3://<backup-bucket>/backups/<env>/<hostname>/<engine>/
                                                  MongoDB: part-000000.archive.gz ... (10GiB 단위)
     binlog/<server_uuid>/<binlog 파일>             MySQL PITR
     oplog/<replicaSetId>/<after>-<last>.bson.gz    MongoDB PITR, 5분 단위 (7.8)
+    config/<파일 이름>/current.json                설정 파일 현재 사본, 하루 1회 덮어씀 (8.2, M6 계획)
+    config/<파일 이름>/history/<ts>-<sha8>.json    설정 파일이 바뀔 때마다 사본 (8.2)
 backup_id = 20261208T030000Z-<short_uuid>
 ```
 
@@ -678,6 +682,35 @@ backup_id = 20261208T030000Z-<short_uuid>
 - **1TB를 넘는 DB의 RTO를 줄이는 현실적인 방법은 이중화 계획**이다. replica를 승격하면 RTO가 분 단위가 된다. 이중화 전까지 큰 DB는 best effort라는 점을 서비스 담당자와 합의해야 한다.
 - 전제 조건: 데이터 볼륨 gp3 처리량은 load 속도에 직접 영향을 준다(권장 500MB/s 이상). install의 사전 확인에서 경고한다.
 
+### 8.2 엔진 설정 파일 이력 (M6 계획)
+
+엔진 설정 파일을 매일 보관하고, 언제 무엇이 바뀌었는지 추적한다. 복구할 때 "그 백업을 뜰 때의 설정"을 찾을 수 있게 한다.
+
+- **대상 파일은 두 개뿐이다**: MySQL `my.cnf`(rpmbuilder `/etc/mysql/my.cnf`), MongoDB `mongod.conf`(`/etc/mongodb/mongod.conf`). 엔진이 설치되어 관리 중인 호스트에서만 본다.
+  - `!include`·`!includedir`가 가리키는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, `/etc/dba-agent/secrets/*`, exporter 설정, keyFile은 **대상이 아니다**. 이 파일들의 변경은 추적되지 않는다.
+- **비밀 가리기**: 키 이름에 `password`가 들어간 값(대소문자 무시, my.cnf는 모든 섹션, mongod.conf는 점 경로의 마지막 키)은 `***`로 바꾼 뒤 올린다. 비교용 sha256은 **가린 뒤의 내용**으로 계산한다. 비밀 값만 바뀐 것은 변경으로 잡지 않는다(D8, 비밀은 escrow에만 둔다).
+- **확인 주기 (agent)**
+  - **5분마다** 파일을 읽어 sha256을 직전 값과 비교한다. 바뀌었으면 `history/`에 사본을 올리고 controller에 변경을 보고한다. 같으면 아무것도 올리지 않는다.
+  - **하루 1회**(첫 확인 후 24시간마다) `current.json`을 덮어써 확인 기록을 남긴다. 파일이 바뀌었을 때도 같이 덮어쓴다.
+  - 직전 sha256과 마지막 확인 시각은 `/var/lib/dba-agent/config-watch.json`에 둔다. agent를 재시작해도 같은 내용을 다시 올리지 않는다.
+  - 처음 보는 파일(설치 직후, 이 기능 배포 직후)은 `initial`로 올리고 Slack은 보내지 않는다. 파일이 없어지면 `deleted`, 다시 생기면 `created`로 보고한다.
+  - controller가 멈춰 있어도 S3 기록은 계속된다. 변경 보고는 outbox에 쌓였다가 나중에 전달된다.
+- **S3 형식** (`backups/<env>/<host>/<engine>/config/<파일 이름>/`, 파일 이름은 `my.cnf`·`mongod.conf`)
+  - 객체 내용: `{"path", "sha256", "size", "mode", "mtime", "detected_at", "change"(initial|modified|created|deleted), "job_id"(그 순간 인스턴스 lock을 쥔 Job, 없으면 ""), "content"(가린 원문)}`.
+  - `history/<ts>-<sha8>.json`의 `<ts>`는 감지 시각(UTC `20261210T031500Z`)이라 이름 순서가 시간 순서다.
+  - `current.json`은 매일 덮어써서 LastModified가 새로 갱신된다. S3 Lifecycle(최대 400일)이 오래 바뀌지 않은 설정의 마지막 사본까지 지우는 일을 막는다.
+  - agent 권한은 기존 그대로다(PutObject, 자기 env 경로). Delete는 쓰지 않는다(D9).
+- **보존**: `history/`는 controller 보존 주기(8)가 **400일**이 지난 것을 지운다. 단 파일마다 가장 최근 사본은 남긴다. `current.json`은 지우지 않는다.
+- **변경 추적 (controller)**
+  - `POST /v1/agents/{id}/config-changes`로 `{engine, path, change, old_key, new_key, sha256, job_id, detected_at}`를 받으면 두 사본을 S3에서 읽어 **옵션 단위 diff**(추가·삭제·값 변경)를 만든다. my.cnf는 `[섹션] 키`, mongod.conf는 점 경로 키 기준이다. 파서는 엔진 패키지의 것(`cnf.go`, `conf.go`)을 쓴다.
+  - 감사 로그 `config.changed`(target=host, params에 diff 요약)를 남기고 Slack으로 알린다(9.6). `job_id`가 있으면 "Job 변경", 없으면 "**수동 변경**"으로 표시한다. 2차 `config_apply`가 생기면 Job과 실행자가 함께 남는다.
+- **백업과 연결**: 정책·Job 백업의 manifest에 그 시점 설정의 `config_sha256`과 `history/` 키를 기록한다. `dbactl config show --backup <backup_id>`로 백업 당시 설정을 본다.
+- **dbactl** (viewer 이상)
+  - `config history --host <h> --engine mysql|mongodb [--since]`: 변경 목록(시각, change, job_id, sha8).
+  - `config show --host <h> --engine <e> [<ts>|--backup <id>]`: 사본 원문(가린 상태). 생략하면 `current.json`.
+  - `config diff --host <h> --engine <e> <ts-a> [<ts-b>]`: 옵션 단위 diff, `--unified`면 줄 단위. `<ts-b>`를 생략하면 현재와 비교.
+- 범위 밖: 파일 값과 실행 중인 값(`SHOW GLOBAL VARIABLES`, `getParameter`)의 차이 비교, 설정 되돌리기(2차 `config_apply`).
+
 ---
 
 ## 9. 메트릭 (Prometheus 직접 운영)
@@ -696,6 +729,7 @@ backup_id = 20261208T030000Z-<short_uuid>
   - M2에 구현: `dba_agent_info{version}`(env·hostname은 http_sd 대상 라벨로 붙음), `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
   - M3에 구현: `dba_backup_last_success_timestamp_seconds{engine}`, `dba_backup_duration_seconds{engine}`, `dba_backup_bytes{engine}`(마지막 성공 백업 기준, agent 재시작 후에도 유지), `dba_pitr_lag_seconds{engine}`(7.4, 7.8. M4에서 `engine` 라벨 추가).
   - M5에 구현: `dba_restore_duration_seconds{engine,source}`, `dba_restore_rto_target_seconds{engine,source}`, `dba_restore_last_success_timestamp_seconds{engine,source}`(시험 서버 agent, `source`는 복구한 백업의 원본 호스트, agent 재시작 후에도 유지).
+  - M6에 구현(계획): `dba_config_last_check_timestamp_seconds{engine}`(5분 비교가 성공한 시각), `dba_config_last_change_timestamp_seconds{engine}`(8.2).
   - 남은 것: `dba_s3_upload_bytes_total`.
   - 포트를 열지 못해도 agent는 멈추지 않는다(로그만 남김). Prometheus에서 대상이 down으로 보인다.
 - **controller Prometheus 리스너** (`prometheus.listen`, 예 `:9443`; 비어 있으면 꺼짐):
@@ -721,6 +755,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 | 디스크 | 사용률 85% 이상 | |
 | 수집 장애 | exporter down, controller down | |
 | RTO 초과 | restore_test 시간이 8.1 목표 초과 | warning |
+| 설정 확인 멈춤 (M6) | `dba_config_last_check_timestamp_seconds`가 30분 넘게 갱신 안 됨 | warning |
 
 ### 9.6 controller 알림 (Slack 직접 전송)
 Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가 Slack incoming webhook으로 바로 보낸다.
@@ -735,6 +770,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 | 운영자의 `secret get` | warning |
 | prod 데이터를 stg/dev로 복구하는 Job 생성 | warning |
 | vault rekey / 키 백업 | warning / info |
+| 엔진 설정 파일 변경 (M6, 8.2). 수동 변경은 prod에서 warning, Job 변경은 info | info / warning |
 
 - 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
@@ -783,6 +819,7 @@ dbaagent/
 │  │  ├─ engine/                Engine 인터페이스, mysql/(mysqlsh, mysqlbinlog), mongodb/
 │  │  ├─ backup/                S3 uploader(chunk/디렉터리), manifest, downloader
 │  │  ├─ pitr/                  binlog·oplog 상주 수집기
+│  │  ├─ configwatch/           설정 파일 5분 비교, S3 사본, 변경 보고 (M6, 8.2)
 │  │  ├─ exporter/
 │  │  ├─ localsecret/           로컬 비밀 파일 생성·권한·escrow 연동
 │  │  └─ metrics/
@@ -857,6 +894,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | M3 MySQL | 4주 | install(계정·escrow), update, mysqlsh dump, binlog 수집, restore(new-host / in-place / partial / PITR), 보존 주기 |
 | M4 MongoDB | 4주 | rs0 install(keyFile, escrow), update, mongodump, oplog 5분 수집, restore와 PITR |
 | M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 백업 계속 도는지 등), master key 복구 연습, 문서화 |
+| M6 설정 추적 | 1주 | `my.cnf`·`mongod.conf` 이력(8.2): agent configwatch(5분 비교, 하루 1회 `current.json`, 비밀 가리기), S3 `config/` 레이아웃, controller 변경 보고·옵션 diff·Slack·감사 로그, history 400일 보존, manifest `config_sha256`, dbactl `config history|show|diff`, 지표·알림, e2e(MinIO) |
 | 추후 | — | 로그 수집(Q12): 방식 결정 → 수집기 배포를 agent가 관리(exporter와 같은 방식) → 보존 기간과 알림 규칙 |
 
 ---
