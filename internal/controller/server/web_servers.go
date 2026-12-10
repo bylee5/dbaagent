@@ -14,6 +14,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
+	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 )
 
@@ -53,6 +54,7 @@ type serverRow struct {
 	Offline           bool
 	AgentVersion      string
 	AgentLatest       bool
+	EngineUpdate      string // "mysql → 8.4.5" when the repository has a newer build
 	Engine            string // engine of the first instance, "" when none
 	EngineLabel       string // "mysql 8.4.13"
 	Problems          []chip
@@ -95,6 +97,7 @@ type serversView struct {
 	PrevURL, NextURL  string
 	CSVURL            string
 	UpdateCount       int
+	EngineUpdates     []string // "mysql → 8.4.5 3대"
 	AgentLatest       string
 	AgentOld          int
 	ProblemCount      int
@@ -148,7 +151,14 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 		row := serverRow{Host: a.Hostname, Env: a.Env, OS: shortOS(a), Address: a.Address, LastSeen: a.LastSeen,
 			AgentVersion: a.AgentVersion, ProblemKeys: map[string]bool{}, ActiveProgress: -1,
 			CanOperate: o.can(a.Env, api.RoleOperator)}
-		row.AgentLatest = latest == "" || a.AgentVersion == "" || pkgmgr.Vercmp(a.AgentVersion, latest) >= 0
+		// the newest agent: the controller's release, the fleet's, or what the host's repository has
+		agentLatest := latest
+		if p := packageOf(a.Inventory, catalog.AgentPackage); p != nil && p.Latest != "" {
+			if v := shortEVR(p.Latest); agentLatest == "" || pkgmgr.Vercmp(v, agentLatest) > 0 {
+				agentLatest = v
+			}
+		}
+		row.AgentLatest = agentLatest == "" || a.AgentVersion == "" || pkgmgr.Vercmp(a.AgentVersion, agentLatest) >= 0
 		add := func(key string, c chip) {
 			row.ProblemKeys[key] = true
 			row.Problems = append(row.Problems, c)
@@ -161,13 +171,19 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			add(probCert, chip{Text: fmt.Sprintf("인증서 %d일 남음", int(left.Hours()/24)), Class: "warn"})
 		}
 		if !row.AgentLatest {
-			add(probUpdate, chip{Text: "agent " + latest + " 있음", Class: "warn"})
+			add(probUpdate, chip{Text: "agent " + agentLatest + " 있음", Class: "warn"})
 		}
 		inv := a.Inventory
 		if inv != nil {
 			for _, in := range inv.Instances {
 				if row.Engine == "" {
 					row.Engine, row.EngineLabel = in.Engine, in.Engine+" "+shortEVR(in.Version)
+				}
+				// an engine update within the installed major (the agent looks it up every 6h)
+				if p := packageOf(inv, in.Engine); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
+					row.EngineUpdate = in.Engine + " → " + shortEVR(p.Latest)
+					add(probUpdate, chip{Text: in.Engine + " " + shortEVR(p.Latest) + " 있음", Class: "warn",
+						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
 				}
 				row.Features = append(row.Features, chip{Text: in.Engine + " " + shortEVR(in.Version)})
 				if !in.Active {
@@ -528,7 +544,11 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 
 	// cards
 	probCount := map[string]int{}
+	engineUpd := map[string]int{}
 	for _, row := range rows {
+		if row.EngineUpdate != "" {
+			engineUpd[row.EngineUpdate]++
+		}
 		if !row.AgentLatest {
 			v.AgentOld++
 		}
@@ -545,7 +565,11 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 			}
 		}
 	}
-	v.UpdateCount = v.AgentOld
+	v.UpdateCount = probCount[probUpdate]
+	for k, n := range engineUpd {
+		v.EngineUpdates = append(v.EngineUpdates, fmt.Sprintf("%s %d대", k, n))
+	}
+	sort.Strings(v.EngineUpdates)
 	var parts []string
 	pq := url.Values{}
 	for _, k := range problemOrder {
@@ -682,4 +706,17 @@ func csvSafe(s string) string {
 		return "'" + s
 	}
 	return s
+}
+
+// packageOf finds an installed package in an inventory.
+func packageOf(inv *api.Inventory, name string) *api.InstalledPackage {
+	if inv == nil {
+		return nil
+	}
+	for i := range inv.Packages {
+		if inv.Packages[i].Name == name {
+			return &inv.Packages[i]
+		}
+	}
+	return nil
 }

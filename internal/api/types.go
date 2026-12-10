@@ -447,6 +447,9 @@ type InstalledPackage struct {
 	Name string `json:"name"`
 	EVR  string `json:"evr"`
 	Arch string `json:"arch,omitempty"`
+	// Latest is the newest build in the package's repository (the installed major's for the
+	// engines), looked up every 6 hours; empty when not looked up (docs/webui.md 6.1).
+	Latest string `json:"latest,omitempty"`
 }
 
 // ExporterStatus is a Prometheus exporter on the host (DESIGN 9.2).

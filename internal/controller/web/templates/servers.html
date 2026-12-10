@@ -31,8 +31,8 @@
     <div class="cards" id="server-cards" data-live="10">
       <section class="card-s">
         <div class="card-top"><div class="ico warn-bg">{{template "i-up"}}</div>
-          <div><div class="b">업데이트 대상 {{.UpdateCount}}대</div><div class="muted small">{{if .AgentOld}}agent → {{.AgentLatest}} {{.AgentOld}}대{{else}}agent는 모두 최신{{if .AgentLatest}} ({{.AgentLatest}}){{end}}{{end}}</div></div></div>
-        <div class="card-links"><a href="/servers?problem=update">대상만 보기</a>{{if .CanOperate}}<a href="/servers?problem=update" data-hint="표에서 서버를 고른 뒤 agent 업데이트를 누르세요">업데이트 예약 →</a>{{end}}</div>
+          <div><div class="b">업데이트 대상 {{.UpdateCount}}대</div><div class="muted small">{{if .AgentOld}}agent → {{.AgentLatest}} {{.AgentOld}}대{{else}}agent는 모두 최신{{if .AgentLatest}} ({{.AgentLatest}}){{end}}{{end}}{{range .EngineUpdates}} · {{.}}{{end}}</div></div></div>
+        <div class="card-links"><a href="/servers?problem=update">대상만 보기</a>{{if .CanOperate}}<a href="/servers?problem=update" data-hint="표에서 서버를 고른 뒤 agent 업데이트나 엔진 업데이트를 누르세요">업데이트 예약 →</a>{{end}}</div>
       </section>
       <section class="card-s">
         <div class="card-top"><div class="ico bad-bg">{{template "i-warn"}}</div>

@@ -258,6 +258,8 @@ func seedScreens(t *testing.T, e *env) {
 	mysqlInv := func(ver string, binlog bool, exporterUp bool) api.Inventory {
 		return api.Inventory{OSRelease: "Amazon Linux 2023.6.20250203", Kernel: "6.1.127",
 			Instances: []api.Instance{{Engine: "mysql", Version: ver + "-1.DBA.amzn2023", Port: 3306, Active: true, Managed: true, Binlog: binlog}},
+			// the repository has 8.4.5: an engine update for every MySQL host below it
+			Packages: []api.InstalledPackage{{Name: "mysql", EVR: "2:" + ver + "-1.DBA.amzn2023", Arch: "x86_64", Latest: "2:8.4.5-1.DBA.amzn2023"}},
 			Exporters: []api.ExporterStatus{{Name: "node_exporter", Port: 9100, Active: true, Enabled: true},
 				{Name: "mysqld_exporter", Port: 9104, Active: exporterUp, Enabled: true}}}
 	}

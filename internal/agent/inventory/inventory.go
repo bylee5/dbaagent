@@ -25,6 +25,8 @@ type Collector struct {
 	MetricsPort int
 	// Engines report the database servers on the host (nil when none).
 	Engines []func(context.Context) *api.Instance
+	// Latest finds the repository's newest build of the engines and dba-agent (nil: not reported).
+	Latest *Latest
 }
 
 // Collect returns the current inventory. Lookups that fail are left out.
@@ -40,7 +42,11 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 			continue
 		}
 		installed[name] = n
-		inv.Packages = append(inv.Packages, api.InstalledPackage{Name: name, EVR: n.EVR(), Arch: n.Arch})
+		p := api.InstalledPackage{Name: name, EVR: n.EVR(), Arch: n.Arch}
+		if repo := RepoOf(name, *n); repo != "" && c.Latest != nil {
+			p.Latest = c.Latest.Lookup(ctx, repo, name)
+		}
+		inv.Packages = append(inv.Packages, p)
 	}
 	for _, e := range catalog.Exporters {
 		n, ok := installed[e.Package]

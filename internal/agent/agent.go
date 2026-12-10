@@ -217,6 +217,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 	}
 	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines}
+	if pkg != nil {
+		col.Latest = &inventory.Latest{Pkg: pkg}
+	}
 	if sys != nil {
 		col.Units = sys
 	}
