@@ -249,3 +249,11 @@ tr:target>*{background:var(--chip-bg)}
 .t tr.sel > * { background: var(--sel, rgba(80, 140, 255, .08)); }
 .pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; position: sticky; bottom: .5rem; }
 .input.num { width: 4.5rem; }
+/* server maintenance (docs/server-maintenance.md 3) */
+.card-h{font-size:14px;margin:0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.maint-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 20px}
+.maint-grid>div{display:flex;flex-direction:column;gap:4px;border-left:1px solid var(--line2);padding-left:12px}
+.maint-grid>div:first-child{border-left:0;padding-left:0}
+.maint-grid form.inline{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.warn-note{margin:8px 0 0;padding:5px 8px;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--warn);border-radius:6px}

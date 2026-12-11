@@ -197,8 +197,9 @@ dbactl audit list --before <id>            # 더 오래된 쪽으로 넘기기
 서버 상세의 `수정` 또는 dbactl로 한다. 설계와 규칙은 [server-edit.md](server-edit.md).
 
 ```bash
-dbactl agent maintenance db-stg-01                 # 유지관리 시간 보기 (매일, KST)
-dbactl agent maintenance db-stg-01 02:00-05:00     # 바꾸기 ("default"로 기본값 03:00-06:00)
+dbactl agent maintenance db-stg-01                 # 유지관리 시간·자동 업그레이드·보류 중인 유지관리 보기
+dbactl agent maintenance db-stg-01 02:00-05:00     # 바꾸기: 매일 (KST, "default"로 기본값 03:00-06:00)
+dbactl agent maintenance db-stg-01 sat 03:00-06:00 # 요일 지정 (mon,thu 02:00-04:00처럼 여럿도)
 dbactl change plan  --host db-stg-01 --at maintenance --item mysql:update --item node_exporter:install
 dbactl change apply --host db-stg-01 --at now --item mysqld_exporter:stop
 dbactl change list --host db-stg-01 --active
@@ -210,6 +211,27 @@ dbactl change cancel <id>                          # 시작하지 않은 단계�
 - 유지관리 시간에 건 변경은 끝 시각에서 단계별 최소 시간(엔진 30분, 나머지 5분)을 뺀 때까지 시작하지 못하면 취소된다. 다음 날로 넘어가지 않는다.
 - 중지한 exporter·엔진은 재부팅해도 멈춘 채다. 알림·문제 목록·백업 정책 실행에서 빠지므로, 오래 둘 때는 감사 로그(`change.create`)로 누가 왜 멈췄는지 확인한다.
 - 엔진 삭제는 데이터를 남긴다. 결과의 `kept` 경로를 치우기 전에는 같은 서버에 엔진을 다시 설치할 수 없다.
+
+### 권장 버전과 자동 마이너 업그레이드
+
+설계는 [server-maintenance.md](server-maintenance.md). 서버 상세의 "보류 중인 유지관리"에서 업그레이드할 프로그램을 골라 `지금 적용` 또는 `다음 유지관리 시간에 적용`을 누르면 요약 화면을 거쳐 변경이 만들어진다.
+
+```bash
+dbactl recommend list
+dbactl recommend set node_exporter 1.9.1            # 모든 env admin. 어느 서버의 저장소 목록에 있는 버전만
+dbactl recommend set mysql 8.4.13                   # 엔진은 메이저(저장소)마다 하나
+dbactl recommend clear mysql mysql84
+dbactl auto-upgrade show                            # env 기본값 (처음에는 모두 꺼짐)
+dbactl auto-upgrade env dev on                      # 그 env의 admin
+dbactl auto-upgrade host db-prod-01 on|off|env      # operator. prod에서 켜는 것은 admin
+```
+
+- 권장 버전은 버전 목록·보류 중인 유지관리·롤아웃의 기본값이다. 없으면 저장소 최신을 권장으로 본다.
+- 자동 마이너 업그레이드는 **권장 버전이 있는** 도구·exporter·모니터링·dba-agent만 올린다. 엔진은 아직 사람이 한다.
+- 유지관리 시간 1시간 전에 controller가 `auto`가 만든 변경을 하나 예약한다. 보류 중인 유지관리에 `자동 예약`으로 보이고, `이번 건 건너뛰기`(변경 취소)로 그 시간만 건너뛴다.
+- env 순서: dev는 권장 버전을 정한 뒤 바로, stg는 3일 뒤 + dev 서버가 모두 그 버전이 된 뒤, prod는 6일 뒤 + stg 서버가 모두 그 버전이 된 뒤.
+- 자동 변경이 실패하면 그 권장 버전의 자동 업그레이드가 모든 서버에서 멈추고 알림이 간다(`recommend.halt`). 원인을 고친 뒤 같은 버전으로 `dbactl recommend set`을 다시 하면 이어진다(대기일은 처음 정한 때부터).
+- 버전 목록은 agent가 6시간마다 저장소를 조회해 인벤토리로 보낸 것이다. 방금 올린 빌드는 서버 수정 화면의 `지금 다시 조회`로 본다.
 
 ### 롤아웃 (패키지 하나를 여러 서버에)
 

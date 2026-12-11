@@ -34,7 +34,7 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&socketPath, "socket", "/run/dba-controller/api.sock", "controller operator socket")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
-	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), changeCmd(), rolloutCmd(), datadogCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd(), restoreCmd(), configCmd(), webCmd(), auditCmd())
+	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), changeCmd(), rolloutCmd(), datadogCmd(), recommendCmd(), autoUpgradeCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd(), restoreCmd(), configCmd(), webCmd(), auditCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		var e *opclient.Error
@@ -181,28 +181,24 @@ func agentCmd() *cobra.Command {
 		},
 	}
 	maint := &cobra.Command{
-		Use:   "maintenance <host> [HH:MM-HH:MM]",
-		Short: "Show or set a server's daily maintenance window (Asia/Seoul); \"default\" restores the default",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:   "maintenance <host> [[days] HH:MM-HH:MM]",
+		Short: "Show a server's maintenance (window, automatic upgrade, pending), or set its window (Asia/Seoul); \"default\" restores the default",
+		Example: `  dbactl agent maintenance db-stg-01
+  dbactl agent maintenance db-stg-01 02:00-05:00
+  dbactl agent maintenance db-stg-01 sat 03:00-06:00
+  dbactl agent maintenance db-stg-01 mon,thu 02:00-04:00
+  dbactl agent maintenance db-stg-01 default`,
+		Args: cobra.RangeArgs(1, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
-				as, err := cl().ListAgents(cmd.Context())
-				if err != nil {
-					return err
+				mi, err := cl().Maintenance(cmd.Context(), args[0])
+				if err != nil || asJSON {
+					return orJSON(mi, err)
 				}
-				for _, a := range as {
-					if a.Hostname == args[0] {
-						w := a.MaintWindow
-						if w == "" {
-							w = "default"
-						}
-						fmt.Printf("%s: %s\n", a.Hostname, w)
-						return nil
-					}
-				}
-				return fmt.Errorf("no agent %q that you can see", args[0])
+				printMaintenance(mi)
+				return nil
 			}
-			win := args[1]
+			win := strings.Join(args[1:], " ")
 			if win == "default" {
 				win = ""
 			}

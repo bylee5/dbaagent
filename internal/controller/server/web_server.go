@@ -138,10 +138,12 @@ type serverPageView struct {
 	Changes    []changeRow
 	CanOperate bool
 	Errors     []string
+	Maint      maintView
 	// edit
 	Query    string
 	Down     bool
-	PkgRepos string // JSON list of the repositories whose versions the edit page loads
+	PkgRepos string // JSON list of the repositories whose versions the edit page shows
+	Versions string // JSON: the version lists the agent reported, by repository
 }
 
 type changeRow struct {
@@ -185,7 +187,7 @@ func (s *Server) serverView(w http.ResponseWriter, r *http.Request) (serverPageV
 		return serverPageView{}, false
 	}
 	o := opFrom(r)
-	v := serverPageView{Agent: a, OS: shortOS(a), Window: s.maintWindow(a).String(), WindowSet: a.MaintWindow != "",
+	v := serverPageView{Agent: a, OS: shortOS(a), Window: s.maintWindow(a).Ko(), WindowSet: a.MaintWindow != "",
 		Programs: programRows(a, r.URL.Query()), CanOperate: o.can(a.Env, api.RoleOperator)}
 	var cs []api.Change
 	if err := s.apiGet(r, "/v1/changes?limit=10&host="+url.QueryEscape(a.Hostname), &cs); err != nil {
@@ -205,6 +207,7 @@ func (s *Server) handleServerPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	v.Maint = s.maintCard(r, v.Agent, v.CanOperate && v.Active == nil, &v.Errors)
 	s.render(w, http.StatusOK, "layout", "server", s.appPage(r, "/servers", v))
 }
 
@@ -231,6 +234,11 @@ func (s *Server) handleServerEditPage(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(repos)
 	b, _ := json.Marshal(repos)
 	v.PkgRepos = string(b)
+	var lists []api.VersionList
+	if err := s.apiGet(r, "/v1/agents/"+url.PathEscape(v.Agent.Hostname)+"/versions", &lists); err != nil {
+		v.Errors = append(v.Errors, err.Error())
+	}
+	v.Versions = versionListsJSON(lists)
 	s.render(w, http.StatusOK, "layout", "serveredit", s.appPage(r, "/servers", v))
 }
 
@@ -281,7 +289,7 @@ func (s *Server) handleServerReviewPage(w http.ResponseWriter, r *http.Request) 
 		plans[when] = p
 	}
 	p := plans[api.ChangeMaintenance]
-	v := reviewView{Agent: a, Window: p.Window, Plan: p, NeedConfirm: p.NeedConfirm, MinRole: p.MinRole,
+	v := reviewView{Agent: a, Window: s.maintWindow(a).Ko(), Plan: p, NeedConfirm: p.NeedConfirm, MinRole: p.MinRole,
 		Commands: map[string]string{}}
 	// the blocks both start times share are the change's; the rest belong to one start time
 	common := map[string]bool{}
@@ -318,6 +326,15 @@ func (s *Server) handleServerReviewPage(w http.ResponseWriter, r *http.Request) 
 	}
 	if v.When[1].Disabled && !v.When[0].Disabled {
 		v.When[0].Selected, v.When[1].Selected = true, false
+	}
+	// the pending maintenance buttons choose the start time (docs/server-maintenance.md 4)
+	if want := q.Get("when"); want != "" {
+		for i := range v.When {
+			if v.When[i].Value == want && !v.When[i].Disabled {
+				v.When[0].Selected, v.When[1].Selected = false, false
+				v.When[i].Selected = true
+			}
+		}
 	}
 	for _, st := range p.Steps {
 		rs := reviewStep{PlanStep: st, FromShort: shortEVR(st.From)}

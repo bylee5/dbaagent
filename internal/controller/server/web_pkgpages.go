@@ -176,6 +176,19 @@ type packageView struct {
 	States   []struct{ Value, Label string }
 	Errors   []string
 	Picks    []actionOption // the actions that can be rolled out to some host
+	// recommended versions (docs/server-maintenance.md 6)
+	Recs    []recRow
+	CanRec  bool
+	VerJSON string // the version lists by repository
+}
+
+type recRow struct {
+	Repo    string
+	Version string // short, "" when none
+	Full    string
+	By      string
+	Halted  string
+	Options []versionChoice
 }
 
 func (s *Server) handlePackagePage(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +234,7 @@ func (s *Server) handlePackagePage(w http.ResponseWriter, r *http.Request) {
 		if v.St == "" && c.State == cellNA {
 			continue // not applicable hosts only when asked for
 		}
-		row := packageRow{hostCell: h, Window: s.maintWindow(h.Agent).String(), Active: active[h.Agent.Hostname]}
+		row := packageRow{hostCell: h, Window: s.maintWindow(h.Agent).Ko(), Active: active[h.Agent.Hostname]}
 		if c.State != cellNA && opFrom(r).can(h.Agent.Env, api.RoleOperator) {
 			for _, p := range change.Programs(h.Agent) {
 				if p.Name != name {
@@ -252,6 +265,31 @@ func (s *Server) handlePackagePage(w http.ResponseWriter, r *http.Request) {
 		v.Versions = append(v.Versions, verCount{Version: ver, Count: n})
 	}
 	sort.Slice(v.Versions, func(i, k int) bool { return pkgmgr.Vercmp(v.Versions[i].Version, v.Versions[k].Version) > 0 })
+	var rs []api.Recommendation
+	if err := s.apiGet(r, "/v1/recommendations", &rs); err != nil {
+		v.Errors = append(v.Errors, err.Error())
+	}
+	recs := map[recKey]api.Recommendation{}
+	for _, rc := range rs {
+		recs[recKey{rc.Program, rc.Repo}] = rc
+	}
+	lists := fleetVersionLists(name, as, recs)
+	v.VerJSON = versionListsJSON(lists)
+	v.CanRec = opFrom(r).adminEverywhere()
+	for _, l := range lists {
+		rc := recs[recKey{name, l.Repo}]
+		row := recRow{Repo: l.Repo, Version: shortEVR(rc.Version), Full: rc.Version}
+		if rc.Version != "" {
+			row.By = rc.SetBy + " · " + kstShort(rc.SetAt)
+		}
+		if rc.HaltedAt != nil {
+			row.Halted = kstShort(*rc.HaltedAt) + " 자동 업그레이드 멈춤: " + rc.HaltReason
+		}
+		for _, o := range l.Versions {
+			row.Options = append(row.Options, versionChoice{Value: o.EVR, Label: versionLabel(o), Selected: o.EVR == rc.Version})
+		}
+		v.Recs = append(v.Recs, row)
+	}
 	if v.Missing > 0 {
 		v.Versions = append(v.Versions, verCount{Version: "미설치", Count: v.Missing})
 	}

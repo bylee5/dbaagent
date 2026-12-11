@@ -35,6 +35,20 @@ type ChangeStore interface {
 	StopChange(ctx context.Context, id, state, message string, at time.Time) (api.Change, int, error)
 	// SetMaintWindow sets the agent's maintenance window ("" for the default).
 	SetMaintWindow(ctx context.Context, agentID, window string) error
+	// SetAutoUpgrade sets the agent's automatic minor upgrade ("", on or off).
+	SetAutoUpgrade(ctx context.Context, agentID, mode string) error
+	// ListEnvAutoUpgrade lists the envs whose default was set.
+	ListEnvAutoUpgrade(ctx context.Context) ([]api.EnvAutoUpgrade, error)
+	SetEnvAutoUpgrade(ctx context.Context, e api.EnvAutoUpgrade) error
+	// ListRecommendations lists them by program and repository.
+	ListRecommendations(ctx context.Context) ([]api.Recommendation, error)
+	// PutRecommendation inserts or replaces the recommendation of (Program, Repo).
+	PutRecommendation(ctx context.Context, r api.Recommendation) error
+	// DeleteRecommendation removes one; ErrNotFound if there is none.
+	DeleteRecommendation(ctx context.Context, program, repo string) error
+	// HaltRecommendation marks the recommendation halted, provided it still recommends
+	// version and is not halted yet; it reports whether this call halted it.
+	HaltRecommendation(ctx context.Context, program, repo, version, reason string, at time.Time) (bool, error)
 
 	// CreateRollout records the rollout and its changes with their jobs (changes[i] has
 	// jobs[i]) in one transaction. ErrConflict if one of the agents has a change that is not

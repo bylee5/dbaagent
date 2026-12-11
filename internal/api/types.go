@@ -192,9 +192,116 @@ type Agent struct {
 	// Inventory is the agent's last report (PUT /v1/agents/{id}/inventory).
 	Inventory   *Inventory `json:"inventory,omitempty"`
 	InventoryAt *time.Time `json:"inventory_at,omitempty"`
-	// MaintWindow is the server's daily maintenance window ("03:00-06:00", Asia/Seoul);
-	// empty means the controller default.
+	// MaintWindow is the server's maintenance window ("03:00-06:00" daily, or on some
+	// weekdays "sat 03:00-06:00", Asia/Seoul); empty means the controller default.
 	MaintWindow string `json:"maint_window,omitempty"`
+	// AutoUpgrade is the server's automatic minor upgrade: AutoUpgradeOn, AutoUpgradeOff, or
+	// "" to follow its env (docs/server-maintenance.md 7).
+	AutoUpgrade string `json:"auto_upgrade,omitempty"`
+}
+
+// Automatic minor upgrade modes of a server.
+const (
+	AutoUpgradeOn  = "on"
+	AutoUpgradeOff = "off"
+	AutoUpgradeEnv = "env" // in requests: follow the env (stored as "")
+)
+
+// AutoUpgradeRequest sets a server's automatic minor upgrade.
+type AutoUpgradeRequest struct {
+	Mode string `json:"mode"` // on, off, env
+}
+
+// EnvAutoUpgrade is an env's default for automatic minor upgrades.
+type EnvAutoUpgrade struct {
+	Env       Env       `json:"env"`
+	Enabled   bool      `json:"enabled"`
+	UpdatedBy string    `json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
+}
+
+// Recommendation is the version of a program's repository (one major) to upgrade to: the
+// default in version lists and the target of automatic upgrades
+// (docs/server-maintenance.md 6).
+type Recommendation struct {
+	Program string    `json:"program"` // mysql, node_exporter, dba-agent
+	Repo    string    `json:"repo"`    // mysql84
+	Version string    `json:"version"` // EVR
+	SetBy   string    `json:"set_by"`
+	SetAt   time.Time `json:"set_at"`
+	// HaltedAt is set when an automatic upgrade to Version failed: automatic upgrades to it
+	// stop everywhere until it is set again.
+	HaltedAt   *time.Time `json:"halted_at,omitempty"`
+	HaltReason string     `json:"halt_reason,omitempty"`
+}
+
+// VersionOption is one build in a version list (docs/server-maintenance.md 5).
+type VersionOption struct {
+	EVR         string `json:"evr"`
+	Latest      bool   `json:"latest,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
+	Installed   bool   `json:"installed,omitempty"`
+	// UsedBy counts the servers (that the caller can see) running this build, per env.
+	UsedBy map[Env]int   `json:"used_by,omitempty"`
+	Backup *BackupCompat `json:"backup,omitempty"` // engines that are backed up (D15)
+}
+
+// VersionList is the builds of one program's repository on a server, newest first, from
+// the agent's inventory (GET /v1/agents/{host}/versions).
+type VersionList struct {
+	Program   string          `json:"program"`
+	Repo      string          `json:"repo"`
+	Installed string          `json:"installed,omitempty"`
+	At        time.Time       `json:"at,omitzero"` // when the agent listed the repository
+	Versions  []VersionOption `json:"versions"`
+}
+
+// Pending maintenance states (docs/server-maintenance.md 4).
+const (
+	PendingAvailable      = "available"       // a newer build to upgrade to
+	PendingScheduled      = "scheduled"       // in a change that has not started
+	PendingRunning        = "running"         // in a running change
+	PendingAuto           = "auto"            // in a change the automatic upgrade made
+	PendingNotRecommended = "not_recommended" // newer than the recommendation: not offered
+)
+
+// PendingItem is one row of a server's pending maintenance.
+type PendingItem struct {
+	Program   string `json:"program"`
+	Kind      string `json:"kind"`
+	Repo      string `json:"repo,omitempty"`
+	Installed string `json:"installed"` // EVR
+	// Target is the build to upgrade to: the recommendation, else the newest.
+	Target      string     `json:"target,omitempty"`
+	Latest      string     `json:"latest,omitempty"`
+	Recommended bool       `json:"recommended,omitempty"`
+	State       string     `json:"state"`
+	ChangeID    string     `json:"change_id,omitempty"`
+	NotBefore   *time.Time `json:"not_before,omitempty"`
+}
+
+// MaintenanceInfo is a server's maintenance card (GET /v1/agents/{host}/maintenance).
+type MaintenanceInfo struct {
+	Hostname  string    `json:"hostname"`
+	Window    string    `json:"window"`    // "03:00-06:00", "sat 03:00-06:00"
+	WindowKo  string    `json:"window_ko"` // "매일 03:00-06:00"
+	WindowSet bool      `json:"window_set"`
+	NextStart time.Time `json:"next_start"`
+	NextEnd   time.Time `json:"next_end"`
+	InWindow  bool      `json:"in_window"`
+	// AutoUpgrade is the server's own setting ("" follows the env); EnvAutoUpgrade the env's
+	// default; AutoEffective what applies.
+	AutoUpgrade    string        `json:"auto_upgrade,omitempty"`
+	EnvAutoUpgrade bool          `json:"env_auto_upgrade"`
+	AutoEffective  bool          `json:"auto_effective"`
+	Pending        []PendingItem `json:"pending"`
+}
+
+// RecommendRequest sets a recommendation. Repo may be left out when the version tells it.
+type RecommendRequest struct {
+	Program string `json:"program"`
+	Repo    string `json:"repo,omitempty"`
+	Version string `json:"version"`
 }
 
 // CreateJobRequest creates a job for one host.
@@ -451,6 +558,10 @@ type AvailablePackage struct {
 	Name   string `json:"name"`   // node-exporter
 	Repo   string `json:"repo"`   // node-exporter1
 	Latest string `json:"latest"` // EVR
+	// Versions are every build in Repo, oldest first, as of VersionsAt
+	// (docs/server-maintenance.md 5).
+	Versions   []string  `json:"versions,omitempty"`
+	VersionsAt time.Time `json:"versions_at,omitzero"`
 }
 
 // Instance is a database server the agent found on its host (DESIGN 4: instances).
@@ -475,6 +586,10 @@ type InstalledPackage struct {
 	// Latest is the newest build in the package's repository (the installed major's for the
 	// engines), looked up every 6 hours; empty when not looked up (docs/webui.md 6.1).
 	Latest string `json:"latest,omitempty"`
+	// Versions are every build in that repository, oldest first, as of VersionsAt
+	// (docs/server-maintenance.md 5).
+	Versions   []string  `json:"versions,omitempty"`
+	VersionsAt time.Time `json:"versions_at,omitzero"`
 }
 
 // ExporterStatus is a Prometheus exporter on the host (DESIGN 9.2).

@@ -45,6 +45,7 @@ type Server struct {
 	configSeen   sync.Map // config change keys already reported (DESIGN 8.2)
 	web          webState
 	pitr         pitrCache
+	autoSeen     autoState // automatic upgrade windows already looked at
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.

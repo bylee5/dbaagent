@@ -123,7 +123,17 @@ func (s *Server) handleCreateChange(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("this change on %s (%s) requires --confirm %s", a.Hostname, a.Env, a.Hostname))
 		return
 	}
-	c := api.Change{ID: newID("c-", now), AgentID: a.ID, Hostname: a.Hostname, Env: a.Env, CreatedBy: o.User,
+	c, err := s.createChange(ctx, a, req, p, o.User, now)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+// createChange stores the planned change p of a with one job per step, for user.
+func (s *Server) createChange(ctx context.Context, a api.Agent, req api.ChangeRequest, p api.ChangePlan, user string, now time.Time) (api.Change, error) {
+	c := api.Change{ID: newID("c-", now), AgentID: a.ID, Hostname: a.Hostname, Env: a.Env, CreatedBy: user,
 		CreatedAt: now, When: req.When, NotBefore: p.NotBefore, NotAfter: p.NotAfter, State: api.ChangePending,
 		Items: req.Items, Steps: p.Steps}
 	var jobs []api.Job
@@ -131,22 +141,16 @@ func (s *Server) handleCreateChange(w http.ResponseWriter, r *http.Request) {
 		nb := p.NotBefore
 		na := p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute)
 		jobs = append(jobs, api.Job{ID: newID("j-", now), Type: st.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
-			Params: st.Params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now, NotBefore: &nb, NotAfter: &na,
+			Params: st.Params, State: api.JobPending, CreatedBy: user, CreatedAt: now, NotBefore: &nb, NotAfter: &na,
 			ChangeID: c.ID, Step: st.Step})
 	}
 	if err := s.store.CreateChange(ctx, c, jobs); err != nil {
-		s.storeErr(w, err)
-		return
+		return c, err
 	}
 	s.notify.notify(a.ID)
-	s.audit(ctx, o.User, "change.create", c.ID, a.Env, map[string]any{
+	s.audit(ctx, user, "change.create", c.ID, a.Env, map[string]any{
 		"host": a.Hostname, "when": c.When, "not_before": c.NotBefore, "items": c.Items, "steps": len(c.Steps)})
-	c, err = s.store.GetChange(ctx, c.ID)
-	if err != nil {
-		s.storeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, c)
+	return s.store.GetChange(ctx, c.ID)
 }
 
 func (s *Server) handleListChanges(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +278,9 @@ func (s *Server) settleChange(ctx context.Context, id string) {
 	if c.State != api.ChangeSucceeded {
 		s.alert(c.Env, notify.Warning, "change %s on %s %s: %s", c.ID, c.Hostname, c.State, c.Message)
 	}
+	if c.State == api.ChangeFailed && c.CreatedBy == autoUser {
+		s.haltAutoUpgrade(ctx, c)
+	}
 	if c.RolloutID != "" {
 		s.settleRollout(ctx, c.RolloutID)
 	}
@@ -300,6 +307,9 @@ func (s *Server) changeDenied(ctx context.Context, j api.Job) string {
 	c, err := s.store.GetChange(ctx, j.ChangeID)
 	if err != nil {
 		return "reading change " + j.ChangeID + ": " + err.Error()
+	}
+	if c.CreatedBy == autoUser {
+		return "" // the automatic upgrade: whoever turned it on had the role (docs/server-maintenance.md 7)
 	}
 	need, err := policy.ForJob(j.Type, j.Env, j.Params)
 	if err != nil {

@@ -77,10 +77,15 @@ func TestLatestCachesAndRetries(t *testing.T) {
 	if got["mysql"] != "2:8.4.10-1.DBA" || got["dba-agent"] != "2:0.2.0-1.DBA" || got["mysql-shell"] != "2:9.1.0-1.DBA" {
 		t.Fatalf("latest = %v", got)
 	}
-	want := []api.AvailablePackage{{Name: "node-exporter", Repo: "node-exporter1", Latest: "2:1.9.1-1.DBA"},
-		{Name: "mysqld-exporter", Repo: "mysqld-exporter0", Latest: "2:0.21.0-1.DBA"}}
+	want := []api.AvailablePackage{{Name: "node-exporter", Repo: "node-exporter1", Latest: "2:1.9.1-1.DBA", Versions: []string{"2:1.9.1-1.DBA"}, VersionsAt: now},
+		{Name: "mysqld-exporter", Repo: "mysqld-exporter0", Latest: "2:0.21.0-1.DBA", Versions: []string{"2:0.21.0-1.DBA"}, VersionsAt: now}}
 	if !reflect.DeepEqual(inv.Available, want) {
 		t.Fatalf("available = %+v, want %+v", inv.Available, want)
+	}
+	for _, p := range inv.Packages {
+		if p.Name == "mysql" && (!reflect.DeepEqual(p.Versions, []string{"2:8.4.3-1.DBA", "2:8.4.5-1.DBA", "2:8.4.10-1.DBA"}) || !p.VersionsAt.Equal(now)) {
+			t.Fatalf("mysql versions = %v at %v, want oldest first", p.Versions, p.VersionsAt)
+		}
 	}
 	if f.calls != 7 {
 		t.Fatalf("calls = %d, want 7 (mysql, dba-agent, mysql-shell, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)

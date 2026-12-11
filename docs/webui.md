@@ -193,6 +193,9 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/audit` | ✅ | 새 API(7) |
 | `GET /v1/compat` | ✅ | 조회만. 새 Job 화면이 버전 목록에 호환 여부를 표시할 때 쓴다 |
 | `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel`, `PUT /v1/agents/{host}/maintenance` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
+| `GET /v1/agents/{host}/maintenance`, `GET /v1/agents/{host}/versions`, `PUT /v1/agents/{host}/auto-upgrade`, `GET /v1/auto-upgrade` | ✅ | 서버 유지관리([server-maintenance.md](server-maintenance.md)) |
+| `GET/PUT /v1/recommendations`, `DELETE /v1/recommendations/{program}/{repo}` | ✅ | 권장 버전. 쓰기는 모든 env admin |
+| `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
 | `GET/POST /v1/rollouts`, `GET /v1/rollouts/{id}`, `POST /v1/rollouts/{id}/cancel` | ✅ | 롤아웃([package-view.md](package-view.md) 6장). `dry_run` 계획은 viewer도 된다 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
 | `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |
@@ -333,8 +336,8 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 | 화면 | 경로 | 내용 |
 |---|---|---|
-| ① 상세 | `/servers/{host}` | operator면 `수정` 버튼. 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼 |
-| ② 수정 | `/servers/{host}/edit` | 프로그램마다 작업(유지·설치·업그레이드·삭제·중지·시작)을 고른다. 버전 목록은 `pkg_versions` Job 하나(`repos`)로 받고, 백업 도구가 없는 버전(D15)은 고를 수 없다. 엔진 설치는 저장소도 고른다. 유지관리 시간 바꾸기 |
+| ① 상세 | `/servers/{host}` | operator면 `수정` 버튼. 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼. 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간 바꾸기, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용`, `다음 유지관리 시간에 적용`, `예약 취소`, `이번 건 건너뛰기`), 백업 카드(읽기 전용). [server-maintenance.md](server-maintenance.md) |
+| ② 수정 | `/servers/{host}/edit` | 프로그램마다 작업(유지·설치·업그레이드·삭제·중지·시작)을 고른다. 버전 목록은 agent 인벤토리의 목록을 쓰고(최신·권장·사용 중 서버 수 표시), 인벤토리에 없는 저장소만 `pkg_versions` Job으로 묻는다. `지금 다시 조회`. 백업 도구가 없는 버전(D15)은 고를 수 없다. 엔진 설치는 저장소도 고른다 |
 | ③ 요약 | `/servers/{host}/review` | 단계(순서·영향·필요한 남은 시간), 시작 시점(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, 확인 입력, 같은 dbactl 명령 |
 | ④ 진행 | `/changes/{id}` | 단계별 Job 상태와 진행률. 끝날 때까지 3초마다 갱신. `남은 단계 취소` |
 
@@ -346,7 +349,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | 서버 목록 패키지 보기 | `/servers?view=packages` | 서버 한 줄 × 관리하는 패키지 열(엔진, agent, 도구, exporter, 모니터링). 칸은 버전·`↑`(새 빌드)·중지됨·멈춤·`○`(설치 가능)·해당 없음. 패키지·상태로 거르기, CSV |
 | 패키지 목록 | `/packages` | 패키지마다 설치(서버 수와, 설치된 서버마다 칩 `db-dev-01 0.1.0 → 0.1.1`: 업데이트 있음은 노랑, 멈춤은 빨강, 중지됨은 회색)·최신·업데이트 있음·중지·멈춤·설치 가능 서버 수 |
-| 패키지 상세 | `/packages/{name}` | 버전 분포, 서버별 상태. 서버를 골라 작업(설치·업그레이드·중지·시작·삭제)과 버전(고른 서버 중 env가 가장 낮은 서버의 `pkg_versions`)을 정한다. 고른 서버에서 그 작업이 안 되는 수를 "가능 n대 / 제외 m대"로 보여 준다 |
+| 패키지 상세 | `/packages/{name}` | 버전 분포, 권장 버전(저장소마다, 모든 env admin이 바꾼다), 서버별 상태. 서버를 골라 작업(설치·업그레이드·중지·시작·삭제)과 버전(서버들 인벤토리의 목록을 합친 것, 기본은 권장 버전. 없으면 env가 가장 낮은 서버의 `pkg_versions`)을 정한다. 고른 서버에서 그 작업이 안 되는 수를 "가능 n대 / 제외 m대"로 보여 준다 |
 | 롤아웃 확인 | `/packages/{name}/review` | 서버마다 순서·버전·단계·시작·필요한 권한, 빠지는 서버와 이유. 시작 시점(즉시 / 각 서버의 유지관리 시간), 동시 대수, 실패 시 멈춤·계속, env 순서. prod가 있으면 `prod` 입력 |
 | 롤아웃 진행 | `/rollouts/{id}` | 서버별 변경 상태·진행률. 끝날 때까지 3초마다 갱신. `남은 서버 취소` |
 | 변경 | `/changes` | 롤아웃 목록과, 롤아웃에 속하지 않은 서버 변경 목록 |

@@ -397,3 +397,91 @@ func rolloutBlockedTx(ctx context.Context, tx *sql.Tx, changeID, rolloutID strin
 	}
 	return rolloutBlocks(self, maxp, !noOrder, all), nil
 }
+
+func (m *MySQL) SetAutoUpgrade(ctx context.Context, agentID, mode string) error {
+	res, err := m.db.ExecContext(ctx, `UPDATE agents SET auto_upgrade=? WHERE id=?`, mode, agentID)
+	if err != nil {
+		return mapErr(err)
+	}
+	return oneRow(res)
+}
+
+func (m *MySQL) ListEnvAutoUpgrade(ctx context.Context) ([]api.EnvAutoUpgrade, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT env, enabled, updated_by, updated_at FROM env_auto_upgrade ORDER BY env`)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	out := []api.EnvAutoUpgrade{}
+	for rows.Next() {
+		var e api.EnvAutoUpgrade
+		if err := rows.Scan(&e.Env, &e.Enabled, &e.UpdatedBy, &e.UpdatedAt); err != nil {
+			return nil, mapErr(err)
+		}
+		out = append(out, e)
+	}
+	return out, mapErr(rows.Err())
+}
+
+func (m *MySQL) SetEnvAutoUpgrade(ctx context.Context, e api.EnvAutoUpgrade) error {
+	_, err := m.db.ExecContext(ctx, `INSERT INTO env_auto_upgrade (env, enabled, updated_by, updated_at) VALUES (?,?,?,?)
+		ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
+		e.Env, e.Enabled, e.UpdatedBy, ut(e.UpdatedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) ListRecommendations(ctx context.Context) ([]api.Recommendation, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT program, repo, version, set_by, set_at, halted_at, halt_reason
+		FROM package_recommend ORDER BY program, repo`)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	out := []api.Recommendation{}
+	for rows.Next() {
+		var r api.Recommendation
+		var halted sql.NullTime
+		var reason sql.NullString
+		if err := rows.Scan(&r.Program, &r.Repo, &r.Version, &r.SetBy, &r.SetAt, &halted, &reason); err != nil {
+			return nil, mapErr(err)
+		}
+		r.HaltedAt, r.HaltReason = ptrTime(halted), reason.String
+		out = append(out, r)
+	}
+	return out, mapErr(rows.Err())
+}
+
+func (m *MySQL) PutRecommendation(ctx context.Context, r api.Recommendation) error {
+	_, err := m.db.ExecContext(ctx, `INSERT INTO package_recommend (program, repo, version, set_by, set_at, halted_at, halt_reason)
+		VALUES (?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE version=VALUES(version), set_by=VALUES(set_by), set_at=VALUES(set_at),
+		  halted_at=VALUES(halted_at), halt_reason=VALUES(halt_reason)`,
+		r.Program, r.Repo, r.Version, r.SetBy, ut(r.SetAt), nullTime(r.HaltedAt), nullStr(r.HaltReason))
+	return mapErr(err)
+}
+
+func (m *MySQL) DeleteRecommendation(ctx context.Context, program, repo string) error {
+	res, err := m.db.ExecContext(ctx, `DELETE FROM package_recommend WHERE program=? AND repo=?`, program, repo)
+	if err != nil {
+		return mapErr(err)
+	}
+	return oneRow(res)
+}
+
+func (m *MySQL) HaltRecommendation(ctx context.Context, program, repo, version, reason string, at time.Time) (bool, error) {
+	res, err := m.db.ExecContext(ctx, `UPDATE package_recommend SET halted_at=?, halt_reason=?
+		WHERE program=? AND repo=? AND version=? AND halted_at IS NULL`, ut(at), reason, program, repo, version)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, mapErr(err)
+}
+
+// oneRow is ErrNotFound when the statement matched no row (the DSN sets clientFoundRows).
+func oneRow(res sql.Result) error {
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

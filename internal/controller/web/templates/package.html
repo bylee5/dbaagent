@@ -10,6 +10,21 @@
     <p>{{if .Newest}}가장 새 빌드 <b class="mono">{{.Newest}}</b> · {{end}}설치 {{.Installed}}대 · 설치 가능 {{.Missing}}대 · 해당 없음 {{.NA}}대</p>
     {{if .Versions}}<div class="verbar" role="img" aria-label="버전 분포">{{range .Versions}}<span class="vb{{if eq .Version "미설치"}} vb-miss{{end}}" data-flex="{{.Count}}" title="{{.Version}} {{.Count}}대">{{.Version}} · {{.Count}}</span>{{end}}</div>{{end}}
   </section>
+  {{if .Recs}}
+  <section class="card pad-card stack" aria-labelledby="rec-h">
+    <h2 id="rec-h" class="card-h">권장 버전 <span class="muted small">보류 중인 유지관리·롤아웃의 기본 버전, 자동 마이너 업그레이드의 목표</span></h2>
+    {{range .Recs}}
+    <form class="inline-field" data-recommend data-program="{{$.Data.Name}}" data-repo="{{.Repo}}">
+      <span class="mono small">{{.Repo}}</span>
+      {{if .Version}}<b class="mono">{{.Version}}</b> <span class="muted small">{{.By}}</span>{{else}}<span class="muted">없음 (저장소 최신을 권장으로 봄)</span>{{end}}
+      {{if $.Data.CanRec}}<select class="input mono" name="version" aria-label="{{.Repo}} 권장 버전">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        <button type="submit" class="btn sm primary">{{if .Halted}}다시 켜기{{else}}저장{{end}}</button>{{if .Version}} <button type="button" class="btn sm" data-recommend-clear>해제</button>{{end}}{{end}}
+    </form>
+    {{if .Halted}}<p class="err">{{.Halted}}</p>{{end}}
+    {{end}}
+    {{if not .CanRec}}<p class="muted small">바꾸려면 모든 env의 admin이어야 합니다(dbactl recommend set).</p>{{end}}
+  </section>
+  {{end}}
   <form method="get" action="/packages/{{.Name}}" class="search" data-autosubmit>
     <label class="search-g"><span class="muted small">env</span><select name="env" data-autosubmit-select>{{$env := .Env}}
       <option value="">전체</option><option{{if eq $env "prod"}} selected{{end}}>prod</option><option{{if eq $env "stg"}} selected{{end}}>stg</option><option{{if eq $env "dev"}} selected{{end}}>dev</option></select></label>
@@ -17,7 +32,7 @@
       <option value="">해당 서버 전체</option>{{range .States}}<option value="{{.Value}}"{{if eq .Value $st}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <noscript><button class="btn">적용</button></noscript>
   </form>
-  <form method="get" action="/packages/{{.Name}}/review" class="stack" data-pick-form>
+  <form method="get" action="/packages/{{.Name}}/review" class="stack" data-pick-form data-versions="{{.VerJSON}}">
   <div class="table-card scroll">
     <table class="t one">
       <thead><tr>{{if .Picks}}<th scope="col" class="pick"><input type="checkbox" data-pick-all aria-label="모두 선택"></th>{{end}}<th scope="col">서버</th><th scope="col">설치된 버전</th><th scope="col">유지관리 시간</th><th scope="col">진행 중인 변경</th></tr></thead>
@@ -26,7 +41,7 @@
         <tr>{{if $.Data.Picks}}<td class="pick">{{if .Pick}}<input type="checkbox" name="h" value="{{.Agent.Hostname}}" data-pick data-actions="{{.Actions}}" data-repo="{{.Repo}}" data-env="{{.Agent.Env}}" aria-label="{{.Agent.Hostname}} 선택">{{end}}</td>{{end}}
           <th scope="row" class="host"><a href="/servers/{{.Agent.Hostname}}" class="mono">{{.Agent.Hostname}}</a> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span>{{if .Agent.OfflineSince}} <span class="chip bad">오프라인</span>{{end}}</th>
           <td>{{if eq .Cell.State "na"}}<span class="muted" title="{{.Cell.Title}}">해당 없음</span>{{else}}<a href="{{.Cell.Href}}" class="chip {{.Cell.Class}}" title="{{.Cell.Title}}">{{.Cell.Text}}</a>{{end}}</td>
-          <td>매일 {{.Window}}</td>
+          <td>{{.Window}}</td>
           <td>{{with .Active}}<a href="/changes/{{.ID}}" class="mono small">{{.ID}}</a> <span class="chip run">{{changeKo .State}}</span>{{else}}<span class="muted">—</span>{{end}}</td></tr>
       {{else}}
         <tr><td colspan="5" class="empty">조건에 맞는 서버가 없습니다.</td></tr>

@@ -277,3 +277,92 @@ func (m *Mem) SetMaintWindow(_ context.Context, agentID, window string) error {
 	m.agents[agentID] = a
 	return nil
 }
+
+func (m *Mem) SetAutoUpgrade(_ context.Context, agentID, mode string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.agents[agentID]
+	if !ok {
+		return ErrNotFound
+	}
+	a.AutoUpgrade = mode
+	m.agents[agentID] = a
+	return nil
+}
+
+func (m *Mem) ListEnvAutoUpgrade(context.Context) ([]api.EnvAutoUpgrade, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.EnvAutoUpgrade{}
+	for _, e := range []api.Env{api.EnvProd, api.EnvStg, api.EnvDev} {
+		if v, ok := m.envAuto[e]; ok {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+func (m *Mem) SetEnvAutoUpgrade(_ context.Context, e api.EnvAutoUpgrade) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.UpdatedAt = e.UpdatedAt.UTC().Truncate(time.Microsecond)
+	m.envAuto[e.Env] = e
+	return nil
+}
+
+func (m *Mem) ListRecommendations(context.Context) ([]api.Recommendation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.Recommendation{}
+	for _, r := range m.recs {
+		if r.HaltedAt != nil {
+			t := *r.HaltedAt
+			r.HaltedAt = &t
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Program != out[j].Program {
+			return out[i].Program < out[j].Program
+		}
+		return out[i].Repo < out[j].Repo
+	})
+	return out, nil
+}
+
+func (m *Mem) PutRecommendation(_ context.Context, r api.Recommendation) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r.SetAt = r.SetAt.UTC().Truncate(time.Microsecond)
+	if r.HaltedAt != nil {
+		t := r.HaltedAt.UTC().Truncate(time.Microsecond)
+		r.HaltedAt = &t
+	}
+	m.recs[[2]string{r.Program, r.Repo}] = r
+	return nil
+}
+
+func (m *Mem) DeleteRecommendation(_ context.Context, program, repo string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{program, repo}
+	if _, ok := m.recs[k]; !ok {
+		return ErrNotFound
+	}
+	delete(m.recs, k)
+	return nil
+}
+
+func (m *Mem) HaltRecommendation(_ context.Context, program, repo, version, reason string, at time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{program, repo}
+	r, ok := m.recs[k]
+	if !ok || r.Version != version || r.HaltedAt != nil {
+		return false, nil
+	}
+	t := at.UTC().Truncate(time.Microsecond)
+	r.HaltedAt, r.HaltReason = &t, reason
+	m.recs[k] = r
+	return true, nil
+}

@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.24 (2026-12-11)
+- 상태: 초안 v0.5.25 (2026-12-11)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.25 | **서버 유지관리**([server-maintenance.md](server-maintenance.md)): 서버 상세에 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용` / `다음 유지관리 시간에 적용`, 예약 취소), 백업 카드. agent 인벤토리에 저장소별 버전 목록(`versions`)을 실어 버전 목록이 바로 뜬다(최신·권장·사용 중 서버 수). 패키지·저장소마다 **권장 버전**(모든 env admin). **자동 마이너 업그레이드**(기본 꺼짐, env 기본값 + 서버별): 권장 버전이 있는 도구·exporter·모니터링·agent를 유지관리 시간 1시간 전에 예약, dev → stg(3일) → prod(6일), 실패하면 전체 멈춤. 엔진은 나중. 유지관리 시간에 요일(`sat 03:00-06:00`). API `/v1/agents/{host}/maintenance·versions·auto-upgrade`, `/v1/recommendations`, `/v1/auto-upgrade`, dbactl `recommend`·`auto-upgrade`. 메타DB 0015 |
 | v0.5.24 | **패키지 화면·롤아웃**([package-view.md](package-view.md)): 서버 목록 패키지 보기(서버 × 패키지), 패키지 목록·상세, 패키지 하나를 여러 서버에 거는 **롤아웃**(= 서버별 change 묶음, 기본 동시 1대·실패 시 나머지 취소·env 순서 dev → stg → prod, prod가 있으면 `prod` 입력). 롤아웃에서는 엔진 설치·삭제·중지를 막는다. 웹 `변경` 메뉴(`/changes`), 서버 목록 여러 대 업데이트는 롤아웃 확인 화면으로. 웹 `POST /v1/jobs`는 backup·restore·restore_test·pkg_versions만(패키지 작업은 change·롤아웃으로, 예약은 그대로). catalog에 mysqltop·mongodbtop(도구), **datadog-agent**(모니터링: API 키는 controller vault에 하나, site는 `datadog.site` 하나, 설치·업그레이드 Job 동안만 agent에 내줌, conf.d는 관리하지 않음). API `/v1/rollouts`, `/v1/datadog`, dbactl `rollout`·`datadog`. 메타DB 0013(rollouts)·0014(global_secrets) |
 | v0.5.23 | **서버 수정**([server-edit.md](server-edit.md)): 서버 한 대의 프로그램마다 설치·업그레이드·삭제·중지·시작을 골라 **change** 하나로 즉시 또는 그 서버의 유지관리 시간(기본 매일 03:00-06:00 KST, 서버마다 바꿈)에 실행한다. 단계는 정해진 순서로 하나씩, 앞 단계가 실패하면 나머지는 취소. 새 Job `tool_install`·`tool_remove`·`exporter_remove`·`service`·`engine_remove`(5.1), `exporter_install`이 mysqld_exporter·mongodb_exporter도 설치, `pkg_versions`가 여러 저장소를 한 번에. 의도한 중지는 인벤토리 `stopped`로 와서 문제·알림·http_sd에서 빠진다. API `/v1/changes`, `PUT /v1/agents/{host}/maintenance`, dbactl `change`·`agent maintenance`, 웹 서버 상세·수정·요약·진행 화면. 메타DB 0012 |
 | v0.5.22 | **`tool_update` Job**(5.1): 엔진과 함께 설치한 도구(mysql-shell, mongodb-tools, mongosh)를 엔진 update 없이 올린다. 백업 도구는 D15 최소 버전 아래로 내려가지 않고, 인스턴스 잠금을 잡아 실행 중인 백업·복구와 겹치지 않는다. 인벤토리 `latest`에 도구도 포함, 웹 서버 화면에 "도구 업데이트" |

@@ -47,7 +47,7 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 		installed[name] = n
 		p := api.InstalledPackage{Name: name, EVR: n.EVR(), Arch: n.Arch}
 		if repo := RepoOf(name, *n); repo != "" && c.Latest != nil {
-			p.Latest = c.Latest.Lookup(ctx, repo, name)
+			p.Latest, p.Versions, p.VersionsAt = c.Latest.List(ctx, repo, name)
 		}
 		inv.Packages = append(inv.Packages, p)
 	}
@@ -90,8 +90,8 @@ func (c Collector) available(ctx context.Context, installed map[string]*pkgmgr.N
 		if engine != "" && installed[engine] == nil {
 			return
 		}
-		if evr := c.Latest.Lookup(ctx, repo, pkg); evr != "" {
-			out = append(out, api.AvailablePackage{Name: pkg, Repo: repo, Latest: evr})
+		if evr, all, at := c.Latest.List(ctx, repo, pkg); evr != "" {
+			out = append(out, api.AvailablePackage{Name: pkg, Repo: repo, Latest: evr, Versions: all, VersionsAt: at})
 		}
 	}
 	for _, e := range catalog.Exporters {

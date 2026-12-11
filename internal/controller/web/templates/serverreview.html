@@ -21,7 +21,7 @@
   <p class="muted small">앞 단계가 성공해야 다음 단계를 시작합니다. 한 단계라도 실패·만료되면 남은 단계는 취소됩니다. 끝난 단계를 되돌리지는 않습니다.</p>
   <section class="card pad-card">
     <form class="stack" data-apply>
-      <fieldset class="stack"><legend class="fh">시작 시점 · 유지관리 시간 매일 {{.Window}} (KST)</legend>
+      <fieldset class="stack"><legend class="fh">시작 시점 · 유지관리 시간 {{.Window}} (KST)</legend>
         {{range .When}}
         <label><input type="radio" name="when" value="{{.Value}}"{{if .Selected}} checked{{end}}{{if .Disabled}} disabled{{end}}> <b>{{.Label}}</b> <span class="muted">{{.Detail}}</span>
           {{range .Blocks}}<br><span class="t-bad small">{{.}}</span>{{end}}</label>

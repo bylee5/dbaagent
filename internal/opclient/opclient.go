@@ -461,6 +461,52 @@ func (c *Client) CancelRollout(ctx context.Context, id string) (api.Rollout, err
 	return out, c.do(ctx, http.MethodPost, "/v1/rollouts/"+url.PathEscape(id)+"/cancel", nil, &out)
 }
 
+// Maintenance returns a server's maintenance card: window, automatic upgrade and pending
+// maintenance (docs/server-maintenance.md 3, 4).
+func (c *Client) Maintenance(ctx context.Context, host string) (api.MaintenanceInfo, error) {
+	var out api.MaintenanceInfo
+	return out, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(host)+"/maintenance", nil, &out)
+}
+
+// Versions returns a server's version lists from its inventory.
+func (c *Client) Versions(ctx context.Context, host string) ([]api.VersionList, error) {
+	var out []api.VersionList
+	return out, c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(host)+"/versions", nil, &out)
+}
+
+// SetAutoUpgrade sets a server's automatic minor upgrade: on, off or env.
+func (c *Client) SetAutoUpgrade(ctx context.Context, host, mode string) (api.MaintenanceInfo, error) {
+	var out api.MaintenanceInfo
+	return out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(host)+"/auto-upgrade", api.AutoUpgradeRequest{Mode: mode}, &out)
+}
+
+// EnvAutoUpgrade lists the envs' defaults.
+func (c *Client) EnvAutoUpgrade(ctx context.Context) ([]api.EnvAutoUpgrade, error) {
+	var out []api.EnvAutoUpgrade
+	return out, c.do(ctx, http.MethodGet, "/v1/auto-upgrade", nil, &out)
+}
+
+// SetEnvAutoUpgrade sets an env's default (admin in that env).
+func (c *Client) SetEnvAutoUpgrade(ctx context.Context, env api.Env, on bool) (api.EnvAutoUpgrade, error) {
+	var out api.EnvAutoUpgrade
+	return out, c.do(ctx, http.MethodPut, "/v1/envs/"+url.PathEscape(string(env))+"/auto-upgrade", api.EnvAutoUpgrade{Enabled: on}, &out)
+}
+
+func (c *Client) Recommendations(ctx context.Context) ([]api.Recommendation, error) {
+	var out []api.Recommendation
+	return out, c.do(ctx, http.MethodGet, "/v1/recommendations", nil, &out)
+}
+
+// Recommend sets the recommended version of a program (admin in every env).
+func (c *Client) Recommend(ctx context.Context, req api.RecommendRequest) (api.Recommendation, error) {
+	var out api.Recommendation
+	return out, c.do(ctx, http.MethodPut, "/v1/recommendations", req, &out)
+}
+
+func (c *Client) ClearRecommendation(ctx context.Context, program, repo string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/recommendations/"+url.PathEscape(program)+"/"+url.PathEscape(repo), nil, nil)
+}
+
 // SetMaintenance sets a server's maintenance window; "" restores the default.
 func (c *Client) SetMaintenance(ctx context.Context, host, window string) (map[string]string, error) {
 	var out map[string]string

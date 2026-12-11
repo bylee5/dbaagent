@@ -277,7 +277,7 @@ const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, cert
 	pending_serial, pending_not_after, enrolled_at, last_seen, offline_since`
 
 // agentSelect adds the columns UpsertAgent never writes.
-const agentSelect = agentCols + `, inventory, inventory_at, address, maint_window`
+const agentSelect = agentCols + `, inventory, inventory_at, address, maint_window, auto_upgrade`
 
 type scanner interface{ Scan(...any) error }
 
@@ -286,7 +286,7 @@ func scanAgent(s scanner) (api.Agent, error) {
 	var seen, notAfter, pendNotAfter, offline, invAt sql.NullTime
 	var inv []byte
 	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &notAfter,
-		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt, &a.Address, &a.MaintWindow)
+		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt, &a.Address, &a.MaintWindow, &a.AutoUpgrade)
 	if err == nil && len(inv) > 0 {
 		a.Inventory = &api.Inventory{}
 		if jerr := json.Unmarshal(inv, a.Inventory); jerr != nil {

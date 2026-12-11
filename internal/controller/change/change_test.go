@@ -34,6 +34,47 @@ func TestParseWindow(t *testing.T) {
 	if w.Length() != 3*time.Hour || w.String() != "23:00-02:00" {
 		t.Errorf("23:00-02:00: length %v, string %s", w.Length(), w)
 	}
+	for in, want := range map[string][2]string{
+		"sat 03:00-06:00":                         {"sat 03:00-06:00", "토 03:00-06:00"},
+		"Thu,MON 02:00-04:00":                     {"mon,thu 02:00-04:00", "월·목 02:00-04:00"},
+		"sun,mon,tue,wed,thu,fri,sat 03:00-06:00": {"03:00-06:00", "매일 03:00-06:00"},
+		"03:00-06:00":                             {"03:00-06:00", "매일 03:00-06:00"},
+	} {
+		w, err := ParseWindow(in)
+		if err != nil || w.String() != want[0] || w.Ko() != want[1] {
+			t.Errorf("%q: %q %q %v, want %q", in, w.String(), w.Ko(), err, want)
+		}
+	}
+	for _, s := range []string{"sat", "xyz 03:00-06:00", "sat,, 03:00-06:00"} {
+		if _, err := ParseWindow(s); err == nil {
+			t.Errorf("%q: want an error", s)
+		}
+	}
+}
+
+func TestWindowNextDays(t *testing.T) {
+	sat, _ := ParseWindow("sat 03:00-06:00")
+	monThu, _ := ParseWindow("mon,thu 02:00-04:00")
+	satNight, _ := ParseWindow("sat 23:00-02:00")
+	for _, c := range []struct {
+		w          Window
+		now        string // 2026-12-11 is a Friday
+		start, end string
+		inside     bool
+	}{
+		{sat, "2026-12-11 15:00", "2026-12-12 03:00", "2026-12-12 06:00", false},
+		{sat, "2026-12-12 04:00", "2026-12-12 04:00", "2026-12-12 06:00", true},
+		{sat, "2026-12-12 05:45", "2026-12-19 03:00", "2026-12-19 06:00", false},
+		{monThu, "2026-12-11 15:00", "2026-12-14 02:00", "2026-12-14 04:00", false},
+		{monThu, "2026-12-14 05:00", "2026-12-17 02:00", "2026-12-17 04:00", false},
+		{satNight, "2026-12-13 01:00", "2026-12-13 01:00", "2026-12-13 02:00", true}, // Sunday 01:00, started Saturday
+	} {
+		got := c.w.Next(at(c.now), kst)
+		if !got.Start.Equal(at(c.start)) || !got.End.Equal(at(c.end)) || got.Now != c.inside {
+			t.Errorf("%s at %s: got %s~%s now=%v, want %s~%s now=%v", c.w, c.now,
+				got.Start.In(kst).Format("01-02 15:04"), got.End.In(kst).Format("01-02 15:04"), got.Now, c.start, c.end, c.inside)
+		}
+	}
 }
 
 func TestWindowNext(t *testing.T) {

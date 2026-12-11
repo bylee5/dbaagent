@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,12 +56,21 @@ type Latest struct {
 
 type latestEntry struct {
 	evr  string
+	all  []string  // every build, oldest first
+	at   time.Time // when the repository last answered
 	next time.Time // when to ask again
 }
 
 // Lookup returns the newest EVR of name in repo, "" when unknown. A failed lookup keeps the
 // last answer until the retry.
 func (l *Latest) Lookup(ctx context.Context, repo, name string) string {
+	evr, _, _ := l.List(ctx, repo, name)
+	return evr
+}
+
+// List returns the newest EVR of name in repo, every build there (oldest first) and when the
+// repository gave that answer (docs/server-maintenance.md 5). Zero values when unknown.
+func (l *Latest) List(ctx context.Context, repo, name string) (string, []string, time.Time) {
 	now := time.Now
 	if l.Now != nil {
 		now = l.Now
@@ -73,7 +83,7 @@ func (l *Latest) Lookup(ctx context.Context, repo, name string) string {
 	}
 	e, ok := l.seen[key]
 	if ok && now().Before(e.next) {
-		return e.evr
+		return e.evr, e.all, e.at
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -81,24 +91,27 @@ func (l *Latest) Lookup(ctx context.Context, repo, name string) string {
 	if err != nil {
 		e.next = now().Add(orDur(l.Retry, LatestRetry))
 		l.seen[key] = e
-		return e.evr
+		return e.evr, e.all, e.at
 	}
 	if len(vs) == 0 {
 		// the repository answered without the package (not published yet): an answer, not a
 		// failure, so it is asked again with the others rather than every retry
-		e = latestEntry{next: now().Add(orDur(l.Every, LatestEvery))}
+		e = latestEntry{at: now(), next: now().Add(orDur(l.Every, LatestEvery))}
 		l.seen[key] = e
-		return ""
+		return "", nil, e.at
 	}
-	newest := vs[0]
-	for _, v := range vs[1:] {
-		if pkgmgr.Vercmp(v.EVR(), newest.EVR()) > 0 {
-			newest = v
+	seen := map[string]bool{}
+	var all []string
+	for _, v := range vs {
+		if evr := v.EVR(); !seen[evr] {
+			seen[evr] = true
+			all = append(all, evr)
 		}
 	}
-	e = latestEntry{evr: newest.EVR(), next: now().Add(orDur(l.Every, LatestEvery))}
+	sort.Slice(all, func(i, j int) bool { return pkgmgr.Vercmp(all[i], all[j]) < 0 })
+	e = latestEntry{evr: all[len(all)-1], all: all, at: now(), next: now().Add(orDur(l.Every, LatestEvery))}
 	l.seen[key] = e
-	return e.evr
+	return e.evr, e.all, e.at
 }
 
 func orDur(d, def time.Duration) time.Duration {

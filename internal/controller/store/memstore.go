@@ -23,6 +23,8 @@ type Mem struct {
 	runs     map[string]*api.ScheduleRun
 	changes  map[string]*api.Change
 	rollouts map[string]*api.Rollout
+	envAuto  map[api.Env]api.EnvAutoUpgrade
+	recs     map[[2]string]api.Recommendation
 	secs     []SecretRecord
 	gsecs    []SecretRecord // controller secrets
 	compat   map[[2]string]api.CompatRule
@@ -39,6 +41,8 @@ func NewMem() *Mem {
 		runs:     map[string]*api.ScheduleRun{},
 		changes:  map[string]*api.Change{},
 		rollouts: map[string]*api.Rollout{},
+		envAuto:  map[api.Env]api.EnvAutoUpgrade{},
+		recs:     map[[2]string]api.Recommendation{},
 		tokens:   map[string]*EnrollToken{},
 		agents:   map[string]api.Agent{},
 		jobs:     map[string]*api.Job{},
@@ -87,8 +91,9 @@ func (m *Mem) UpsertAgent(_ context.Context, a api.Agent) error {
 	}
 	if old, ok := m.agents[a.ID]; ok { // like MySQL: the upsert does not touch these
 		a.Inventory, a.InventoryAt, a.Address, a.MaintWindow = old.Inventory, old.InventoryAt, old.Address, old.MaintWindow
+		a.AutoUpgrade = old.AutoUpgrade
 	} else {
-		a.Inventory, a.InventoryAt, a.Address, a.MaintWindow = nil, nil, "", ""
+		a.Inventory, a.InventoryAt, a.Address, a.MaintWindow, a.AutoUpgrade = nil, nil, "", "", ""
 	}
 	m.agents[a.ID] = a
 	return nil

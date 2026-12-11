@@ -13,9 +13,79 @@
       <dt>주소·OS</dt><dd>{{if .Agent.Address}}<span class="mono">{{.Agent.Address}}</span> · {{end}}{{.OS}}</dd>
       <dt>마지막 연락</dt><dd>{{if .Agent.OfflineSince}}<span class="t-bad">오프라인</span> · {{end}}<span title="{{utc .Agent.LastSeen}}">{{when .Agent.LastSeen}}</span></dd>
       <dt>agent</dt><dd>{{.Agent.AgentVersion}}</dd>
-      <dt>유지관리 시간</dt><dd>매일 {{.Window}} (KST){{if not .WindowSet}} <span class="muted">· 기본값</span>{{end}}</dd>
     </dl>
   </section>
+  {{with .Maint}}
+  <section class="card pad-card stack" aria-labelledby="maint-h">
+    <h2 id="maint-h" class="card-h">유지관리</h2>
+    <div class="maint-grid">
+      <div><span class="muted small">자동 마이너 업그레이드</span>
+        <form class="inline" data-auto-upgrade="{{$.Data.Agent.Hostname}}">
+          <b data-auto-label{{if .Info.AutoEffective}} class="t-ok"{{end}}>{{.AutoLabel}}</b>
+          {{if .CanAuto}}<button type="button" class="btn sm" data-auto-edit>바꾸기</button>
+          <span data-auto-form hidden><select class="input" name="mode" aria-label="자동 마이너 업그레이드">{{range .AutoOptions}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+            <button type="submit" class="btn sm primary">저장</button></span>{{end}}
+        </form>
+        <span class="muted small">권장 버전으로, 유지관리 시간 1시간 전에 예약 · 엔진 제외</span></div>
+      <div><span class="muted small">유지관리 시간 (KST)</span>
+        <form class="inline" method="post" action="/api/v1/agents/{{$.Data.Agent.Hostname}}/maintenance" data-maint="{{$.Data.Agent.Hostname}}">
+          <b>{{.Info.WindowKo}}</b>{{if not .Info.WindowSet}} <span class="muted small">기본값</span>{{end}}
+          {{if $.Data.CanOperate}}<button type="button" class="btn sm" data-maint-edit>바꾸기</button>
+          <span data-maint-form hidden><input class="input mono" name="window" value="{{.Info.Window}}" size="20" aria-label="유지관리 시간: [요일 ]HH:MM-HH:MM, 예 sat 03:00-06:00">
+            <button type="submit" class="btn sm primary">저장</button> <button type="button" class="btn sm" data-maint-default>기본값으로</button>
+            <span class="muted small">예: 03:00-06:00(매일), sat 03:00-06:00, mon,thu 02:00-04:00</span></span>{{end}}
+        </form></div>
+      <div><span class="muted small">다음 유지관리</span><b>{{.Next}}</b></div>
+      <div><span class="muted small">env 순서</span><b>{{.EnvOrder}}</b></div>
+    </div>
+    <p class="small">보류 중 {{.Offered}}건 · 예약·진행 {{.Scheduled}}건</p>
+  </section>
+  <form method="get" action="/servers/{{$.Data.Agent.Hostname}}/review" class="stack" data-pending>
+    <div class="head-row">
+      <h2>보류 중인 유지관리 <span class="muted">({{len .Pending}})</span></h2>
+      {{if .Offered}}{{if $.Data.CanOperate}}<span class="head-actions">
+        <button class="btn" name="when" value="now" data-pending-go disabled>지금 적용</button>
+        <button class="btn primary" name="when" value="maintenance" data-pending-go disabled>다음 유지관리 시간에 적용</button></span>{{end}}{{end}}
+    </div>
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col" class="pick"><span class="sr-only">선택</span></th><th scope="col">프로그램</th><th scope="col">종류</th><th scope="col">내용</th><th scope="col">상태</th><th scope="col">적용 날짜</th></tr></thead>
+        <tbody>
+        {{range .Pending}}
+          <tr>
+            <td class="pick">{{if .Pickable}}<input type="checkbox" name="a.{{.Program}}" value="update" data-pending-pick aria-label="{{.Program}} 선택">{{end}}</td>
+            <th scope="row" class="mono">{{.Program}}</th><td>{{.KindLabel}}</td>
+            <td><span class="mono">{{.From}}</span> →
+              {{if .Pickable}}<select class="input mono" name="v.{{.Program}}" aria-label="{{.Program}} 버전">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</option>{{end}}</select>
+              {{else}}<span class="mono">{{.To}}</span>{{if .Recommended}} <span class="chip">권장</span>{{end}}{{end}}</td>
+            <td><span class="chip {{.StateClass}}">{{.StateLabel}}</span></td>
+            <td>{{if .When}}{{.When}}{{else}}<span class="muted">—</span>{{end}}
+              {{if .ChangeID}} <a href="/changes/{{.ChangeID}}" class="mono small">{{.ChangeID}}</a>
+                {{if $.Data.CanOperate}}{{if eq .State "scheduled"}} <button type="button" class="btn sm" data-cancel-change="{{.ChangeID}}">예약 취소</button>{{end}}
+                {{if eq .State "auto"}} <button type="button" class="btn sm" data-cancel-change="{{.ChangeID}}">이번 건 건너뛰기</button>{{end}}{{end}}{{end}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="6" class="empty">보류 중인 유지관리가 없습니다. 모든 프로그램이 권장(또는 저장소 최신) 버전입니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small">버튼을 누르면 요약 화면에서 단계·다운타임을 확인한 뒤 적용합니다. 설치·삭제·중지 같은 다른 작업은 <a href="/servers/{{$.Data.Agent.Hostname}}/edit">수정</a>에서 합니다.</p>
+  </form>
+  {{with .Backup}}
+  <section class="card pad-card" aria-labelledby="backup-h">
+    <h2 id="backup-h" class="card-h">백업 <span class="muted small">{{.Engine}}</span></h2>
+    <dl class="kv">
+      <dt>정책</dt><dd>{{if .Disabled}}<span class="chip off">꺼짐</span> {{end}}{{.Policy}}{{if not .Custom}} <span class="muted">· 기본값</span>{{end}} <a href="/policies" class="small">정책 보기</a></dd>
+      {{if .PITR}}<dt>PITR</dt><dd>{{.PITR}}</dd>{{end}}
+      <dt>마지막 성공</dt><dd>{{if .Last}}{{.Last}}{{else}}<span class="muted">없음</span>{{end}}</dd>
+      {{if .Next}}<dt>다음 백업</dt><dd>{{.Next}}</dd>{{end}}
+    </dl>
+    {{if .Overlap}}<p class="warn-note small">{{.Overlap}}</p>{{end}}
+  </section>
+  {{end}}
+  {{end}}
+  <h2>프로그램</h2>
   <div class="table-card scroll">
     <table class="t">
       <thead><tr><th scope="col">프로그램</th><th scope="col">종류</th><th scope="col">설치된 버전</th><th scope="col">저장소 최신</th><th scope="col">상태</th></tr></thead>

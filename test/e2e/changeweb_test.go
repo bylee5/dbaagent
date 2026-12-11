@@ -124,7 +124,11 @@ func TestServerChangeWeb(t *testing.T) {
 	// ② edit: install node_exporter 1.8.2 from the version list the agent sent
 	do(chromedp.Click(chromedp.CSS(`a[href="/servers/db-web/edit"]`)))
 	until("edit", `location.pathname === '/servers/db-web/edit'`)
+	// the list comes from the inventory, without asking the agent (docs/server-maintenance.md 5)
 	until("versions", `[...document.querySelectorAll('select[name="v.node_exporter"] option')].some(o => o.value.includes('1.8.2'))`)
+	if v := eval(`(JSON.parse(document.querySelector('[data-edit]').dataset.versions)['node-exporter1'] || {versions: []}).versions.map(v => v.evr).join(' ')`); !strings.Contains(v, "1.8.2") || !strings.Contains(v, "1.9.1") {
+		t.Errorf("node-exporter1 not in the page's version lists: %q", v)
+	}
 	eval(`(() => { const a = document.querySelector('select[name="a.node_exporter"]'); a.value = 'install';
 		a.dispatchEvent(new Event('change', {bubbles: true}));
 		const v = document.querySelector('select[name="v.node_exporter"]');
@@ -182,13 +186,43 @@ func TestServerChangeWeb(t *testing.T) {
 	do(chromedp.Navigate(base + "/servers?view=packages&pkg=mongosh&pst=missing"))
 	until("package filter 2", `document.querySelector('table.pk a[href="/servers/db-web"]')`)
 
-	// the maintenance window: a stop for the next window waits, and can be canceled
-	do(chromedp.Navigate(base + "/servers/db-web/edit"))
-	until("edit 2", `document.querySelector('[data-maint-edit]')`)
+	// pending maintenance (docs/server-maintenance.md 4): node_exporter 1.8.2 → 1.9.1, the
+	// recommended version first; the buttons go to the review with the start time chosen
+	if _, err := e.op.Recommend(e.ctx, api.RecommendRequest{Program: "node_exporter", Version: "1.9.1"}); err != nil {
+		t.Fatal(err)
+	}
+	do(chromedp.Navigate(base + "/servers/db-web"))
+	until("pending", `document.querySelector('[data-pending] input[name="a.node_exporter"]')`)
+	if b := body(); !strings.Contains(b, "사용 가능") || !strings.Contains(b, "1.9.1 · 최신 · 권장") || !strings.Contains(b, "다음 유지관리") {
+		t.Fatalf("pending: %.1500s", b)
+	}
+	if eval(`String(document.querySelector('[data-pending-go]').disabled)`) != "true" {
+		t.Error("apply enabled with nothing picked")
+	}
+	shoot("5c-detail-pending")
+	eval(`(() => { const c = document.querySelector('[data-pending] input[name="a.node_exporter"]'); c.checked = true;
+		c.dispatchEvent(new Event('change', {bubbles: true})); return ''; })()`)
+	do(chromedp.Click(chromedp.CSS(`[data-pending-go][value=maintenance]`)))
+	until("pending review", `location.pathname === '/servers/db-web/review'`)
+	if b := body(); !strings.Contains(b, "업그레이드") || !strings.Contains(b, "1.9.1") ||
+		eval(`String(document.querySelector('input[name=when][value=maintenance]').checked)`) != "true" {
+		t.Fatalf("pending review: %.1200s", b)
+	}
+	// the package page shows the recommendation
+	do(chromedp.Navigate(base + "/packages/node_exporter"))
+	until("recommendation", `document.body.innerText.includes('권장 버전') && document.body.innerText.includes('node-exporter1')`)
+	shoot("5d-package-recommended")
+
+	// the maintenance window, on the detail page: a stop for the next window waits, and can be
+	// canceled
+	do(chromedp.Navigate(base + "/servers/db-web"))
+	until("detail 2", `document.querySelector('[data-maint-edit]')`)
 	eval(`(() => { document.querySelector('[data-maint-edit]').click();
-		const w = document.querySelector('[data-maint] input[name=window]'); w.value = '02:00-04:30';
+		const w = document.querySelector('[data-maint] input[name=window]'); w.value = 'sat,sun 02:00-04:30';
 		document.querySelector('[data-maint] button[type=submit]').click(); return ''; })()`)
-	until("window saved", `document.body.innerText.includes('02:00-04:30') && !document.body.innerText.includes('기본값')`)
+	until("window saved", `document.body.innerText.includes('토·일 02:00-04:30')`)
+	do(chromedp.Navigate(base + "/servers/db-web/edit"))
+	until("edit 2", `document.querySelector('select[name="a.node_exporter"]')`)
 	eval(`(() => { const a = document.querySelector('select[name="a.node_exporter"]'); a.value = 'stop';
 		a.dispatchEvent(new Event('change', {bubbles: true})); return ''; })()`)
 	do(chromedp.Click(chromedp.CSS(`form[data-edit] button.primary`)))
