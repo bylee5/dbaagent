@@ -24,12 +24,19 @@ const (
 	JobToolUpdate      = "tool_update"
 	JobMajorUpgrade    = "major_upgrade"
 	JobPkgVersions     = "pkg_versions"
+	// server changes (docs/server-edit.md)
+	JobToolInstall    = "tool_install"
+	JobToolRemove     = "tool_remove"
+	JobExporterRemove = "exporter_remove"
+	JobService        = "service"
+	JobEngineRemove   = "engine_remove"
 )
 
 var knownTypes = map[string]bool{
 	JobNoop: true, JobInstall: true, JobUpdate: true, JobBackup: true, JobRestore: true,
 	JobRestoreTest: true, JobExporterInstall: true, JobExporterUpdate: true,
 	JobAgentUpdate: true, JobToolUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
+	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -59,8 +66,16 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 	prod := env == api.EnvProd
 
 	switch jobType {
-	case JobInstall, JobUpdate, JobExporterInstall, JobExporterUpdate, JobAgentUpdate, JobToolUpdate:
+	case JobInstall, JobUpdate, JobExporterInstall, JobExporterUpdate, JobAgentUpdate, JobToolUpdate,
+		JobToolInstall, JobToolRemove, JobExporterRemove:
 		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "changes packages"}, nil
+
+	case JobService:
+		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "stops or starts a service"}, nil
+
+	case JobEngineRemove:
+		// the data stays, but the server is gone until someone installs it again
+		return Requirement{MinRole: api.RoleAdmin, NeedConfirm: true, Reason: "removes the database server"}, nil
 
 	case JobMajorUpgrade:
 		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: true, Reason: "major upgrade"}
@@ -123,7 +138,7 @@ func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && wan
 // change data or engines irreversibly and are always created per host, with confirm.
 func Schedulable(jobType string) error {
 	switch jobType {
-	case JobRestore, JobMajorUpgrade:
+	case JobRestore, JobMajorUpgrade, JobEngineRemove:
 		return fmt.Errorf("%s cannot be scheduled; create a job per host (not_before can delay it)", jobType)
 	}
 	if !knownTypes[jobType] {

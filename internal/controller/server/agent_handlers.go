@@ -32,6 +32,7 @@ func (s *Server) AgentHandler() http.Handler {
 	mux.Handle("POST /v1/agents/{id}/backups", s.requireAgent(s.handleAgentPutBackup))
 	mux.Handle("GET /v1/agents/{id}/backup-policy", s.requireAgent(s.handleAgentBackupPolicy))
 	mux.Handle("GET /v1/agents/{id}/jobs/{job_id}/source/objects", s.requireAgent(s.handleAgentSourceObjects))
+	mux.Handle("GET /v1/agents/{id}/jobs/{job_id}/datadog", s.requireAgent(s.handleAgentDatadog))
 	mux.Handle("GET /v1/agents/{id}/jobs/{job_id}/source/url", s.requireAgent(s.handleAgentSourceURL))
 	mux.Handle("POST /v1/agents/{id}/config-changes", s.requireAgent(s.handleAgentConfigChange))
 	return mux
@@ -217,8 +218,17 @@ func (s *Server) handleNextJob(w http.ResponseWriter, r *http.Request) {
 			s.storeErr(w, err)
 			return
 		}
+		if j != nil && j.ChangeID != "" {
+			if reason := s.changeDenied(r.Context(), *j); reason != "" {
+				s.denyChangeStep(r.Context(), *j, reason)
+				continue
+			}
+		}
 		if j != nil {
 			s.log.Info("job handed out", "job", j.ID, "type", j.Type, "agent", a.ID)
+			if j.ChangeID != "" {
+				s.settleChange(r.Context(), j.ChangeID) // pending -> running
+			}
 			writeJSON(w, http.StatusOK, j)
 			return
 		}
@@ -271,6 +281,9 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 			if j.RunID != "" {
 				s.haltRun(ctx, j)
 			}
+		}
+		if j.ChangeID != "" {
+			s.settleChange(ctx, j.ChangeID)
 		}
 	}
 	if err := s.store.AppendJobEvent(ctx, id, ev); err != nil {

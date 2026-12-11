@@ -184,69 +184,59 @@ document.addEventListener('DOMContentLoaded', function () {
   update();
 });
 
-var bulkLabels = { agent_update: 'agent 업데이트', update: '엔진 업데이트', tool_update: '도구 업데이트', backup: '백업 실행' };
+var bulkLabels = { agent_update: 'agent 업데이트', update: '엔진 업데이트', backup: '백업 실행' };
 
-// openBulk shows what will be created: updates become one schedule per env (and engine),
-// run now, one host at a time, stopping at the first failure (docs/webui.md 6.1).
+// rolloutURL is the rollout review page for program updated on hosts (docs/package-view.md 5.3).
+function rolloutURL(program, hosts) {
+  var q = new URLSearchParams();
+  q.set('a', 'update');
+  hosts.forEach(function (h) { q.append('h', h); });
+  return '/packages/' + encodeURIComponent(program) + '/review?' + q.toString();
+}
+
+// openBulk acts on the servers picked in the list. Updates become rollouts: the review page
+// of one, or a choice when the servers run different engines. A backup is one job per server.
 function openBulk(kind, hosts) {
   var d = $('#bulk-dialog');
   if (!d || !hosts.length) return;
-  var confirmEnvs = (d.dataset.confirmEnvs || '').split(',').filter(Boolean);
-  var now = new Date();
-  var plans = {};
-  var skipped = [];
+  var groups = {}, skipped = [];
   hosts.forEach(function (h) {
     if (kind !== 'agent_update' && !h.engine) { skipped.push(h.host); return; }
-    var k = kind === 'agent_update' || kind === 'tool_update' ? h.env : h.env + '/' + h.engine;
-    if (!plans[k]) plans[k] = { env: h.env, engine: h.engine, hosts: [] };
-    plans[k].hosts.push(h.host);
+    var k = kind === 'agent_update' ? 'dba-agent' : h.engine;
+    (groups[k] = groups[k] || []).push(h.host);
   });
-  var list = Object.keys(plans).map(function (k) { return plans[k]; });
+  var keys = Object.keys(groups);
+  if (kind !== 'backup' && keys.length === 1 && !skipped.length) {
+    location.href = rolloutURL(keys[0], groups[keys[0]]);
+    return;
+  }
   $('[data-bulk-title]', d).textContent = bulkLabels[kind] + ' · ' + hosts.length + '대';
   $('[data-bulk-desc]', d).textContent = kind === 'backup'
     ? '서버마다 backup Job을 지금 만듭니다.'
-    : 'env마다 예약을 하나씩 만들어 지금 실행합니다. 한 번에 1대씩, 실패하면 멈춥니다. 버전은 저장소의 최신입니다.' +
-      (kind === 'tool_update' ? ' 서버에 설치된 도구(mysql-shell, mongodb-tools, mongosh)를 모두 올리고, DB는 다시 시작하지 않습니다.' : '');
+    : '엔진마다 롤아웃을 하나씩 만듭니다. 확인 화면에서 시작 시점과 진행 방식을 고릅니다.';
   var box = $('[data-bulk-plan]', d);
-  while (box.firstChild) box.removeChild(box.firstChild);
-  list.forEach(function (p) {
-    p.name = 'web-' + kind.replace('_', '-') + '-' + p.env + (kind === 'update' ? '-' + p.engine : '') + '-' + stamp(now);
-    var rows = [el('div', {}, [el('span', { class: 'chip env-' + p.env, text: p.env }),
-      kind === 'backup' ? null : el('span', { class: 'mono', text: p.name })]),
-      el('div', { class: 'hosts mono small', text: p.hosts.join(', ') })];
-    if (kind !== 'backup' && confirmEnvs.indexOf(p.env) >= 0) {
-      p.input = el('input', { class: 'input mono', placeholder: p.name, 'aria-label': p.env + ' 확인' });
-      rows.push(el('label', { class: 'field' }, [el('span', { class: 'small', text: p.env + '는 예약 이름을 그대로 입력해야 만들어집니다' }), p.input]));
-    }
+  clearNode(box);
+  keys.forEach(function (k) {
+    var rows = [el('div', {}, [el('b', { class: 'mono', text: k }), ' · ' + groups[k].length + '대']),
+      el('div', { class: 'hosts mono small', text: groups[k].join(', ') })];
+    if (kind !== 'backup') rows.push(el('a', { class: 'btn sm primary', href: rolloutURL(k, groups[k]), text: k + ' 확인 →' }));
     box.appendChild(el('div', { class: 'plan' }, rows));
   });
   if (skipped.length) box.appendChild(el('p', { class: 'muted small', text: '엔진이 없어 빠지는 서버: ' + skipped.join(', ') }));
   var go = $('[data-bulk-go]', d);
   var err = $('[data-bulk-error]', d);
   err.hidden = true;
-  function ready() {
-    go.disabled = !list.length || list.some(function (p) { return p.input && p.input.value.trim() !== p.name; });
-  }
-  box.oninput = ready;
-  ready();
+  go.hidden = kind !== 'backup';
+  go.disabled = !keys.length;
   go.onclick = function () {
     go.disabled = true;
-    var at = new Date().toISOString();
     var calls = [];
-    list.forEach(function (p) {
-      if (kind === 'backup') {
-        p.hosts.forEach(function (h) {
-          calls.push(function () { return api('POST', '/v1/jobs', { hostname: h, type: 'backup', params: { engine: p.engine } }); });
-        });
-      } else {
-        var body = { name: p.name, run_at: at, job_type: kind, target: { env: p.env, hosts: p.hosts }, max_parallel: 1 };
-        if (kind === 'update') body.params = { engine: p.engine };
-        if (p.input) body.confirm = p.input.value.trim();
-        calls.push(function () { return api('POST', '/v1/schedules', body); });
-      }
+    hosts.forEach(function (h) {
+      if (!h.engine) return;
+      calls.push(function () { return api('POST', '/v1/jobs', { hostname: h.host, type: 'backup', params: { engine: h.engine } }); });
     });
     calls.reduce(function (prev, c) { return prev.then(c); }, Promise.resolve()).then(function () {
-      location.href = kind === 'backup' ? '/jobs' : '/policies#schedules';
+      location.href = '/jobs';
     }).catch(function (e) {
       err.textContent = e.message;
       err.hidden = false;
@@ -513,28 +503,13 @@ function waitJob(id, tries) {
   });
 }
 
-// pkgVersions lists a repository as host sees it: a pkg_versions job, or one that finished in
-// the last 10 minutes for the same host and repository.
-function pkgVersions(host, repo) {
-  return api('GET', '/v1/jobs?host=' + encodeURIComponent(host) + '&limit=100', undefined, true).then(function (js) {
-    var cut = Date.now() - 10 * 60e3;
-    var hit = (js || []).filter(function (j) {
-      return j.type === 'pkg_versions' && j.params && j.params.repo === repo && j.state === 'SUCCEEDED' &&
-        Date.parse(j.finished_at || j.created_at) > cut;
-    })[0];
-    if (hit) return hit.result;
-    return api('POST', '/v1/jobs', { hostname: host, type: 'pkg_versions', params: { repo: repo },
-      not_after: new Date(Date.now() + 10 * 60e3).toISOString() }).then(function (j) { return waitJob(j.id, 60); });
-  });
-}
-
 document.addEventListener('DOMContentLoaded', function () {
   var page = $('[data-newjob-page]');
   if (!page) return;
   var f = $('[data-newjob]', page), e = f.elements, rules = rulesOf(page), user = page.dataset.user;
-  var msg = $('[data-rule-msg]', f), next = $('[data-next]', f), cmd = $('[data-cmd]', f), vnote = $('[data-versions-note]', f);
+  var msg = $('[data-rule-msg]', f), next = $('[data-next]', f), cmd = $('[data-cmd]', f);
   var wantBackup = f.dataset.backup;
-  var versionKey = '', backupKey = '';
+  var backupKey = '';
 
   function type() { return $('input[name=type]:checked', f).value; }
   function info(sel) {
@@ -548,40 +523,6 @@ document.addEventListener('DOMContentLoaded', function () {
     var src = info(e.source);
     return rules[t + '|' + h.env + '|' + (t === 'restore' ? e.mode.value : '') + '|' +
       (restoreLike(t) ? (src ? src.env : h.env) : '')] || null;
-  }
-
-  function loadVersions() {
-    var t = type(), h = info(e.host);
-    if (['install', 'update', 'agent_update', 'tool_update'].indexOf(t) < 0 || !h) return;
-    var tool = e.tool.options[e.tool.selectedIndex];
-    var repo = t === 'agent_update' ? f.dataset.agentRepo : t === 'install' ? e.repo.value.trim() :
-      t === 'tool_update' ? (tool && tool.value ? tool.dataset.repo : '') : h.repo;
-    var key = t + '|' + h.host + '|' + repo;
-    if (key === versionKey) return;
-    versionKey = key;
-    var sel = e.version;
-    clearNode(sel);
-    sel.appendChild(el('option', { value: '', text: '저장소의 최신' }));
-    e.version.disabled = t === 'tool_update' && !repo;
-    if (!repo) { vnote.textContent = t === 'tool_update' ? '도구를 하나 고르면 버전을 고를 수 있습니다' : '저장소를 정할 수 없습니다'; return; }
-    vnote.textContent = h.host + '에서 ' + repo + ' 목록을 불러오는 중…';
-    pkgVersions(h.host, repo).then(function (res) {
-      if (versionKey !== key) return;
-      var vs = (res.versions || []).slice().reverse(); // newest first
-      vs.forEach(function (v, i) {
-        var label = v.evr + (i === 0 ? ' · 최신' : '') + (v.evr === res.installed ? ' · 설치됨' : '');
-        var o = el('option', { value: v.evr });
-        if (v.backup && v.backup.ok) label += ' · ' + (v.backup.tool ? v.backup.tool + ' 호환' : '백업 도구 있음');
-        if (v.backup && !v.backup.ok) { label += ' · 백업 도구 없음' + (v.backup.need ? ' (' + v.backup.need + ')' : ''); o.disabled = true; }
-        o.textContent = label;
-        sel.appendChild(o);
-      });
-      vnote.textContent = res.name + ' · ' + res.repo + (res.installed ? ' · 설치됨 ' + res.installed : '') + ' · ' + vs.length + '개' +
-        (vs.some(function (v) { return v.backup && !v.backup.ok; }) ? ' · 백업 도구가 없는 버전은 고를 수 없습니다 (D15)' : '');
-      render();
-    }).catch(function (x) {
-      if (versionKey === key) vnote.textContent = '목록을 불러오지 못했습니다: ' + x.message + ' · 비워 두면 최신으로 갑니다';
-    });
   }
 
   function loadBackups() {
@@ -614,33 +555,8 @@ document.addEventListener('DOMContentLoaded', function () {
     var t = type(), h = info(e.host), src = info(e.source), p = null;
     var r = { hostname: h ? h.host : '', type: t };
     switch (t) {
-      case 'install':
-        p = { engine: e.engine.value, repo: e.repo.value.trim() };
-        if (e.version.value) p.version = e.version.value;
-        var st = {};
-        e.settings.value.split('\n').forEach(function (l) {
-          var i = l.indexOf('=');
-          if (i > 0) st[l.slice(0, i).trim()] = l.slice(i + 1).trim();
-        });
-        if (Object.keys(st).length) p.settings = st;
-        if (e.no_binlog.checked) p.no_binlog = true;
-        break;
-      case 'update':
-        p = { engine: h ? h.engine : '' };
-        if (e.version.value) p.version = e.version.value;
-        if (e.allow_downgrade.checked) p.allow_downgrade = true;
-        break;
-      case 'agent_update':
-        if (e.version.value) p = { version: e.version.value };
-        if (e.allow_downgrade.checked) { p = p || {}; p.allow_downgrade = true; }
-        break;
       case 'backup':
         p = { engine: h ? h.engine : '' };
-        break;
-      case 'tool_update':
-        if (e.tool.value) p = { tool: e.tool.value };
-        if (e.tool.value && e.version.value) p.version = e.version.value;
-        if (e.allow_downgrade.checked) { p = p || {}; p.allow_downgrade = true; }
         break;
       case 'restore':
       case 'restore_test':
@@ -666,7 +582,7 @@ document.addEventListener('DOMContentLoaded', function () {
     showFor(f, 'data-for', t);
     $$('[data-mode]', f).forEach(function (x) { if (!x.hidden) x.hidden = e.mode.value !== x.dataset.mode; });
     $('[data-host-label]', f).textContent = t === 'restore_test' ? '시험 서버 (데이터가 지워집니다)' : t === 'restore' ? '복구할 서버' : '대상 서버';
-    var needEngine = t === 'update' || t === 'backup' || t === 'tool_update';
+    var needEngine = t === 'backup';
     $$('option', e.host).forEach(function (o) { o.disabled = needEngine && !o.dataset.engine; });
     var r = rule(t, h), stop = [], warn = [];
     if (!h) stop.push('고를 수 있는 서버가 없습니다');
@@ -674,7 +590,6 @@ document.addEventListener('DOMContentLoaded', function () {
       if (r && r.err) stop.push(r.err);
       else if (r && !r.ok) stop.push(h.env + '에서 ' + r.role + ' 역할이 필요합니다');
       if (needEngine && !h.engine) stop.push(h.host + '에는 엔진이 없습니다');
-      if (t === 'install' && h.engine) stop.push(h.host + '에는 이미 ' + h.engine + '가 있습니다');
       var src = info(e.source);
       if (t === 'restore_test' && src && src.host === h.host) stop.push('원본과 다른 서버를 시험 서버로 고르세요');
       if (restoreLike(t) && src && h.engine && src.engine !== h.engine) stop.push(h.host + '는 ' + h.engine + ' 서버입니다. 원본은 ' + src.engine);
@@ -682,7 +597,6 @@ document.addEventListener('DOMContentLoaded', function () {
       if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
     }
     if (t === 'restore' && !e.backup.value) stop.push('원본 백업을 고르세요');
-    if (t === 'install' && !e.repo.value.trim()) stop.push('저장소를 입력하세요');
     showErr(msg, stop.concat(warn).join(' · '));
     msg.className = stop.length ? 'err' : 'note-warn';
     next.disabled = stop.length > 0;
@@ -699,11 +613,7 @@ document.addEventListener('DOMContentLoaded', function () {
   function what(t, h, req) {
     var p = req.params || {};
     switch (t) {
-      case 'install': return p.engine + ' ' + (p.version ? shortEVR(p.version) : p.repo + '의 최신') + ' 설치';
-      case 'update': return h.engine + ' ' + shortEVR(h.version) + ' → ' + (p.version ? shortEVR(p.version) : '최신');
-      case 'agent_update': return 'dba-agent → ' + (p.version ? shortEVR(p.version) : '최신');
       case 'backup': return h.engine + ' 전체 백업';
-      case 'tool_update': return p.tool ? p.tool + ' → ' + (p.version ? shortEVR(p.version) : '최신') : '설치된 도구 모두 → 저장소 최신';
       case 'restore': return p.source_host + '의 백업 ' + (p.backup_id || '') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + ' · ' + p.mode;
       case 'restore_test': return p.source_host + '의 ' + (p.backup_id ? '백업 ' + p.backup_id : '최신 백업') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + '으로 시험';
     }
@@ -712,10 +622,6 @@ document.addEventListener('DOMContentLoaded', function () {
   function impact(t, h, req) {
     var p = req.params || {};
     switch (t) {
-      case 'install': return (p.engine === 'mongodb' ? 'mongod' : 'mysqld') + '를 설치하고 시작합니다. 만든 비밀번호는 controller에 맡겨집니다';
-      case 'update': return h.engine === 'mongodb' ? 'mongod가 다시 시작됩니다' : 'mysqld가 다시 시작되고 binlog 수집이 잠시 멈춥니다';
-      case 'agent_update': return 'dba-agent만 다시 시작됩니다. DB는 영향이 없습니다';
-      case 'tool_update': return '도구 패키지만 바꿉니다. DB는 다시 시작하지 않습니다. 백업·복구가 돌고 있으면 끝난 뒤 바꿉니다';
       case 'backup': return h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : '서비스는 멈추지 않습니다';
       case 'restore':
         if (p.mode === 'in-place') return '지금 데이터 디렉터리를 옆으로 옮기고 백업으로 바꿉니다. 그동안 서비스가 멈춥니다';
@@ -761,7 +667,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (r.confirm) inp.focus();
   });
 
-  f.addEventListener('change', function () { loadVersions(); loadBackups(); render(); });
+  f.addEventListener('change', function () { loadBackups(); render(); });
   f.addEventListener('input', render);
   // a restore test needs a server other than its source
   if (type() === 'restore_test' && e.host.value === e.source.value) {
@@ -772,6 +678,239 @@ document.addEventListener('DOMContentLoaded', function () {
     if (other) e.host.value = other.value;
   }
   render();
-  loadVersions();
   loadBackups();
+});
+
+// ---------- server edit (docs/server-edit.md 2.2): actions per program, versions from one job ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var mf = $('[data-maint]');
+  if (mf) {
+    var host = mf.dataset.maint;
+    $('[data-maint-edit]', mf).addEventListener('click', function () { $('[data-maint-form]', mf).hidden = false; });
+    var save = function (win) {
+      api('PUT', '/v1/agents/' + encodeURIComponent(host) + '/maintenance', { window: win }).then(function () {
+        location.reload();
+      }).catch(function (x) { alert(x.message); });
+    };
+    mf.addEventListener('submit', function (ev) { ev.preventDefault(); save(mf.elements.window.value.trim()); });
+    $('[data-maint-default]', mf).addEventListener('click', function () { save(''); });
+  }
+
+  var f = $('[data-edit]');
+  if (!f) return;
+  var msg = $('[data-versions-msg]', f), down = $('[data-down]', f);
+  var results = {}; // repo -> PkgVersionsResult
+  var rows = $$('[data-row]', f);
+
+  function fill(row) {
+    var act = $('[data-action]', row).value;
+    var vsel = $('[data-version]', row), rsel = $('[data-repo-select]', row);
+    if (rsel) { rsel.disabled = act !== 'install'; vsel.dataset.repo = rsel.value; }
+    vsel.disabled = act !== 'install' && act !== 'update';
+    var res = results[vsel.dataset.repo];
+    if (!res || res.error) return;
+    var keep = vsel.value, inst = row.dataset.installed ? res.installed : '';
+    while (vsel.options.length > 1) vsel.options[1].parentNode.removeChild(vsel.options[1]);
+    var vs = (res.versions || []).slice().reverse(); // newest first
+    vs.forEach(function (v, i) {
+      if (act === 'update' && inst && !down.checked && cmpNewer(v.evr, inst) <= 0) return;
+      var label = v.evr + (i === 0 ? ' · 최신' : '') + (v.evr === inst ? ' · 설치됨' : '');
+      var o = el('option', { value: v.evr });
+      if (v.backup && !v.backup.ok) { label += ' · 백업 도구 없음' + (v.backup.need ? ' (' + v.backup.need + ')' : ''); o.disabled = true; }
+      o.textContent = label;
+      if (v.evr === keep || shortEVR(v.evr) === keep) o.selected = true;
+      vsel.appendChild(o);
+    });
+  }
+  function fillAll() { rows.forEach(fill); }
+  f.addEventListener('change', function () { fillAll(); });
+  fillAll();
+
+  var repos = JSON.parse(f.dataset.repos || '[]');
+  if (!repos.length) { msg.textContent = ''; return; }
+  msg.textContent = f.dataset.host + '에서 ' + repos.join(', ') + ' 버전 목록을 불러오는 중… (비워 두면 저장소 최신)';
+  api('POST', '/v1/jobs', { hostname: f.dataset.host, type: 'pkg_versions', params: { repos: repos },
+    not_after: new Date(Date.now() + 10 * 60e3).toISOString() }).then(function (j) { return waitJob(j.id, 90); }).then(function (res) {
+    var bad = [];
+    (res.results || []).forEach(function (r) { results[r.repo] = r; if (r.error) bad.push(r.repo + ': ' + r.error); });
+    msg.textContent = bad.length ? '일부 목록을 불러오지 못했습니다 · ' + bad.join(' · ') : '';
+    fillAll();
+  }).catch(function (x) { msg.textContent = '버전 목록을 불러오지 못했습니다: ' + x.message + ' · 비워 두면 저장소 최신으로 갑니다'; });
+});
+
+// cmpNewer compares two EVRs roughly (digits as numbers); the server checks again.
+function cmpNewer(a, b) {
+  var pa = (a || '').split(/[^0-9]+/).filter(Boolean), pb = (b || '').split(/[^0-9]+/).filter(Boolean);
+  for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
+    var x = parseInt(pa[i] || '0', 10), y = parseInt(pb[i] || '0', 10);
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+// ---------- server review (docs/server-edit.md 2.3): apply the change ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var page = $('[data-review]');
+  if (!page) return;
+  var f = $('[data-apply]', page), err = $('[data-apply-err]', f);
+  function cmds() {
+    var w = $('input[name=when]:checked', f);
+    $$('[data-cmd-for]', f).forEach(function (c) { c.hidden = !w || c.dataset.cmdFor !== w.value; });
+  }
+  f.addEventListener('change', cmds);
+  cmds();
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var w = $('input[name=when]:checked', f), btn = $('[data-apply-btn]', f);
+    if (!w) { showErr(err, '시작 시점을 고르세요'); return; }
+    var body = { hostname: page.dataset.host, items: JSON.parse(page.dataset.items || '[]'), when: w.value };
+    if (f.elements.confirm) body.confirm = f.elements.confirm.value.trim();
+    btn.disabled = true;
+    showErr(err, '');
+    api('POST', '/v1/changes', body).then(function (c) {
+      location.href = '/changes/' + encodeURIComponent(c.id);
+    }).catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+  });
+});
+
+// ---------- change progress (docs/server-edit.md 2.4) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-cancel-change]');
+    if (!b) return;
+    if (!confirm('변경 ' + b.dataset.cancelChange + '의 시작하지 않은 단계를 취소할까요? 실행 중인 단계는 끝까지 갑니다.')) return;
+    b.disabled = true;
+    api('POST', '/v1/changes/' + encodeURIComponent(b.dataset.cancelChange) + '/cancel').then(function () {
+      location.reload();
+    }).catch(function (x) { alert(x.message); b.disabled = false; });
+  });
+});
+
+// ---------- server list: remember the status | packages view (docs/package-view.md 3) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var nav = $('[data-server-view]');
+  if (!nav) return;
+  var links = $$('a', nav);
+  links.forEach(function (a, i) {
+    a.addEventListener('click', function () { store('dba.serverView', i === 1 ? 'packages' : 'status'); });
+  });
+  var q = new URLSearchParams(location.search);
+  if (!q.has('view') && nav.dataset.serverView === 'status' && store('dba.serverView') === 'packages') {
+    location.href = links[1].href;
+  }
+});
+
+// ---------- package page: version bar widths (CSP: no style attributes) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  $$('[data-flex]').forEach(function (e) { e.style.flex = e.dataset.flex; });
+});
+
+// ---------- package page: pick servers for a rollout (docs/package-view.md 5.2) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var f = $('[data-pick-form]');
+  if (!f || !$('[data-pick-action]', f)) return;
+  var boxes = $$('input[data-pick]', f), all = $('[data-pick-all]', f);
+  var act = $('[data-pick-action]', f), vsel = $('[data-pick-version]', f), down = $('[data-pick-down]', f);
+  var fit = $('[data-pick-fit]', f), msg = $('[data-pick-msg]', f), go = $('[data-pick-go]', f);
+  var results = {}, loading = {};
+  function picked() { return boxes.filter(function (b) { return b.checked; }); }
+  function repoOf(ps) {
+    var r = ps.length ? ps[0].dataset.repo : '';
+    return ps.every(function (b) { return b.dataset.repo === r; }) ? r : '';
+  }
+  function fillVersions(ps) {
+    var a = act.value, withVer = a === 'install' || a === 'update';
+    $$('[data-pick-vbox]', f).forEach(function (e) { e.hidden = !withVer; });
+    vsel.disabled = !withVer;
+    if (!withVer) return;
+    var repo = repoOf(ps), res = results[repo], keep = vsel.value;
+    while (vsel.options.length > 1) vsel.options[1].parentNode.removeChild(vsel.options[1]);
+    if (!repo) { msg.textContent = ps.length ? '저장소가 다른 서버가 섞여 있어 저장소 최신만 고를 수 있습니다' : ''; return; }
+    if (!res) { msg.textContent = ''; return; }
+    msg.textContent = res.error ? '버전 목록을 불러오지 못했습니다: ' + res.error : '';
+    (res.versions || []).slice().reverse().forEach(function (v, i) {
+      var o = el('option', { value: v.evr, text: v.evr + (i === 0 ? ' · 최신' : '') });
+      if (v.evr === keep) o.selected = true;
+      vsel.appendChild(o);
+    });
+  }
+  // the version list comes from one of the picked servers, the lowest env first
+  function loadVersions() {
+    var ps = picked(), repo = repoOf(ps);
+    if (!repo || results[repo] || loading[repo] || vsel.disabled) return;
+    var rank = { dev: 0, stg: 1, prod: 2 };
+    var host = ps.slice().sort(function (a, b) { return rank[a.dataset.env] - rank[b.dataset.env]; })[0].value;
+    loading[repo] = true;
+    msg.textContent = host + '에서 ' + repo + ' 버전 목록을 불러오는 중… (비워 두면 저장소 최신)';
+    api('POST', '/v1/jobs', { hostname: host, type: 'pkg_versions', params: { repos: [repo] },
+      not_after: new Date(Date.now() + 10 * 60e3).toISOString() }).then(function (j) { return waitJob(j.id, 90); }).then(function (res) {
+      (res.results || []).forEach(function (r) { results[r.repo] = r; });
+      loading[repo] = false;
+      fillVersions(picked());
+    }).catch(function (x) { loading[repo] = false; msg.textContent = '버전 목록을 불러오지 못했습니다: ' + x.message; });
+  }
+  function update() {
+    var ps = picked(), a = act.value;
+    var ok = ps.filter(function (b) { return (' ' + b.dataset.actions + ' ').indexOf(' ' + a + ' ') >= 0; }).length;
+    $('[data-pick-n]', f).textContent = ps.length;
+    fit.textContent = ps.length && ok < ps.length ? '가능 ' + ok + '대 / 제외 ' + (ps.length - ok) + '대' : '';
+    go.disabled = ok === 0;
+    boxes.forEach(function (b) { b.closest('tr').classList.toggle('sel', b.checked); });
+    if (all) all.checked = ps.length > 0 && ps.length === boxes.length;
+    fillVersions(ps);
+  }
+  f.addEventListener('change', function (ev) {
+    if (ev.target === all) boxes.forEach(function (b) { b.checked = all.checked; });
+    update();
+  });
+  vsel.addEventListener('focus', loadVersions);
+  vsel.addEventListener('mousedown', loadVersions);
+  if (down) down.addEventListener('change', update);
+  update();
+});
+
+// ---------- rollout review: create it (docs/package-view.md 5.3) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var page = $('[data-rollout-review]');
+  if (!page) return;
+  var f = $('[data-rollout-apply]', page), err = $('[data-apply-err]', f), btn = $('[data-apply-btn]', f);
+  var conf = f.elements.confirm, canApply = !btn.disabled;
+  function show() {
+    var w = $('input[name=when]:checked', f), v = w ? w.value : '';
+    $$('[data-cmd-for]', f).forEach(function (c) { c.hidden = c.dataset.cmdFor !== v; });
+    $$('[data-for-when]', page).forEach(function (t) { t.hidden = t.dataset.forWhen !== v; });
+    btn.disabled = !canApply || (conf && conf.value.replace(/\s/g, '') !== conf.dataset.confirm);
+  }
+  f.addEventListener('change', show);
+  f.addEventListener('input', show);
+  show();
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var w = $('input[name=when]:checked', f);
+    if (!w) { showErr(err, '시작 시점을 고르세요'); return; }
+    var body = JSON.parse(page.dataset.request || '{}');
+    body.when = w.value;
+    body.max_parallel = parseInt(f.elements.max_parallel.value, 10) || 1;
+    body.continue_on_failure = f.elements.on_failure.value === 'continue';
+    body.no_env_order = !f.elements.env_order.checked;
+    if (f.elements.confirm) body.confirm = f.elements.confirm.value.trim();
+    btn.disabled = true;
+    showErr(err, '');
+    api('POST', '/v1/rollouts', body).then(function (ro) {
+      location.href = '/rollouts/' + encodeURIComponent(ro.id);
+    }).catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+  });
+});
+
+// ---------- rollout progress: cancel ----------
+document.addEventListener('DOMContentLoaded', function () {
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-cancel-rollout]');
+    if (!b) return;
+    if (!confirm('롤아웃 ' + b.dataset.cancelRollout + '의 끝나지 않은 서버를 모두 취소할까요? 실행 중인 단계는 끝까지 갑니다.')) return;
+    b.disabled = true;
+    api('POST', '/v1/rollouts/' + encodeURIComponent(b.dataset.cancelRollout) + '/cancel').then(function () {
+      location.reload();
+    }).catch(function (x) { alert(x.message); b.disabled = false; });
+  });
 });

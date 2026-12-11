@@ -121,7 +121,8 @@ type Store interface {
 	// ClaimNextJob moves the oldest due PENDING job of the agent to ACCEPTED and returns it.
 	// PENDING jobs whose not_after has passed are moved to EXPIRED on the way.
 	// It returns (nil, nil) when nothing is due. A job of a schedule run is skipped while
-	// max_parallel jobs of that run are active (ACCEPTED through POSTCHECK).
+	// max_parallel jobs of that run are active (ACCEPTED through POSTCHECK). A step of a
+	// change is skipped until every earlier step of the change has SUCCEEDED.
 	ClaimNextJob(ctx context.Context, agentID string, now time.Time) (*api.Job, error)
 	UpdateJob(ctx context.Context, id string, u JobUpdate) (api.Job, error)
 	AppendJobEvent(ctx context.Context, id string, e api.JobEvent) error
@@ -135,6 +136,7 @@ type Store interface {
 	ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error)
 
 	WebStore
+	ChangeStore
 
 	CreateSchedule(ctx context.Context, sc api.Schedule) error // ErrConflict on a taken name
 	// GetSchedule finds a schedule by ID or by name.
@@ -165,6 +167,11 @@ type Store interface {
 	// (master key rotation) and returns how many were rewrapped. Web users' TOTP secrets are
 	// rewrapped too; they are passed as TOTPRecord gives them.
 	RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (keyID string, wrapped []byte, err error)) (int, error)
+	// PutGlobalSecret stores the next version of a controller secret (no agent: AgentID is
+	// "" in its records); GetGlobalSecret returns a version, 0 for the latest. They are
+	// counted by SecretKeyIDs and rewrapped by RewrapSecrets.
+	PutGlobalSecret(ctx context.Context, name, createdBy string, at time.Time, seal SealFunc) (int, error)
+	GetGlobalSecret(ctx context.Context, name string, version int) (SecretRecord, error)
 
 	// ListCompat lists the backup tool compatibility rules (D15), ordered by package and series.
 	ListCompat(ctx context.Context) ([]api.CompatRule, error)

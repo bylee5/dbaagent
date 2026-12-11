@@ -55,6 +55,9 @@ func TestScreenshots(t *testing.T) {
 		{"servers", "/servers", "서버"},
 		{"servers-problems", "/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job", "서버 · 문제 있는 서버"},
 		{"servers-grouped", "/servers?group=env", "서버 · env로 묶기"},
+		{"servers-packages", "/servers?view=packages", "서버 · 패키지 보기"},
+		{"packages", "/packages", "패키지"},
+		{"package", "/packages/node_exporter", "패키지 · node_exporter"},
 		{"jobs", "/jobs", "Job"},
 		{"job-running", "/jobs/j-running", "Job · 실행 중"},
 		{"job-failed", "/jobs/j-failed", "Job · 실패"},
@@ -66,8 +69,7 @@ func TestScreenshots(t *testing.T) {
 		{"policy-edit", "/policies?edit=prod//mysql", "정책·일정 · 정책 수정"},
 		{"schedule", "/policies?schedule=stg-restore-test", "정책·일정 · 예약 run"},
 		{"schedule-new", "/policies?new_schedule=1", "정책·일정 · 예약 만들기"},
-		{"job-new", "/jobs/new?type=update&host=db-prod-01", "새 Job · update"},
-		{"job-new-tool", "/jobs/new?type=tool_update&host=db-prod-02", "새 Job · 도구 업데이트"},
+		{"job-new", "/jobs/new?type=backup&host=db-prod-01", "새 Job · backup"},
 		{"job-new-restore", "/jobs/new?type=restore_test&source=db-prod-01&backup=20261210T180000Z-a1", "새 Job · 복구 시험"},
 	}
 	type role struct{ user, label string }
@@ -163,17 +165,15 @@ func TestScreenshots(t *testing.T) {
 				if shoot(ctx, file, "/servers",
 					chromedp.Click(chromedp.CSS(`input[data-host="db-prod-01"]`)),
 					chromedp.Click(chromedp.CSS(`input[data-host="db-stg-01"]`)),
-					chromedp.Click(chromedp.CSS(`button[data-bulk="agent_update"]`))) {
-					add(file, "서버 · 여러 대 agent 업데이트 확인 창 · "+theme)
+					chromedp.Click(chromedp.CSS(`button[data-bulk="agent_update"]`)),
+					chromedp.WaitVisible(chromedp.CSS(`[data-rollout-review]`))) {
+					add(file, "서버 · 여러 대 agent 업데이트 → 롤아웃 확인 · "+theme)
 				}
-				file = "job-confirm-" + theme + ".jpg" // prod update: the hostname must be typed
-				if shoot(ctx, file, "/jobs/new?type=update&host=db-prod-01",
-					chromedp.WaitEnabled(chromedp.CSS(`select[name=version] option[value="2:8.4.5-1.DBA.amzn2023"]`)),
-					chromedp.SetValue(chromedp.CSS(`select[name=version]`), "2:8.4.5-1.DBA.amzn2023"),
+				file = "job-confirm-" + theme + ".jpg"
+				if shoot(ctx, file, "/jobs/new?type=backup&host=db-prod-01",
 					chromedp.SetValue(chromedp.CSS(`input[name=not_before]`), now.In(time.FixedZone("KST", 9*3600)).Add(7*24*time.Hour).Format("2006-01-02")+"T02:00"),
-					chromedp.Click(chromedp.CSS(`button[data-next]`)),
-					chromedp.SendKeys(chromedp.CSS(`#confirm-dialog input[name=confirm]`), "db-prod-01")) {
-					add(file, "새 Job · prod update 확인 창 · "+theme)
+					chromedp.Click(chromedp.CSS(`button[data-next]`))) {
+					add(file, "새 Job · prod backup 확인 창 · "+theme)
 				}
 			}
 			cancel()
@@ -285,7 +285,9 @@ func seedScreens(t *testing.T, e *env) {
 			{Name: "mongosh", EVR: "2:2.3.1-1.DBA.amzn2023", Latest: "2:2.5.0-1.DBA.amzn2023"},
 			{Name: "node-exporter", EVR: "1.9.1-1.DBA.amzn2023", Latest: "1.9.1-1.DBA.amzn2023"},
 			{Name: "mongodb-exporter", EVR: "0.43.0-1.DBA.amzn2023", Latest: "0.44.0-1.DBA.amzn2023"}},
-		Exporters: []api.ExporterStatus{{Name: "node_exporter", Port: 9100, Active: true, Enabled: true}, {Name: "mongodb_exporter", Port: 9216, Active: true, Enabled: true}}}
+		Exporters: []api.ExporterStatus{{Name: "mongodb_exporter", Port: 9216, Active: true, Enabled: true}},
+		// node_exporter is not installed here but the repository has it
+		Available: []api.AvailablePackage{{Name: "node-exporter", Repo: "node-exporter1", Latest: "2:1.9.1-1.DBA.amzn2023"}}}
 	hosts := []host{
 		{"db-prod-01", api.EnvProd, "0.1.1", 12 * time.Second, false, 80 * 24 * time.Hour, mi("8.4.4", true, true)},
 		{"db-prod-02", api.EnvProd, "0.1.1", 8 * time.Second, false, 80 * 24 * time.Hour, &mongo},

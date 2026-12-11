@@ -377,3 +377,92 @@ func (c *Client) ListAudit(ctx context.Context, q AuditQuery) ([]api.AuditEntry,
 	var out []api.AuditEntry
 	return out, c.do(ctx, http.MethodGet, "/v1/audit?"+v.Encode(), nil, &out)
 }
+
+// PlanChange plans a server change without creating it (docs/server-edit.md 5).
+func (c *Client) PlanChange(ctx context.Context, req api.ChangeRequest) (api.ChangePlan, error) {
+	var out api.ChangePlan
+	return out, c.do(ctx, http.MethodPost, "/v1/changes?dry_run=1", req, &out)
+}
+
+func (c *Client) CreateChange(ctx context.Context, req api.ChangeRequest) (api.Change, error) {
+	var out api.Change
+	return out, c.do(ctx, http.MethodPost, "/v1/changes", req, &out)
+}
+
+func (c *Client) GetChange(ctx context.Context, id string) (api.Change, error) {
+	var out api.Change
+	return out, c.do(ctx, http.MethodGet, "/v1/changes/"+url.PathEscape(id), nil, &out)
+}
+
+// ListChanges lists changes newest first; host "" lists all, active only unfinished ones.
+func (c *Client) ListChanges(ctx context.Context, host string, active bool, limit int) ([]api.Change, error) {
+	q := url.Values{}
+	if host != "" {
+		q.Set("host", host)
+	}
+	if active {
+		q.Set("active", "1")
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out []api.Change
+	return out, c.do(ctx, http.MethodGet, "/v1/changes?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) CancelChange(ctx context.Context, id string) (api.Change, error) {
+	var out api.Change
+	return out, c.do(ctx, http.MethodPost, "/v1/changes/"+url.PathEscape(id)+"/cancel", nil, &out)
+}
+
+// DatadogStatus says whether the Datadog API key is set and the site agents report to.
+func (c *Client) DatadogStatus(ctx context.Context) (api.DatadogStatus, error) {
+	var out api.DatadogStatus
+	return out, c.do(ctx, http.MethodGet, "/v1/datadog", nil, &out)
+}
+
+// SetDatadogKey stores a new version of the Datadog API key (admin in every env).
+func (c *Client) SetDatadogKey(ctx context.Context, key string) (api.DatadogStatus, error) {
+	var out api.DatadogStatus
+	return out, c.do(ctx, http.MethodPut, "/v1/datadog/key", api.PutSecretRequest{Value: key}, &out)
+}
+
+// PlanRollout plans a rollout without creating it (docs/package-view.md 6).
+func (c *Client) PlanRollout(ctx context.Context, req api.RolloutRequest) (api.RolloutPlan, error) {
+	var out api.RolloutPlan
+	return out, c.do(ctx, http.MethodPost, "/v1/rollouts?dry_run=1", req, &out)
+}
+
+func (c *Client) CreateRollout(ctx context.Context, req api.RolloutRequest) (api.Rollout, error) {
+	var out api.Rollout
+	return out, c.do(ctx, http.MethodPost, "/v1/rollouts", req, &out)
+}
+
+func (c *Client) GetRollout(ctx context.Context, id string) (api.Rollout, error) {
+	var out api.Rollout
+	return out, c.do(ctx, http.MethodGet, "/v1/rollouts/"+url.PathEscape(id), nil, &out)
+}
+
+// ListRollouts lists rollouts newest first; active only the running ones.
+func (c *Client) ListRollouts(ctx context.Context, active bool, limit int) ([]api.Rollout, error) {
+	q := url.Values{}
+	if active {
+		q.Set("active", "1")
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out []api.Rollout
+	return out, c.do(ctx, http.MethodGet, "/v1/rollouts?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) CancelRollout(ctx context.Context, id string) (api.Rollout, error) {
+	var out api.Rollout
+	return out, c.do(ctx, http.MethodPost, "/v1/rollouts/"+url.PathEscape(id)+"/cancel", nil, &out)
+}
+
+// SetMaintenance sets a server's maintenance window; "" restores the default.
+func (c *Client) SetMaintenance(ctx context.Context, host, window string) (map[string]string, error) {
+	var out map[string]string
+	return out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(host)+"/maintenance", api.MaintenanceRequest{Window: window}, &out)
+}

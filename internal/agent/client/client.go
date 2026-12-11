@@ -492,6 +492,13 @@ func (c *Client) SourceURL(ctx context.Context, jobID, key string) (api.SourceUR
 	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/jobs/"+url.PathEscape(jobID)+"/source/url?"+url.Values{"key": {key}}.Encode(), nil, &out)
 }
 
+// DatadogConfig fetches datadog.yaml's settings for a running datadog-agent install or
+// update job; the controller refuses any other job (docs/package-view.md 2.2).
+func (c *Client) DatadogConfig(ctx context.Context, jobID string) (api.DatadogConfig, error) {
+	var out api.DatadogConfig
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/jobs/"+url.PathEscape(jobID)+"/datadog", nil, &out)
+}
+
 // Compat returns the backup tool compatibility rules (DESIGN 6.3, D15).
 func (c *Client) Compat(ctx context.Context) ([]api.CompatRule, error) {
 	var out []api.CompatRule

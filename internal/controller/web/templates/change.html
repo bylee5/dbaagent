@@ -1,0 +1,36 @@
+{{define "title"}}변경 {{.Data.Change.ID}}{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+<div id="change-live"{{if .Live}} data-live="3"{{end}}>
+  <div class="head-row">
+    <h1>변경 <span class="mono">{{.Change.ID}}</span> · <a href="/servers/{{.Change.Hostname}}" class="mono">{{.Change.Hostname}}</a> <span class="chip env-{{.Change.Env}}">{{.Change.Env}}</span></h1>
+    <span class="head-actions">{{if .CanCancel}}<button type="button" class="btn" data-cancel-change="{{.Change.ID}}">남은 단계 취소</button>{{end}}</span>
+  </div>
+  <section class="card pad-card">
+    <p><span class="chip {{.StateClass}}">{{changeKo .Change.State}}</span>
+      {{if .Start}}<b>{{.Start}}</b>에 시작합니다.{{end}}
+      {{if .Change.Message}}<span class="{{if eq .StateClass "bad"}}t-bad{{end}}">{{.Change.Message}}</span>{{end}}</p>
+    <dl class="kv">
+      <dt>시작 시점</dt><dd>{{if eq .Change.When "now"}}즉시{{else}}유지관리 시간{{end}} · <span title="{{utc .Change.NotBefore}}">{{kst .Change.NotBefore}}</span> ~ <span title="{{utc .Change.NotAfter}}">{{kst .Change.NotAfter}}</span> KST</dd>
+      <dt>요청</dt><dd>{{.Change.CreatedBy}} · <span title="{{utc .Change.CreatedAt}}">{{when .Change.CreatedAt}}</span></dd>
+      {{if .Change.FinishedAt}}<dt>끝남</dt><dd><span title="{{utc (ptime .Change.FinishedAt)}}">{{when (ptime .Change.FinishedAt)}}</span></dd>{{end}}
+    </dl>
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">단계</th><th scope="col">프로그램</th><th scope="col">작업</th><th scope="col">버전</th><th scope="col">상태</th><th scope="col">Job</th></tr></thead>
+        <tbody>
+        {{range .Steps}}
+          {{$cls := .StateClass}}<tr><th scope="row">{{.Step}}</th><td class="mono">{{.Program}}</td><td>{{actionKo .Action}}</td>
+            <td>{{if .FromShort}}{{.FromShort}}{{end}}{{if .To}} → {{.To}}{{end}}</td>
+            <td>{{with .Job}}<span class="chip {{$cls}}">{{.State}}</span>{{end}}{{if ge .Progress 0}} {{.Progress}}%{{end}}
+              {{with .Job}}{{if .Message}}<div class="small muted">{{.Message}}</div>{{end}}{{end}}</td>
+            <td>{{with .Job}}<a href="/jobs/{{.ID}}" class="mono small">{{.ID}}</a>{{end}}</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if .Live}}<p class="muted small">3초마다 갱신합니다.</p>{{end}}
+  </section>
+</div>
+</main>
+{{end}}{{end}}

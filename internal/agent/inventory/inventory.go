@@ -25,8 +25,11 @@ type Collector struct {
 	MetricsPort int
 	// Engines report the database servers on the host (nil when none).
 	Engines []func(context.Context) *api.Instance
-	// Latest finds the repository's newest build of the engines and dba-agent (nil: not reported).
+	// Latest finds the repository's newest build of the installed packages and of the tools and
+	// exporters that could be installed (nil: not reported).
 	Latest *Latest
+	// Stopped reports the services a service job stopped on purpose (nil: none).
+	Stopped func(program string) bool
 }
 
 // Collect returns the current inventory. Lookups that fail are left out.
@@ -54,6 +57,9 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 			continue
 		}
 		st := api.ExporterStatus{Name: e.Name, Port: e.Port, EVR: n.EVR()}
+		if c.Stopped != nil {
+			st.Stopped = c.Stopped(e.Name)
+		}
 		if c.Units != nil {
 			st.Active, st.Enabled = c.Units.UnitStatus(ctx, e.Unit)
 		}
@@ -61,10 +67,40 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 	}
 	for _, detect := range c.Engines {
 		if in := detect(ctx); in != nil {
+			if c.Stopped != nil {
+				in.Stopped = c.Stopped(in.Engine)
+			}
 			inv.Instances = append(inv.Instances, *in)
 		}
 	}
+	if c.Latest != nil {
+		inv.Available = c.available(ctx, installed)
+	}
 	return inv
+}
+
+// available looks up the exporters and tools that fit this host but are not installed:
+// node_exporter everywhere, an engine's exporter and tools where that engine is installed.
+func (c Collector) available(ctx context.Context, installed map[string]*pkgmgr.NEVRA) []api.AvailablePackage {
+	var out []api.AvailablePackage
+	look := func(pkg, repo, engine string) {
+		if _, ok := installed[pkg]; ok {
+			return
+		}
+		if engine != "" && installed[engine] == nil {
+			return
+		}
+		if evr := c.Latest.Lookup(ctx, repo, pkg); evr != "" {
+			out = append(out, api.AvailablePackage{Name: pkg, Repo: repo, Latest: evr})
+		}
+	}
+	for _, e := range catalog.Exporters {
+		look(e.Package, e.Repo, e.Engine)
+	}
+	for _, t := range catalog.Tools {
+		look(t.Package, t.Repo, t.Engine)
+	}
+	return out
 }
 
 func osRelease() string {

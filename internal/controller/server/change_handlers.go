@@ -1,0 +1,334 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/change"
+	"github.com/bylee5/dbaagent/internal/controller/notify"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
+	"github.com/bylee5/dbaagent/internal/controller/store"
+)
+
+// Server changes (docs/server-edit.md): the actions chosen for the programs of one server,
+// run as one job per step, now or in the server's maintenance window.
+
+// maintWindow returns the agent's maintenance window, or the controller default.
+func (s *Server) maintWindow(a api.Agent) change.Window {
+	if w, err := change.ParseWindow(a.MaintWindow); err == nil {
+		return w
+	}
+	w, err := change.ParseWindow(s.cfg.Maintenance.Default)
+	if err != nil {
+		w, _ = change.ParseWindow(change.DefaultWindow)
+	}
+	return w
+}
+
+// lastBackups returns the end of the newest successful backup of each engine on the host.
+func (s *Server) lastBackups(ctx context.Context, a api.Agent) (map[string]time.Time, error) {
+	bs, err := s.store.ListBackups(ctx, store.BackupFilter{Hostname: a.Hostname, Env: a.Env, Status: api.BackupOK})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]time.Time{}
+	for _, b := range bs {
+		if b.Manifest.FinishedAt.After(out[b.Manifest.Engine]) {
+			out[b.Manifest.Engine] = b.Manifest.FinishedAt
+		}
+	}
+	return out, nil
+}
+
+// planChange plans req for agent a at now (docs/server-edit.md 4).
+func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequest, now time.Time) (api.ChangePlan, error) {
+	w := s.maintWindow(a)
+	p := api.ChangePlan{Hostname: a.Hostname, Env: a.Env, When: req.When, Window: w.String()}
+	switch req.When {
+	case api.ChangeNow:
+		p.NotBefore, p.NotAfter = now, now.Add(change.ImmediateWindow)
+	case api.ChangeMaintenance:
+		slot := w.Next(now, kstZone)
+		p.NotBefore, p.NotAfter, p.InWindow = slot.Start, slot.End, slot.Now
+	default:
+		return p, fmt.Errorf("when must be %s or %s", api.ChangeNow, api.ChangeMaintenance)
+	}
+	backups, err := s.lastBackups(ctx, a)
+	if err != nil {
+		return p, err
+	}
+	p.Steps, p.Blocks = change.Plan(change.Host{Agent: a, LastBackup: backups, Now: now}, req.Items)
+	p.Blocks = append(p.Blocks, s.datadogBlocks(ctx, req.Items)...)
+	for _, st := range p.Steps {
+		if !p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute).After(p.NotBefore) {
+			p.Blocks = append(p.Blocks, fmt.Sprintf("%d단계 %s: 시작에 %d분이 남아 있어야 하는데 시간이 모자랍니다",
+				st.Step, st.Program, st.MinLeftMinutes))
+		}
+	}
+	if len(p.Steps) > 0 {
+		p.MinRole, p.NeedConfirm, err = change.Requirement(p.Steps, a.Env)
+		if err != nil {
+			p.Blocks = append(p.Blocks, err.Error())
+		}
+	}
+	p.Command = change.Command(a.Hostname, req.When, req.Items)
+	return p, nil
+}
+
+func (s *Server) handleCreateChange(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	var req api.ChangeRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	a, err := s.store.GetAgentByHostname(ctx, req.Hostname)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "no agent registered for host "+req.Hostname)
+			return
+		}
+		s.storeErr(w, err)
+		return
+	}
+	if !o.can(a.Env, api.RoleViewer) {
+		writeErr(w, http.StatusForbidden, "no role in "+string(a.Env))
+		return
+	}
+	now := s.now()
+	p, err := s.planChange(ctx, a, req, now)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if r.URL.Query().Get("dry_run") != "" {
+		writeJSON(w, http.StatusOK, p)
+		return
+	}
+	if len(p.Blocks) > 0 {
+		writeErr(w, http.StatusBadRequest, strings.Join(p.Blocks, "; "))
+		return
+	}
+	if !o.can(a.Env, p.MinRole) {
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s for this change", p.MinRole, a.Env))
+		return
+	}
+	if p.NeedConfirm && req.Confirm != a.Hostname {
+		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("this change on %s (%s) requires --confirm %s", a.Hostname, a.Env, a.Hostname))
+		return
+	}
+	c := api.Change{ID: newID("c-", now), AgentID: a.ID, Hostname: a.Hostname, Env: a.Env, CreatedBy: o.User,
+		CreatedAt: now, When: req.When, NotBefore: p.NotBefore, NotAfter: p.NotAfter, State: api.ChangePending,
+		Items: req.Items, Steps: p.Steps}
+	var jobs []api.Job
+	for _, st := range p.Steps {
+		nb := p.NotBefore
+		na := p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute)
+		jobs = append(jobs, api.Job{ID: newID("j-", now), Type: st.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
+			Params: st.Params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now, NotBefore: &nb, NotAfter: &na,
+			ChangeID: c.ID, Step: st.Step})
+	}
+	if err := s.store.CreateChange(ctx, c, jobs); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.notify.notify(a.ID)
+	s.audit(ctx, o.User, "change.create", c.ID, a.Env, map[string]any{
+		"host": a.Hostname, "when": c.When, "not_before": c.NotBefore, "items": c.Items, "steps": len(c.Steps)})
+	c, err = s.store.GetChange(ctx, c.ID)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleListChanges(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	q := r.URL.Query()
+	f := store.ChangeFilter{Active: q.Get("active") != ""}
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil {
+		f.Limit = n
+	}
+	if h := q.Get("host"); h != "" {
+		a, err := s.store.GetAgentByHostname(r.Context(), h)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		f.AgentID = a.ID
+	}
+	cs, err := s.store.ListChanges(r.Context(), f)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	out := []api.Change{}
+	for _, c := range cs {
+		if o.can(c.Env, api.RoleViewer) {
+			out = append(out, c)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetChange(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	c, err := s.store.GetChange(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if !o.can(c.Env, api.RoleViewer) {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleCancelChange(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	c, err := s.store.GetChange(ctx, r.PathValue("id"))
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if !o.can(c.Env, api.RoleOperator) {
+		writeErr(w, http.StatusForbidden, "operator role required in "+string(c.Env))
+		return
+	}
+	if api.ChangeDone(c.State) {
+		writeErr(w, http.StatusConflict, "change is "+c.State)
+		return
+	}
+	c, n, err := s.store.StopChange(ctx, c.ID, api.ChangeCanceled, "canceled by "+o.User, s.now())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(ctx, o.User, "change.cancel", c.ID, c.Env, map[string]any{"host": c.Hostname, "canceled_jobs": n})
+	if c.RolloutID != "" {
+		s.settleRollout(ctx, c.RolloutID)
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleSetMaintenance(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	var req api.MaintenanceRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	a, err := s.store.GetAgentByHostname(ctx, r.PathValue("host"))
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if !o.can(a.Env, api.RoleOperator) {
+		writeErr(w, http.StatusForbidden, "operator role required in "+string(a.Env))
+		return
+	}
+	win := strings.TrimSpace(req.Window)
+	if win != "" {
+		pw, err := change.ParseWindow(win)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		win = pw.String()
+	}
+	if err := s.store.SetMaintWindow(ctx, a.ID, win); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(ctx, o.User, "agent.maintenance", a.ID, a.Env, map[string]string{"host": a.Hostname, "from": a.MaintWindow, "to": win})
+	a.MaintWindow = win
+	writeJSON(w, http.StatusOK, map[string]string{"hostname": a.Hostname, "window": s.maintWindow(a).String(), "set": win})
+}
+
+// settleChange brings a change in line with its jobs after one of them changed, and reports
+// the end of a change once. Errors are logged: the caller's own work was stored.
+func (s *Server) settleChange(ctx context.Context, id string) {
+	before, err := s.store.GetChange(ctx, id)
+	if err != nil || api.ChangeDone(before.State) {
+		return
+	}
+	c, n, err := s.store.SettleChange(ctx, id, s.now())
+	if err != nil {
+		s.log.Error("settling change", "change", id, "err", err)
+		return
+	}
+	if !api.ChangeDone(c.State) {
+		return
+	}
+	s.log.Info("change done", "change", id, "host", c.Hostname, "state", c.State, "canceled", n, "msg", c.Message)
+	s.audit(ctx, "controller", "change."+c.State, c.ID, c.Env, map[string]any{"host": c.Hostname, "message": c.Message, "canceled_jobs": n})
+	if c.State != api.ChangeSucceeded {
+		s.alert(c.Env, notify.Warning, "change %s on %s %s: %s", c.ID, c.Hostname, c.State, c.Message)
+	}
+	if c.RolloutID != "" {
+		s.settleRollout(ctx, c.RolloutID)
+	}
+}
+
+// settleActiveChanges settles every unfinished change; the monitor calls it, so steps that
+// expired when an agent polled end their change too.
+func (s *Server) settleActiveChanges(ctx context.Context) {
+	cs, err := s.store.ListChanges(ctx, store.ChangeFilter{Active: true})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Error("monitor: listing changes", "err", err)
+		}
+		return
+	}
+	for _, c := range cs {
+		s.settleChange(ctx, c.ID)
+	}
+}
+
+// changeDenied checks, before a step is handed out, that the change's creator still has the
+// role the step needs (like schedules, DESIGN 5.3). It returns the reason when not.
+func (s *Server) changeDenied(ctx context.Context, j api.Job) string {
+	c, err := s.store.GetChange(ctx, j.ChangeID)
+	if err != nil {
+		return "reading change " + j.ChangeID + ": " + err.Error()
+	}
+	need, err := policy.ForJob(j.Type, j.Env, j.Params)
+	if err != nil {
+		return err.Error()
+	}
+	roles, err := s.store.ListUserRoles(ctx, c.CreatedBy)
+	if err != nil {
+		return "reading roles of " + c.CreatedBy + ": " + err.Error()
+	}
+	if !policy.Allows(policy.RoleIn(roles, j.Env), need.MinRole) {
+		return fmt.Sprintf("%s no longer has %s in %s", c.CreatedBy, need.MinRole, j.Env)
+	}
+	return ""
+}
+
+// denyChangeStep cancels a claimed step whose creator lost the role and ends the change.
+func (s *Server) denyChangeStep(ctx context.Context, j api.Job, reason string) {
+	now := s.now()
+	if _, err := s.store.UpdateJob(ctx, j.ID, store.JobUpdate{From: j.State, To: api.JobCanceled, Message: "denied: " + reason, Time: now}); err != nil {
+		s.log.Error("denying change step", "job", j.ID, "err", err)
+	}
+	c, _, err := s.store.StopChange(ctx, j.ChangeID, api.ChangeDenied, "denied: "+reason, now)
+	if err != nil {
+		s.log.Error("denying change", "change", j.ChangeID, "err", err)
+		return
+	}
+	s.audit(ctx, "controller", "change.denied", c.ID, c.Env, map[string]any{"host": c.Hostname, "reason": reason})
+	s.alert(c.Env, notify.Warning, "change %s on %s denied: %s", c.ID, c.Hostname, reason)
+	if c.RolloutID != "" {
+		s.settleRollout(ctx, c.RolloutID)
+	}
+}

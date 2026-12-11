@@ -11,6 +11,7 @@
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/servers" data-autosubmit id="filters">
+      {{if .Packages}}<input type="hidden" name="view" value="packages">{{end}}
       {{range .Facets}}
       <fieldset class="facet-group"{{if ne .Key "problem"}} data-all-is-none{{end}}><legend class="fh">{{.Label}}</legend>
         {{$key := .Key}}{{range .Values}}
@@ -25,7 +26,8 @@
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row">
-      <h1>DB 서버 한눈에 보기</h1>
+      <div class="head-left"><h1>DB 서버 한눈에 보기</h1>
+      <nav class="vswitch" aria-label="보기" data-server-view="{{if .Packages}}packages{{else}}status{{end}}"><a href="{{.StatusURL}}"{{if not .Packages}} class="on" aria-current="page"{{end}}>상태</a><a href="{{.PackagesURL}}"{{if .Packages}} class="on" aria-current="page"{{end}}>패키지</a></nav></div>
       <span class="muted small">서버 {{.Shown}} / {{.Total}}대 · <span title="{{utc .Now}}">{{when .Now}}</span> 기준</span>
     </div>
     <div class="cards" id="server-cards" data-live="10">
@@ -52,6 +54,12 @@
         <option value="env"{{if eq .Group "env"}} selected{{end}}>env</option>
         <option value="engine"{{if eq .Group "engine"}} selected{{end}}>엔진 버전</option>
         <option value="agent"{{if eq .Group "agent"}} selected{{end}}>agent 버전</option></select></label>
+      {{if .Packages}}{{$pkg := .Pkg}}{{$pst := .Pst}}
+      <label class="search-g"><span class="muted small">패키지</span><select name="pkg" form="filters" aria-label="패키지">
+        <option value="">전체</option>{{range .PkgColumns}}<option value="{{.Key}}"{{if eq .Key $pkg}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      <label class="search-g"><select name="pst" form="filters" aria-label="패키지 상태" data-autosubmit-select>
+        <option value="">상태</option>{{range .PkgStates}}<option value="{{.Value}}"{{if eq .Value $pst}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      {{end}}
       <button class="btn" form="filters">찾기</button>
     </div>
     <div class="table-card" data-select-table data-csrf-required>
@@ -60,20 +68,21 @@
         {{if .CanOperate}}
         <button type="button" class="btn primary sm" data-bulk="agent_update" disabled>agent 업데이트</button>
         <button type="button" class="btn sm" data-bulk="update" disabled>엔진 업데이트</button>
-        <button type="button" class="btn sm" data-bulk="tool_update" disabled>도구 업데이트</button>
         <button type="button" class="btn sm" data-bulk="backup" disabled>백업 실행</button>
         <button type="button" class="linkbtn muted" data-clear-selection>선택 해제</button>
         {{end}}
-        <span class="bar-right"><a href="{{.CSVURL}}">CSV 내려받기</a><button type="button" class="linkbtn" data-columns>열 고르기</button></span>
+        <span class="bar-right"><a href="{{.CSVURL}}">CSV 내려받기</a>{{if not .Packages}}<button type="button" class="linkbtn" data-columns>열 고르기</button>{{end}}</span>
       </div>
       <div class="col-picker" hidden data-col-picker>
         <label><input type="checkbox" value="host" checked> 연락·주소·OS</label>
         <label><input type="checkbox" value="agent" checked> agent</label>
         <label><input type="checkbox" value="status" checked> 상태·기능</label>
+        <label><input type="checkbox" value="avail" checked> 설치 가능</label>
         <label><input type="checkbox" value="backup" checked> 마지막 백업</label>
         <label><input type="checkbox" value="job" checked> Job</label>
       </div>
       <div class="scroll" id="server-table" data-live="10">
+      {{if .Packages}}{{template "package-table" .}}{{else}}
       <table class="t one" data-cols="servers">
         <thead><tr>
           <th scope="col" class="w-check"><input type="checkbox" aria-label="모두 선택" data-select-all></th>
@@ -82,29 +91,32 @@
           <th scope="col">엔진</th>
           <th scope="col" data-col="agent">agent</th>
           <th scope="col" data-col="status">상태·기능</th>
+          <th scope="col" data-col="avail">설치 가능</th>
           <th scope="col" data-col="backup">마지막 백업</th>
           <th scope="col" data-col="job">Job</th>
         </tr></thead>
         {{range .Groups}}
         <tbody>
-          {{if .Label}}<tr class="group-row"><th colspan="8" scope="rowgroup">{{.Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+          {{if .Label}}<tr class="group-row"><th colspan="9" scope="rowgroup">{{.Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
           {{range .Rows}}
           <tr>
             <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
-            <th scope="row" class="host"><a href="/jobs?host={{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+            <th scope="row" class="host"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
             <td data-col="host" class="sub"><span title="{{utc .LastSeen}}">{{since .LastSeen}}</span>{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}} · {{.OS}}</td>
             <td>{{if .EngineLabel}}{{.EngineLabel}}{{else}}<span class="muted">—</span>{{end}}</td>
             <td data-col="agent">{{if .AgentVersion}}<span class="ver {{if .AgentLatest}}ver-ok{{else}}ver-old{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
             <td data-col="status"><div class="st" title="{{range $i, $c := .Problems}}{{if $i}} · {{end}}{{$c.Text}}{{end}}{{if and .Problems .Features}} · {{end}}{{range $i, $c := .Features}}{{if $i}} · {{end}}{{$c.Text}}{{end}}">{{range .Problems}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{range .Features}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}</div></td>
+            <td data-col="avail">{{range .Available}}<span class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</span>{{end}}</td>
             <td data-col="backup">{{with .LastBackup}}<span title="{{utc .Manifest.StartedAt}}">{{when .Manifest.StartedAt}}</span>{{if eq .Status "failed"}} <span class="t-bad" title="{{.Message}}">실패</span>{{else}}<span class="sub" title="{{bytes .Manifest.StoredBytes}}"> · {{dur .Manifest.StartedAt .Manifest.FinishedAt}}{{if .VerifiedAt}} · <span class="t-ok">시험 ✓</span>{{end}}</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
             <td data-col="job">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a>{{if lt .ActiveProgress 0}} <span class="sub">{{.ActiveJob.State}}</span>{{end}}{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
           </tr>
           {{end}}
         </tbody>
         {{else}}
-        <tbody><tr><td colspan="8" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
+        <tbody><tr><td colspan="9" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
         {{end}}
       </table>
+      {{end}}
       </div>
     </div>
     <div class="pager">
@@ -119,8 +131,33 @@
 {{template "bulk-dialog" .}}
 {{end}}{{end}}
 
+{{define "package-table"}}
+<table class="t one pk">
+  <thead>
+    <tr class="pk-groups"><th scope="col" class="w-check" rowspan="2"><input type="checkbox" aria-label="모두 선택" data-select-all></th><th scope="col" rowspan="2">서버</th>
+      {{range .PkgGroups}}<th scope="colgroup" colspan="{{.Span}}">{{.Label}}</th>{{end}}</tr>
+    <tr>{{range .PkgColumns}}<th scope="col">{{if eq .Key "engine"}}{{.Label}}{{else}}<a href="/packages/{{.Key}}" title="{{.Label}} 패키지 화면">{{.Label}}</a>{{end}}</th>{{end}}</tr>
+  </thead>
+  {{range .Groups}}
+  <tbody>
+    {{if .Label}}<tr class="group-row"><th colspan="99" scope="rowgroup">{{.Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+    {{range .Rows}}
+    <tr>
+      <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
+      <th scope="row" class="host"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span>{{if .Offline}} <span class="chip bad">오프라인</span>{{end}}</th>
+      {{range .Packages}}<td class="pc">{{if eq .State "na"}}<span class="na" title="{{.Title}}">·</span>{{else}}<a href="{{.Href}}" class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</a>{{end}}</td>{{end}}
+    </tr>
+    {{end}}
+  </tbody>
+  {{else}}
+  <tbody><tr><td colspan="99" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
+  {{end}}
+</table>
+<p class="muted small pk-legend"><span class="chip">8.4.13</span> 설치됨 <span class="chip warn">↑</span> 저장소에 새 빌드 <span class="chip off">중지됨</span> 서버 수정으로 멈춤 <span class="chip bad">멈춤</span> 서비스가 죽어 있음 <span class="chip avail">○</span> 설치 가능 <span class="na">·</span> 해당 없음 · 칸을 누르면 그 서버의 수정 화면</p>
+{{end}}
+
 {{define "bulk-dialog"}}
-<dialog id="bulk-dialog" class="dialog" data-confirm-envs="{{range $i, $e := .ConfirmEnvs}}{{if $i}},{{end}}{{$e}}{{end}}">
+<dialog id="bulk-dialog" class="dialog">
   <form method="dialog" class="dialog-body">
     <h2 data-bulk-title>일괄 작업</h2>
     <p class="muted small" data-bulk-desc></p>

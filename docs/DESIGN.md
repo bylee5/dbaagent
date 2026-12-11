@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.22 (2026-12-10)
+- 상태: 초안 v0.5.24 (2026-12-11)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.24 | **패키지 화면·롤아웃**([package-view.md](package-view.md)): 서버 목록 패키지 보기(서버 × 패키지), 패키지 목록·상세, 패키지 하나를 여러 서버에 거는 **롤아웃**(= 서버별 change 묶음, 기본 동시 1대·실패 시 나머지 취소·env 순서 dev → stg → prod, prod가 있으면 `prod` 입력). 롤아웃에서는 엔진 설치·삭제·중지를 막는다. 웹 `변경` 메뉴(`/changes`), 서버 목록 여러 대 업데이트는 롤아웃 확인 화면으로. 웹 `POST /v1/jobs`는 backup·restore·restore_test·pkg_versions만(패키지 작업은 change·롤아웃으로, 예약은 그대로). catalog에 mysqltop·mongodbtop(도구), **datadog-agent**(모니터링: API 키는 controller vault에 하나, site는 `datadog.site` 하나, 설치·업그레이드 Job 동안만 agent에 내줌, conf.d는 관리하지 않음). API `/v1/rollouts`, `/v1/datadog`, dbactl `rollout`·`datadog`. 메타DB 0013(rollouts)·0014(global_secrets) |
+| v0.5.23 | **서버 수정**([server-edit.md](server-edit.md)): 서버 한 대의 프로그램마다 설치·업그레이드·삭제·중지·시작을 골라 **change** 하나로 즉시 또는 그 서버의 유지관리 시간(기본 매일 03:00-06:00 KST, 서버마다 바꿈)에 실행한다. 단계는 정해진 순서로 하나씩, 앞 단계가 실패하면 나머지는 취소. 새 Job `tool_install`·`tool_remove`·`exporter_remove`·`service`·`engine_remove`(5.1), `exporter_install`이 mysqld_exporter·mongodb_exporter도 설치, `pkg_versions`가 여러 저장소를 한 번에. 의도한 중지는 인벤토리 `stopped`로 와서 문제·알림·http_sd에서 빠진다. API `/v1/changes`, `PUT /v1/agents/{host}/maintenance`, dbactl `change`·`agent maintenance`, 웹 서버 상세·수정·요약·진행 화면. 메타DB 0012 |
 | v0.5.22 | **`tool_update` Job**(5.1): 엔진과 함께 설치한 도구(mysql-shell, mongodb-tools, mongosh)를 엔진 update 없이 올린다. 백업 도구는 D15 최소 버전 아래로 내려가지 않고, 인스턴스 잠금을 잡아 실행 중인 백업·복구와 겹치지 않는다. 인벤토리 `latest`에 도구도 포함, 웹 서버 화면에 "도구 업데이트" |
 | v0.5.21 | **M7 웹 UI 구현**: 상세 설계는 [webui.md](webui.md), 운영 절차는 [operations.md 5장](operations.md#5-웹-ui). 웹 포트 예시는 8444(8443은 agent). 새 API `GET /v1/audit`(dbactl `audit list`)·`GET /v1/pitr`·`GET /v1/jobs/{id}?after=`. agent 인벤토리에 저장소 최신 빌드(`packages[].latest`, 6시간마다 조회) |
 | v0.5.20 | **Q12 결정**(D22, 11.2): 로그는 마스킹 없이 AI에 넘기고, 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. 첫 기능은 알림 시 관련 로그 요약. 미결정 항목 없음 |
@@ -340,9 +342,13 @@ audit_log(ts, actor, action, target, env, params JSON)
 | `backup` | ✅ | 즉시 백업 (정책과 같은 절차) |
 | `restore` | ✅ | `new-host` / `in-place` / `partial`, 선택적으로 PITR |
 | `restore_test` | ✅ | 테스트 서버에 복구한 뒤 검증하고 RTO 측정 |
-| `exporter_install` / `exporter_update` | ✅ | params `{"exporter":"node_exporter", "version", "repo", "allow_downgrade"}`. 저장소(`node-exporter1` 등)에서 NEVRA 고정 설치 → `systemctl enable --now` → `127.0.0.1:<포트>/metrics`가 30초 안에 응답해야 성공. mysqld_exporter, mongodb_exporter는 DB 계정이 필요해서 엔진 install이 설치한다(update만 이 Job으로) |
+| `exporter_install` / `exporter_update` | ✅ | params `{"exporter":"node_exporter", "version", "repo", "allow_downgrade"}`. 저장소(`node-exporter1` 등)에서 NEVRA 고정 설치 → `systemctl enable --now` → `127.0.0.1:<포트>/metrics`가 30초 안에 응답해야 성공. mysqld_exporter, mongodb_exporter는 그 엔진이 설치된 서버에서만 설치하고, exporter 계정 비밀번호를 escrow에서 받아 설정 파일을 쓴 뒤 DB 응답(`mysql_up`·`mongodb_up` 1)까지 확인한다 |
 | `agent_update` | ✅ | 자체 업데이트 |
 | `tool_update` | ✅ | params `{"tool", "version", "allow_downgrade"}`. 엔진과 함께 설치한 도구(`mysql-shell`, `mongodb-tools`, `mongosh`)를 저장소의 다른 빌드로 바꾼다. `tool`을 비우면 설치된 도구를 모두 저장소 최신으로 올린다(내리지는 않음). 백업 도구의 저장소와 최소 버전은 호환표(D15) 규칙을 따르고, 서버에 필요한 버전 아래로는 내리지 않는다. 백업 도구는 인스턴스 잠금을 잡고 바꾼다(실행 중인 백업·복구가 끝날 때까지 기다림). DB는 다시 시작하지 않는다. 바꾼 뒤 설치된 빌드와 `--version` 출력을 확인한다. 권한·확인 규칙은 `agent_update`와 같다(prod는 `confirm`) |
+| `tool_install` | ✅ | params `{"tool", "version"}`. 설치되지 않은 도구를 그 엔진이 있는 서버에 설치한다. 규칙은 `tool_update`와 같다 |
+| `tool_remove` / `exporter_remove` | ✅ | params `{"program"}`. `dnf remove`(exporter는 먼저 `disable --now`). 백업 도구는 엔진이 있는 동안 지우지 않는다 |
+| `service` | ✅ | params `{"program", "action":"stop"\|"start"}`. exporter·엔진을 `systemctl disable --now` / `enable --now`. 중지는 agent 상태 디렉터리 `stopped.json`에 먼저 기록하고 인벤토리 `stopped`로 보낸다(백업 정책 실행·문제 칩·알림·http_sd에서 빠짐). 시작은 응답 확인 뒤 기록을 지운다. 엔진은 인스턴스 잠금을 잡는다. 권한은 패키지 변경과 같다 |
+| `engine_remove` | ✅ | params `{"program"}`. `service stop`으로 멈춘 엔진의 서버 패키지와 백업 도구를 지운다. 데이터 디렉터리·keyfile·비밀 파일은 남기고, 설정 파일은 `<파일>.removed`로 복사해 둔다(rpm은 바뀌지 않은 `%config` 파일을 지우므로). 결과에 남긴 경로. 모든 env에서 admin과 `confirm`, 24시간 안의 성공한 전체 백업이 있어야 한다. 예약(5.3)으로는 만들 수 없다 |
 | `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
 | `credential_rotate` / `credential_reset` | 2차 | 비밀번호 교체 / 분실 시 재설정 |
 | `major_upgrade` | 2차 | 8.4→9.7, 8.3→9.0 |

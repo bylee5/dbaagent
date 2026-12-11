@@ -131,6 +131,10 @@ type Job struct {
 	// ScheduleID and RunID are set on jobs created by a schedule.
 	ScheduleID string `json:"schedule_id,omitempty"`
 	RunID      string `json:"run_id,omitempty"`
+	// ChangeID and Step are set on the jobs of a server change (docs/server-edit.md): step
+	// N+1 starts only after step N succeeded.
+	ChangeID string `json:"change_id,omitempty"`
+	Step     int    `json:"step,omitempty"`
 }
 
 // JobEvent is reported by the agent for every state change or progress update.
@@ -188,6 +192,9 @@ type Agent struct {
 	// Inventory is the agent's last report (PUT /v1/agents/{id}/inventory).
 	Inventory   *Inventory `json:"inventory,omitempty"`
 	InventoryAt *time.Time `json:"inventory_at,omitempty"`
+	// MaintWindow is the server's daily maintenance window ("03:00-06:00", Asia/Seoul);
+	// empty means the controller default.
+	MaintWindow string `json:"maint_window,omitempty"`
 }
 
 // CreateJobRequest creates a job for one host.
@@ -391,8 +398,11 @@ type CompatRule struct {
 
 // PkgVersionsParams are the params of a pkg_versions job.
 type PkgVersionsParams struct {
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	Name string `json:"name,omitempty"` // default: the repository's main package
+	// Repos lists several repositories' main packages in one job (the server edit screen);
+	// the result then has one entry per repository in Results.
+	Repos []string `json:"repos,omitempty"`
 }
 
 // BackupCompat tells whether a server build has a usable backup tool (D15).
@@ -416,6 +426,9 @@ type PkgVersionsResult struct {
 	Name      string       `json:"name"`
 	Installed string       `json:"installed,omitempty"` // EVR
 	Versions  []PkgVersion `json:"versions"`
+	// Error is why a repository of a Repos query could not be listed.
+	Error   string              `json:"error,omitempty"`
+	Results []PkgVersionsResult `json:"results,omitempty"`
 }
 
 // Inventory is what an agent reports about its host when it changes (DESIGN 3.2).
@@ -428,6 +441,16 @@ type Inventory struct {
 	Exporters   []ExporterStatus   `json:"exporters,omitempty"`
 	// Instances are the database servers on the host (one per engine in 1차).
 	Instances []Instance `json:"instances,omitempty"`
+	// Available are the tools and exporters for this host's engines that are not installed
+	// but are in their repositories, with the newest build there.
+	Available []AvailablePackage `json:"available,omitempty"`
+}
+
+// AvailablePackage is a package that could be installed: the newest build in its repository.
+type AvailablePackage struct {
+	Name   string `json:"name"`   // node-exporter
+	Repo   string `json:"repo"`   // node-exporter1
+	Latest string `json:"latest"` // EVR
 }
 
 // Instance is a database server the agent found on its host (DESIGN 4: instances).
@@ -440,6 +463,8 @@ type Instance struct {
 	Managed bool   `json:"managed"` // the agent's account file exists: installed or adopted by the agent
 	// Binlog is on (MySQL): PITR is possible.
 	Binlog bool `json:"binlog,omitempty"`
+	// Stopped is set while a service job has stopped it on purpose (docs/server-edit.md 4.4).
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // InstalledPackage is one tracked package (catalog.TrackedPackages) installed on the host.
@@ -459,6 +484,8 @@ type ExporterStatus struct {
 	EVR     string `json:"evr,omitempty"`
 	Active  bool   `json:"active"`
 	Enabled bool   `json:"enabled"`
+	// Stopped is set while a service job has stopped it on purpose (docs/server-edit.md 4.4).
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // ExporterParams are the params of exporter_install and exporter_update jobs.
@@ -501,6 +528,27 @@ type ExporterResult struct {
 	To       string `json:"to"`
 	Changed  bool   `json:"changed"`
 	Port     int    `json:"port"`
+	// Config is what happened to a monitoring agent's configuration file: written, or kept
+	// when one was there (datadog-agent, docs/package-view.md 2.2).
+	Config string `json:"config,omitempty"`
+}
+
+// DatadogConfig is what the agent writes to datadog.yaml. The controller hands it out only
+// to the agent running a datadog-agent install or update job (docs/package-view.md 2.2).
+type DatadogConfig struct {
+	APIKey   string   `json:"api_key"`
+	Site     string   `json:"site"`
+	Hostname string   `json:"hostname"`
+	Tags     []string `json:"tags"`
+}
+
+// DatadogStatus is GET /v1/datadog: whether the API key is set, never the key.
+type DatadogStatus struct {
+	KeySet  bool       `json:"key_set"`
+	Version int        `json:"version,omitempty"`
+	SetBy   string     `json:"set_by,omitempty"`
+	SetAt   *time.Time `json:"set_at,omitempty"`
+	Site    string     `json:"site"`
 }
 
 // Engines the agent installs and backs up.
@@ -890,4 +938,201 @@ type PITRInfo struct {
 	// LastUpload is the newest log upload: the end of the last range, and roughly the lag.
 	LastUpload *time.Time `json:"last_upload,omitempty"`
 	Error      string     `json:"error,omitempty"`
+}
+
+// Server changes (docs/server-edit.md): actions on the programs of one server, run in order.
+const (
+	ActionInstall = "install"
+	ActionUpdate  = "update"
+	ActionRemove  = "remove"
+	ActionStop    = "stop"
+	ActionStart   = "start"
+
+	ChangeNow         = "now"
+	ChangeMaintenance = "maintenance"
+
+	ChangePending   = "pending"
+	ChangeRunning   = "running"
+	ChangeSucceeded = "succeeded"
+	ChangeFailed    = "failed"
+	ChangeCanceled  = "canceled"
+	ChangeExpired   = "expired"
+	ChangeDenied    = "denied"
+)
+
+// ChangeItem is what the operator chose for one program.
+type ChangeItem struct {
+	// Program: mysql, mongodb (engines), dba-agent, a tool package (mysql-shell,
+	// mongodb-tools, mongosh) or an exporter name (node_exporter).
+	Program        string            `json:"program"`
+	Action         string            `json:"action"`
+	Version        string            `json:"version,omitempty"`
+	Repo           string            `json:"repo,omitempty"` // engine install: mysql84
+	AllowDowngrade bool              `json:"allow_downgrade,omitempty"`
+	Settings       map[string]string `json:"settings,omitempty"` // engine install
+}
+
+// ChangeRequest asks for a change (POST /v1/changes, ?dry_run=1 only plans it).
+type ChangeRequest struct {
+	Hostname string       `json:"hostname"`
+	Items    []ChangeItem `json:"items"`
+	When     string       `json:"when"` // now | maintenance
+	Confirm  string       `json:"confirm,omitempty"`
+}
+
+// PlanStep is one job of a planned change.
+type PlanStep struct {
+	Step    int             `json:"step"`
+	Program string          `json:"program"`
+	Action  string          `json:"action"`
+	Type    string          `json:"type"` // job type
+	Params  json.RawMessage `json:"params,omitempty"`
+	From    string          `json:"from,omitempty"` // installed version
+	To      string          `json:"to,omitempty"`   // chosen version
+	// MinLeftMinutes is how much of the window must be left for the step to start.
+	MinLeftMinutes int    `json:"min_left_minutes"`
+	Impact         string `json:"impact,omitempty"`
+	// Auto says why the step was added without being chosen (removing an engine removes
+	// its exporters and tools).
+	Auto string `json:"auto,omitempty"`
+}
+
+// ChangePlan is a change as it would be created.
+type ChangePlan struct {
+	Hostname    string     `json:"hostname"`
+	Env         Env        `json:"env"`
+	When        string     `json:"when"`
+	Window      string     `json:"window"` // the server's maintenance window
+	NotBefore   time.Time  `json:"not_before"`
+	NotAfter    time.Time  `json:"not_after"` // end of the window (now + 4h for now)
+	InWindow    bool       `json:"in_window,omitempty"`
+	Steps       []PlanStep `json:"steps"`
+	MinRole     Role       `json:"min_role,omitempty"`
+	NeedConfirm bool       `json:"need_confirm,omitempty"`
+	// Blocks are reasons the change cannot be created; empty when it can.
+	Blocks  []string `json:"blocks,omitempty"`
+	Command string   `json:"command,omitempty"` // the same change as a dbactl command
+}
+
+// Change is a created change with its jobs.
+type Change struct {
+	ID         string       `json:"id"`
+	RolloutID  string       `json:"rollout_id,omitempty"` // set when a rollout made it
+	AgentID    string       `json:"agent_id"`
+	Hostname   string       `json:"hostname"`
+	Env        Env          `json:"env"`
+	CreatedBy  string       `json:"created_by"`
+	CreatedAt  time.Time    `json:"created_at"`
+	When       string       `json:"when"`
+	NotBefore  time.Time    `json:"not_before"`
+	NotAfter   time.Time    `json:"not_after"`
+	State      string       `json:"state"`
+	Message    string       `json:"message,omitempty"`
+	FinishedAt *time.Time   `json:"finished_at,omitempty"`
+	Items      []ChangeItem `json:"items"`
+	Steps      []PlanStep   `json:"steps"`
+	Jobs       []Job        `json:"jobs,omitempty"` // by step
+}
+
+// ChangeDone reports whether a change state is final.
+func ChangeDone(state string) bool {
+	switch state {
+	case ChangeSucceeded, ChangeFailed, ChangeCanceled, ChangeExpired, ChangeDenied:
+		return true
+	}
+	return false
+}
+
+// ServiceParams are the params of a service job: stop (disable --now) or start a program.
+type ServiceParams struct {
+	Program string `json:"program"` // mysql, mongodb or an exporter name
+	Action  string `json:"action"`  // stop | start
+}
+
+// RemoveParams are the params of tool_remove, exporter_remove and engine_remove.
+type RemoveParams struct {
+	Program string `json:"program"` // tool package, exporter name or engine
+}
+
+// ToolInstallParams are the params of tool_install.
+type ToolInstallParams struct {
+	Tool    string `json:"tool"`
+	Version string `json:"version,omitempty"` // default: the newest
+}
+
+// Rollout states (docs/package-view.md 6).
+const (
+	RolloutRunning   = "running" // some of its changes are not done
+	RolloutSucceeded = "succeeded"
+	RolloutFailed    = "failed"   // a change did not succeed
+	RolloutCanceled  = "canceled" // canceled by an operator
+)
+
+// RolloutDone reports whether a rollout state is final.
+func RolloutDone(state string) bool { return state != RolloutRunning && state != "" }
+
+// RolloutRequest is one package action on many servers (POST /v1/rollouts): one change per
+// server, run within the rollout's limits.
+type RolloutRequest struct {
+	Program        string   `json:"program"`
+	Action         string   `json:"action"`
+	Version        string   `json:"version,omitempty"`
+	Repo           string   `json:"repo,omitempty"`
+	AllowDowngrade bool     `json:"allow_downgrade,omitempty"`
+	Hosts          []string `json:"hosts"`
+	When           string   `json:"when"` // now | maintenance (each server's own window)
+	// MaxParallel is how many servers run at once (default 1).
+	MaxParallel int `json:"max_parallel,omitempty"`
+	// ContinueOnFailure keeps the other servers going when one fails; by default the
+	// servers that have not started are canceled.
+	ContinueOnFailure bool `json:"continue_on_failure,omitempty"`
+	// NoEnvOrder lets envs overlap; by default dev finishes before stg, stg before prod.
+	NoEnvOrder bool   `json:"no_env_order,omitempty"`
+	Confirm    string `json:"confirm,omitempty"` // the envs that need a confirmation, e.g. "prod"
+}
+
+// RolloutTarget is one server of a planned rollout.
+type RolloutTarget struct {
+	ChangePlan
+	// Excluded says why the server is left out; empty when it takes part.
+	Excluded string `json:"excluded,omitempty"`
+}
+
+// RolloutPlan is a rollout as it would be created.
+type RolloutPlan struct {
+	RolloutRequest
+	Targets []RolloutTarget `json:"targets"`
+	// Included is how many targets take part.
+	Included int `json:"included"`
+	// ConfirmWith is what Confirm must be ("" when no confirmation is needed).
+	ConfirmWith string `json:"confirm_with,omitempty"`
+	// Blocks are reasons the whole rollout cannot be created.
+	Blocks  []string `json:"blocks,omitempty"`
+	Command string   `json:"command,omitempty"`
+}
+
+// Rollout is a created rollout with its changes.
+type Rollout struct {
+	ID                string     `json:"id"`
+	Program           string     `json:"program"`
+	Action            string     `json:"action"`
+	Version           string     `json:"version,omitempty"`
+	Repo              string     `json:"repo,omitempty"`
+	When              string     `json:"when"`
+	MaxParallel       int        `json:"max_parallel"`
+	ContinueOnFailure bool       `json:"continue_on_failure,omitempty"`
+	NoEnvOrder        bool       `json:"no_env_order,omitempty"`
+	State             string     `json:"state"`
+	Message           string     `json:"message,omitempty"`
+	CreatedBy         string     `json:"created_by"`
+	CreatedAt         time.Time  `json:"created_at"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+	// Excluded are the servers left out when it was created, with the reason.
+	Excluded map[string]string `json:"excluded,omitempty"`
+	Changes  []Change          `json:"changes,omitempty"` // dev first, then stg, prod
+}
+
+// MaintenanceRequest sets a server's maintenance window (PUT /v1/agents/{host}/maintenance).
+type MaintenanceRequest struct {
+	Window string `json:"window"` // HH:MM-HH:MM; empty: the default
 }

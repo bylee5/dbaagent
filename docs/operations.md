@@ -192,6 +192,58 @@ dbactl audit list --before <id>            # 더 오래된 쪽으로 넘기기
 | 계정 관리 | `web.user_add`, `web.user_reset`, `web.user_disable`, `web.user_enable` |
 | 웹에서 만든 Job·예약·정책 변경 | `job.create`, `job.cancel`, `schedule.create`, `backup_policy.put` (params의 `via`) |
 
+### 서버 수정 (프로그램별 설치·업그레이드·삭제·중지)
+
+서버 상세의 `수정` 또는 dbactl로 한다. 설계와 규칙은 [server-edit.md](server-edit.md).
+
+```bash
+dbactl agent maintenance db-stg-01                 # 유지관리 시간 보기 (매일, KST)
+dbactl agent maintenance db-stg-01 02:00-05:00     # 바꾸기 ("default"로 기본값 03:00-06:00)
+dbactl change plan  --host db-stg-01 --at maintenance --item mysql:update --item node_exporter:install
+dbactl change apply --host db-stg-01 --at now --item mysqld_exporter:stop
+dbactl change list --host db-stg-01 --active
+dbactl change get <id>
+dbactl change cancel <id>                          # 시작하지 않은 단계를 취소
+```
+
+- 한 서버에 끝나지 않은 변경은 하나만 있을 수 있다.
+- 유지관리 시간에 건 변경은 끝 시각에서 단계별 최소 시간(엔진 30분, 나머지 5분)을 뺀 때까지 시작하지 못하면 취소된다. 다음 날로 넘어가지 않는다.
+- 중지한 exporter·엔진은 재부팅해도 멈춘 채다. 알림·문제 목록·백업 정책 실행에서 빠지므로, 오래 둘 때는 감사 로그(`change.create`)로 누가 왜 멈췄는지 확인한다.
+- 엔진 삭제는 데이터를 남긴다. 결과의 `kept` 경로를 치우기 전에는 같은 서버에 엔진을 다시 설치할 수 없다.
+
+### 롤아웃 (패키지 하나를 여러 서버에)
+
+웹 `패키지` → 패키지 상세에서 서버를 고르거나 dbactl로 한다. 서버마다 변경(change)을 하나씩 만들어 묶는다. 설계는 [package-view.md 6장](package-view.md#6-실행-모델-롤아웃--서버별-change의-묶음).
+
+```bash
+dbactl rollout plan  --program node_exporter --action update --env dev,stg,prod --at maintenance
+dbactl rollout apply --program mysql --action update --version 8.4.13.1 --hosts db-stg-01,db-prod-01 --at maintenance --confirm prod
+dbactl rollout list --active
+dbactl rollout get <id>                            # 서버별 변경과 상태, 빠진 서버와 이유
+dbactl rollout cancel <id>                         # 끝나지 않은 서버를 모두 취소 (실행 중인 단계는 끝까지)
+```
+
+- 기본: 동시에 1대(`--max-parallel`), dev가 모두 끝난 뒤 stg, 그다음 prod(`--no-env-order`로 끔), 한 대가 실패·만료되면 시작하지 않은 서버를 취소(`--continue-on-failure`로 끔).
+- 유지관리 시간에 건 롤아웃은 서버마다 자기 시간에 시작한다. env 순서는 그대로 지켜지므로, dev가 끝나지 않으면 stg는 그날 시간을 놓쳐 만료될 수 있고, 만료도 실패로 보아 나머지를 멈춘다.
+- 끝나지 않은 변경이 있는 서버, 권한이 없는 서버, 할 일이 없거나 막힌 서버는 빠지고 이유가 남는다.
+- 엔진 설치·삭제·중지는 롤아웃으로 하지 않는다. 서버 수정에서 한 대씩 한다.
+- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 웹의 `새 Job`은 backup·restore·restore_test만 만든다. 반복 업데이트는 예약(정책·일정)으로 한다.
+- 감사: `rollout.create`, `rollout.cancel`, `rollout.succeeded`·`rollout.failed`(실패면 알림), 서버마다 `change.create`.
+
+### datadog-agent
+
+exporter처럼 서버 수정·롤아웃으로 설치·업그레이드·중지·시작·삭제한다. 처음 설치할 때 서버에 `/etc/datadog-agent/datadog.yaml`이 없으면 agent가 만든다(API 키, site, 서버 이름, 태그 `env:<env>`·`managed_by:dba-agent`, `dd-agent` 0640). 있으면 건드리지 않는다.
+
+```bash
+read -rs K && printf %s "$K" | dbactl datadog key set   # API 키 (모든 env의 admin, 감사 datadog.key_set)
+dbactl datadog status                                  # 키가 있는지(값은 보이지 않음), site
+```
+
+- 키는 controller vault에 하나(모든 env 공용)다. agent는 자기에게 온 datadog-agent 설치·업그레이드 Job이 실행되는 동안에만 받는다(감사 `datadog.key_fetch`). 키를 바꿔도 이미 있는 `datadog.yaml`은 그대로다.
+- site는 controller.yaml `datadog.site`(기본 `datadoghq.com`).
+- 설치·시작 뒤 `datadog-agent health`가 2분 안에 통과해야 성공이다. `unhealthy forwarder`면 키가 틀렸거나 Datadog에 닿지 않는 것이다(`journalctl -u datadog-agent`에 403).
+- MySQL·MongoDB 수집 설정(`conf.d`)은 관리하지 않는다.
+
 ### 화면 확인 (개발·배포 전)
 
 `go test ./test/e2e/ -run Screenshots`로 화면을 역할(admin, dev operator·prod viewer)과 테마별로 찍는다. 결과는 `test/e2e/out/screenshots/index.html`에서 본다. 이 테스트는 CSP 위반, JS 오류, controller 밖으로 나간 요청이 하나라도 있으면 실패한다. 웹을 바꾼 뒤에는 이 갤러리를 한 번 훑어본다.

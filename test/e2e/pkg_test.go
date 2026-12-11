@@ -180,3 +180,14 @@ func TestPkgVersionsAndCompat(t *testing.T) {
 		t.Fatalf("list: %v %+v", err, rules)
 	}
 }
+
+// Remove makes fakePkg a pkgjobs.Remover.
+func (f *fakePkg) Remove(_ context.Context, names ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, n := range names {
+		f.calls = append(f.calls, "remove "+n)
+		delete(f.installed, n)
+	}
+	return nil
+}

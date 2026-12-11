@@ -34,7 +34,7 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&socketPath, "socket", "/run/dba-controller/api.sock", "controller operator socket")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
-	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd(), restoreCmd(), configCmd(), webCmd(), auditCmd())
+	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), changeCmd(), rolloutCmd(), datadogCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd(), restoreCmd(), configCmd(), webCmd(), auditCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		var e *opclient.Error
@@ -180,7 +180,41 @@ func agentCmd() *cobra.Command {
 			return fmt.Errorf("no agent %q that you can see", args[0])
 		},
 	}
-	c.AddCommand(token, list, get)
+	maint := &cobra.Command{
+		Use:   "maintenance <host> [HH:MM-HH:MM]",
+		Short: "Show or set a server's daily maintenance window (Asia/Seoul); \"default\" restores the default",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				as, err := cl().ListAgents(cmd.Context())
+				if err != nil {
+					return err
+				}
+				for _, a := range as {
+					if a.Hostname == args[0] {
+						w := a.MaintWindow
+						if w == "" {
+							w = "default"
+						}
+						fmt.Printf("%s: %s\n", a.Hostname, w)
+						return nil
+					}
+				}
+				return fmt.Errorf("no agent %q that you can see", args[0])
+			}
+			win := args[1]
+			if win == "default" {
+				win = ""
+			}
+			r, err := cl().SetMaintenance(cmd.Context(), args[0], win)
+			if err != nil || asJSON {
+				return orJSON(r, err)
+			}
+			fmt.Printf("%s: maintenance window %s\n", r["hostname"], r["window"])
+			return nil
+		},
+	}
+	c.AddCommand(token, list, get, maint)
 	return c
 }
 
@@ -220,14 +254,20 @@ func printAgent(a api.Agent) {
 			if !x.Enabled {
 				st += ", not enabled"
 			}
+			if x.Stopped {
+				st = "stopped on purpose (dbactl change ... :start)"
+			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", x.Name, x.EVR, x.Port, st)
 		}
 	}
 	if len(inv.Instances) > 0 {
 		fmt.Fprintln(w, "\nENGINE\tVERSION\tPORT\tDATADIR\tSTATE\tMANAGED\tBINLOG")
 		for _, in := range inv.Instances {
-			st := "stopped"
-			if in.Active {
+			st := "down"
+			switch {
+			case in.Stopped:
+				st = "stopped on purpose"
+			case in.Active:
 				st = "running"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", in.Engine, in.Version, in.Port, in.Datadir, st, yesNo(in.Managed), yesNo(in.Binlog))

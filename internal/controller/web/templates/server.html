@@ -1,0 +1,47 @@
+{{define "title"}}{{.Data.Agent.Hostname}}{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" id="server-page">
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <div class="head-row">
+    <h1><span class="mono">{{.Agent.Hostname}}</span> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span></h1>
+    <span class="head-actions"><a href="/servers" class="small">← 서버 목록</a>
+      <a href="/jobs?host={{.Agent.Hostname}}" class="btn">이 서버의 Job</a>
+      {{if .CanOperate}}{{if .Active}}<a href="/changes/{{.Active.ID}}" class="btn" title="끝나지 않은 변경이 있어 새로 수정할 수 없습니다">진행 중인 변경 보기</a>{{else}}<a href="/servers/{{.Agent.Hostname}}/edit" class="btn primary">수정</a>{{end}}{{end}}</span>
+  </div>
+  <section class="card pad-card">
+    <dl class="kv">
+      <dt>주소·OS</dt><dd>{{if .Agent.Address}}<span class="mono">{{.Agent.Address}}</span> · {{end}}{{.OS}}</dd>
+      <dt>마지막 연락</dt><dd>{{if .Agent.OfflineSince}}<span class="t-bad">오프라인</span> · {{end}}<span title="{{utc .Agent.LastSeen}}">{{when .Agent.LastSeen}}</span></dd>
+      <dt>agent</dt><dd>{{.Agent.AgentVersion}}</dd>
+      <dt>유지관리 시간</dt><dd>매일 {{.Window}} (KST){{if not .WindowSet}} <span class="muted">· 기본값</span>{{end}}</dd>
+    </dl>
+  </section>
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">프로그램</th><th scope="col">종류</th><th scope="col">설치된 버전</th><th scope="col">저장소 최신</th><th scope="col">상태</th></tr></thead>
+      <tbody>
+      {{range .Programs}}
+        <tr><th scope="row" class="mono">{{.Name}}</th><td>{{.KindLabel}}</td>
+          <td>{{if .Installed}}{{.Installed}}{{else}}<span class="muted">—</span>{{end}}</td>
+          <td>{{if .Latest}}<span class="chip {{if .Installed}}warn{{else}}avail{{end}}">{{.Latest}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+          <td><span class="chip {{.State.Class}}" title="{{.State.Title}}">{{.State.Text}}</span></td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <h2>최근 변경</h2>
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">변경</th><th scope="col">상태</th><th scope="col">내용</th><th scope="col">시작</th><th scope="col">요청자</th></tr></thead>
+      <tbody>
+      {{range .Changes}}
+        <tr><th scope="row"><a href="/changes/{{.ID}}" class="mono">{{.ID}}</a></th><td><span class="chip {{.StateClass}}">{{changeKo .State}}</span></td>
+          <td>{{.Summary}}</td><td><span title="{{utc .NotBefore}}">{{when .NotBefore}}</span></td><td>{{.CreatedBy}}</td></tr>
+      {{else}}
+        <tr><td colspan="5" class="empty">아직 변경이 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</main>
+{{end}}{{end}}

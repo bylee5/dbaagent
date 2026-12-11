@@ -14,6 +14,8 @@ type navItem struct {
 
 var webNav = []navItem{
 	{Href: "/servers", Label: "서버"},
+	{Href: "/packages", Label: "패키지"},
+	{Href: "/changes", Label: "변경"},
 	{Href: "/jobs", Label: "Job"},
 	{Href: "/backups", Label: "백업"},
 	{Href: "/config", Label: "설정 이력"},
@@ -56,6 +58,15 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/servers") })
 	page("GET /servers", s.handleServersPage)
 	page("GET /servers.csv", s.handleServersCSV)
+	page("GET /servers/{host}", s.handleServerPage)
+	page("GET /servers/{host}/edit", s.handleServerEditPage)
+	page("GET /servers/{host}/review", s.handleServerReviewPage)
+	page("GET /changes/{id}", s.handleChangePage)
+	page("GET /packages", s.handlePackagesPage)
+	page("GET /packages/{name}", s.handlePackagePage)
+	page("GET /packages/{name}/review", s.handlePackageReviewPage)
+	page("GET /changes", s.handleChangesPage)
+	page("GET /rollouts/{id}", s.handleRolloutPage)
 	page("GET /jobs", s.handleJobsPage)
 	page("GET /jobs/new", s.handleNewJobPage)
 	page("GET /jobs/{id}", s.handleJobPage)

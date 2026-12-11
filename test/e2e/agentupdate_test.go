@@ -188,3 +188,13 @@ func waitJob(t *testing.T, e *env, id string) api.JobDetail {
 	}
 	return d
 }
+
+func (s *fakeSystemd) DisableNow(_ context.Context, unit string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.enabled == nil {
+		s.enabled = map[string]bool{}
+	}
+	s.enabled[unit] = false
+	return nil
+}

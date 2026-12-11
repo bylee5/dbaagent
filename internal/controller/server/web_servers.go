@@ -15,7 +15,6 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 	"github.com/bylee5/dbaagent/internal/catalog"
-	"github.com/bylee5/dbaagent/internal/controller/policy"
 )
 
 // The server page (docs/webui.md 6.1): every visible agent with its problems and features,
@@ -52,6 +51,7 @@ type serverRow struct {
 	Env               api.Env
 	LastSeen          time.Time
 	Offline           bool
+	EngineStopped     bool // stopped on purpose by a server change
 	AgentVersion      string
 	AgentLatest       bool
 	EngineUpdate      string   // "mysql → 8.4.5" when the repository has a newer build
@@ -60,6 +60,7 @@ type serverRow struct {
 	EngineLabel       string   // "mysql 8.4.13"
 	Problems          []chip
 	Features          []chip
+	Available         []chip // installable tools and exporters
 	ProblemKeys       map[string]bool
 	BackupFacet       string // ok, late, off, none
 	LastBackup        *api.Backup
@@ -68,7 +69,8 @@ type serverRow struct {
 	ActiveProgress    int // percent, -1 unknown
 	FailedJob         *api.Job
 	CanOperate        bool
-	Verified          bool // a backup of the host passed a restore test
+	Verified          bool      // a backup of the host passed a restore test
+	Packages          []pkgCell // the package view, one per packageColumns
 }
 
 // facetValue is one checkbox of a facet.
@@ -109,9 +111,15 @@ type serversView struct {
 	BackupNote        string
 	DonutDash         string
 	CanOperate        bool
-	ConfirmEnvs       []string // envs where updates need a typed confirmation
 	Errors            []string
 	Now               time.Time
+	// the package view (docs/package-view.md 3)
+	Packages               bool
+	PkgColumns             []pkgColumn
+	PkgGroups              []pkgGroup
+	PkgStates              []struct{ Value, Label string }
+	Pkg, Pst               string
+	StatusURL, PackagesURL string
 }
 
 func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
@@ -153,12 +161,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			AgentVersion: a.AgentVersion, ProblemKeys: map[string]bool{}, ActiveProgress: -1,
 			CanOperate: o.can(a.Env, api.RoleOperator)}
 		// the newest agent: the controller's release, the fleet's, or what the host's repository has
-		agentLatest := latest
-		if p := packageOf(a.Inventory, catalog.AgentPackage); p != nil && p.Latest != "" {
-			if v := shortEVR(p.Latest); agentLatest == "" || pkgmgr.Vercmp(v, agentLatest) > 0 {
-				agentLatest = v
-			}
-		}
+		agentLatest := agentNewest(a, latest)
 		row.AgentLatest = agentLatest == "" || a.AgentVersion == "" || pkgmgr.Vercmp(a.AgentVersion, agentLatest) >= 0
 		add := func(key string, c chip) {
 			row.ProblemKeys[key] = true
@@ -190,7 +193,11 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				if row.EngineLabel != in.Engine+" "+shortEVR(in.Version) {
 					row.Features = append(row.Features, chip{Text: in.Engine + " " + shortEVR(in.Version)})
 				}
-				if !in.Active {
+				switch {
+				case in.Stopped:
+					row.EngineStopped = true
+					row.Features = append(row.Features, chip{Text: in.Engine + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: 백업·알림 없음"})
+				case !in.Active:
 					row.Features = append(row.Features, chip{Text: in.Engine + " 멈춤", Class: "warn", Title: "서비스가 멈춰 있음"})
 				}
 				if in.Binlog {
@@ -206,19 +213,39 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				}
 			}
 			for _, e := range inv.Exporters {
-				// a newer build in the exporter's repository (exporter_update)
+				// a newer build in the exporter's repository (exporter_update); its chip also
+				// says the exporter is there, so the plain one is left out
+				update := false
 				if x, ok := catalog.ExporterByName(e.Name); ok {
 					if p := packageOf(inv, x.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 						row.ToolUpdates = append(row.ToolUpdates, e.Name+" → "+shortEVR(p.Latest))
 						add(probUpdate, chip{Text: e.Name + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
 							Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
+						update = true
 					}
+				}
+				if e.Stopped {
+					row.Features = append(row.Features, chip{Text: e.Name + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: 수집·알림 없음"})
+					continue
 				}
 				if e.Enabled && !e.Active {
 					add(probExporter, chip{Text: e.Name + " 멈춤", Class: "bad"})
 					continue
 				}
-				row.Features = append(row.Features, chip{Text: e.Name})
+				if !update {
+					row.Features = append(row.Features, chip{Text: e.Name})
+				}
+			}
+			// tools and exporters the host could have: in the repository, not installed (own column)
+			for _, av := range inv.Available {
+				name := av.Name
+				for _, x := range catalog.Exporters {
+					if x.Package == av.Name {
+						name = x.Name
+					}
+				}
+				row.Available = append(row.Available, chip{Text: name, Class: "avail",
+					Title: name + " " + shortEVR(av.Latest) + " 설치 가능 (" + av.Repo + " 저장소 " + av.Latest + ")"})
 			}
 		}
 		// backup: only hosts with an engine are expected to have one
@@ -229,6 +256,8 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			case err == nil && !pol.Enabled:
 				row.BackupFacet = "off"
 				row.Features = append(row.Features, chip{Text: "백업 끔"})
+			case row.EngineStopped: // no backups while stopped on purpose
+				row.BackupFacet = "off"
 			default:
 				b := lastOK(d.Backups, a.Hostname)
 				switch {
@@ -255,6 +284,12 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 		} else if j := lastJob[a.Hostname]; j != nil && (j.State == api.JobFailed || j.State == api.JobRolledBack) {
 			row.FailedJob = j
 			add(probJob, chip{Text: j.Type + " 실패", Class: "bad"})
+		}
+		row.Packages = packageCells(a, row.CanOperate)
+		for i, c := range row.Packages {
+			if c.Key == catalog.AgentPackage {
+				row.Packages[i] = agentCellUpdate(c, a.AgentVersion, agentLatest)
+			}
 		}
 		sort.SliceStable(row.Problems, func(i, k int) bool {
 			return row.Problems[i].Class == "bad" && row.Problems[k].Class != "bad"
@@ -359,12 +394,14 @@ type serverFilter struct {
 	sel   map[string]map[string]bool // facet → selected values
 	query string
 	terms []searchTerm
+	// the package view's filter: package column and state (docs/package-view.md 3)
+	pkg, pst string
 }
 
 type searchTerm struct{ key, val string }
 
 func parseServerFilter(q url.Values) serverFilter {
-	f := serverFilter{sel: map[string]map[string]bool{}, query: strings.TrimSpace(q.Get("q"))}
+	f := serverFilter{sel: map[string]map[string]bool{}, query: strings.TrimSpace(q.Get("q")), pkg: q.Get("pkg"), pst: q.Get("pst")}
 	for _, k := range []string{"status", "env", "engine", "agent", "backup", "problem"} {
 		for _, v := range q[k] {
 			if f.sel[k] == nil {
@@ -432,6 +469,9 @@ func (f serverFilter) match(row serverRow, skip string) bool {
 			return false
 		}
 	}
+	if f.pkg != "" && f.pst != "" {
+		return cellOf(row, f.pkg).is(f.pst)
+	}
 	return true
 }
 
@@ -480,13 +520,25 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 	q := r.URL.Query()
 	f := parseServerFilter(q)
 	o := opFrom(r)
-	v := serversView{Total: len(rows), Query: f.query, Group: q.Get("group"), AgentLatest: latest, Errors: errs, Now: s.now()}
+	v := serversView{Total: len(rows), Query: f.query, Group: q.Get("group"), AgentLatest: latest, Errors: errs, Now: s.now(),
+		Packages: q.Get("view") == "packages", PkgColumns: packageColumns(), Pkg: f.pkg, Pst: f.pst}
+	views := cloneValues(q)
+	views.Del("page")
+	views.Del("view")
+	v.StatusURL = "/servers?" + views.Encode()
+	views.Set("view", "packages")
+	v.PackagesURL = "/servers?" + views.Encode()
+	v.PkgStates = cellStateLabels
+	for _, c := range v.PkgColumns {
+		if n := len(v.PkgGroups); n > 0 && v.PkgGroups[n-1].Label == c.Group {
+			v.PkgGroups[n-1].Span++
+		} else {
+			v.PkgGroups = append(v.PkgGroups, pkgGroup{Label: c.Group, Span: 1})
+		}
+	}
 	for _, e := range allEnvs {
 		if o.can(e, api.RoleOperator) {
 			v.CanOperate = true
-			if req, err := policy.ForJob(policy.JobUpdate, e, nil); err == nil && req.NeedConfirm {
-				v.ConfirmEnvs = append(v.ConfirmEnvs, string(e))
-			}
 		}
 	}
 
@@ -701,7 +753,11 @@ func (s *Server) handleServersCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="servers-`+s.now().In(kstZone).Format("20060102-1504")+`.csv"`)
 	_, _ = w.Write([]byte("\xef\xbb\xbf")) // Excel reads UTF-8 with a BOM
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"host", "env", "os", "address", "status", "agent_version", "engine", "problems", "last_backup_kst", "last_backup_status", "last_seen_kst"})
+	head := []string{"host", "env", "os", "address", "status", "agent_version", "engine", "problems", "last_backup_kst", "last_backup_status", "last_seen_kst"}
+	for _, c := range packageColumns() {
+		head = append(head, "pkg_"+c.Key)
+	}
+	_ = cw.Write(head)
 	for _, row := range rows {
 		var probs []string
 		for _, c := range row.Problems {
@@ -714,8 +770,12 @@ func (s *Server) handleServersCSV(w http.ResponseWriter, r *http.Request) {
 		if row.LastBackup != nil {
 			lb, lbs = row.LastBackup.Manifest.StartedAt.In(kstZone).Format("2006-01-02 15:04"), row.LastBackup.Status
 		}
-		_ = cw.Write([]string{csvSafe(row.Host), string(row.Env), csvSafe(row.OS), row.Address, status, csvSafe(row.AgentVersion),
-			csvSafe(row.EngineLabel), csvSafe(strings.Join(probs, "; ")), lb, lbs, row.LastSeen.In(kstZone).Format("2006-01-02 15:04:05")})
+		rec := []string{csvSafe(row.Host), string(row.Env), csvSafe(row.OS), row.Address, status, csvSafe(row.AgentVersion),
+			csvSafe(row.EngineLabel), csvSafe(strings.Join(probs, "; ")), lb, lbs, row.LastSeen.In(kstZone).Format("2006-01-02 15:04:05")}
+		for _, c := range row.Packages {
+			rec = append(rec, csvSafe(c.CSV()))
+		}
+		_ = cw.Write(rec)
 	}
 	cw.Flush()
 }

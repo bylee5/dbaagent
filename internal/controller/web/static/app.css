@@ -65,6 +65,8 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .chip.ok{border-color:var(--ok-bd);background:var(--ok-bg);color:var(--ok);font-weight:600}
 .chip.run{border-color:var(--run-bd);background:var(--run-bg);color:var(--run);font-weight:600}
 .chip.bad{border-color:var(--bad-bd);background:var(--bad-bg);color:var(--bad);font-weight:600}
+.chip.off{color:var(--muted);background:transparent;border-color:var(--line);text-decoration:none}
+.chip.avail{border-style:dashed;background:transparent;color:var(--run)}
 .chip.warn{border-color:var(--warn-bd);background:var(--warn-bg);color:var(--warn);font-weight:600}
 .env-prod{border-color:var(--bad-bd);color:var(--bad)}
 .env-stg{border-color:var(--warn-bd);color:var(--warn)}
@@ -84,7 +86,7 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .w-check{width:24px}
 /* servers: one line per server */
 .t.one td,.t.one th{white-space:nowrap;vertical-align:middle}
-.t.one .st{overflow:hidden;text-overflow:ellipsis;max-width:clamp(200px,calc(100vw - 1060px),720px)}
+.t.one .st{overflow:hidden;text-overflow:ellipsis;max-width:clamp(200px,calc(100vw - 1160px),720px)}
 .t.one .sub{color:var(--muted);font-size:11px}
 .table-card{border:1px solid var(--line2);border-radius:8px;background:var(--surface)}
 .scroll{overflow-x:auto}
@@ -92,7 +94,7 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .bar-right{margin-left:auto;display:flex;gap:16px}
 .btn.sm{padding:2px 9px;font-size:11.5px}
 .col-picker{display:flex;gap:14px;padding:4px 8px;border-bottom:1px solid var(--line);font-size:12px}
-.hide-host [data-col=host],.hide-agent [data-col=agent],.hide-status [data-col=status],.hide-backup [data-col=backup],.hide-job [data-col=job]{display:none}
+.hide-host [data-col=host],.hide-avail [data-col=avail],.hide-agent [data-col=agent],.hide-status [data-col=status],.hide-backup [data-col=backup],.hide-job [data-col=job]{display:none}
 .pager{display:flex;justify-content:flex-end;align-items:center;gap:10px;font-size:12px}
 .pager select,.search select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:1px 6px}
 
@@ -221,3 +223,29 @@ textarea.input{resize:vertical}
 .danger-dialog{border-color:var(--danger-bd);background:var(--danger-bg)}
 .danger-dialog h2{color:var(--bad)}
 .input.mono{font-family:'Consolas','D2Coding',ui-monospace,monospace}
+
+/* server list: status | packages (docs/package-view.md 3) */
+.head-left{display:flex;align-items:baseline;gap:10px}
+.vswitch{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;font-size:12px}
+.vswitch a{padding:2px 10px;color:var(--muted)}
+.vswitch a.on{background:var(--chip-bg);color:var(--ink);font-weight:600}
+.vswitch a:hover{text-decoration:none;color:var(--ink)}
+.t.pk .pk-groups th{font-size:11px;color:var(--muted);border-bottom:0;text-align:left}
+.t.pk td.pc{padding:3px 6px}
+.t.pk td.pc a.chip{text-decoration:none}
+.t.pk .na{color:var(--line);padding:0 6px}
+.pk-legend{margin:6px 10px}
+.pk-legend .chip{margin:0 2px 0 8px}
+tr:target>*{background:var(--chip-bg)}
+
+/* package page: version distribution */
+.verbar{display:flex;gap:2px;margin-top:6px;font-size:11px}
+.verbar .vb{min-width:60px;background:var(--chip-bg);border:1px solid var(--border);border-radius:4px;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.verbar .vb-miss{background:transparent;border-style:dashed;color:var(--muted)}
+.t .num{text-align:right}
+
+/* package page: rollout selection (docs/package-view.md 5.2) */
+.t .pick { width: 2rem; text-align: center; }
+.t tr.sel > * { background: var(--sel, rgba(80, 140, 255, .08)); }
+.pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; position: sticky; bottom: .5rem; }
+.input.num { width: 4.5rem; }

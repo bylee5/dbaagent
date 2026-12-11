@@ -2,9 +2,10 @@
 {{define "content"}}{{with .Data}}
 <main class="main" data-newjob-page data-rules="{{.Rules}}" data-user="{{.User}}">
   <div class="head-row"><h1>새 Job</h1><a href="/jobs" class="small">← Job 목록</a></div>
+  {{if .Moved}}<p class="note-warn">패키지 설치·업데이트는 <a href="/packages">패키지</a> 화면(여러 서버, 롤아웃)이나 서버의 수정 화면(한 대)에서 합니다.</p>{{end}}
   {{if not .CanAny}}<p class="err">Job을 만들 수 있는 env가 없습니다. operator 역할이 필요합니다.</p>{{end}}
   <section class="card pad-card newjob">
-    <form class="stack" data-newjob data-agent-repo="{{.AgentPkg}}" data-backup="{{.Backup}}" novalidate>
+    <form class="stack" data-newjob data-backup="{{.Backup}}" novalidate>
       <div class="tabs" role="radiogroup" aria-label="Job 종류">
         {{range .Types}}<label><input type="radio" name="type" value="{{.}}"{{if eq . $.Data.Type}} checked{{end}}><span>{{.}}</span></label>{{end}}
       </div>
@@ -14,22 +15,8 @@
           {{range .Hosts}}<option value="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}" data-version="{{.Version}}" data-repo="{{.Repo}}"{{if .Offline}} data-offline="1"{{end}}{{if eq .Host $.Data.Host}} selected{{end}}>{{.Label}}</option>{{end}}
         </select>
       </label>
-      <p class="muted small" data-for="install update backup agent_update tool_update">서버 화면에서 여러 대를 골랐다면 예약(schedule)으로 만들어집니다</p>
+      <p class="muted small">패키지 설치·업데이트·중지·삭제는 <a href="/packages">패키지</a> 화면이나 서버의 수정 화면에서 합니다</p>
       <p class="err" data-rule-msg hidden></p>
-
-      <div class="row2" data-for="install">
-        <label class="field"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option></select></label>
-        <label class="field"><span>저장소</span><input class="input mono" name="repo" list="repos" value="mysql84" autocomplete="off"></label>
-        <datalist id="repos">{{range .Repos}}<option value="{{.}}">{{end}}</datalist>
-      </div>
-
-      <label class="field" data-for="tool_update"><span>도구</span>
-        <select class="input" name="tool"><option value="">설치된 도구 모두 (저장소 최신으로)</option>{{range .Tools}}<option value="{{.Package}}" data-repo="{{.Repo}}">{{.Package}} · {{.Engine}}{{if .Backup}} · 백업 도구{{end}}</option>{{end}}</select>
-      </label>
-      <label class="field" data-for="install update agent_update tool_update"><span>버전</span>
-        <select class="input" name="version"><option value="">저장소의 최신</option></select>
-      </label>
-      <p class="muted small" data-for="install update agent_update tool_update" data-versions-note></p>
 
       <div data-for="restore restore_test" class="stack">
         <label class="field"><span>원본 서버</span>
@@ -50,18 +37,12 @@
         <label class="field" data-for="restore" data-mode="partial"><span>스키마·테이블 (쉼표로)</span><input class="input mono" name="include" placeholder="app, app.orders" autocomplete="off"></label>
       </div>
 
-      <label class="field" data-for="install"><span>초기 설정 <span class="muted small">(한 줄에 key=value)</span></span>
-        <textarea class="input mono" name="settings" rows="3" placeholder="lower_case_table_names=1"></textarea>
-      </label>
-      <label class="check" data-for="install"><input type="checkbox" name="no_binlog"> binlog 끄기 (PITR 불가, dev 전용)</label>
-
       <div class="row2">
         <label class="field"><span>시작 (not_before, KST)</span><input class="input" type="datetime-local" name="not_before"></label>
         <label class="field"><span>만료 (not_after)</span>
           <select class="input" name="not_after"><option value="">없음</option><option value="1h">시작 1시간 뒤</option><option value="4h" selected>시작 4시간 뒤</option><option value="24h">시작 24시간 뒤</option></select>
         </label>
       </div>
-      <label class="check" data-for="update agent_update tool_update"><input type="checkbox" name="allow_downgrade"> 다운그레이드 허용</label>
 
       <div class="cmd"><span class="muted small">같은 dbactl 명령</span><code class="mono" data-cmd></code></div>
       <div class="dialog-actions"><a href="/jobs" class="btn">취소</a><button class="btn primary" data-next>다음: 확인</button></div>

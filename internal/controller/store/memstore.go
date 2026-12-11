@@ -12,37 +12,42 @@ import (
 
 // Mem is an in-memory Store. It is safe for concurrent use and loses everything on restart.
 type Mem struct {
-	mu     sync.Mutex
-	tokens map[string]*EnrollToken
-	agents map[string]api.Agent
-	jobs   map[string]*api.Job
-	events map[string][]api.JobEvent
-	roles  map[string]map[api.Env]api.Role
-	audit  []AuditEntry
-	scheds map[string]*api.Schedule
-	runs   map[string]*api.ScheduleRun
-	secs   []SecretRecord
-	compat map[[2]string]api.CompatRule
-	backup map[string]api.Backup
-	policy map[[3]string]api.BackupPolicy
-	webU   map[string]*WebUser
-	webS   map[string]WebSession
+	mu       sync.Mutex
+	tokens   map[string]*EnrollToken
+	agents   map[string]api.Agent
+	jobs     map[string]*api.Job
+	events   map[string][]api.JobEvent
+	roles    map[string]map[api.Env]api.Role
+	audit    []AuditEntry
+	scheds   map[string]*api.Schedule
+	runs     map[string]*api.ScheduleRun
+	changes  map[string]*api.Change
+	rollouts map[string]*api.Rollout
+	secs     []SecretRecord
+	gsecs    []SecretRecord // controller secrets
+	compat   map[[2]string]api.CompatRule
+	backup   map[string]api.Backup
+	policy   map[[3]string]api.BackupPolicy
+	webU     map[string]*WebUser
+	webS     map[string]WebSession
 }
 
 // NewMem returns an empty in-memory store.
 func NewMem() *Mem {
 	return &Mem{
-		scheds: map[string]*api.Schedule{},
-		runs:   map[string]*api.ScheduleRun{},
-		tokens: map[string]*EnrollToken{},
-		agents: map[string]api.Agent{},
-		jobs:   map[string]*api.Job{},
-		events: map[string][]api.JobEvent{},
-		roles:  map[string]map[api.Env]api.Role{},
-		backup: map[string]api.Backup{},
-		policy: map[[3]string]api.BackupPolicy{},
-		webU:   map[string]*WebUser{},
-		webS:   map[string]WebSession{},
+		scheds:   map[string]*api.Schedule{},
+		runs:     map[string]*api.ScheduleRun{},
+		changes:  map[string]*api.Change{},
+		rollouts: map[string]*api.Rollout{},
+		tokens:   map[string]*EnrollToken{},
+		agents:   map[string]api.Agent{},
+		jobs:     map[string]*api.Job{},
+		events:   map[string][]api.JobEvent{},
+		roles:    map[string]map[api.Env]api.Role{},
+		backup:   map[string]api.Backup{},
+		policy:   map[[3]string]api.BackupPolicy{},
+		webU:     map[string]*WebUser{},
+		webS:     map[string]WebSession{},
 		compat: map[[2]string]api.CompatRule{
 			{DefaultCompat.ServerPackage, DefaultCompat.Series}: DefaultCompat,
 		},
@@ -81,9 +86,9 @@ func (m *Mem) UpsertAgent(_ context.Context, a api.Agent) error {
 		}
 	}
 	if old, ok := m.agents[a.ID]; ok { // like MySQL: the upsert does not touch these
-		a.Inventory, a.InventoryAt, a.Address = old.Inventory, old.InventoryAt, old.Address
+		a.Inventory, a.InventoryAt, a.Address, a.MaintWindow = old.Inventory, old.InventoryAt, old.Address, old.MaintWindow
 	} else {
-		a.Inventory, a.InventoryAt, a.Address = nil, nil, ""
+		a.Inventory, a.InventoryAt, a.Address, a.MaintWindow = nil, nil, "", ""
 	}
 	m.agents[a.ID] = a
 	return nil
@@ -280,6 +285,9 @@ func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*a
 			continue
 		}
 		if r := m.runs[j.RunID]; r != nil && active[j.RunID] >= r.MaxParallel {
+			continue
+		}
+		if j.ChangeID != "" && (changeBlocks(*j, m.changeJobs(j.ChangeID)) || m.rolloutBlocked(j.ChangeID)) {
 			continue
 		}
 		if j.NotBefore == nil || !now.Before(*j.NotBefore) {
@@ -623,7 +631,7 @@ func (m *Mem) SecretKeyIDs(_ context.Context) ([]string, error) {
 	defer m.mu.Unlock()
 	seen := map[string]bool{}
 	out := []string{}
-	for _, r := range m.secs {
+	for _, r := range append(append([]SecretRecord{}, m.secs...), m.gsecs...) {
 		if !seen[r.KeyID] {
 			seen[r.KeyID] = true
 			out = append(out, r.KeyID)
@@ -643,12 +651,15 @@ func (m *Mem) RewrapSecrets(_ context.Context, rewrap func(SecretRecord) (string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := append([]SecretRecord(nil), m.secs...)
-	for i := range next {
-		id, w, err := rewrap(next[i])
-		if err != nil {
-			return 0, err // all or nothing, like the MySQL transaction
+	gnext := append([]SecretRecord(nil), m.gsecs...)
+	for _, list := range [][]SecretRecord{next, gnext} {
+		for i := range list {
+			id, w, err := rewrap(list[i])
+			if err != nil {
+				return 0, err // all or nothing, like the MySQL transaction
+			}
+			list[i].KeyID, list[i].WrappedDEK = id, w
 		}
-		next[i].KeyID, next[i].WrappedDEK = id, w
 	}
 	type rewrapped struct {
 		u       *WebUser
@@ -666,11 +677,11 @@ func (m *Mem) RewrapSecrets(_ context.Context, rewrap func(SecretRecord) (string
 		}
 		users = append(users, rewrapped{u, id, w})
 	}
-	m.secs = next
+	m.secs, m.gsecs = next, gnext
 	for _, x := range users {
 		x.u.TOTPKeyID, x.u.TOTPWrapped = x.id, x.wrapped
 	}
-	return len(next) + len(users), nil
+	return len(next) + len(gnext) + len(users), nil
 }
 
 func (m *Mem) ListCompat(_ context.Context) ([]api.CompatRule, error) {
@@ -834,4 +845,41 @@ func (m *Mem) DeleteBackupPolicy(_ context.Context, env api.Env, hostname, engin
 	}
 	delete(m.policy, k)
 	return nil
+}
+
+func (m *Mem) PutGlobalSecret(_ context.Context, name, createdBy string, at time.Time, seal SealFunc) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := 1
+	for _, r := range m.gsecs {
+		if r.Name == name && r.Version >= v {
+			v = r.Version + 1
+		}
+	}
+	keyID, w, ct, err := seal(v)
+	if err != nil {
+		return 0, err
+	}
+	m.gsecs = append(m.gsecs, SecretRecord{Name: name, Version: v, KeyID: keyID, WrappedDEK: w, Ciphertext: ct,
+		CreatedBy: createdBy, CreatedAt: at})
+	return v, nil
+}
+
+func (m *Mem) GetGlobalSecret(_ context.Context, name string, version int) (SecretRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var best *SecretRecord
+	for i := range m.gsecs {
+		r := &m.gsecs[i]
+		if r.Name != name {
+			continue
+		}
+		if (version == 0 && (best == nil || r.Version > best.Version)) || r.Version == version {
+			best = r
+		}
+	}
+	if best == nil {
+		return SecretRecord{}, ErrNotFound
+	}
+	return *best, nil
 }

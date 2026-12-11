@@ -352,9 +352,9 @@ func TestWebJobFlow(t *testing.T) {
 	})
 
 	// the new job page knows the host's repository and the rules
-	w.get("/jobs/new?type=update&host=db-prod-01")
+	w.get("/jobs/new?type=backup&host=db-prod-01")
 	w.expect(200, "/jobs/new", `value="db-prod-01" data-env="prod"`)
-	if !strings.Contains(w.body, "update|prod||") {
+	if !strings.Contains(w.body, "backup|prod||") {
 		t.Fatalf("rules missing from the page")
 	}
 
@@ -383,10 +383,14 @@ func TestWebJobFlow(t *testing.T) {
 		t.Fatalf("versions: %s %s %+v", d.Job.State, d.Job.Message, res)
 	}
 
-	// a prod update needs the hostname typed, exactly
+	// package jobs are made by changes and rollouts, not one by one from the web
 	w.get("/jobs/new") // a fresh CSRF token, as the page would have
 	nb := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	body := `{"hostname":"db-prod-01","type":"update","params":{"engine":"mysql","version":"2:8.4.5-1.DBA"},"not_before":"` + nb + `"`
+	if w.api("POST", "/v1/jobs", `{"hostname":"db-prod-01","type":"update","params":{"engine":"mysql"},"confirm":"db-prod-01"}`, true) != 403 {
+		t.Fatalf("update job from the web: %d %s", w.code, w.body)
+	}
+	// an in-place restore on prod needs the hostname typed, exactly
+	body := `{"hostname":"db-prod-01","type":"restore","params":{"engine":"mysql","mode":"in-place","backup_id":"b-x","source_host":"db-prod-01","source_env":"prod"},"not_before":"` + nb + `"`
 	if w.api("POST", "/v1/jobs", body+`}`, true) != 428 {
 		t.Fatalf("without confirm: %d %s", w.code, w.body)
 	}

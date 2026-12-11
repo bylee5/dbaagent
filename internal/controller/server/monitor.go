@@ -83,4 +83,6 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 		s.log.Warn("job expired", "job", j.ID, "host", j.Hostname, "type", j.Type)
 		s.alert(j.Env, notify.Warning, "job %s (%s) on %s expired: not started before %s", j.ID, j.Type, j.Hostname, kst(*j.NotAfter))
 	}
+	s.settleActiveChanges(ctx)
+	s.settleActiveRollouts(ctx)
 }

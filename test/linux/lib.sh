@@ -28,6 +28,24 @@ build_node_exporter_rpms() {
   cd - >/dev/null
 }
 
+# build_top_rpms : rpmbuilder 의 mysqltop0·mongodbtop0 spec 으로 rpm 을 만들어 각 저장소에 넣음.
+#   소스(GitHub 태그)와 휠(PyPI)은 rpmbuild 가 spec 의 Source URL 에서 직접 받는다 (인터넷 필요)
+build_top_rpms() {
+  local raw=https://raw.githubusercontent.com/bylee5/rpmbuilder/main/packages
+  rpm -q python3-pip >/dev/null 2>&1 || dnf -y -q install python3-pip >/dev/null
+  mkdir -p /root/top && cd /root/top
+  curl -sfO $raw/mysql/mysqltop0/mysqltop0.spec
+  curl -sfO $raw/mongodb/mongodbtop0/mongodbtop0.spec
+  curl -sf -o /root/rpmbuild/SOURCES/mysqltop.ini $raw/mysql/mysqltop0/mysqltop.ini
+  curl -sf -o /root/rpmbuild/SOURCES/mongodbtop.ini $raw/mongodb/mongodbtop0/mongodbtop.ini
+  for s in mysqltop0 mongodbtop0; do
+    rpmbuild -bb --define "dist .DBA" --define "_disable_source_fetch 0" $s.spec >/tmp/top.log 2>&1 || { tail -20 /tmp/top.log; exit 1; }
+  done
+  repo.sh add mysqltop0 /root/rpmbuild/RPMS/x86_64/mysqltop-*.rpm
+  repo.sh add mongodbtop0 /root/rpmbuild/RPMS/x86_64/mongodbtop-*.rpm
+  cd - >/dev/null
+}
+
 # setup_controller : rpm 설치, memory store (CTRL_CNF 가 있으면 그 [client] 파일로 MySQL 메타DB), admin alice.
 #   CTRL_HOST: agent 가 접속할 이름 (기본 localhost), CTRL_EXTRA: controller.yaml 에 덧붙일 내용
 setup_controller() {

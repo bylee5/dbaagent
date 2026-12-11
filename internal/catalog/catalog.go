@@ -29,6 +29,8 @@ var packages = map[string]string{
 	"mongodb":          "mongodb",
 	"mongodb-tools":    "mongodb-tools",
 	"mongosh":          "mongosh",
+	"mysqltop":         "mysqltop",
+	"mongodbtop":       "mongodbtop",
 	"node-exporter":    "node-exporter",
 	"mysqld-exporter":  "mysqld-exporter",
 	"mongodb-exporter": "mongodb-exporter",
@@ -50,13 +52,23 @@ type Exporter struct {
 	Port    int
 	// NeedsDB exporters connect to a database with an account the engine install creates.
 	NeedsDB bool
+	// Engine is the database the exporter watches; "" for the host's own (node_exporter).
+	Engine string
+	// Monitor marks a monitoring agent (datadog-agent) managed like an exporter: no port and
+	// no Prometheus target; its own health command is checked instead, and it needs a
+	// configuration file the package does not ship (docs/package-view.md 2.2).
+	Monitor bool
 }
+
+// DatadogConfig is where datadog-agent reads its configuration.
+const DatadogConfig = "/etc/datadog-agent/datadog.yaml"
 
 // Exporters known to the agent.
 var Exporters = []Exporter{
 	{Name: "node_exporter", Repo: "node-exporter1", Package: "node-exporter", Unit: "node_exporter.service", Port: 9100},
-	{Name: "mysqld_exporter", Repo: "mysqld-exporter0", Package: "mysqld-exporter", Unit: "mysqld_exporter.service", Port: 9104, NeedsDB: true},
-	{Name: "mongodb_exporter", Repo: "mongodb-exporter0", Package: "mongodb-exporter", Unit: "mongodb_exporter.service", Port: 9216, NeedsDB: true},
+	{Name: "mysqld_exporter", Repo: "mysqld-exporter0", Package: "mysqld-exporter", Unit: "mysqld_exporter.service", Port: 9104, NeedsDB: true, Engine: "mysql"},
+	{Name: "mongodb_exporter", Repo: "mongodb-exporter0", Package: "mongodb-exporter", Unit: "mongodb_exporter.service", Port: 9216, NeedsDB: true, Engine: "mongodb"},
+	{Name: "datadog-agent", Repo: "datadog-agent7", Package: "datadog-agent", Unit: "datadog-agent.service", Monitor: true},
 }
 
 // ExporterByName returns the exporter called name.
@@ -84,6 +96,9 @@ var Tools = []Tool{
 	{Package: "mysql-shell", Repo: "mysqlsh", Engine: "mysql", Backup: true},
 	{Package: "mongodb-tools", Repo: "mongodb-tools100", Engine: "mongodb", Backup: true},
 	{Package: "mongosh", Repo: "mongosh2", Engine: "mongodb"},
+	// the TUI monitors (rpmbuilder mysqltop0, mongodbtop0): no service, no data
+	{Package: "mysqltop", Repo: "mysqltop0", Engine: "mysql"},
+	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
 }
 
 // ToolByPackage finds a tool by its package name.
@@ -98,7 +113,7 @@ func ToolByPackage(name string) (Tool, bool) {
 
 // TrackedPackages are reported in the agent inventory when installed.
 var TrackedPackages = []string{
-	"dba-agent", "mysql", "mysql-shell", "mongodb", "mongodb-tools", "mongosh",
+	"dba-agent", "mysql", "mysql-shell", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
 	"prometheus", "grafana", "dba-controller",
 }

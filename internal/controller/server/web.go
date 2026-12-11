@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/change"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/controller/web"
@@ -40,11 +41,28 @@ const (
 )
 
 // webJobTypes are the job types the web UI may create (5.1). pkg_versions is read-only and
-// feeds the version list of the new job page.
+// fills the version lists. Package jobs are made by changes and rollouts (/v1/changes,
+// /v1/rollouts, docs/package-view.md 4), not one by one.
 var webJobTypes = map[string]bool{
-	policy.JobInstall: true, policy.JobUpdate: true, policy.JobBackup: true, policy.JobRestore: true,
-	policy.JobRestoreTest: true, policy.JobAgentUpdate: true, policy.JobToolUpdate: true, policy.JobPkgVersions: true,
+	policy.JobBackup: true, policy.JobRestore: true, policy.JobRestoreTest: true, policy.JobPkgVersions: true,
 }
+
+// packageJobTypes are the jobs the new job page used to make; asked for, it points to the
+// package pages instead. Schedules still run them (recurring updates).
+var packageJobTypes = map[string]bool{
+	policy.JobInstall: true, policy.JobUpdate: true, policy.JobAgentUpdate: true, policy.JobToolUpdate: true,
+}
+
+// webScheduleTypes are the job types web schedules may run.
+var webScheduleTypes = func() map[string]bool {
+	m := map[string]bool{}
+	for _, set := range []map[string]bool{webJobTypes, packageJobTypes} {
+		for t := range set {
+			m[t] = t != policy.JobPkgVersions
+		}
+	}
+	return m
+}()
 
 // webAPI is the allowlist of operator API routes opened to the web (5.1). Anything else
 // under /api/ is 404: secrets, vault, roles, tokens, compat writes, retention, web accounts.
@@ -55,6 +73,15 @@ var webAPI = []string{
 	"GET /v1/jobs/{id}",
 	"POST /v1/jobs",
 	"POST /v1/jobs/{id}/cancel",
+	"POST /v1/changes",
+	"GET /v1/changes",
+	"GET /v1/changes/{id}",
+	"POST /v1/changes/{id}/cancel",
+	"POST /v1/rollouts",
+	"GET /v1/rollouts",
+	"GET /v1/rollouts/{id}",
+	"POST /v1/rollouts/{id}/cancel",
+	"PUT /v1/agents/{host}/maintenance",
 	"GET /v1/backups",
 	"GET /v1/backups/{id}",
 	"GET /v1/pitr",
@@ -165,14 +192,14 @@ func (s *Server) WebHandler() (http.Handler, error) {
 		method, path, _ := strings.Cut(p, " ")
 		var h http.Handler = op
 		if p == "POST /v1/jobs" {
-			h = webJobTypeFilter(op, func(b []byte) (string, error) {
+			h = webJobTypeFilter(op, webJobTypes, func(b []byte) (string, error) {
 				var req api.CreateJobRequest
 				err := json.Unmarshal(b, &req)
 				return req.Type, err
 			})
 		}
 		if p == "POST /v1/schedules" {
-			h = webJobTypeFilter(op, func(b []byte) (string, error) {
+			h = webJobTypeFilter(op, webScheduleTypes, func(b []byte) (string, error) {
 				var req api.CreateScheduleRequest
 				err := json.Unmarshal(b, &req)
 				return req.JobType, err
@@ -262,7 +289,9 @@ func (s *Server) webHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin, not no-referrer: under no-referrer browsers send "Origin: null" on the
+		// page's own form posts, which sameOrigin must refuse
+		h.Set("Referrer-Policy", "same-origin")
 		if strings.HasPrefix(r.URL.Path, "/static/") {
 			h.Set("Cache-Control", "public, max-age=86400")
 		} else {
@@ -309,7 +338,7 @@ func (s *Server) trustedProxy(host string) bool {
 }
 
 // webJobTypeFilter refuses job types the web UI does not create (5.1).
-func webJobTypeFilter(next http.Handler, typeOf func([]byte) (string, error)) http.Handler {
+func webJobTypeFilter(next http.Handler, allowed map[string]bool, typeOf func([]byte) (string, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 		if err != nil {
@@ -321,7 +350,7 @@ func webJobTypeFilter(next http.Handler, typeOf func([]byte) (string, error)) ht
 			writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 			return
 		}
-		if !webJobTypes[t] {
+		if !allowed[t] {
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("job type %q is not available on the web; use dbactl", t))
 			return
 		}
@@ -511,13 +540,18 @@ func (l *ipLimiter) sweep(now time.Time) {
 // ---------- rendering ----------
 
 var templateFuncs = template.FuncMap{
-	"since": func(t time.Time) string { return humanSince(time.Since(t)) },
-	"when":  whenKST,
-	"utc":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
-	"kst":   func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
-	"dur":   func(a, b time.Time) string { return longDur(b.Sub(a)) },
-	"bytes": humanBytes,
-	"list":  func(v ...int) []int { return v },
+	"since":     func(t time.Time) string { return humanSince(time.Since(t)) },
+	"when":      whenKST,
+	"utc":       func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
+	"kst":       func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
+	"dur":       func(a, b time.Time) string { return longDur(b.Sub(a)) },
+	"bytes":     humanBytes,
+	"list":      func(v ...int) []int { return v },
+	"actionKo":  change.ActionKo,
+	"changeKo":  changeKo,
+	"rolloutKo": rolloutKo,
+	"shortEVR":  shortEVR,
+	"pkgURL":    packageURL,
 	"short": func(s string, n int) string {
 		if len(s) > n {
 			return s[:n]

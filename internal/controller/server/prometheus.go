@@ -30,7 +30,9 @@ import (
 func SDTypes() []string {
 	t := []string{"agent"}
 	for _, e := range catalog.Exporters {
-		t = append(t, e.Name)
+		if !e.Monitor { // datadog-agent sends its own data
+			t = append(t, e.Name)
+		}
 	}
 	return t
 }
@@ -133,6 +135,9 @@ func targetPort(a api.Agent, typ string) int {
 	}
 	for _, x := range a.Inventory.Exporters {
 		if x.Name == typ {
+			if x.Stopped {
+				return 0 // stopped on purpose (docs/server-edit.md 4.4): not a target, no alert
+			}
 			return x.Port // installed: listed even when inactive, so Prometheus reports it down
 		}
 	}

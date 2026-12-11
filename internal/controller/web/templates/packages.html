@@ -1,0 +1,30 @@
+{{define "title"}}패키지{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <div class="head-row">
+    <h1>패키지</h1>
+    <span class="muted small">우리가 관리하는 패키지 · 서버 수는 내가 볼 수 있는 서버 기준</span>
+  </div>
+  <div class="table-card scroll">
+    <table class="t one">
+      <thead><tr><th scope="col">패키지</th><th scope="col">종류</th><th scope="col">설치</th><th scope="col" class="num">최신</th>
+        <th scope="col" class="num">업데이트 있음</th><th scope="col" class="num">중지됨</th><th scope="col" class="num">멈춤</th><th scope="col" class="num">설치 가능</th><th scope="col">가장 새 빌드</th></tr></thead>
+      <tbody>
+      {{range .Packages}}
+        <tr><th scope="row"><a href="/packages/{{.Name}}" class="mono">{{.Name}}</a></th><td>{{.Kind}}</td>
+          <td class="hosts">{{if .Installed}}<a href="{{pkgURL .Name "installed"}}"><b>{{.Installed}}</b></a>
+            {{range .Hosts}}<a href="/servers/{{.Host}}" class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</a> {{end}}{{else}}<span class="muted">0</span>{{end}}</td>
+          <td class="num">{{if .Current}}{{.Current}}{{else}}<span class="muted">0</span>{{end}}</td>
+          <td class="num">{{if .Update}}<a href="{{pkgURL .Name "update"}}" class="chip warn">{{.Update}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
+          <td class="num">{{if .Stopped}}<a href="{{pkgURL .Name "stopped"}}" class="chip off">{{.Stopped}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
+          <td class="num">{{if .Down}}<a href="{{pkgURL .Name "down"}}" class="chip bad">{{.Down}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
+          <td class="num">{{if .Missing}}<a href="{{pkgURL .Name "missing"}}" class="chip avail">{{.Missing}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
+          <td>{{if .Newest}}<span class="mono">{{.Newest}}</span>{{else}}<span class="muted">—</span>{{end}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small">가장 새 빌드: 서버들이 보고한 설치 버전과 저장소 최신 가운데 가장 높은 것(agent가 6시간마다 저장소를 조회).</p>
+</main>
+{{end}}{{end}}

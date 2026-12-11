@@ -1,0 +1,51 @@
+{{define "title"}}{{.Data.Name}}{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <div class="head-row">
+    <h1><span class="mono">{{.Name}}</span> <span class="muted small">{{.Kind}}</span></h1>
+    <a href="/packages" class="small">← 패키지 목록</a>
+  </div>
+  <section class="card pad-card">
+    <p>{{if .Newest}}가장 새 빌드 <b class="mono">{{.Newest}}</b> · {{end}}설치 {{.Installed}}대 · 설치 가능 {{.Missing}}대 · 해당 없음 {{.NA}}대</p>
+    {{if .Versions}}<div class="verbar" role="img" aria-label="버전 분포">{{range .Versions}}<span class="vb{{if eq .Version "미설치"}} vb-miss{{end}}" data-flex="{{.Count}}" title="{{.Version}} {{.Count}}대">{{.Version}} · {{.Count}}</span>{{end}}</div>{{end}}
+  </section>
+  <form method="get" action="/packages/{{.Name}}" class="search" data-autosubmit>
+    <label class="search-g"><span class="muted small">env</span><select name="env" data-autosubmit-select>{{$env := .Env}}
+      <option value="">전체</option><option{{if eq $env "prod"}} selected{{end}}>prod</option><option{{if eq $env "stg"}} selected{{end}}>stg</option><option{{if eq $env "dev"}} selected{{end}}>dev</option></select></label>
+    <label class="search-g"><span class="muted small">상태</span><select name="st" data-autosubmit-select>{{$st := .St}}
+      <option value="">해당 서버 전체</option>{{range .States}}<option value="{{.Value}}"{{if eq .Value $st}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <noscript><button class="btn">적용</button></noscript>
+  </form>
+  <form method="get" action="/packages/{{.Name}}/review" class="stack" data-pick-form>
+  <div class="table-card scroll">
+    <table class="t one">
+      <thead><tr>{{if .Picks}}<th scope="col" class="pick"><input type="checkbox" data-pick-all aria-label="모두 선택"></th>{{end}}<th scope="col">서버</th><th scope="col">설치된 버전</th><th scope="col">유지관리 시간</th><th scope="col">진행 중인 변경</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>{{if $.Data.Picks}}<td class="pick">{{if .Pick}}<input type="checkbox" name="h" value="{{.Agent.Hostname}}" data-pick data-actions="{{.Actions}}" data-repo="{{.Repo}}" data-env="{{.Agent.Env}}" aria-label="{{.Agent.Hostname}} 선택">{{end}}</td>{{end}}
+          <th scope="row" class="host"><a href="/servers/{{.Agent.Hostname}}" class="mono">{{.Agent.Hostname}}</a> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span>{{if .Agent.OfflineSince}} <span class="chip bad">오프라인</span>{{end}}</th>
+          <td>{{if eq .Cell.State "na"}}<span class="muted" title="{{.Cell.Title}}">해당 없음</span>{{else}}<a href="{{.Cell.Href}}" class="chip {{.Cell.Class}}" title="{{.Cell.Title}}">{{.Cell.Text}}</a>{{end}}</td>
+          <td>매일 {{.Window}}</td>
+          <td>{{with .Active}}<a href="/changes/{{.ID}}" class="mono small">{{.ID}}</a> <span class="chip run">{{changeKo .State}}</span>{{else}}<span class="muted">—</span>{{end}}</td></tr>
+      {{else}}
+        <tr><td colspan="5" class="empty">조건에 맞는 서버가 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{if .Picks}}
+  <div class="pickbar card pad-card">
+    <span>선택 <b data-pick-n>0</b>대</span>
+    <label class="search-g"><span class="muted small">작업</span><select class="input" name="a" data-pick-action>{{range .Picks}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select></label>
+    <span class="muted small" data-pick-fit></span>
+    <label class="search-g" data-pick-vbox><span class="muted small">버전</span><select class="input mono" name="v" data-pick-version><option value="">저장소 최신</option></select></label>
+    <label class="small" data-pick-vbox><input type="checkbox" name="down" value="1" data-pick-down> 낮은 버전 허용</label>
+    <span class="muted small" data-pick-msg></span>
+    <button class="btn primary" data-pick-go disabled>계속 →</button>
+  </div>
+  {{end}}
+  </form>
+  <p class="muted small">서버를 골라 한 번에 바꾸면 롤아웃이 됩니다: 서버마다 변경을 하나씩 만들어 동시에 정한 대수만큼, dev → stg → prod 순서로 진행합니다. 칸을 누르면 그 서버의 수정 화면으로 갑니다.{{if eq .Kind "엔진"}} 엔진 설치·삭제·중지는 서버 수정에서 한 대씩 합니다.{{end}}</p>
+</main>
+{{end}}{{end}}

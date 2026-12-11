@@ -78,10 +78,17 @@ func (l *Latest) Lookup(ctx context.Context, repo, name string) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	vs, err := l.Pkg.Versions(ctx, repo, name)
-	if err != nil || len(vs) == 0 {
+	if err != nil {
 		e.next = now().Add(orDur(l.Retry, LatestRetry))
 		l.seen[key] = e
 		return e.evr
+	}
+	if len(vs) == 0 {
+		// the repository answered without the package (not published yet): an answer, not a
+		// failure, so it is asked again with the others rather than every retry
+		e = latestEntry{next: now().Add(orDur(l.Every, LatestEvery))}
+		l.seen[key] = e
+		return ""
 	}
 	newest := vs[0]
 	for _, v := range vs[1:] {

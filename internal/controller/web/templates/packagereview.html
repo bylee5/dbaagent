@@ -1,0 +1,46 @@
+{{define "title"}}{{.Data.Name}} 롤아웃 확인{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" data-rollout-review data-request="{{.Request}}">
+  <div class="head-row">
+    <h1><span class="mono">{{.Name}}</span> {{actionKo .Action}}{{if .Version}} <span class="mono">{{.Version}}</span>{{end}}</h1>
+    <a href="/packages/{{.Name}}?{{.Query}}" class="small">← 다시 고르기</a>
+  </div>
+  {{range .Blocks}}<p class="err">{{.}}</p>{{end}}
+  {{range .When}}
+  <div class="table-card scroll" data-for-when="{{.Value}}">
+    <table class="t">
+      <thead><tr><th scope="col">순서</th><th scope="col">서버</th><th scope="col">버전</th><th scope="col">단계</th><th scope="col">시작</th><th scope="col">필요한 권한</th></tr></thead>
+      <tbody>
+      {{range .Targets}}
+        <tr{{if .ExcludedReason}} class="muted"{{end}}><th scope="row">{{if .Order}}{{.Order}}{{else}}제외{{end}}</th>
+          <td><span class="mono">{{.Hostname}}</span>{{if .Env}} <span class="chip env-{{.Env}}">{{.Env}}</span>{{end}}</td>
+          {{if .ExcludedReason}}<td colspan="4" class="small">{{.ExcludedReason}}</td>{{else}}
+          <td class="mono">{{if .FromShort}}{{.FromShort}}{{end}}{{if .To}}{{if .FromShort}} → {{end}}{{.To}}{{end}}</td>
+          <td class="small">{{range $i, $s := .Steps}}{{if $i}} · {{end}}{{$s.Program}} {{actionKo $s.Action}}{{end}}</td>
+          <td class="small">{{.Start}}</td><td class="small">{{.MinRole}}</td>{{end}}</tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+  <section class="card pad-card">
+    <form class="stack" data-rollout-apply>
+      <fieldset class="stack"><legend class="fh">시작 시점</legend>
+        {{range .When}}
+        <label><input type="radio" name="when" value="{{.Value}}"{{if .Selected}} checked{{end}}{{if .Disabled}} disabled{{end}}> <b>{{.Label}}</b> · {{.Included}}대 <span class="muted">{{.Detail}}</span></label>
+        {{end}}
+      </fieldset>
+      <fieldset class="stack"><legend class="fh">진행 방식</legend>
+        <label>동시에 <input class="input num" type="number" name="max_parallel" min="1" max="20" value="{{.MaxParallel}}" aria-label="동시에 진행할 서버 수">대</label>
+        <label>실패하면 <select class="input" name="on_failure"><option value="halt">시작하지 않은 서버 취소 (멈춤)</option><option value="continue">나머지 서버는 계속</option></select></label>
+        <label><input type="checkbox" name="env_order" checked> env 순서: dev가 모두 끝난 뒤 stg, 그다음 prod</label>
+      </fieldset>
+      {{if .ConfirmWith}}<label class="field"><span>확인: <span class="mono">{{.ConfirmWith}}</span>을(를) 입력하세요 ({{.ConfirmWith}} 서버가 들어 있습니다)</span>
+        <input class="input mono" name="confirm" autocomplete="off" data-confirm="{{.ConfirmWith}}"></label>{{end}}
+      <div class="cmd"><span class="muted small">같은 dbactl 명령</span>{{range .When}}<code class="mono" data-cmd-for="{{.Value}}">{{.Command}}{{if $.Data.ConfirmWith}} --confirm {{$.Data.ConfirmWith}}{{end}}</code>{{end}}</div>
+      <p class="err" data-apply-err hidden></p>
+      <div class="dialog-actions"><a href="/packages/{{.Name}}?{{.Query}}" class="btn">← 다시 고르기</a><button class="btn primary" data-apply-btn{{if not .CanApply}} disabled{{end}}>적용</button></div>
+    </form>
+  </section>
+</main>
+{{end}}{{end}}

@@ -41,7 +41,7 @@ func webRules(o operator) string {
 		out[typ+"|"+string(env)+"|"+mode+"|"+string(src)] = r
 	}
 	for _, env := range allEnvs {
-		for t := range webJobTypes {
+		for t := range webScheduleTypes { // the schedule form offers package jobs too
 			switch t {
 			case policy.JobRestore:
 				for _, m := range restoreModes {

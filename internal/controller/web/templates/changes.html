@@ -1,0 +1,43 @@
+{{define "title"}}변경{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" id="changes-live" data-live="10">
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <div class="head-row"><h1>변경</h1></div>
+  <h2 class="fh">롤아웃 <span class="muted small">패키지 하나를 여러 서버에</span></h2>
+  <div class="table-card scroll">
+    <table class="t one">
+      <thead><tr><th scope="col">롤아웃</th><th scope="col">패키지</th><th scope="col">상태</th><th scope="col">서버</th><th scope="col">시작 시점</th><th scope="col">요청</th></tr></thead>
+      <tbody>
+      {{range .Rollouts}}
+        <tr><th scope="row"><a href="/rollouts/{{.ID}}" class="mono small">{{.ID}}</a></th>
+          <td><span class="mono">{{.Program}}</span> {{actionKo .Action}}{{if .Version}} <span class="mono small">{{.Version}}</span>{{end}}</td>
+          <td><span class="chip {{.StateClass}}">{{rolloutKo .State}}</span> <span class="small muted">{{.Counts}}</span></td>
+          <td>{{.Done}}/{{len .Changes}}</td>
+          <td>{{if eq .When "now"}}즉시{{else}}유지관리 시간{{end}}</td>
+          <td class="small">{{.CreatedBy}} · <span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td></tr>
+      {{else}}
+        <tr><td colspan="6" class="empty">롤아웃이 없습니다. 패키지 화면에서 서버를 골라 만듭니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <h2 class="fh">서버 변경 <span class="muted small">서버 한 대의 여러 프로그램</span></h2>
+  <div class="table-card scroll">
+    <table class="t one">
+      <thead><tr><th scope="col">변경</th><th scope="col">서버</th><th scope="col">내용</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col">요청</th></tr></thead>
+      <tbody>
+      {{range .Changes}}
+        <tr><th scope="row"><a href="/changes/{{.ID}}" class="mono small">{{.ID}}</a></th>
+          <td class="host"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+          <td class="small">{{.Summary}}</td>
+          <td><span class="chip {{.StateClass}}">{{changeKo .State}}</span>{{if .Message}} <span class="small muted">{{.Message}}</span>{{end}}</td>
+          <td class="small"><span title="{{utc .NotBefore}}">{{kst .NotBefore}}</span></td>
+          <td class="small">{{.CreatedBy}} · <span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td></tr>
+      {{else}}
+        <tr><td colspan="6" class="empty">서버 변경이 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</main>
+{{end}}{{end}}

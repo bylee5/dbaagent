@@ -1,0 +1,39 @@
+{{define "title"}}{{.Data.Agent.Hostname}} 변경 확인{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" data-review data-host="{{.Agent.Hostname}}" data-items="{{.Items}}">
+  <div class="head-row">
+    <h1><span class="mono">{{.Agent.Hostname}}</span> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span>에 다음을 실행합니다</h1>
+    <a href="/servers/{{.Agent.Hostname}}/edit?{{.Query}}" class="small">← 고치기</a>
+  </div>
+  {{range .Blocks}}<p class="err">{{.}}</p>{{end}}
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">단계</th><th scope="col">프로그램</th><th scope="col">작업</th><th scope="col">버전</th><th scope="col">영향</th><th scope="col">시작에 필요한 남은 시간</th></tr></thead>
+      <tbody>
+      {{range .Steps}}
+        <tr><th scope="row">{{.Step}}</th><td class="mono">{{.Program}}</td><td>{{actionKo .Action}}</td>
+          <td>{{if .ToLabel}}{{if .FromShort}}{{.FromShort}} → {{end}}{{.ToLabel}}{{else if .FromShort}}{{.FromShort}}{{end}}</td>
+          <td>{{.Impact}}{{if .Auto}} <span class="chip off">{{.Auto}}</span>{{end}}</td><td>{{.MinLeftMinutes}}분</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small">앞 단계가 성공해야 다음 단계를 시작합니다. 한 단계라도 실패·만료되면 남은 단계는 취소됩니다. 끝난 단계를 되돌리지는 않습니다.</p>
+  <section class="card pad-card">
+    <form class="stack" data-apply>
+      <fieldset class="stack"><legend class="fh">시작 시점 · 유지관리 시간 매일 {{.Window}} (KST)</legend>
+        {{range .When}}
+        <label><input type="radio" name="when" value="{{.Value}}"{{if .Selected}} checked{{end}}{{if .Disabled}} disabled{{end}}> <b>{{.Label}}</b> <span class="muted">{{.Detail}}</span>
+          {{range .Blocks}}<br><span class="t-bad small">{{.}}</span>{{end}}</label>
+        {{end}}
+      </fieldset>
+      {{if .NeedConfirm}}<label class="field"><span>확인: 서버 이름 <span class="mono">{{.Agent.Hostname}}</span>을 입력하세요</span>
+        <input class="input mono" name="confirm" autocomplete="off" data-confirm="{{.Agent.Hostname}}"></label>{{end}}
+      <p class="small">필요한 권한: {{.Agent.Env}} {{.MinRole}}{{if not .CanApply}}{{if not .Blocks}} <span class="t-bad">· 권한이 없습니다</span>{{end}}{{end}}</p>
+      <div class="cmd"><span class="muted small">같은 dbactl 명령</span>{{range $k, $v := .Commands}}<code class="mono" data-cmd-for="{{$k}}">{{$v}}{{if $.Data.NeedConfirm}} --confirm {{$.Data.Agent.Hostname}}{{end}}</code>{{end}}</div>
+      <p class="err" data-apply-err hidden></p>
+      <div class="dialog-actions"><a href="/servers/{{.Agent.Hostname}}/edit?{{.Query}}" class="btn">← 고치기</a><button class="btn primary" data-apply-btn{{if not .CanApply}} disabled{{end}}>적용</button></div>
+    </form>
+  </section>
+</main>
+{{end}}{{end}}

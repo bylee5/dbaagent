@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -55,6 +56,10 @@ func TestLatestCachesAndRetries(t *testing.T) {
 			"mysql84":    {nevra("mysql", "8.4.3"), nevra("mysql", "8.4.10"), nevra("mysql", "8.4.5")},
 			"dba-agent0": {nevra("dba-agent", "0.1.1"), nevra("dba-agent", "0.2.0")},
 			"mysqlsh":    {nevra("mysql-shell", "9.1.0")},
+			// not installed: reported as available (node-exporter on every host, mysqld-exporter
+			// with mysql); mongodb's tools are not looked up without mongodb
+			"node-exporter1":   {nevra("node-exporter", "1.9.1")},
+			"mysqld-exporter0": {nevra("mysqld-exporter", "0.21.0")},
 		},
 	}
 	l := &Latest{Pkg: f, Now: func() time.Time { return now }}
@@ -67,34 +72,40 @@ func TestLatestCachesAndRetries(t *testing.T) {
 		return out
 	}
 
-	got := latest(c.Collect(context.Background()))
+	inv := c.Collect(context.Background())
+	got := latest(inv)
 	if got["mysql"] != "2:8.4.10-1.DBA" || got["dba-agent"] != "2:0.2.0-1.DBA" || got["mysql-shell"] != "2:9.1.0-1.DBA" {
 		t.Fatalf("latest = %v", got)
 	}
-	if f.calls != 3 {
-		t.Fatalf("calls = %d, want 3 (mysql, dba-agent, mysql-shell)", f.calls)
+	want := []api.AvailablePackage{{Name: "node-exporter", Repo: "node-exporter1", Latest: "2:1.9.1-1.DBA"},
+		{Name: "mysqld-exporter", Repo: "mysqld-exporter0", Latest: "2:0.21.0-1.DBA"}}
+	if !reflect.DeepEqual(inv.Available, want) {
+		t.Fatalf("available = %+v, want %+v", inv.Available, want)
+	}
+	if f.calls != 7 {
+		t.Fatalf("calls = %d, want 7 (mysql, dba-agent, mysql-shell, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)
 	}
 
 	// within 6 hours: from memory, even when the repository is gone
 	f.fail = true
 	now = now.Add(5 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 3 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 7 {
 		t.Fatalf("cached: latest = %v, calls = %d", got, f.calls)
 	}
 	// after 6 hours it asks again; a failure keeps the old answer and retries in 30 minutes
 	now = now.Add(2 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 6 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 14 {
 		t.Fatalf("failed refresh: latest = %v, calls = %d", got, f.calls)
 	}
 	now = now.Add(10 * time.Minute)
 	c.Collect(context.Background())
-	if f.calls != 6 {
+	if f.calls != 14 {
 		t.Fatalf("asked again before the retry: calls = %d", f.calls)
 	}
 	f.fail = false
 	f.versions["mysql84"] = append(f.versions["mysql84"], nevra("mysql", "8.4.11"))
 	now = now.Add(25 * time.Minute)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 9 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 21 {
 		t.Fatalf("after retry: latest = %v, calls = %d", got, f.calls)
 	}
 }

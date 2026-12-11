@@ -277,7 +277,7 @@ const agentCols = `id, hostname, env, os, arch, agent_version, cert_serial, cert
 	pending_serial, pending_not_after, enrolled_at, last_seen, offline_since`
 
 // agentSelect adds the columns UpsertAgent never writes.
-const agentSelect = agentCols + `, inventory, inventory_at, address`
+const agentSelect = agentCols + `, inventory, inventory_at, address, maint_window`
 
 type scanner interface{ Scan(...any) error }
 
@@ -286,7 +286,7 @@ func scanAgent(s scanner) (api.Agent, error) {
 	var seen, notAfter, pendNotAfter, offline, invAt sql.NullTime
 	var inv []byte
 	err := s.Scan(&a.ID, &a.Hostname, &a.Env, &a.OS, &a.Arch, &a.AgentVersion, &a.CertSerial, &notAfter,
-		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt, &a.Address)
+		&a.PendingSerial, &pendNotAfter, &a.EnrolledAt, &seen, &offline, &inv, &invAt, &a.Address, &a.MaintWindow)
 	if err == nil && len(inv) > 0 {
 		a.Inventory = &api.Inventory{}
 		if jerr := json.Unmarshal(inv, a.Inventory); jerr != nil {
@@ -461,16 +461,16 @@ func (m *MySQL) agentCondErr(ctx context.Context, res sql.Result, id, why string
 // ---------- jobs ----------
 
 const jobCols = `id, type, agent_id, hostname, env, params, state, message, result, created_by, created_at,
-	not_before, not_after, started_at, finished_at, schedule_id, run_id`
+	not_before, not_after, started_at, finished_at, schedule_id, run_id, change_id, step`
 
 func scanJob(s scanner) (api.Job, error) {
 	var j api.Job
 	var params, result []byte
 	var msg sql.NullString
 	var nb, na, st, fin sql.NullTime
-	var schedID, runID sql.NullString
+	var schedID, runID, changeID sql.NullString
 	err := s.Scan(&j.ID, &j.Type, &j.AgentID, &j.Hostname, &j.Env, &params, &j.State, &msg, &result,
-		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin, &schedID, &runID)
+		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin, &schedID, &runID, &changeID, &j.Step)
 	if err != nil {
 		return j, mapErr(err)
 	}
@@ -480,7 +480,7 @@ func scanJob(s scanner) (api.Job, error) {
 	if len(result) > 0 {
 		j.Result = json.RawMessage(result)
 	}
-	j.Message, j.ScheduleID, j.RunID = msg.String, schedID.String, runID.String
+	j.Message, j.ScheduleID, j.RunID, j.ChangeID = msg.String, schedID.String, runID.String, changeID.String
 	j.NotBefore, j.NotAfter, j.StartedAt, j.FinishedAt = ptrTime(nb), ptrTime(na), ptrTime(st), ptrTime(fin)
 	return j, nil
 }
@@ -490,10 +490,10 @@ type execer interface {
 }
 
 func insertJob(ctx context.Context, db execer, j api.Job) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, j.Type, j.AgentID, j.Hostname, j.Env, nullJSON(j.Params), j.State, j.Message, nullJSON(j.Result),
 		j.CreatedBy, ut(j.CreatedAt), nullTime(j.NotBefore), nullTime(j.NotAfter), nullTime(j.StartedAt), nullTime(j.FinishedAt),
-		nullStr(j.ScheduleID), nullStr(j.RunID))
+		nullStr(j.ScheduleID), nullStr(j.RunID), nullStr(j.ChangeID), j.Step)
 	return mapErr(err)
 }
 
@@ -581,6 +581,30 @@ func (m *MySQL) ClaimNextJob(ctx context.Context, agentID string, at time.Time) 
 				}
 				if active >= maxp {
 					continue
+				}
+			}
+			if j.ChangeID != "" {
+				// the change row serializes claims and settling of its steps
+				var rollout sql.NullString
+				if err := tx.QueryRowContext(ctx, `SELECT rollout_id FROM changes WHERE id=? FOR UPDATE`, j.ChangeID).Scan(&rollout); err != nil {
+					return mapErr(err)
+				}
+				var before int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE change_id=? AND step<? AND state<>?`,
+					j.ChangeID, j.Step, api.JobSucceeded).Scan(&before); err != nil {
+					return err
+				}
+				if before > 0 {
+					continue
+				}
+				if rollout.Valid {
+					blocked, err := rolloutBlockedTx(ctx, tx, j.ChangeID, rollout.String)
+					if err != nil {
+						return err
+					}
+					if blocked {
+						continue
+					}
 				}
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, started_at=? WHERE id=?`, api.JobAccepted, at, j.ID); err != nil {
@@ -913,7 +937,7 @@ func (m *MySQL) ListSecrets(ctx context.Context, agentID string) ([]SecretRecord
 }
 
 func (m *MySQL) SecretKeyIDs(ctx context.Context) ([]string, error) {
-	rows, err := m.db.QueryContext(ctx, `SELECT key_id FROM secrets
+	rows, err := m.db.QueryContext(ctx, `SELECT key_id FROM secrets UNION SELECT key_id FROM global_secrets
 		UNION SELECT totp_key_id FROM web_users WHERE totp_cipher IS NOT NULL ORDER BY key_id`)
 	if err != nil {
 		return nil, err
@@ -965,6 +989,33 @@ func (m *MySQL) RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (st
 			}
 			n++
 		}
+		grows, err := tx.QueryContext(ctx, `SELECT id, name, version, key_id, wrapped_dek FROM global_secrets FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		var globals []row
+		for grows.Next() {
+			var x row
+			if err := grows.Scan(&x.id, &x.r.Name, &x.r.Version, &x.r.KeyID, &x.r.WrappedDEK); err != nil {
+				grows.Close()
+				return err
+			}
+			globals = append(globals, x)
+		}
+		grows.Close()
+		if err := grows.Err(); err != nil {
+			return err
+		}
+		for _, x := range globals {
+			id, w, err := rewrap(x.r)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE global_secrets SET key_id=?, wrapped_dek=? WHERE id=?`, id, w, x.id); err != nil {
+				return err
+			}
+			n++
+		}
 		users, err := tx.QueryContext(ctx, "SELECT "+webUserCols+" FROM web_users WHERE totp_cipher IS NOT NULL FOR UPDATE")
 		if err != nil {
 			return err
@@ -995,6 +1046,38 @@ func (m *MySQL) RewrapSecrets(ctx context.Context, rewrap func(SecretRecord) (st
 		return nil
 	})
 	return n, err
+}
+
+func (m *MySQL) PutGlobalSecret(ctx context.Context, name, createdBy string, at time.Time, seal SealFunc) (int, error) {
+	var version int
+	err := m.tx(ctx, func(tx *sql.Tx) error {
+		// the unique key makes a concurrent writer of the same version fail and retry
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM global_secrets WHERE name=? FOR UPDATE`,
+			name).Scan(&version); err != nil {
+			return err
+		}
+		keyID, w, ct, err := seal(version)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO global_secrets (name, version, key_id, wrapped_dek, ciphertext, created_by, created_at)
+			VALUES (?,?,?,?,?,?,?)`, name, version, keyID, w, ct, createdBy, ut(at))
+		return mapErr(err)
+	})
+	return version, err
+}
+
+func (m *MySQL) GetGlobalSecret(ctx context.Context, name string, version int) (SecretRecord, error) {
+	q := `SELECT name, version, key_id, wrapped_dek, ciphertext, created_by, created_at FROM global_secrets WHERE name=?`
+	args := []any{name}
+	if version > 0 {
+		q += ` AND version=?`
+		args = append(args, version)
+	}
+	q += ` ORDER BY version DESC LIMIT 1`
+	var r SecretRecord
+	err := m.db.QueryRowContext(ctx, q, args...).Scan(&r.Name, &r.Version, &r.KeyID, &r.WrappedDEK, &r.Ciphertext, &r.CreatedBy, &r.CreatedAt)
+	return r, mapErr(err)
 }
 
 // ---------- backup tool compatibility ----------

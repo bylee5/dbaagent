@@ -4,8 +4,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"github.com/bylee5/dbaagent/internal/controller/change"
 	"net"
 	"os"
+	"regexp"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -80,6 +82,24 @@ type Config struct {
 	RetentionInterval Duration `yaml:"retention_interval"`
 	// Web is the web UI listener (docs/webui.md 3.4); empty Listen disables it.
 	Web WebConfig `yaml:"web"`
+	// Maintenance holds the default daily maintenance window of servers that have none set
+	// (docs/server-edit.md 4.2).
+	Maintenance MaintenanceConfig `yaml:"maintenance"`
+	// Datadog is where datadog-agent sends data; its API key is in the vault
+	// (dbactl datadog key set, docs/package-view.md 2.2).
+	Datadog DatadogConfig `yaml:"datadog"`
+}
+
+var datadogSite = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// DatadogConfig is the Datadog site every datadog-agent reports to.
+type DatadogConfig struct {
+	Site string `yaml:"site"` // default datadoghq.com
+}
+
+// MaintenanceConfig is the default maintenance window, "HH:MM-HH:MM" in Asia/Seoul.
+type MaintenanceConfig struct {
+	Default string `yaml:"default"`
 }
 
 // WebConfig is the web UI's HTTPS listener and sessions.
@@ -166,6 +186,8 @@ func Default() Config {
 		MonitorInterval:   Duration(30 * time.Second),
 		RetentionInterval: Duration(24 * time.Hour),
 		Web:               WebConfig{SessionIdle: Duration(30 * time.Minute), SessionMax: Duration(12 * time.Hour)},
+		Maintenance:       MaintenanceConfig{Default: change.DefaultWindow},
+		Datadog:           DatadogConfig{Site: "datadoghq.com"},
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -194,6 +216,12 @@ func (c Config) Validate() error {
 	}
 	if err := c.Web.validate(); err != nil {
 		return err
+	}
+	if !datadogSite.MatchString(c.Datadog.Site) {
+		return fmt.Errorf("datadog.site %q: a host name such as datadoghq.com or datadoghq.eu", c.Datadog.Site)
+	}
+	if _, err := change.ParseWindow(c.Maintenance.Default); err != nil {
+		return fmt.Errorf("maintenance.default: %w", err)
 	}
 	switch {
 	case c.AgentListen == "":

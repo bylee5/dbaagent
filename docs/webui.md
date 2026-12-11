@@ -184,15 +184,18 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | `GET /v1/whoami`, `GET /v1/agents` | ✅ | agent 목록에 인벤토리가 들어 있다 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>` 추가(7) |
-| `POST /v1/jobs` | ✅ | 타입은 install·update·backup·restore·restore_test·agent_update만 허용. 새 Job 화면의 버전 목록을 위해 조회 전용 `pkg_versions`도 허용한다 |
+| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test와 조회 전용 `pkg_versions`(버전 목록)만 허용. 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장) |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
 | `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`는 새 API(7) |
 | `GET/PUT/DELETE /v1/backup-policies`, `GET .../effective` | ✅ | |
-| `GET/POST /v1/schedules`, `.../enable`, `.../disable` | ✅ | |
+| `GET/POST /v1/schedules`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용 |
 | `GET /v1/config/history`, `/show`, `/diff` | ✅ | |
 | `GET /v1/audit` | ✅ | 새 API(7) |
 | `GET /v1/compat` | ✅ | 조회만. 새 Job 화면이 버전 목록에 호환 여부를 표시할 때 쓴다 |
+| `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel`, `PUT /v1/agents/{host}/maintenance` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
+| `GET/POST /v1/rollouts`, `GET /v1/rollouts/{id}`, `POST /v1/rollouts/{id}/cancel` | ✅ | 롤아웃([package-view.md](package-view.md) 6장). `dry_run` 계획은 viewer도 된다 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
+| `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |
 | `POST /v1/vault/*`, `PUT /v1/roles`, `POST /v1/tokens` | ❌ | |
 | `PUT/DELETE /v1/compat`, `POST /v1/retention/run` | ❌ | |
 
@@ -224,7 +227,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 공통 레이아웃
 
-- **상단**: 탭(서버, Job, 백업, 설정 이력, 정책·일정, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
+- **상단**: 탭(서버, 패키지, 변경, Job, 백업, 설정 이력, 정책·일정, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
 - **목록 화면**(서버, Job, 백업, 설정 이력, 감사 로그): 왼쪽에 필터를 두고, 항목마다 개수를 보여 준다. 필터 값은 URL 쿼리에 담는다. 그래서 링크로 공유할 수 있고, 서버가 걸러서 렌더링한다.
 - **시각**: Asia/Seoul로 보여 준다. 마우스를 올리면 UTC를 함께 보여 준다.
 
@@ -240,11 +243,12 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | 왼쪽 필터 | 상태, env, 엔진·버전, agent 버전, 백업(24시간 안 성공·넘음·정책 끔), 문제(PITR 지연 1분 이상, 인증서 30일 이내, exporter 멈춤, 설정 확인 멈춤). 항목마다 서버 수 |
 | 안내 카드 3개 | ① 업데이트 대상: agent 최신 버전과 다른 서버, 저장소에 더 새 마이너가 있는 엔진. `업데이트 예약 →` ② 문제 있는 서버: 오프라인, PITR 지연, 인증서 만료 임박, 백업 늦음. `문제 보기`는 해당 필터를 건다 ③ 백업 정상 비율과 복구 시험 통과 수 |
 | 검색·묶기 | `env:prod engine:mysql version:8.4.*` 같은 `키:값` 검색식. env·엔진 버전·agent 버전으로 묶어 보기 |
-| 여러 대 선택 | 선택한 서버에 agent 업데이트, 엔진 업데이트, 도구 업데이트(`tool_update`, 설치된 도구 모두), 백업 실행. 업데이트는 예약(DESIGN 5.3)으로 만든다: env 하나 + hosts[], max_parallel 1, 실패 시 중단. 선택한 서버의 env가 여럿이면 env마다 예약을 하나씩 만든다 |
-| 표 | 서버 한 대가 한 줄이다. 서버·env, 마지막 연락·주소·OS, 엔진·버전, agent 버전(최신 초록·낡음 노랑), 상태·기능 칩, 마지막 백업(시작·걸린 시간, 크기와 실패 메시지는 툴팁), 진행 중이거나 실패한 Job |
+| 여러 대 선택 | 선택한 서버에 agent 업데이트, 엔진 업데이트, 백업 실행. 업데이트는 롤아웃 확인 화면(6.9)으로 간다. 엔진이 섞여 있으면 엔진마다 확인 화면 링크를 보여 준다. 도구는 패키지 화면에서 패키지마다 올린다 |
+| 표 | 서버 한 대가 한 줄이다. 서버·env, 마지막 연락·주소·OS, 엔진·버전, agent 버전(최신 초록·낡음 노랑), 상태·기능 칩, 설치 가능한 도구·exporter, 마지막 백업(시작·걸린 시간, 크기와 실패 메시지는 툴팁), 진행 중이거나 실패한 Job |
 | 기타 | CSV 내려받기(서버가 만든다), 열 고르기, 페이지당 개수 |
 
-- **상태·기능 칩**: 한 줄에 문제 칩(빨강·노랑)이 먼저 오고 기능 칩이 뒤따른다. 문제 칩은 오프라인, PITR 지연, 인증서 만료 임박, 백업 늦음, 업데이트(`mysql 8.4.4 → 8.4.5`, `node_exporter 1.8.2 → 1.9.1`처럼 지금 버전과 올릴 수 있는 버전. 엔진, 도구, agent, exporter에 붙는다)다. 기능 칩은 binlog·oplog 수집, exporter(`node_exporter`처럼), 백업 끔이다. 칸 폭은 화면 폭에 맞춰 줄고, 넘치는 칩은 잘려 `…`로 끝난다. 마우스를 올리면 전체 목록이 툴팁으로 보인다.
+- **상태·기능 칩**: 한 줄에 문제 칩(빨강·노랑)이 먼저 오고 기능 칩이 뒤따른다. 문제 칩은 오프라인, PITR 지연, 인증서 만료 임박, 백업 늦음, 업데이트(`mysql 8.4.4 → 8.4.5`, `node_exporter 1.8.2 → 1.9.1`처럼 지금 버전과 올릴 수 있는 버전. 엔진, 도구, agent, exporter에 붙는다)다. 기능 칩은 binlog·oplog 수집, exporter(`node_exporter`처럼. 업데이트 칩이 있는 exporter는 그 칩만 보인다), 백업 끔이다. 칸 폭은 화면 폭에 맞춰 줄고, 넘치는 칩은 잘려 `…`로 끝난다. 마우스를 올리면 전체 목록이 툴팁으로 보인다.
+- **설치 가능 열**: 점선 테두리 칩(`node_exporter`, 버전은 툴팁)이다. 설치 가능 칩은 그 서버에 맞는 도구·exporter 가운데 설치되지 않았지만 저장소에 있는 것이다. node_exporter는 모든 서버, 엔진의 exporter와 도구는 그 엔진이 있는 서버가 대상이다. agent가 인벤토리 `available`로 보낸다(조회 주기는 업데이트 칩과 같은 6시간). 열 고르기로 숨길 수 있다.
 - **밀도**: 본문 12.5px, 줄 간격 1.35, 표 칸 여백 4px 8px. 서버 수십 대를 한 화면에서 본다.
 - **데이터**: 모두 `GET /v1/agents`(heartbeat·인벤토리)와 `/v1/backups`, `/v1/jobs?state=RUNNING`에서 온다. 필터 개수는 controller 메모리에서 센다. 서버 수백 대 규모에서는 새 테이블이 필요 없다.
 - **업데이트 대상 판단(agent 기능 추가)**: 지금은 저장소의 버전 목록을 보려면 그 서버에 `pkg_versions` Job을 띄워야 한다(`dbactl pkg versions`). 카드를 위해 Job을 반복해서 만들지는 않는다. 대신 agent가 인벤토리를 보낼 때, 설치된 엔진·agent·도구·exporter 패키지의 저장소 최신 EVR을 함께 보내게 한다. 조회 방식은 `pkg_versions`와 같이 조회 전용 reposdir을 쓰고, 6시간마다 한 번 조회한다. 조회에 실패하면 이전 값을 두고 30분 뒤 다시 묻는다. 결과는 인벤토리 `packages[].latest`로 오고, 카드에 "mysql → 8.4.5", 칩에 `mysql 8.4.4 → 8.4.5`처럼 나온다.
@@ -264,19 +268,15 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 6.3 새 Job
 
-위 5.3 그림. Job 종류마다 폼이 다르다.
+위 5.3 그림. Job 종류마다 폼이 다르다. 패키지 설치·업데이트(install, update, agent_update, tool_update)는 패키지 화면(6.9)과 서버 수정(6.8)으로 옮겼다. 예전 링크(`?type=update`)로 오면 그 안내를 보여 준다.
 
 | 종류 | 입력 |
 |---|---|
-| install | 엔진, 저장소, 버전(저장소 목록에서 선택), 초기 설정(키·값) |
-| update | 버전(설치된 메이저의 저장소 목록), 다운그레이드 허용 |
-| tool_update | 도구(비우면 설치된 도구 모두), 버전(도구를 골랐을 때, 그 저장소 목록), 다운그레이드 허용 |
 | backup | 없음 |
 | restore | 원본 백업(목록) 또는 원본 서버 + 시점(PITR), 방식(`new-host`·`in-place`·`partial`), 대상 |
 | restore_test | 원본 서버, 시험 서버 |
 
 - 공통 입력: 시작 시각(`not_before`), 만료(`not_after`).
-- 버전 목록에는 백업 도구 호환(D15) 여부를 함께 표시한다. 호환되지 않는 버전은 고를 수 없게 한다.
 
 ### 6.4 백업
 
@@ -327,6 +327,30 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   - `secret.read`, prod 대상 `job.create`: 굵게
 - viewer도 볼 수 있다. 다만 자기 역할이 있는 env의 행과 env가 없는 행(로그인 등)만 보인다. 남의 로그인 기록(IP)은 admin만 볼 수 있다.
 
+### 6.8 서버 상세·수정 ([server-edit.md](server-edit.md))
+
+서버 목록에서 서버 이름을 누르면 `/servers/{host}` 상세가 열린다. 프로그램(엔진, agent, 도구, exporter)마다 설치된 버전, 저장소 최신, 상태(실행 중·멈춤·`중지됨`·없음)와 최근 변경 10개를 보여 준다.
+
+| 화면 | 경로 | 내용 |
+|---|---|---|
+| ① 상세 | `/servers/{host}` | operator면 `수정` 버튼. 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼 |
+| ② 수정 | `/servers/{host}/edit` | 프로그램마다 작업(유지·설치·업그레이드·삭제·중지·시작)을 고른다. 버전 목록은 `pkg_versions` Job 하나(`repos`)로 받고, 백업 도구가 없는 버전(D15)은 고를 수 없다. 엔진 설치는 저장소도 고른다. 유지관리 시간 바꾸기 |
+| ③ 요약 | `/servers/{host}/review` | 단계(순서·영향·필요한 남은 시간), 시작 시점(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, 확인 입력, 같은 dbactl 명령 |
+| ④ 진행 | `/changes/{id}` | 단계별 Job 상태와 진행률. 끝날 때까지 3초마다 갱신. `남은 단계 취소` |
+
+- 의도한 중지는 서버 목록에서 회색 `중지됨` 칩이고 문제 필터(`exporter 멈춤`, 백업 늦음)에 잡히지 않는다.
+
+### 6.9 패키지·롤아웃·변경 ([package-view.md](package-view.md))
+
+| 화면 | 경로 | 내용 |
+|---|---|---|
+| 서버 목록 패키지 보기 | `/servers?view=packages` | 서버 한 줄 × 관리하는 패키지 열(엔진, agent, 도구, exporter, 모니터링). 칸은 버전·`↑`(새 빌드)·중지됨·멈춤·`○`(설치 가능)·해당 없음. 패키지·상태로 거르기, CSV |
+| 패키지 목록 | `/packages` | 패키지마다 설치(서버 수와, 설치된 서버마다 칩 `db-dev-01 0.1.0 → 0.1.1`: 업데이트 있음은 노랑, 멈춤은 빨강, 중지됨은 회색)·최신·업데이트 있음·중지·멈춤·설치 가능 서버 수 |
+| 패키지 상세 | `/packages/{name}` | 버전 분포, 서버별 상태. 서버를 골라 작업(설치·업그레이드·중지·시작·삭제)과 버전(고른 서버 중 env가 가장 낮은 서버의 `pkg_versions`)을 정한다. 고른 서버에서 그 작업이 안 되는 수를 "가능 n대 / 제외 m대"로 보여 준다 |
+| 롤아웃 확인 | `/packages/{name}/review` | 서버마다 순서·버전·단계·시작·필요한 권한, 빠지는 서버와 이유. 시작 시점(즉시 / 각 서버의 유지관리 시간), 동시 대수, 실패 시 멈춤·계속, env 순서. prod가 있으면 `prod` 입력 |
+| 롤아웃 진행 | `/rollouts/{id}` | 서버별 변경 상태·진행률. 끝날 때까지 3초마다 갱신. `남은 서버 취소` |
+| 변경 | `/changes` | 롤아웃 목록과, 롤아웃에 속하지 않은 서버 변경 목록 |
+
 ## 7. 새로 필요한 API
 
 | 경로 | 내용 |
@@ -369,7 +393,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 | 정보 노출 | 비밀 조회 API를 열지 않는다. 설정 diff는 agent가 가린 값만 받는다. 오류 응답에 내부 경로나 SQL을 넣지 않는다 |
 | 로그 | 요청 로그에 쿠키, 비밀번호, TOTP 코드를 남기지 않는다 |
 
-기타 헤더: `Strict-Transport-Security`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`(정적 자원 제외).
+기타 헤더: `Strict-Transport-Security`, `Referrer-Policy: same-origin`(다른 사이트로는 Referer를 보내지 않는다. `no-referrer`로 하면 브라우저가 같은 사이트의 폼 전송에도 `Origin: null`을 붙여 Origin 검사에 걸린다), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`(정적 자원 제외).
 
 ## 10. 화면 갱신
 
@@ -392,6 +416,36 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 | e2e | `test/e2e`에서 controller(memory store) + 가짜 agent를 띄워 시험한다. 흐름: 로그인 → OTP 등록 → Job 생성(`confirm` 포함) → 진행 polling → 감사 로그에 `via=web`이 남는지 확인 |
 | 스크린샷 | DESIGN 3.3의 방식(chromedp, `go test ./test/e2e/ -run Screenshots`)이다. 이 문서 6장의 화면을 역할별로 찍고, 주요 상태도 찍는다: Job 실행 중·실패, 백업 없음, 오프라인 agent, 확인 창. 결과는 `test/e2e/out/screenshots/index.html` 갤러리로 본다. 픽셀 비교는 하지 않는다 |
 | 폐쇄망 | 스크린샷 테스트에서 브라우저 네트워크 요청을 기록해, controller 밖으로 나간 요청이 하나라도 있으면 실패시킨다 |
+| 데모 | `DBA_DEMO_OUT=<폴더> go test ./test/e2e/ -run '^TestDemo$'`가 스크린샷 테스트의 시안 데이터로 화면을 떠서, 링크·필터·확인 창이 동작하는 정적 사본을 만든다. 아무것도 실행하지 않는다 |
+| 실습 환경 | `sh test/linux/lab.sh up`이 docker에 실제 rpm 환경을 만든다(아래). 웹 UI로 업그레이드를 직접 해 본다 |
+
+### 11.1 실습 환경 (`test/linux/lab.sh`)
+
+AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 대를 만든다. MySQL·MongoDB는 공식 배포본으로 rpmbuilder spec을 써서 만든 실제 rpm이다.
+
+| 컨테이너 | 내용 |
+|---|---|
+| `dbaagent-lab-ctl` | controller(메타DB는 `dbaagent-lab-metadb`, 백업은 `dbaagent-lab-s3`), 웹 UI `https://localhost:8444`, 저장소 `http://repo:8080` |
+| `dbaagent-lab-db1` | `db-prod-01` (prod) MySQL |
+| `dbaagent-lab-db2` | `db-stg-01` (stg) MySQL |
+| `dbaagent-lab-db3` | `db-dev-01` (dev) MongoDB |
+
+처음에는 낮은 버전을 설치하고, 마지막에 저장소에 새 버전을 넣는다. 그러면 서버 화면에 업데이트 칩이 뜬다.
+
+| 대상 | 설치된 버전 → 저장소 최신 | 웹 UI에서 |
+|---|---|---|
+| MySQL | 8.4.13 → 8.4.13.1 | 엔진 업데이트 (prod는 호스트 이름 확인) |
+| MongoDB | 8.3.16 → 8.3.17 | 엔진 업데이트 |
+| dba-agent | 0.1.0 → 0.1.1 | agent 업데이트 |
+| mongosh | 2.14.0 → 2.14.3 | 도구 업데이트 |
+| mysqld_exporter | 0.17.2 → 0.21.0 | 칩만 표시. 업데이트는 `dbactl job create --type exporter_update` |
+| node_exporter | 없음 → 1.9.1 | 설치 가능 열에만 표시. 설치는 `dbactl job create --type exporter_install` |
+
+- 처음 `up`은 20~30분 걸린다. 끝나면 웹 주소와 alice의 임시 비밀번호를 출력한다. 처음 로그인하면 비밀번호를 바꾸고 OTP 앱에 QR을 등록한다.
+- `info`, `status`, `stop`·`start`(데이터 유지), `reset-login`(임시 비밀번호 다시 받기, OTP 지움), `shell <ctl|db1|db2|db3>`, `down`(모두 지움)을 쓴다.
+- `deploy`는 지금 소스로 controller·dbactl·agent 바이너리만 바꾸고 재시작한다(rpm 버전은 그대로). 개발 중에 다시 `up` 하지 않고 시험할 때 쓴다.
+- exporter·도구의 설치·삭제·중지는 서버 상세의 `수정`(6.8)으로도 할 수 있다.
+- 공식 배포본은 `bin/linux-test/cache`에 한 번만 받는다.
 
 ## 12. 작업 순서 (M7, 4주)
 

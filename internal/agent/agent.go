@@ -28,6 +28,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/sourceproxy"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
+	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
@@ -48,8 +49,11 @@ type Options struct {
 	MySQLPaths *mysqleng.Paths
 	// MongoPaths replaces the MongoDB file locations (tests).
 	MongoPaths *mongoeng.Paths
-	// ToolExec runs the tools' --version after tool_update (tests); nil runs them.
+	// ToolExec runs the tools' --version after tool_update and datadog-agent health (tests);
+	// nil runs them.
 	ToolExec pkgmgr.Runner
+	// DatadogConfig replaces datadog.yaml's path and leaves its owner alone (tests).
+	DatadogConfig string
 }
 
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
@@ -91,14 +95,23 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			sys = pkgjobs.Systemd{Service: "dba-agent.service"}
 		}
 	}
+	run := opt.ToolExec
+	if run == nil {
+		run = pkgmgr.ExecRunner
+	}
+	dd := pkgjobs.Datadog{Path: catalog.DatadogConfig, Owner: "dd-agent", Fetch: c.DatadogConfig, Run: run}
+	if opt.DatadogConfig != "" {
+		dd.Path, dd.Owner = opt.DatadogConfig, ""
+	}
+	monitors := map[string]pkgjobs.Monitor{"datadog-agent": dd}
 	if pkg != nil {
 		runner.Register("pkg_versions", pkgjobs.PkgVersions{Pkg: pkg, Compat: c})
 		if cmd, ok := pkg.(pkgjobs.InstallCommander); ok && sys != nil {
 			runner.Register("agent_update", pkgjobs.AgentUpdate{Pkg: pkg, Cmd: cmd, Sys: sys, Running: version})
 		}
 		if sys != nil {
-			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe})
-			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe})
+			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe, Monitors: monitors})
+			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe, Monitors: monitors})
 		}
 	}
 	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
@@ -138,6 +151,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			StateFile: configwatch.DefaultStateFile(cfg.StateDir), Report: cfgBox.Record,
 			Checked: m.ConfigChecked, Changed: m.ConfigChanged, Every: cfg.ConfigEvery, Log: log}
 	}
+	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
 		if opt.MySQLPaths != nil {
@@ -149,8 +163,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 		install, update, backup, restore := engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}
 		schedule := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) {
+			// a server stopped on purpose has no backups until it is started again
+			running := func() bool { return managed() && !stopped.Has(eng) }
 			scheds = append(scheds, &backupScheduler{engine: eng, env: cfg.Env, fetch: c.BackupPolicy,
-				managed: managed, file: policyFile(cfg.StateDir, eng), log: log,
+				managed: running, file: policyFile(cfg.StateDir, eng), log: log,
 				run: func(ctx context.Context, p api.BackupPolicy) error {
 					if !cfg.Backup.Enabled() {
 						return errors.New("no backup bucket in agent.yaml")
@@ -195,13 +211,31 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 
 		// the tools that come with the engines; backup tools change under the instance lock
-		runner.Register("tool_update", pkgjobs.ToolUpdate{Pkg: pkg, Compat: c, Exec: opt.ToolExec,
-			Locks: map[string]*sync.Mutex{api.EngineMySQL: my.Lock, api.EngineMongoDB: mg.Lock},
+		locks := map[string]*sync.Mutex{api.EngineMySQL: my.Lock, api.EngineMongoDB: mg.Lock}
+		tools := pkgjobs.ToolUpdate{Pkg: pkg, Compat: c, Exec: opt.ToolExec, Locks: locks,
 			VersionCmd: map[string][]string{
 				"mysql-shell":   {paths.Mysqlsh, "--version"},
 				"mongodb-tools": {filepath.Join(mpaths.ToolsBin, "mongodump"), "--version"},
 				"mongosh":       {"mongosh", "--version"},
-			}})
+				"mysqltop":      {"/usr/local/bin/mysqltop", "--version"},
+				"mongodbtop":    {"/usr/local/bin/mongodbtop", "--version"},
+			}}
+		runner.Register("tool_update", tools)
+		tools.Install = true
+		runner.Register("tool_install", tools)
+
+		// server changes (docs/server-edit.md 6): exporters that need a DB account are pointed
+		// at the server by their engine; stops are recorded so they raise no alert
+		runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe,
+			DB: map[string]pkgjobs.DBExporter{api.EngineMySQL: my, api.EngineMongoDB: mg}, Monitors: monitors})
+		runner.Register("service", pkgjobs.Service{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks, Probe: opt.Probe,
+			Monitors: monitors})
+		runner.Register("tool_remove", pkgjobs.Remove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
+		runner.Register("exporter_remove", pkgjobs.Remove{Exporter: true, Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
+		runner.Register("engine_remove", pkgjobs.EngineRemove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks,
+			Configs: map[string]string{api.EngineMySQL: paths.MyCnf, api.EngineMongoDB: mpaths.Conf},
+			Kept: map[string][]string{api.EngineMySQL: {"/data/mysql", paths.Secrets},
+				api.EngineMongoDB: {"/data/mongodb", "/etc/mongodb/keyfile", mpaths.Secrets}}})
 
 		// the jobs that hold the instance and may change its configuration file
 		runner.Register("install", configHeld(install, watch))
@@ -227,7 +261,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			log.Error("metrics listener", "addr", cfg.MetricsListen, "err", err)
 		}
 	}
-	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines}
+	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has}
 	if pkg != nil {
 		col.Latest = &inventory.Latest{Pkg: pkg}
 	}

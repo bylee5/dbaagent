@@ -24,6 +24,8 @@ type System interface {
 	RestartAgent(ctx context.Context) error
 	// EnableNow enables and starts a unit (e.g. node_exporter.service).
 	EnableNow(ctx context.Context, unit string) error
+	// DisableNow stops and disables a unit, so it stays stopped after a reboot.
+	DisableNow(ctx context.Context, unit string) error
 	// UnitStatus reports whether a unit is active and enabled.
 	UnitStatus(ctx context.Context, unit string) (active, enabled bool)
 	// Control runs systemctl start, stop or restart on a unit and waits for it.
@@ -81,6 +83,14 @@ func (Systemd) EnableNow(ctx context.Context, unit string) error {
 	out, err := exec.CommandContext(ctx, "systemctl", "enable", "--now", unit).CombinedOutput()
 	if err != nil {
 		return errors.New("systemctl enable --now " + unit + ": " + strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (Systemd) DisableNow(ctx context.Context, unit string) error {
+	out, err := exec.CommandContext(ctx, "systemctl", "disable", "--now", unit).CombinedOutput()
+	if err != nil {
+		return errors.New("systemctl disable --now " + unit + ": " + strings.TrimSpace(string(out)))
 	}
 	return nil
 }

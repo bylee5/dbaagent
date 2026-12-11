@@ -1,0 +1,39 @@
+{{define "title"}}롤아웃 {{.Data.Rollout.ID}}{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+<div id="rollout-live"{{if .Live}} data-live="3"{{end}}>
+  <div class="head-row">
+    <h1>롤아웃 <span class="mono">{{.Rollout.ID}}</span> · <a href="/packages/{{.Rollout.Program}}" class="mono">{{.Rollout.Program}}</a> {{actionKo .Rollout.Action}}{{if .Rollout.Version}} <span class="mono">{{.Rollout.Version}}</span>{{end}}</h1>
+    <span class="head-actions">{{if .CanCancel}}<button type="button" class="btn" data-cancel-rollout="{{.Rollout.ID}}">남은 서버 취소</button>{{end}}</span>
+  </div>
+  <section class="card pad-card">
+    <p><span class="chip {{.StateClass}}">{{rolloutKo .Rollout.State}}</span> {{.Done}}/{{len .Rollout.Changes}}대 끝남
+      <span class="muted">· {{.Counts}}</span>{{if .Note}} <span class="muted">· {{.Note}}</span>{{end}}</p>
+    <dl class="kv">
+      <dt>시작 시점</dt><dd>{{if eq .Rollout.When "now"}}즉시{{else}}각 서버의 유지관리 시간{{end}}</dd>
+      <dt>진행 방식</dt><dd>동시에 {{.Rollout.MaxParallel}}대 · 실패하면 {{if .Rollout.ContinueOnFailure}}계속{{else}}멈춤{{end}} · {{if .Rollout.NoEnvOrder}}env 순서 없음{{else}}dev → stg → prod{{end}}</dd>
+      <dt>요청</dt><dd>{{.Rollout.CreatedBy}} · <span title="{{utc .Rollout.CreatedAt}}">{{when .Rollout.CreatedAt}}</span></dd>
+      {{if .Rollout.FinishedAt}}<dt>끝남</dt><dd><span title="{{utc (ptime .Rollout.FinishedAt)}}">{{when (ptime .Rollout.FinishedAt)}}</span></dd>{{end}}
+    </dl>
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">서버</th><th scope="col">변경</th><th scope="col">상태</th><th scope="col">버전</th><th scope="col">메시지</th></tr></thead>
+        <tbody>
+        {{range .Rows}}
+          <tr><th scope="row" class="host"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+            <td><a href="/changes/{{.ID}}" class="mono small">{{.ID}}</a></td>
+            <td><span class="chip {{.StateClass}}">{{changeKo .State}}</span>{{if ge .Progress 0}} {{.Progress}}%{{end}}{{if .Start}}<div class="small muted">{{.Start}}</div>{{end}}</td>
+            <td class="mono small">{{range .Steps}}{{if eq .Program $.Data.Rollout.Program}}{{shortEVR .From}}{{if .To}} → {{.To}}{{end}}{{end}}{{end}}</td>
+            <td class="small">{{if .Message}}{{.Message}}{{else}}{{with .Job}}{{.Message}}{{end}}{{end}}</td></tr>
+        {{end}}
+        {{range .Excluded}}
+          <tr class="muted"><th scope="row" class="mono">{{.Host}}</th><td>—</td><td>제외</td><td></td><td class="small">{{.Why}}</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if .Live}}<p class="muted small">3초마다 갱신합니다.</p>{{end}}
+  </section>
+</div>
+</main>
+{{end}}{{end}}

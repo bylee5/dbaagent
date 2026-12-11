@@ -31,6 +31,17 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("GET /v1/jobs", s.handleListJobs)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("POST /v1/jobs/{id}/cancel", s.handleCancelJob)
+	mux.HandleFunc("POST /v1/changes", s.handleCreateChange)
+	mux.HandleFunc("GET /v1/changes", s.handleListChanges)
+	mux.HandleFunc("GET /v1/changes/{id}", s.handleGetChange)
+	mux.HandleFunc("POST /v1/changes/{id}/cancel", s.handleCancelChange)
+	mux.HandleFunc("GET /v1/datadog", s.handleDatadogStatus)
+	mux.HandleFunc("PUT /v1/datadog/key", s.handleSetDatadogKey)
+	mux.HandleFunc("POST /v1/rollouts", s.handleCreateRollout)
+	mux.HandleFunc("GET /v1/rollouts", s.handleListRollouts)
+	mux.HandleFunc("GET /v1/rollouts/{id}", s.handleGetRollout)
+	mux.HandleFunc("POST /v1/rollouts/{id}/cancel", s.handleCancelRollout)
+	mux.HandleFunc("PUT /v1/agents/{host}/maintenance", s.handleSetMaintenance)
 	mux.HandleFunc("PUT /v1/roles", s.handleSetRole)
 	mux.HandleFunc("GET /v1/secrets", s.handleListSecrets)
 	mux.HandleFunc("GET /v1/secrets/{host}/{name}", s.handleReadSecret)
@@ -296,6 +307,9 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, o.User, "job.cancel", j.ID, j.Env, nil)
+	if j.ChangeID != "" {
+		s.settleChange(ctx, j.ChangeID)
+	}
 	writeJSON(w, http.StatusOK, j)
 }
 

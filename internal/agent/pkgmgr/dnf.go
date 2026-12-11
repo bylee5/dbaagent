@@ -283,6 +283,34 @@ func (d *Dnf) transact(ctx context.Context, verb, id string, pkgs []NEVRA) error
 	return d.verify(ctx, verb, pkgs)
 }
 
+// Remove removes installed packages by name. Packages they required stay
+// (clean_requirements_on_remove off): removing an exporter never takes a library with it.
+func (d *Dnf) Remove(ctx context.Context, names ...string) error {
+	if len(names) == 0 {
+		return errors.New("no packages given")
+	}
+	args := []string{"-y", "--setopt=clean_requirements_on_remove=False", "remove"}
+	for _, n := range names {
+		if err := validName(n); err != nil {
+			return err
+		}
+		args = append(args, n)
+	}
+	if _, err := d.Run(ctx, "dnf", args...); err != nil {
+		return err
+	}
+	for _, n := range names {
+		got, err := d.Installed(ctx, n)
+		if err != nil {
+			return err
+		}
+		if got != nil {
+			return fmt.Errorf("dnf remove finished but %s is still installed", got)
+		}
+	}
+	return nil
+}
+
 // InstallCommand prepares the repository and returns the dnf command line that would install
 // pkgs, for a caller that must run it outside the agent (agent_update: the package replaces
 // and restarts the agent while dnf runs).

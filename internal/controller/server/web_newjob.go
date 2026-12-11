@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
-	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 )
 
@@ -37,26 +36,22 @@ func (h njHost) Label() string {
 }
 
 type newJobView struct {
-	Type     string
-	Types    []string
-	Hosts    []njHost
-	Host     string // target
-	Source   string // restore source
-	Backup   string
-	Until    string // datetime-local value in KST
-	Rules    string
-	User     string
-	Repos    []string
-	CanAny   bool
-	AgentPkg string
-	Tools    []catalog.Tool
+	Type   string
+	Types  []string
+	Hosts  []njHost
+	Host   string // target
+	Source string // restore source
+	Backup string
+	Until  string // datetime-local value in KST
+	Rules  string
+	User   string
+	CanAny bool
+	Moved  bool // a package job was asked for
 }
 
-var newJobTypes = []string{policy.JobInstall, policy.JobUpdate, policy.JobBackup, policy.JobRestore,
-	policy.JobRestoreTest, policy.JobAgentUpdate, policy.JobToolUpdate}
-
-// installRepos are offered for install; any other repository ID can be typed.
-var installRepos = []string{"mysql84", "mysql97", "mysql2610", "mongodb80", "mongodb70"}
+// newJobTypes are the jobs the new job page makes. Package jobs moved to the package and
+// server edit pages, which make changes and rollouts (docs/package-view.md 4).
+var newJobTypes = []string{policy.JobBackup, policy.JobRestore, policy.JobRestoreTest}
 
 // engineRepo is the repository of a server version's major (the agents' RepoFor):
 // mysql 8.4.13 → mysql84, mongodb 8.0.4 → mongodb80.
@@ -75,9 +70,10 @@ func (s *Server) handleNewJobPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	o := opFrom(r)
 	v := newJobView{Type: q.Get("type"), Types: newJobTypes, Host: q.Get("host"), Source: q.Get("source"),
-		Backup: q.Get("backup"), Rules: webRules(o), User: o.User, Repos: installRepos, AgentPkg: catalog.AgentRepo, Tools: catalog.Tools}
-	if !webJobTypes[v.Type] || v.Type == policy.JobPkgVersions {
-		v.Type = policy.JobUpdate
+		Backup: q.Get("backup"), Rules: webRules(o), User: o.User}
+	if !contains(newJobTypes, v.Type) {
+		v.Moved = packageJobTypes[v.Type]
+		v.Type = policy.JobBackup
 	}
 	if t, err := time.Parse(time.RFC3339, q.Get("until")); err == nil {
 		v.Until = t.In(kstZone).Format("2006-01-02T15:04")

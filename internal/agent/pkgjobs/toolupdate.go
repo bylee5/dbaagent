@@ -21,8 +21,11 @@ import (
 // below what the installed server needs (D15), and it is changed while holding the engine's
 // instance lock, so a running backup or restore keeps its tool until it ends.
 type ToolUpdate struct {
-	Pkg    pkgmgr.Provider
-	Compat CompatSource
+	// Install makes it tool_install: the tool must be named and not installed, and its
+	// engine must be (docs/server-edit.md 3).
+	Install bool
+	Pkg     pkgmgr.Provider
+	Compat  CompatSource
 	// Locks are the instance locks by engine (nil: none).
 	Locks map[string]*sync.Mutex
 	// VersionCmd is the command that prints a tool's version after the change (nil or a
@@ -48,6 +51,9 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 		}
 	}
 	var tools []catalog.Tool
+	if h.Install && p.Tool == "" {
+		return nil, errors.New("tool_install needs params.tool")
+	}
 	if p.Tool != "" {
 		t, ok := catalog.ToolByPackage(p.Tool)
 		if !ok {
@@ -68,14 +74,28 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 		if err != nil {
 			return nil, err
 		}
-		if inst == nil {
+		if h.Install {
+			if inst != nil {
+				return nil, fmt.Errorf("%s %s is already installed; use tool_update", t.Package, inst.EVR())
+			}
+			srv, err := h.Pkg.Installed(ctx, serverPackage(t.Engine))
+			if err != nil {
+				return nil, err
+			}
+			if srv == nil {
+				return nil, fmt.Errorf("%s comes with %s, which is not installed", t.Package, t.Engine)
+			}
+		} else if inst == nil {
 			if p.Tool != "" {
 				return nil, fmt.Errorf("%s is not installed; the %s install job installs it", t.Package, t.Engine)
 			}
 			continue
 		}
 		installed++
-		pl := toolPlan{tool: t, repo: t.Repo, inst: *inst}
+		pl := toolPlan{tool: t, repo: t.Repo}
+		if inst != nil {
+			pl.inst = *inst
+		}
 		// a backup tool: the server's rule names its repository and the minimum it needs
 		min := ""
 		var server *pkgmgr.NEVRA
@@ -121,7 +141,7 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 				return nil, fmt.Errorf("%s %s is not in %s", t.Package, p.Version, pl.repo)
 			}
 		}
-		if pkgmgr.CompareEVR(pl.target, pl.inst) < 0 && !p.AllowDowngrade {
+		if !h.Install && pkgmgr.CompareEVR(pl.target, pl.inst) < 0 && !p.AllowDowngrade {
 			if p.Tool == "" { // updating everything never goes back; a newer installed build stays
 				continue
 			}
@@ -154,9 +174,12 @@ func (h ToolUpdate) Run(ctx context.Context, j api.Job, prog jobrunner.Progress)
 	}
 	res := api.ToolUpdateResult{Tools: []api.ToolChange{}}
 	for i, pl := range plans {
-		ch := api.ToolChange{Tool: pl.tool.Package, Repo: pl.repo, From: pl.inst.EVR(), To: pl.target.EVR()}
+		ch := api.ToolChange{Tool: pl.tool.Package, Repo: pl.repo, To: pl.target.EVR()}
+		if pl.inst.Name != "" {
+			ch.From = pl.inst.EVR()
+		}
 		frac := float64(i) / float64(len(plans))
-		if !pl.inst.SameBuild(pl.target) {
+		if pl.inst.Name == "" || !pl.inst.SameBuild(pl.target) {
 			if err := h.install(ctx, pl, prog, frac); err != nil {
 				return nil, err
 			}

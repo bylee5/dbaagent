@@ -33,6 +33,17 @@ func parseVersions(j api.Job) (api.PkgVersionsParams, error) {
 			return p, fmt.Errorf("params: %w", err)
 		}
 	}
+	if len(p.Repos) > 0 {
+		if p.Repo != "" || p.Name != "" {
+			return p, errors.New("params.repos goes without repo and name")
+		}
+		for _, r := range p.Repos {
+			if catalog.Package(r) == "" {
+				return p, fmt.Errorf("the package of repository %s is not known", r)
+			}
+		}
+		return p, nil
+	}
 	if p.Repo == "" {
 		return p, errors.New("params.repo is required")
 	}
@@ -54,24 +65,51 @@ func (h PkgVersions) Run(ctx context.Context, j api.Job, prog jobrunner.Progress
 	if err != nil {
 		return nil, err
 	}
-	vs, err := h.Pkg.Versions(ctx, p.Repo, p.Name)
+	if len(p.Repos) > 0 {
+		res := api.PkgVersionsResult{Versions: []api.PkgVersion{}}
+		var rules []api.CompatRule
+		for i, repo := range p.Repos {
+			prog("listing "+repo, float64(i)/float64(len(p.Repos)))
+			r, err := h.list(ctx, repo, catalog.Package(repo), &rules, prog)
+			if err != nil {
+				r = api.PkgVersionsResult{Repo: repo, Name: catalog.Package(repo), Versions: []api.PkgVersion{}, Error: err.Error()}
+			}
+			res.Results = append(res.Results, r)
+		}
+		return json.Marshal(res)
+	}
+	var rules []api.CompatRule
+	res, err := h.list(ctx, p.Repo, p.Name, &rules, prog)
 	if err != nil {
 		return nil, err
 	}
+	return json.Marshal(res)
+}
+
+// list lists one repository; rules caches the compatibility rules across calls.
+func (h PkgVersions) list(ctx context.Context, repo, name string, rules *[]api.CompatRule, prog jobrunner.Progress) (api.PkgVersionsResult, error) {
+	p := api.PkgVersionsParams{Repo: repo, Name: name}
+	vs, err := h.Pkg.Versions(ctx, p.Repo, p.Name)
+	if err != nil {
+		return api.PkgVersionsResult{}, err
+	}
 	res := api.PkgVersionsResult{Repo: p.Repo, Name: p.Name, Versions: []api.PkgVersion{}}
 	if inst, err := h.Pkg.Installed(ctx, p.Name); err != nil {
-		return nil, err
+		return res, err
 	} else if inst != nil {
 		res.Installed = inst.EVR()
 	}
 	var check func(pkgmgr.NEVRA) *api.BackupCompat
 	if catalog.BackedUp[p.Name] {
 		prog("checking backup tools (D15)", -1)
-		rules, err := h.Compat.Compat(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("compatibility rules: %w", err)
+		if *rules == nil {
+			r, err := h.Compat.Compat(ctx)
+			if err != nil {
+				return res, fmt.Errorf("compatibility rules: %w", err)
+			}
+			*rules = r
 		}
-		check = NewCompatChecker(h.Pkg, rules)
+		check = NewCompatChecker(h.Pkg, *rules)
 	}
 	for _, v := range vs {
 		pv := api.PkgVersion{EVR: v.EVR(), Arch: v.Arch}
@@ -80,7 +118,7 @@ func (h PkgVersions) Run(ctx context.Context, j api.Job, prog jobrunner.Progress
 		}
 		res.Versions = append(res.Versions, pv)
 	}
-	return json.Marshal(res)
+	return res, nil
 }
 
 func (PkgVersions) Postcheck(context.Context, api.Job, jobrunner.Progress) error { return nil }

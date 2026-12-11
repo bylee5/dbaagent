@@ -26,6 +26,19 @@ type Exporter struct {
 	Probe func(ctx context.Context, port int) error
 	// ProbeFor is how long Postcheck waits for /metrics (default 30s).
 	ProbeFor time.Duration
+	// DB are the engines that can point their exporter at the server (exporters that need
+	// a DB account); without one, such an exporter is only installed by the engine install.
+	DB map[string]DBExporter
+	// Monitors set up and check the monitoring agents (datadog-agent) by name.
+	Monitors map[string]Monitor
+}
+
+// DBExporter is an engine that sets up its exporter's DB access.
+type DBExporter interface {
+	// SetupExporter writes the exporter's account settings and (re)starts it.
+	SetupExporter(ctx context.Context) error
+	// ProbeExporterUp waits until the exporter reports the server up.
+	ProbeExporterUp(ctx context.Context, within time.Duration) error
 }
 
 func (h Exporter) plan(ctx context.Context, j api.Job) (catalog.Exporter, api.ExporterParams, pkgmgr.NEVRA, *pkgmgr.NEVRA, error) {
@@ -41,7 +54,16 @@ func (h Exporter) plan(ctx context.Context, j api.Job) (catalog.Exporter, api.Ex
 		return e, p, none, nil, fmt.Errorf("unknown exporter %q", p.Exporter)
 	}
 	if e.NeedsDB && !h.Update {
-		return e, p, none, nil, fmt.Errorf("%s needs a DB account and is installed by the engine install job", e.Name)
+		srv, err := h.Pkg.Installed(ctx, serverPackage(e.Engine))
+		if err != nil {
+			return e, p, none, nil, err
+		}
+		if h.DB[e.Engine] == nil || srv == nil {
+			return e, p, none, nil, fmt.Errorf("%s needs a DB account and is installed by the engine install job", e.Name)
+		}
+	}
+	if e.Monitor && h.Monitors[e.Name] == nil {
+		return e, p, none, nil, fmt.Errorf("this agent cannot set up %s", e.Name)
 	}
 	if p.Repo == "" {
 		p.Repo = e.Repo
@@ -105,6 +127,22 @@ func (h Exporter) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (
 		}
 		res.Changed = true
 	}
+	if db := h.DB[e.Engine]; e.NeedsDB && !h.Update && db != nil {
+		prog("pointing "+e.Name+" at "+e.Engine, 0.7)
+		if err := db.SetupExporter(ctx); err != nil {
+			return nil, err
+		}
+		return json.Marshal(res)
+	}
+	if e.Monitor {
+		prog("configuring "+e.Name, 0.6)
+		state, err := h.Monitors[e.Name].Configure(ctx, j)
+		if err != nil {
+			return nil, err
+		}
+		res.Config = state
+		prog(e.Name+" configuration "+state, 0.65)
+	}
 	// the package does not enable its unit; an update restarts it only if it was running
 	prog("enabling "+e.Unit, 0.7)
 	if err := h.Sys.EnableNow(ctx, e.Unit); err != nil {
@@ -117,19 +155,34 @@ func (h Exporter) Postcheck(ctx context.Context, j api.Job, prog jobrunner.Progr
 	var p api.ExporterParams
 	_ = json.Unmarshal(j.Params, &p)
 	e, _ := catalog.ExporterByName(p.Exporter)
+	wait := h.ProbeFor
+	if wait <= 0 {
+		wait = 30 * time.Second
+	}
+	if db := h.DB[e.Engine]; e.NeedsDB && db != nil && !h.Update {
+		if err := db.ProbeExporterUp(ctx, wait); err != nil {
+			return fmt.Errorf("%s: %w", e.Name, err)
+		}
+		prog(e.Name+" reports the server up", 1)
+		return nil
+	}
 	probe := h.Probe
 	if probe == nil {
 		probe = httpProbe
 	}
-	wait := h.ProbeFor
-	if wait <= 0 {
-		wait = 30 * time.Second
+	ok := fmt.Sprintf("%s answers on :%d/metrics", e.Name, e.Port)
+	if m := h.Monitors[e.Name]; e.Monitor && m != nil {
+		probe = func(ctx context.Context, _ int) error { return m.Health(ctx) }
+		ok = e.Name + " health OK"
+		if h.ProbeFor <= 0 {
+			wait = 2 * time.Minute // the agent takes a while to start its checks
+		}
 	}
 	deadline := time.Now().Add(wait)
 	for {
 		err := probe(ctx, e.Port)
 		if err == nil {
-			prog(fmt.Sprintf("%s answers on :%d/metrics", e.Name, e.Port), 1)
+			prog(ok, 1)
 			return nil
 		}
 		if time.Now().After(deadline) {

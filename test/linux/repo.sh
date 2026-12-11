@@ -13,7 +13,7 @@
 # =============================================================================
 set -euo pipefail
 ROOT=/srv/repo
-BASE=http://127.0.0.1:8080
+BASE="${REPO_BASE:-http://127.0.0.1:8080}"   # lab.sh: http://repo:8080 (다른 컨테이너에서 받음)
 GPG_NAME="DBA Test Signing"
 export GNUPGHOME=/root/.gnupg-test
 
@@ -49,6 +49,7 @@ Expire-Date: 0
 %commit
 KEY
     gpg --export --armor "$GPG_NAME" > "$ROOT/keys/RPM-GPG-KEY-DBA"
+    [ "${REPO_SERVE:-1}" = 1 ] || exit 0   # lab.sh: systemd 서비스가 제공
     nohup python3 -m http.server 8080 -b 127.0.0.1 -d "$ROOT" >/var/log/repo-http.log 2>&1 &
     for _ in $(seq 150); do curl -sf "$BASE/keys/RPM-GPG-KEY-DBA" >/dev/null && exit 0; sleep 0.2; done
     echo "http server did not start" >&2; cat /var/log/repo-http.log >&2; exit 1 ;;
