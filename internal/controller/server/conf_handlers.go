@@ -1,0 +1,397 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
+	"github.com/bylee5/dbaagent/internal/controller/store"
+)
+
+// conf backup, step 1 (docs/conf-backup-redesign.md 5, 4.2): a policy per server, off until
+// someone turns it on, and manual conf backups. The copies themselves are written by the
+// agents (configwatch); the controller records each one it is told about (conf_copies).
+
+// effectiveConfPolicy is the server's stored policy, else the default (off).
+func (s *Server) effectiveConfPolicy(ctx context.Context, env api.Env, host string) (api.ConfPolicy, error) {
+	p, err := s.store.GetConfPolicy(ctx, host)
+	if errors.Is(err, store.ErrNotFound) {
+		return api.DefaultConfPolicy(env, host), nil
+	}
+	return p, err
+}
+
+func validConfPolicy(p api.ConfPolicy) error {
+	switch {
+	case !p.Env.Valid():
+		return fmt.Errorf("invalid env %q", p.Env)
+	case !hostnameRe.MatchString(p.Hostname):
+		return fmt.Errorf("invalid hostname %q", p.Hostname)
+	case p.IntervalMin < 1 || p.IntervalMin > 60:
+		return errors.New("interval_min must be 1..60")
+	case p.KeepDays < 1 || p.KeepDays > 3650:
+		return errors.New("keep_days must be 1..3650")
+	case p.KeepMin < 1 || p.KeepMin > 1000:
+		return errors.New("keep_min must be 1..1000")
+	}
+	switch p.Notify {
+	case api.ConfNotifyDefault, api.ConfNotifyOff, api.ConfNotifyInfo, api.ConfNotifyWarning:
+		return nil
+	}
+	return errors.New("notify must be empty (default), off, info or warning")
+}
+
+// confPolicyRole is the role a policy change needs: operator, admin to turn it off in prod.
+func confPolicyRole(env api.Env, old, p api.ConfPolicy) api.Role {
+	if env == api.EnvProd && old.Enabled && !p.Enabled {
+		return api.RoleAdmin
+	}
+	return api.RoleOperator
+}
+
+func (s *Server) handleAgentConfPolicy(w http.ResponseWriter, r *http.Request) {
+	a := agentFrom(r)
+	p, err := s.effectiveConfPolicy(r.Context(), a.Env, a.Hostname)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+// handleListConfPolicies: GET /v1/conf-policies[?host=] lists every server the caller can see
+// with its policy (the default, builtin, when none was set).
+func (s *Server) handleListConfPolicies(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	agents, err := s.store.ListAgents(ctx)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	stored, err := s.store.ListConfPolicies(ctx)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	byHost := map[string]api.ConfPolicy{}
+	for _, p := range stored {
+		byHost[p.Hostname] = p
+	}
+	host := r.URL.Query().Get("host")
+	out := []api.ConfPolicy{}
+	for _, a := range agents {
+		if !o.can(a.Env, api.RoleViewer) || (host != "" && a.Hostname != host) {
+			continue
+		}
+		p, ok := byHost[a.Hostname]
+		if !ok {
+			p = api.DefaultConfPolicy(a.Env, a.Hostname)
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Env != out[j].Env {
+			return envRank(out[i].Env) < envRank(out[j].Env)
+		}
+		return out[i].Hostname < out[j].Hostname
+	})
+	writeJSON(w, http.StatusOK, out)
+}
+
+// putConfPolicy checks and stores one policy for o; it returns the HTTP status of a refusal.
+func (s *Server) putConfPolicy(ctx context.Context, o operator, p api.ConfPolicy) (api.ConfPolicy, int, error) {
+	a, err := s.store.GetAgentByHostname(ctx, p.Hostname)
+	if err != nil || !o.can(a.Env, api.RoleViewer) {
+		return p, http.StatusNotFound, fmt.Errorf("no agent registered for host %s", p.Hostname)
+	}
+	if p.Env == "" {
+		p.Env = a.Env
+	}
+	if p.Env != a.Env {
+		return p, http.StatusBadRequest, fmt.Errorf("%s is in %s, not %s", p.Hostname, a.Env, p.Env)
+	}
+	p.Builtin = false
+	if err := validConfPolicy(p); err != nil {
+		return p, http.StatusBadRequest, err
+	}
+	old, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname)
+	if err != nil {
+		return p, http.StatusInternalServerError, err
+	}
+	if need := confPolicyRole(a.Env, old, p); !o.can(a.Env, need) {
+		return p, http.StatusForbidden, fmt.Errorf("%s role required in %s to change the conf backup of %s%s", need, a.Env, a.Hostname,
+			map[bool]string{true: " (turning it off)", false: ""}[need == api.RoleAdmin])
+	}
+	p.UpdatedBy, p.UpdatedAt = o.User, s.now()
+	if err := s.store.PutConfPolicy(ctx, p); err != nil {
+		return p, http.StatusInternalServerError, err
+	}
+	s.audit(ctx, o.User, "conf_policy.put", p.Hostname, p.Env, map[string]any{"policy": p, "before": old})
+	return p, http.StatusOK, nil
+}
+
+// handlePutConfPolicy: PUT /v1/conf-policies sets one server's policy.
+func (s *Server) handlePutConfPolicy(w http.ResponseWriter, r *http.Request) {
+	var p api.ConfPolicy
+	if !readJSON(w, r, &p) {
+		return
+	}
+	got, status, err := s.putConfPolicy(r.Context(), opFrom(r), p)
+	if err != nil {
+		writeErr(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, got)
+}
+
+var confPolicyFields = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify"}
+
+// handleApplyConfPolicy: POST /v1/conf-policies/apply sets some fields on several servers. Every
+// server is checked first; nothing is stored unless all of them may be changed.
+func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	var req api.ConfPolicyApply
+	if !readJSON(w, r, &req) {
+		return
+	}
+	fields := req.Fields
+	if len(fields) == 0 {
+		fields = confPolicyFields
+	}
+	for _, f := range fields {
+		if !slices.Contains(confPolicyFields, f) {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("unknown field %q (fields: %s)", f, strings.Join(confPolicyFields, ", ")))
+			return
+		}
+	}
+	if len(req.Hosts) == 0 || len(req.Hosts) > 500 {
+		writeErr(w, http.StatusBadRequest, "hosts: 1..500 servers")
+		return
+	}
+	var next []api.ConfPolicy
+	for _, h := range req.Hosts {
+		a, err := s.store.GetAgentByHostname(ctx, h)
+		if err != nil || !o.can(a.Env, api.RoleViewer) {
+			writeErr(w, http.StatusNotFound, "no agent registered for host "+h)
+			return
+		}
+		old, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		p := old
+		for _, f := range fields {
+			switch f {
+			case "enabled":
+				p.Enabled = req.Policy.Enabled
+			case "interval_min":
+				p.IntervalMin = req.Policy.IntervalMin
+			case "keep_days":
+				p.KeepDays = req.Policy.KeepDays
+			case "keep_min":
+				p.KeepMin = req.Policy.KeepMin
+			case "notify":
+				p.Notify = req.Policy.Notify
+			}
+		}
+		if err := validConfPolicy(p); err != nil {
+			writeErr(w, http.StatusBadRequest, h+": "+err.Error())
+			return
+		}
+		if need := confPolicyRole(a.Env, old, p); !o.can(a.Env, need) {
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("%s: %s role required in %s", h, need, a.Env))
+			return
+		}
+		next = append(next, p)
+	}
+	out := []api.ConfPolicy{}
+	for _, p := range next {
+		got, status, err := s.putConfPolicy(ctx, o, p)
+		if err != nil {
+			writeErr(w, status, err.Error())
+			return
+		}
+		out = append(out, got)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// errNoConfNote refuses a manual conf backup without a note.
+var errNoConfNote = errors.New("note is required: say why the conf backup is taken")
+
+// handleCreateConfBackup: POST /v1/conf/backups takes a manual conf backup of a server: a
+// conf_set and the conf_backup job that copies every watched file into it.
+func (s *Server) handleCreateConfBackup(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	var req api.ConfBackupRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	req.Note = strings.TrimSpace(req.Note)
+	switch {
+	case req.Note == "":
+		writeErr(w, http.StatusBadRequest, errNoConfNote.Error())
+		return
+	case utf8.RuneCountInString(req.Note) > 500:
+		writeErr(w, http.StatusBadRequest, "note: at most 500 characters")
+		return
+	}
+	a, err := s.store.GetAgentByHostname(ctx, req.Hostname)
+	if err != nil || !o.can(a.Env, api.RoleViewer) {
+		writeErr(w, http.StatusNotFound, "no agent registered for host "+req.Hostname)
+		return
+	}
+	if !o.can(a.Env, api.RoleOperator) {
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("operator role required in %s for a conf backup", a.Env))
+		return
+	}
+	now := s.now()
+	cs := api.ConfSet{ID: newID("cb-", now), Env: a.Env, Hostname: a.Hostname, Note: req.Note,
+		JobID: newID("j-", now), CreatedBy: o.User, CreatedAt: now}
+	params, _ := json.Marshal(api.ConfBackupParams{SetID: cs.ID, Note: cs.Note})
+	if err := s.store.CreateConfSet(ctx, cs); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	j := api.Job{ID: cs.JobID, Type: policy.JobConfBackup, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
+		Params: params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now}
+	if err := s.store.CreateJob(ctx, j); err != nil {
+		_ = s.store.MarkConfSetDeleted(ctx, cs.ID, o.User, now) // no job: no copies will come
+		s.storeErr(w, err)
+		return
+	}
+	s.notify.notify(a.ID)
+	s.audit(ctx, o.User, "conf.backup", cs.ID, a.Env, map[string]any{"host": a.Hostname, "note": cs.Note, "job_id": j.ID})
+	w.Header().Set("X-Job-ID", j.ID)
+	writeJSON(w, http.StatusCreated, cs)
+}
+
+// withCopies fills in the copies of a manual conf backup.
+func (s *Server) withCopies(ctx context.Context, cs api.ConfSet) (api.ConfSet, error) {
+	cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{SetID: cs.ID})
+	if err != nil {
+		return cs, err
+	}
+	// oldest file name first is easier to read
+	sort.Slice(cps, func(i, j int) bool { return cps[i].Path < cps[j].Path })
+	cs.Copies = cps
+	return cs, nil
+}
+
+// handleListConfBackups: GET /v1/conf/backups[?host=&env=&deleted=1&limit=]
+func (s *Server) handleListConfBackups(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	q := r.URL.Query()
+	f := store.ConfSetFilter{Hostname: q.Get("host"), Env: api.Env(q.Get("env")), Live: q.Get("deleted") != "1"}
+	if n, err := strconv.Atoi(q.Get("limit")); err == nil {
+		f.Limit = n
+	}
+	if f.Limit <= 0 || f.Limit > 500 {
+		f.Limit = 200
+	}
+	sets, err := s.store.ListConfSets(r.Context(), f)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	out := []api.ConfSet{}
+	for _, cs := range sets {
+		if !o.can(cs.Env, api.RoleViewer) {
+			continue
+		}
+		cs, err := s.withCopies(r.Context(), cs)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		out = append(out, cs)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetConfBackup(w http.ResponseWriter, r *http.Request) {
+	cs, err := s.store.GetConfSet(r.Context(), r.PathValue("id"))
+	if err != nil || !opFrom(r).can(cs.Env, api.RoleViewer) {
+		writeErr(w, http.StatusNotFound, "no such conf backup")
+		return
+	}
+	if cs, err = s.withCopies(r.Context(), cs); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cs)
+}
+
+// confDeleteRole is the role deleting a manual conf backup needs (D4: like manual backups).
+func confDeleteRole(env api.Env) api.Role {
+	if env == api.EnvProd {
+		return api.RoleAdmin
+	}
+	return api.RoleOperator
+}
+
+// handleDeleteConfBackup: DELETE /v1/conf/backups/{id} removes a manual conf backup and its
+// copies from the bucket.
+func (s *Server) handleDeleteConfBackup(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	cs, err := s.store.GetConfSet(ctx, r.PathValue("id"))
+	if err != nil || !o.can(cs.Env, api.RoleViewer) {
+		writeErr(w, http.StatusNotFound, "no such conf backup")
+		return
+	}
+	if need := confDeleteRole(cs.Env); !o.can(cs.Env, need) {
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s to delete a conf backup", need, cs.Env))
+		return
+	}
+	if cs.DeletedAt != nil {
+		writeErr(w, http.StatusConflict, "already deleted")
+		return
+	}
+	cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{SetID: cs.ID, Live: true})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	var keys []string
+	for _, c := range cps {
+		if c.Kind == api.ConfManual {
+			keys = append(keys, c.Key)
+		}
+	}
+	if len(keys) > 0 {
+		bucket, err := s.requireBucket(ctx)
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		if err := bucket.Delete(ctx, keys); err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if err := s.store.MarkConfCopiesDeleted(ctx, keys, s.now()); err != nil {
+			s.storeErr(w, err)
+			return
+		}
+	}
+	if err := s.store.MarkConfSetDeleted(ctx, cs.ID, o.User, s.now()); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.audit(ctx, o.User, "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note, "objects": len(keys)})
+	got, _ := s.store.GetConfSet(ctx, cs.ID)
+	writeJSON(w, http.StatusOK, got)
+}

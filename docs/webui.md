@@ -306,7 +306,12 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 6.5 conf 백업 (옛 설정 이력)
 
-재설계는 [conf-backup-redesign.md](conf-backup-redesign.md).
+재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(1단계 구현됨). 탭은 셋이다(`/config?tab=`).
+
+- **자동 이력**(기본): 아래 이력 표와 비교. 정책이 꺼진 서버면 위에 안내를 보인다. `지금 conf 백업…` 버튼, 사본 종류 칩(자동·수동·백업).
+- **수동 conf 백업**(`tab=manual`): 서버와 메모를 넣어 만든다(`conf_backup` Job으로 간다). 목록에 서버, 시각, 메모, 만든 사람, 파일 수. 삭제는 dev·stg operator, prod admin.
+- **정책**(`tab=policy`): 서버마다 켬·끔, 주기, 보존(일·최소 개수), 알림. 설정한 적 없는 서버는 꺼짐(기본값)으로 보인다. 여러 서버를 골라 바꿀 항목만 한 번에 적용한다(`-`는 그대로). prod를 끄는 것은 admin만.
+- 서버 상세에도 conf 백업 카드(정책 상태, 마지막 사본)가 있다.
 
 ![conf 백업](webui/screens/config.png)
 

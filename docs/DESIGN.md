@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.28 (2026-12-15)
+- 상태: 초안 v0.5.29 (2026-12-16)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.29 | **conf 백업 재설계 1단계**([conf-backup-redesign.md](conf-backup-redesign.md) 14). 메뉴 "설정 이력" → "conf 백업"(탭: 자동 이력·수동 conf 백업·정책). **서버별 conf 백업 정책**(`conf_policies`: 켬·끔, 주기 1~60분, 보존 `keep_days`·`keep_min`, 알림): 기본 꺼짐, 마이그레이션 0018이 엔진이 있는 기존 서버를 켜짐으로 옮긴다. agent는 1분마다 정책을 받아 꺼져 있으면 감시를 멈춘다. agent.yaml `config_every`는 실험용 덮어쓰기로만 남는다(기본 0 = 정책). **수동 conf 백업**(`POST /v1/conf/backups`, `conf_backup` Job, 메모, 보존 없음, 삭제는 dev·stg operator·prod admin). **정책이 꺼진 서버의 DB 백업**은 그때 엔진 conf 사본(`backup`)을 남겨 manifest `config_key`가 비지 않는다. 사본마다 `conf_copies` 행. 보존은 파일마다 기간 + 최소 개수, 수동·백업 사본은 참조되는 동안만. **Slack은 손 수정만** 보낸다(Job 변경은 감사 로그만). dbactl `conf`(별칭 `config`) `policy`·`backup`. 메타DB 0018 |
 | v0.5.28 | **백업 재설계 2~5단계**([backup-redesign.md](backup-redesign.md) 16). **저장 위치**: 백업마다 S3(기본 버킷 또는 이름 붙인 S3 저장소)·로컬(`/backup`)·둘 다. 사본은 manifest `copies`에 위치별로 남고, S3 사본은 controller가, 로컬 사본은 agent가 지운다(최근 `local_keep`개 사슬 정리, `backup_delete` Job). `S3로 복사`(`backup_copy`), 접근 확인(`storage_check`). 이름 붙인 저장소는 `storages` 표(모든 env admin), 일별 사용량은 `storage_usage`(보존 작업이 기록). binlog·oplog는 계속 기본 버킷. **물리 백업**(MySQL, Percona XtraBackup 8.4, `percona-xtrabackup-84`): xbstream + zstd를 10 GiB 조각으로, 증분은 LSN 사슬(`incr_cron`, `incr_max` 기본 13). 보존은 남는 증분의 앞 사슬을 함께 남긴다. 복구는 사슬을 풀고 prepare한 뒤 move-back, 옛 datadir는 옆에 남긴다. **복구 화면**(`/restore`): 3단계, controller 사전 확인(`POST /v1/restores/plan`, dbactl `restore run --plan`), 복구 이력, 옛 데이터 디렉터리 지우기(`restore_cleanup`). **스토리지 화면**(`/storage`). 메타DB 0017 |
 | v0.5.27 | **백업 재설계 1단계**([backup-redesign.md](backup-redesign.md) 14): 자동·수동 백업 구분(수동은 Job, 메모 필수, 보존 없음, `DELETE /v1/backups/{id}`로 직접 삭제·prod는 admin). 백업 설정은 서버별이고 기본은 자동 백업·PITR 모두 끔(env 행 없음, 마이그레이션 0016이 기존 서버에 지금 쓰던 값을 옮김: D3). PITR은 설정의 별도 스위치로 binlog·oplog 전송을 켜고 끈다. prod에서 끄려면 admin. 물리 백업·증분은 설정 항목만 있고 XtraBackup 패키지가 준비될 때까지 거부한다. **한 서버에 엔진 여러 개**([server-edit.md](server-edit.md) 3): MySQL과 MongoDB를 한 서버에 함께 설치할 수 있고, 설치된 엔진마다 도구·exporter를 설치할 수 있다. 패키지 화면은 엔진마다 열을 둔다. **엔진 설치는 도구(mysql-shell, mongodb-tools, mongosh)를 함께 설치하지 않는다**(D15 변경): 도구는 서버 수정에서 따로 설치하고, 백업 도구가 없으면 백업·복구 Job이 사전 확인에서, 자동 백업 켜기가 저장할 때 거부된다 |
 | v0.5.26 | **웹 로그인 규칙 완화**([webui.md](webui.md) 4.3·4.5·4.6): 비밀번호는 비어 있지만 않으면 된다(길이 제한 없음, ID와 같아도 됨). 임시 비밀번호는 ID와 같다. 비밀번호·TOTP 실패로 계정을 잠그지 않는다(`web.lock` 없음, IP별 1분 10회 제한은 유지). 유휴 로그아웃 없음(`session_idle` 기본 0), 최대 수명 12시간은 유지 |
@@ -717,7 +718,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 
 ### 8.2 엔진 설정 파일 이력 (M6)
 
-> 웹 메뉴 이름은 "conf 백업"으로 바뀌었다. 모든 패키지의 conf 파일·서버별 정책·저장 위치·복원으로 넓히는 재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(v0.2 결정, 미구현). 새 서버는 기본 꺼짐.
+> 웹 메뉴 이름은 "conf 백업"으로 바뀌었다. 모든 패키지의 conf 파일·서버별 정책·저장 위치·복원으로 넓히는 재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(v0.2). **1단계 구현됨(v0.5.29)**: 서버별 정책(기본 꺼짐, 주기·보존·알림), 수동 conf 백업, 정책이 꺼진 서버의 DB 백업 때 사본, Slack은 손 수정만. 아래 내용 중 "5분", "400일", Job 변경 Slack, `config_every`는 정책으로 바뀌었다.
 
 엔진 설정 파일을 매일 보관하고, 언제 무엇이 바뀌었는지 추적한다. 복구할 때 "그 백업을 뜰 때의 설정"을 찾을 수 있게 한다.
 
@@ -747,7 +748,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 - 범위 밖: 파일 값과 실행 중인 값(`SHOW GLOBAL VARIABLES`, `getParameter`)의 차이 비교, 설정 되돌리기(2차 `config_apply`).
 
 구현 메모 (M6)
-- agent.yaml `config_every`(기본 5m)가 비교 주기다. 버킷(`backup.bucket`)이 없는 agent는 설정 이력을 남기지 않는다(사본을 둘 곳이 없다).
+- 비교 주기는 서버별 conf 백업 정책의 주기다(v0.5.29, 기본 5분). agent.yaml `config_every`는 0이 아니면 그것을 덮어쓴다(실험·시험용). 버킷(`backup.bucket`)이 없는 agent는 설정 이력을 남기지 않는다(사본을 둘 곳이 없다).
 - Job 귀속: install·update·restore·restore_test가 도는 동안 그 엔진을 "쥔 Job"으로 표시하고, **Job이 끝날 때 한 번 더 비교**한다. 그래서 Job이 바꾼 파일은 5분 주기를 기다리지 않고 그 Job id로 남는다. backup은 설정을 바꾸지 않으므로 표시하지 않는다.
 - 비밀 가리기: my.cnf는 줄 단위로 값만 `***`로 바꾼다. mongod.conf는 block 형식 줄은 그대로 두고 값만 `"***"`로 바꾸며, flow 형식(`{queryPassword: x}`)이 남으면 YAML 트리에서 가린 뒤 다시 쓴다(이때 주석과 배치가 바뀐다). 파서와 diff는 agent와 controller가 같은 `internal/configfile`을 쓴다(엔진 패키지의 `cnf.go`도 이것을 쓴다).
 - 변경 보고는 백업 기록과 별도 outbox(`/var/lib/dba-agent/outbox-config/`)로 보낸다. controller는 같은 `new_key`를 한 번만 알린다(재시작 전까지 메모리). 처음 사본(`initial`)은 감사 로그만 남기고 Slack은 보내지 않는다.

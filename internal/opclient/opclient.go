@@ -352,6 +352,54 @@ func (c *Client) ConfigDiff(ctx context.Context, q ConfigQuery) (api.ConfigDiff,
 	return out, c.do(ctx, http.MethodGet, "/v1/config/diff?"+q.values(), nil, &out)
 }
 
+// ---------- conf backup (docs/conf-backup-redesign.md) ----------
+
+// ListConfPolicies lists every server's conf policy ("" host for all).
+func (c *Client) ListConfPolicies(ctx context.Context, host string) ([]api.ConfPolicy, error) {
+	var out []api.ConfPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/conf-policies?host="+url.QueryEscape(host), nil, &out)
+}
+
+// PutConfPolicy sets a server's conf policy.
+func (c *Client) PutConfPolicy(ctx context.Context, p api.ConfPolicy) (api.ConfPolicy, error) {
+	var out api.ConfPolicy
+	return out, c.do(ctx, http.MethodPut, "/v1/conf-policies", p, &out)
+}
+
+// ApplyConfPolicy sets some fields of a conf policy on several servers.
+func (c *Client) ApplyConfPolicy(ctx context.Context, req api.ConfPolicyApply) ([]api.ConfPolicy, error) {
+	var out []api.ConfPolicy
+	return out, c.do(ctx, http.MethodPost, "/v1/conf-policies/apply", req, &out)
+}
+
+// CreateConfBackup takes a manual conf backup of a server.
+func (c *Client) CreateConfBackup(ctx context.Context, host, note string) (api.ConfSet, error) {
+	var out api.ConfSet
+	return out, c.do(ctx, http.MethodPost, "/v1/conf/backups", api.ConfBackupRequest{Hostname: host, Note: note}, &out)
+}
+
+// ListConfBackups lists manual conf backups ("" host for all); deleted ones too when asked.
+func (c *Client) ListConfBackups(ctx context.Context, host string, deleted bool) ([]api.ConfSet, error) {
+	v := url.Values{"host": {host}}
+	if deleted {
+		v.Set("deleted", "1")
+	}
+	var out []api.ConfSet
+	return out, c.do(ctx, http.MethodGet, "/v1/conf/backups?"+v.Encode(), nil, &out)
+}
+
+// GetConfBackup reads a manual conf backup with its copies.
+func (c *Client) GetConfBackup(ctx context.Context, id string) (api.ConfSet, error) {
+	var out api.ConfSet
+	return out, c.do(ctx, http.MethodGet, "/v1/conf/backups/"+url.PathEscape(id), nil, &out)
+}
+
+// DeleteConfBackup deletes a manual conf backup and its copies.
+func (c *Client) DeleteConfBackup(ctx context.Context, id string) (api.ConfSet, error) {
+	var out api.ConfSet
+	return out, c.do(ctx, http.MethodDelete, "/v1/conf/backups/"+url.PathEscape(id), nil, &out)
+}
+
 // ---------- web accounts and audit (docs/webui.md 4.1, 7) ----------
 
 func (c *Client) ListWebUsers(ctx context.Context) ([]api.WebUser, error) {

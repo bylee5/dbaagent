@@ -1214,6 +1214,10 @@ const (
 	ConfigModified = "modified"
 	ConfigCreated  = "created" // back after deleted
 	ConfigDeleted  = "deleted"
+	// ConfigCopied is a copy taken on request, not because the file changed: a manual conf
+	// backup, or the copy a backup is taken with on a server whose conf backup is off
+	// (docs/conf-backup-redesign.md 4).
+	ConfigCopied = "copied"
 )
 
 // ConfigSnapshot is one copy of an engine's configuration file in the bucket:
@@ -1228,9 +1232,11 @@ type ConfigSnapshot struct {
 	DetectedAt time.Time `json:"detected_at"`
 	CheckedAt  time.Time `json:"checked_at"` // current.json: the last check that found it so
 	Change     string    `json:"change"`
-	JobID      string    `json:"job_id"`  // the job that held the instance at the time; "" = by hand
-	Content    string    `json:"content"` // the file with its secrets masked
-	Key        string    `json:"key"`     // the history key of this copy
+	JobID      string    `json:"job_id"`           // the job that held the instance at the time; "" = by hand
+	Content    string    `json:"content"`          // the file with its secrets masked
+	Key        string    `json:"key"`              // the history key of this copy
+	Kind       string    `json:"kind,omitempty"`   // ConfAuto ("" in older copies), ConfManual or ConfBackup
+	SetID      string    `json:"set_id,omitempty"` // the manual conf backup it belongs to
 }
 
 // ConfigChange is what the agent reports when a file changes (POST /v1/agents/{id}/config-changes).
@@ -1243,6 +1249,8 @@ type ConfigChange struct {
 	SHA256     string    `json:"sha256"`
 	JobID      string    `json:"job_id,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`
+	Kind       string    `json:"kind,omitempty"`   // "" or ConfAuto: a change; ConfManual, ConfBackup: change is copied
+	SetID      string    `json:"set_id,omitempty"` // ConfManual: the manual conf backup
 }
 
 // ConfigEntry is one row of a host's config history.
@@ -1252,6 +1260,8 @@ type ConfigEntry struct {
 	Change     string    `json:"change"`
 	SHA256     string    `json:"sha256"`
 	JobID      string    `json:"job_id,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	SetID      string    `json:"set_id,omitempty"`
 }
 
 // ConfigDiff compares two copies.
@@ -1269,6 +1279,104 @@ type ConfigOption struct {
 	Old  string `json:"old,omitempty"`
 	New  string `json:"new,omitempty"`
 	Kind string `json:"kind"`
+}
+
+// Kinds of conf copies (docs/conf-backup-redesign.md 4).
+const (
+	ConfAuto   = "auto"   // the file changed (policy on); retention applies
+	ConfManual = "manual" // a manual conf backup; stays until the backup is deleted
+	ConfBackup = "backup" // taken with a backup on a server whose conf backup is off; kept with it
+)
+
+// Notify levels of a conf policy for a change made by hand.
+const (
+	ConfNotifyDefault = ""    // warning in prod, info elsewhere
+	ConfNotifyOff     = "off" // audit log only
+	ConfNotifyInfo    = "info"
+	ConfNotifyWarning = "warning"
+)
+
+// ConfPolicy is a server's conf backup settings (docs/conf-backup-redesign.md 5). Off until
+// someone turns it on; servers that kept the history before the redesign were moved over on.
+type ConfPolicy struct {
+	Env         Env       `json:"env"`
+	Hostname    string    `json:"hostname"`
+	Enabled     bool      `json:"enabled"`
+	IntervalMin int       `json:"interval_min"` // how often the files are compared, 1..60
+	KeepDays    int       `json:"keep_days"`    // automatic copies older than this go...
+	KeepMin     int       `json:"keep_min"`     // ...except the newest KeepMin of each file
+	Notify      string    `json:"notify"`       // ConfNotify*
+	UpdatedBy   string    `json:"updated_by,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at,omitempty"`
+	Builtin     bool      `json:"builtin,omitempty"` // never set: the default
+}
+
+// DefaultConfPolicy is the policy of a server nobody has set: off.
+func DefaultConfPolicy(env Env, host string) ConfPolicy {
+	return ConfPolicy{Env: env, Hostname: host, IntervalMin: 5, KeepDays: 400, KeepMin: 10, Builtin: true}
+}
+
+// Interval is how often the agent compares the files.
+func (p ConfPolicy) Interval() time.Duration {
+	if p.IntervalMin < 1 {
+		return 5 * time.Minute
+	}
+	return time.Duration(p.IntervalMin) * time.Minute
+}
+
+// ConfCopy is the controller's record of one copy (conf_copies).
+type ConfCopy struct {
+	Key        string     `json:"key"`
+	Env        Env        `json:"env"`
+	Hostname   string     `json:"hostname"`
+	Engine     string     `json:"engine"`
+	Path       string     `json:"path"`
+	Kind       string     `json:"kind"`
+	SetID      string     `json:"set_id,omitempty"`
+	Change     string     `json:"change"`
+	JobID      string     `json:"job_id,omitempty"`
+	SHA256     string     `json:"sha256"`
+	DetectedAt time.Time  `json:"detected_at"`
+	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
+}
+
+// ConfSet is a manual conf backup: every watched file of a server copied at once, with a note.
+type ConfSet struct {
+	ID        string     `json:"id"`
+	Env       Env        `json:"env"`
+	Hostname  string     `json:"hostname"`
+	Note      string     `json:"note"`
+	JobID     string     `json:"job_id,omitempty"`
+	CreatedBy string     `json:"created_by"`
+	CreatedAt time.Time  `json:"created_at"`
+	DeletedBy string     `json:"deleted_by,omitempty"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	Copies    []ConfCopy `json:"copies,omitempty"` // filled in by the controller
+}
+
+// ConfBackupRequest asks for a manual conf backup (POST /v1/conf/backups).
+type ConfBackupRequest struct {
+	Hostname string `json:"hostname"`
+	Note     string `json:"note"`
+}
+
+// ConfBackupParams are the params of a conf_backup job.
+type ConfBackupParams struct {
+	SetID string `json:"set_id"`
+	Note  string `json:"note"`
+}
+
+// ConfBackupResult is the result of a conf_backup job.
+type ConfBackupResult struct {
+	Copies []ConfigEntry `json:"copies"`
+}
+
+// ConfPolicyApply sets the named fields of Policy on several servers (POST /v1/conf-policies/apply).
+// Fields are enabled, interval_min, keep_days, keep_min, notify; empty means all of them.
+type ConfPolicyApply struct {
+	Hosts  []string   `json:"hosts"`
+	Policy ConfPolicy `json:"policy"`
+	Fields []string   `json:"fields,omitempty"`
 }
 
 // RestoreTestParams are the params of a restore_test job (DESIGN 8): a backup of SourceHost

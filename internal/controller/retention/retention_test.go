@@ -117,12 +117,37 @@ func TestConfigHistory(t *testing.T) {
 		{Key: p + "20251104T000000Z-cccccccc.json"}, // 400 days and a bit: goes
 		{Key: p + "20251111T000000Z-dddddddd.json"}, // within 400 days
 	}
-	got := ConfigHistory(objs, ConfigDays, now, map[string]bool{p + "20251002T000000Z-bbbbbbbb.json": true})
+	old := ConfigRule{Days: ConfigDays, Min: 1}
+	got := ConfigHistory(objs, old, now, map[string]bool{p + "20251002T000000Z-bbbbbbbb.json": true}, nil)
 	if strings.Join(got, ",") != p+"20251001T000000Z-aaaaaaaa.json,"+p+"20251104T000000Z-cccccccc.json" {
 		t.Fatal(got)
 	}
 	// a file unchanged for two years keeps its only copy
-	if got := ConfigHistory(objs[:1], ConfigDays, now, nil); len(got) != 0 {
+	if got := ConfigHistory(objs[:1], old, now, nil, nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+	// keep_min keeps the newest copies whatever their age
+	if got := ConfigHistory(objs, ConfigRule{Days: 30, Min: 2}, now, nil, nil); strings.Join(got, ",") != p+"20251001T000000Z-aaaaaaaa.json,"+p+"20251002T000000Z-bbbbbbbb.json" {
+		t.Fatal(got)
+	}
+}
+
+func TestConfigHistorySpecial(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	p := "backups/prod/db1/mysql/config/my.cnf/history/"
+	auto1, auto2 := p+"20261201T000000Z-aaaaaaaa.json", p+"20261205T000000Z-bbbbbbbb.json"
+	manLive, manGone := p+"20261202T000000Z-cccccccc.json", p+"20261203T000000Z-dddddddd.json"
+	bk := p + "20261209T000000Z-eeeeeeee.json" // the newest object, but taken with a deleted backup
+	objs := []Object{{Key: auto1}, {Key: auto2}, {Key: manLive}, {Key: manGone}, {Key: bk}}
+	special := map[string]bool{manLive: true, manGone: true, bk: true}
+	got := ConfigHistory(objs, ConfigRule{Days: 400, Min: 1}, now, map[string]bool{manLive: true}, special)
+	// recent automatic copies stay; the unreferenced manual and backup copies go at once and do
+	// not count as the newest copy of the file
+	if strings.Join(got, ",") != manGone+","+bk {
+		t.Fatal(got)
+	}
+	// with keep_min 1 and a short keep_days, the newest automatic copy (auto2) still stays
+	if got := ConfigHistory(objs, ConfigRule{Days: 1, Min: 1}, now, map[string]bool{manLive: true}, special); strings.Join(got, ",") != auto1+","+manGone+","+bk {
 		t.Fatal(got)
 	}
 }

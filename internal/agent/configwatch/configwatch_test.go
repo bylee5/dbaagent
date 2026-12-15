@@ -195,3 +195,89 @@ func TestHistoryCopyLost(t *testing.T) {
 		t.Fatalf("%+v %+v", r2, f.reports)
 	}
 }
+
+func TestSnapshot(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	f.write(t, "[mysqld]\nport=3306\npassword=s3cret\n")
+
+	// an automatic copy, then a manual one in the same second with the same content: two objects
+	auto := f.check(t)
+	man, ok, err := f.w.Snapshot(ctx, "mysql", api.ConfManual, "cb-1")
+	if err != nil || !ok || man.Key == auto.Key || man.SHA256 != auto.SHA256 {
+		t.Fatalf("manual %+v %v %v (auto %+v)", man, ok, err, auto)
+	}
+	s := f.snapshot(t, man.Key)
+	if s.Kind != api.ConfManual || s.SetID != "cb-1" || s.Change != api.ConfigCopied || strings.Contains(s.Content, "s3cret") {
+		t.Fatalf("manual copy %+v", s)
+	}
+	last := f.reports[len(f.reports)-1]
+	if last.Kind != api.ConfManual || last.SetID != "cb-1" || last.NewKey != man.Key || last.OldKey != "" {
+		t.Fatalf("report %+v", last)
+	}
+	// the automatic history is untouched: current.json still names the automatic copy
+	if cur := f.snapshot(t, prefix+"current.json"); cur.Key != auto.Key {
+		t.Fatalf("current %s", cur.Key)
+	}
+	n := len(f.reports)
+	if f.check(t); len(f.reports) != n {
+		t.Fatal("a manual copy made the next check report a change")
+	}
+
+	// backup copies are reused while the content stays
+	b1, _, _ := f.w.Snapshot(ctx, "mysql", api.ConfBackup, "")
+	f.now = f.now.Add(time.Hour)
+	b2, _, _ := f.w.Snapshot(ctx, "mysql", api.ConfBackup, "")
+	if b1.Key == "" || b1 != b2 || f.snapshot(t, b1.Key).Kind != api.ConfBackup {
+		t.Fatalf("backup copies %+v %+v", b1, b2)
+	}
+	f.write(t, "[mysqld]\nport=3307\n")
+	if b3, _, _ := f.w.Snapshot(ctx, "mysql", api.ConfBackup, ""); b3.Key == b1.Key {
+		t.Fatal("changed content reused the old backup copy")
+	}
+
+	// not managed or no file: nothing
+	f.managed = false
+	if _, ok, err := f.w.Snapshot(ctx, "mysql", api.ConfManual, "cb-2"); ok || err != nil {
+		t.Fatalf("unmanaged: %v %v", ok, err)
+	}
+	if got := f.w.Watched(); len(got) != 0 {
+		t.Fatalf("watched %v", got)
+	}
+}
+
+func TestPolicyOff(t *testing.T) {
+	f := setup(t)
+	f.write(t, "[mysqld]\nport=3306\n")
+	pol := api.DefaultConfPolicy(api.EnvStg, "db1") // off
+	f.w.Policy = func() api.ConfPolicy { return pol }
+	off := make(chan string, 10)
+	f.w.Off = func(e string) {
+		select {
+		case off <- e:
+		default:
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.w.Run(ctx); close(done) }()
+	var got string
+	select {
+	case got = <-off:
+	case <-time.After(5 * time.Second):
+	}
+	cancel()
+	<-done
+	if got != "mysql" || len(f.reports) != 0 {
+		t.Fatalf("off %q reports %v", got, f.reports)
+	}
+	// a job's end checks nothing while the policy is off
+	f.w.Hold(context.Background(), "mysql", "j-1")()
+	if len(f.reports) != 0 {
+		t.Fatalf("hold reported %v", f.reports)
+	}
+	pol.Enabled, pol.IntervalMin = true, 7
+	if !f.w.Enabled() || f.w.every() != 7*time.Minute {
+		t.Fatalf("on: %v %v", f.w.Enabled(), f.w.every())
+	}
+}

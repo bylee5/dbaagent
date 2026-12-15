@@ -82,6 +82,13 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("GET /v1/config/history", s.handleConfigHistory)
 	mux.HandleFunc("GET /v1/config/show", s.handleConfigShow)
 	mux.HandleFunc("GET /v1/config/diff", s.handleConfigDiff)
+	mux.HandleFunc("GET /v1/conf-policies", s.handleListConfPolicies)
+	mux.HandleFunc("PUT /v1/conf-policies", s.handlePutConfPolicy)
+	mux.HandleFunc("POST /v1/conf-policies/apply", s.handleApplyConfPolicy)
+	mux.HandleFunc("GET /v1/conf/backups", s.handleListConfBackups)
+	mux.HandleFunc("POST /v1/conf/backups", s.handleCreateConfBackup)
+	mux.HandleFunc("GET /v1/conf/backups/{id}", s.handleGetConfBackup)
+	mux.HandleFunc("DELETE /v1/conf/backups/{id}", s.handleDeleteConfBackup)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
 	mux.HandleFunc("GET /v1/web/users", s.handleListWebUsers)
 	mux.HandleFunc("POST /v1/web/users", s.handleCreateWebUser)
@@ -220,6 +227,10 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if need.NeedConfirm && req.Confirm != a.Hostname {
 		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("%s on %s (%s) requires --confirm %s", req.Type, a.Hostname, a.Env, a.Hostname))
+		return
+	}
+	if req.Type == policy.JobConfBackup {
+		writeErr(w, http.StatusBadRequest, "a conf backup is taken with POST /v1/conf/backups (dbactl conf backup run)")
 		return
 	}
 	if req.NotBefore != nil && req.NotAfter != nil && !req.NotAfter.After(*req.NotBefore) {

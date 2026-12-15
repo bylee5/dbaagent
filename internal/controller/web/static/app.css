@@ -271,3 +271,9 @@ tr:target>*{background:var(--chip-bg)}
 .stat-v { font-size: 22px; font-weight: 600; margin: 4px 0; }
 .spark { width: 120px; height: 24px; vertical-align: middle; color: var(--accent, #2563eb); }
 .chip.off { opacity: .55; }
+/* conf backup (docs/conf-backup-redesign.md 10) */
+.row-form{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.row-form .card-h{margin:0 8px 0 0}
+.row-form .grow{flex:1 1 280px}
+.row-form .grow .input{width:100%}
+.row-form .err{flex-basis:100%;margin:0}

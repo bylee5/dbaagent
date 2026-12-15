@@ -229,8 +229,10 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 // retentionUser is who retention deletes as.
 const retentionUser = "dba-controller"
 
-// configRetention deletes copies of the configuration files older than 400 days, keeping each
-// file's newest copy and the copies kept backups were taken with (DESIGN 8.2).
+// configRetention deletes copies of the configuration files (DESIGN 8.2, docs/conf-backup-redesign.md
+// 9): automatic copies past the server's keep_days except its newest keep_min of each file, and
+// manual or backup copies nothing names any more. The copies kept backups were taken with and
+// those of live manual conf backups stay.
 func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, backups []api.Backup, st *RetentionStats) error {
 	referenced := map[string]bool{}
 	for _, b := range backups {
@@ -244,6 +246,35 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 	}
 	var errs []string
 	for _, a := range agents {
+		pol, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", a.Hostname, err))
+			continue
+		}
+		// what the controller knows of the host's copies: older copies are not recorded and
+		// are all automatic
+		cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Live: true})
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", a.Hostname, err))
+			continue
+		}
+		special := map[string]bool{}
+		liveSet := map[string]bool{}
+		for _, c := range cps {
+			if c.Kind == api.ConfManual || c.Kind == api.ConfBackup {
+				special[c.Key] = true
+			}
+			if c.SetID != "" {
+				if _, ok := liveSet[c.SetID]; !ok {
+					cs, err := s.store.GetConfSet(ctx, c.SetID)
+					liveSet[c.SetID] = err == nil && cs.DeletedAt == nil
+				}
+				if liveSet[c.SetID] {
+					referenced[c.Key] = true
+				}
+			}
+		}
+		rule := retention.ConfigRule{Days: pol.KeepDays, Min: pol.KeepMin}
 		for _, engine := range []string{api.EngineMySQL, api.EngineMongoDB} {
 			prefix := configfile.Prefix(string(a.Env), a.Hostname, engine) + "history/"
 			objs, err := bucket.List(ctx, prefix)
@@ -255,7 +286,7 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 			for i, o := range objs {
 				ro[i] = retention.Object{Key: o.Key, LastModified: o.LastModified}
 			}
-			doomed := retention.ConfigHistory(ro, retention.ConfigDays, s.now(), referenced)
+			doomed := retention.ConfigHistory(ro, rule, s.now(), referenced, special)
 			if len(doomed) == 0 {
 				continue
 			}
@@ -263,8 +294,12 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
 				continue
 			}
+			if err := s.store.MarkConfCopiesDeleted(ctx, doomed, s.now()); err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+			}
 			st.ConfigObjects += len(doomed)
-			s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, map[string]any{"engine": engine, "deleted": len(doomed), "first": doomed[0], "last": doomed[len(doomed)-1]})
+			s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, map[string]any{"engine": engine, "deleted": len(doomed),
+				"keep_days": rule.Days, "keep_min": rule.Min, "first": doomed[0], "last": doomed[len(doomed)-1]})
 		}
 	}
 	if len(errs) > 0 {

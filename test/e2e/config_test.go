@@ -75,8 +75,17 @@ func TestConfigHistory(t *testing.T) {
 	now = now.Add(5 * time.Minute)
 	release := w.Hold(e.ctx, api.EngineMySQL, "j-cfg")
 	write("[mysqld]\nmax_connections = 500\n[client]\npassword = topsecret\n")
+	before := len(e.alerts.all())
 	release()
-	e.alerts.wait(t, "modified by job j-cfg (2026-12-10T03:10:00Z): 1 option: - [mysqld] slow_query_log")
+	// a job's change goes to the audit log, not to Slack (docs/conf-backup-redesign.md 5.1)
+	audits, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "config.changed", Target: "db-c"})
+	if err != nil || len(audits) != 3 || !strings.Contains(string(audits[0].Params), `"summary":"1 option: - [mysqld] slow_query_log"`) ||
+		!strings.Contains(string(audits[0].Params), `"job_id":"j-cfg"`) {
+		t.Fatalf("audit %d %v: %s", len(audits), err, audits[0].Params)
+	}
+	if len(e.alerts.all()) != before {
+		t.Fatalf("a job's change went to Slack: %+v", e.alerts.all()[before:])
+	}
 
 	t.Run("a change delivered twice is reported once", func(t *testing.T) {
 		before := len(e.alerts.all())
@@ -157,7 +166,12 @@ func TestConfigHistory(t *testing.T) {
 		}
 	})
 
-	t.Run("retention keeps 400 days and the newest copy", func(t *testing.T) {
+	t.Run("retention keeps keep_days and the newest keep_min copies", func(t *testing.T) {
+		pol := api.DefaultConfPolicy(api.EnvDev, "db-c")
+		pol.Enabled, pol.KeepMin = true, 3
+		if _, err := e.op.PutConfPolicy(e.ctx, pol); err != nil {
+			t.Fatal(err)
+		}
 		p := "backups/dev/db-c/mysql/config/my.cnf/history/"
 		old := p + "20241001T000000Z-00000000.json"
 		s3.Put("dba-backups", old, []byte(`{}`), time.Now().Add(-500*24*time.Hour))

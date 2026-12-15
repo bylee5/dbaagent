@@ -11,9 +11,10 @@ import (
 	"github.com/bylee5/dbaagent/internal/configfile"
 )
 
-// The config history page (docs/webui.md 6.5): a server's engine configuration file, its
-// copies newest first with who changed it, and two copies compared option by option or as a
-// unified diff. Secrets arrive masked from the agent (DESIGN 8.2).
+// The conf backup page (docs/webui.md 6.5, docs/conf-backup-redesign.md 10). Its automatic tab
+// shows a server's engine configuration file, its copies newest first with who changed it, and
+// two copies compared option by option or as a unified diff; secrets arrive masked from the
+// agent (DESIGN 8.2). The manual and policy tabs are in web_conf.go.
 
 const configRows = 30
 
@@ -50,11 +51,30 @@ type configView struct {
 	DiffURL       string
 	FileURL       string
 	HiddenEntries int
+	// conf backup (docs/conf-backup-redesign.md 10)
+	Tab       string // auto, manual, policy
+	Errors    []string
+	Policy    *api.ConfPolicy // the selected server's (auto tab)
+	CanPolicy bool
+	CanBackup bool
+	Manual    *confManualView
+	Policies  *confPolicyView
 }
 
 func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), View: q.Get("view")}
+	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), View: q.Get("view"), Tab: q.Get("tab")}
+	switch v.Tab {
+	case "manual":
+		s.confManualTab(r, &v)
+		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+		return
+	case "policy":
+		s.confPolicyTab(r, &v)
+		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+		return
+	}
+	v.Tab = "auto"
 	if v.View != "diff" && v.View != "file" {
 		v.View = "options"
 	}
@@ -87,6 +107,12 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.File = configfile.Name(v.Engine)
+	var pols []api.ConfPolicy
+	if err := s.apiGet(r, "/v1/conf-policies?host="+url.QueryEscape(v.Host), &pols); err == nil && len(pols) == 1 {
+		v.Policy = &pols[0]
+		v.CanPolicy = opFrom(r).can(pols[0].Env, api.RoleOperator)
+		v.CanBackup = v.CanPolicy
+	}
 	base := "?host=" + url.QueryEscape(v.Host) + "&engine=" + url.QueryEscape(v.Engine)
 	var hist []api.ConfigEntry
 	if err := s.apiGet(r, "/v1/config/history"+base, &hist); err != nil {
@@ -117,6 +143,10 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	for i, e := range hist {
 		row := configRow{ConfigEntry: e}
 		switch {
+		case e.Kind == api.ConfManual:
+			row.Who, row.WhoClass = "수동 conf 백업", "run"
+		case e.Kind == api.ConfBackup:
+			row.Who = "백업 때 사본"
 		case e.JobID != "":
 			row.Who, row.JobType = "Job", jobType[e.JobID]
 		case e.Change == api.ConfigInitial:

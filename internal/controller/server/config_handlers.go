@@ -30,24 +30,50 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	prefix := configfile.Prefix(string(a.Env), a.Hostname, ch.Engine)
+	if ch.Kind == "" {
+		ch.Kind = api.ConfAuto
+	}
+	auto := ch.Kind == api.ConfAuto
 	switch {
 	case configfile.Name(ch.Engine) == "":
 		writeErr(w, http.StatusBadRequest, "unknown engine")
 		return
-	case ch.Change != api.ConfigInitial && ch.Change != api.ConfigModified && ch.Change != api.ConfigCreated && ch.Change != api.ConfigDeleted:
+	case ch.Kind != api.ConfAuto && ch.Kind != api.ConfManual && ch.Kind != api.ConfBackup:
+		writeErr(w, http.StatusBadRequest, "kind must be auto, manual or backup")
+		return
+	case auto && ch.Change != api.ConfigInitial && ch.Change != api.ConfigModified && ch.Change != api.ConfigCreated && ch.Change != api.ConfigDeleted:
 		writeErr(w, http.StatusBadRequest, "change must be initial, modified, created or deleted")
+		return
+	case !auto && ch.Change != api.ConfigCopied:
+		writeErr(w, http.StatusBadRequest, "a manual or backup copy has change copied")
+		return
+	case (ch.Kind == api.ConfManual) != (ch.SetID != ""):
+		writeErr(w, http.StatusBadRequest, "set_id names the manual conf backup of a manual copy, and only of one")
 		return
 	case !strings.HasPrefix(ch.NewKey, prefix+"history/") || strings.Contains(ch.NewKey, ".."),
 		ch.OldKey != "" && (!strings.HasPrefix(ch.OldKey, prefix+"history/") || strings.Contains(ch.OldKey, "..")):
 		writeErr(w, http.StatusBadRequest, "keys outside "+prefix+"history/")
 		return
 	}
+	ctx := r.Context()
+	if ch.SetID != "" {
+		if cs, err := s.store.GetConfSet(ctx, ch.SetID); err != nil || cs.Hostname != a.Hostname {
+			writeErr(w, http.StatusBadRequest, "no conf backup "+ch.SetID+" of "+a.Hostname)
+			return
+		}
+	}
+	// the record first: a repeated report replaces it with the same values
+	if err := s.store.PutConfCopy(ctx, api.ConfCopy{Key: ch.NewKey, Env: a.Env, Hostname: a.Hostname, Engine: ch.Engine,
+		Path: ch.Path, Kind: ch.Kind, SetID: ch.SetID, Change: ch.Change, JobID: ch.JobID, SHA256: ch.SHA256,
+		DetectedAt: ch.DetectedAt}); err != nil {
+		s.storeErr(w, err)
+		return
+	}
 	// the outbox may deliver a change twice (the answer was lost): report it once
-	if _, dup := s.configSeen.LoadOrStore(ch.NewKey, true); dup {
+	if _, dup := s.configSeen.LoadOrStore(ch.NewKey, true); dup || !auto {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	ctx := r.Context()
 	var opts []api.ConfigOption
 	summary := ""
 	switch ch.Change {
@@ -72,15 +98,37 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 		params["options"] = opts[:min(len(opts), maxAuditOptions)]
 	}
 	s.audit(ctx, "agent:"+a.Hostname, "config.changed", a.Hostname, a.Env, params)
-	if ch.Change != api.ConfigInitial { // a new host or the start of the history is no news
-		sev := notify.Info
-		if ch.JobID == "" && a.Env == api.EnvProd {
-			sev = notify.Warning
-		}
+	// Slack for a change by hand only: a job's change is in its job and the audit log, and a new
+	// host or the start of the history is no news (docs/conf-backup-redesign.md 5.1)
+	if sev, ok := s.confNotify(ctx, a, ch); ok {
 		s.alerts.Notify(notify.Event{Env: a.Env, Severity: sev, Text: fmt.Sprintf("%s: %s %s %s (%s): %s",
 			a.Hostname, ch.Path, ch.Change, by, ch.DetectedAt.UTC().Format(time.RFC3339), summary)})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// confNotify is the Slack severity of a change, if it is reported: by hand, not the first copy,
+// and the server's policy does not turn it off.
+func (s *Server) confNotify(ctx context.Context, a api.Agent, ch api.ConfigChange) (notify.Severity, bool) {
+	if ch.Change == api.ConfigInitial || ch.JobID != "" {
+		return "", false
+	}
+	p, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname)
+	if err != nil {
+		p = api.DefaultConfPolicy(a.Env, a.Hostname)
+	}
+	switch p.Notify {
+	case api.ConfNotifyOff:
+		return "", false
+	case api.ConfNotifyInfo:
+		return notify.Info, true
+	case api.ConfNotifyWarning:
+		return notify.Warning, true
+	}
+	if a.Env == api.EnvProd {
+		return notify.Warning, true
+	}
+	return notify.Info, true
 }
 
 // readSnapshot reads one copy.
@@ -100,7 +148,11 @@ func readSnapshot(ctx context.Context, b *s3store.Store, key string) (api.Config
 }
 
 func entryOf(s api.ConfigSnapshot) api.ConfigEntry {
-	return api.ConfigEntry{Key: s.Key, DetectedAt: s.DetectedAt, Change: s.Change, SHA256: s.SHA256, JobID: s.JobID}
+	kind := s.Kind
+	if kind == "" {
+		kind = api.ConfAuto
+	}
+	return api.ConfigEntry{Key: s.Key, DetectedAt: s.DetectedAt, Change: s.Change, SHA256: s.SHA256, JobID: s.JobID, Kind: kind, SetID: s.SetID}
 }
 
 // diffKeys compares two copies; errors go into the result.

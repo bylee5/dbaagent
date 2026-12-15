@@ -24,6 +24,12 @@ config_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=db
 
 as_alice "dbactl pkg versions --host db1 --repo mongodb83"
 
+step "conf backup on (docs/conf-backup-redesign.md 5): new servers start off"
+as_alice "dbactl conf policy show db1" | grep -E ' no '
+as_alice "dbactl conf policy set db1 --on"
+for _ in $(seq 90); do journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true' && break; sleep 1; done
+journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true'
+
 step "install mongodb 8.3.16"
 job '{"engine":"mongodb","repo":"mongodb83","version":"8.3.16","settings":{"replication.oplogSizeMB":"990"}}' install
 
@@ -75,9 +81,9 @@ as_alice "dbactl job create --host db1 --type update --params '{\"engine\":\"mon
 grep -q 'allow_downgrade' /tmp/job.out
 
 step "config history: the first copy of mongod.conf is the install job's (DESIGN 8.2)"
-wait_for "first copy of mongod.conf" "as_alice 'dbactl config history --host db1 --engine mongodb' | grep -qE ' initial +j-'"
-as_alice "dbactl config history --host db1 --engine mongodb"
-as_alice "dbactl config show --host db1 --engine mongodb" | grep -q 'replSetName: rs0'
+wait_for "first copy of mongod.conf" "as_alice 'dbactl conf history --host db1 --engine mongodb' | grep -qE ' initial +j-'"
+as_alice "dbactl conf history --host db1 --engine mongodb"
+as_alice "dbactl conf show --host db1 --engine mongodb" | grep -q 'replSetName: rs0'
 
 step "backup (mongodump --archive --gzip --oplog → S3 parts, manifest last)"
 msh app --eval 'db.t.insertOne({_id: 3, v: "c"})' >/dev/null

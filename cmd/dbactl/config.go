@@ -12,11 +12,15 @@ import (
 
 func configCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "config",
-		Short: "History of my.cnf and mongod.conf (DESIGN 8.2)",
-		Long: `The agent compares the engine's configuration file every 5 minutes and keeps a copy of
-every change in the backup bucket, with secrets (options named *password*) masked. Times are
-UTC, written 20261210T031500Z (or RFC 3339); a time means the copy in effect then.`,
+		Use:     "conf",
+		Aliases: []string{"config"},
+		Short:   "conf backup: copies of my.cnf and mongod.conf (docs/conf-backup-redesign.md)",
+		Long: `While a server's conf policy is on (off by default: conf policy set), its agent compares
+the engine's configuration file every few minutes and keeps a copy of every change in the
+backup bucket, with secrets (options named *password*) masked. A manual conf backup (conf
+backup run) copies the files now and stays until it is deleted. Times are UTC, written
+20261210T031500Z (or RFC 3339); a time means the copy in effect then. "config" is the old
+name of this command.`,
 	}
 	var q opclient.ConfigQuery
 	flags := func(cmd *cobra.Command) {
@@ -45,7 +49,7 @@ UTC, written 20261210T031500Z (or RFC 3339); a time means the copy in effect the
 				return printJSON(es)
 			}
 			w := table()
-			fmt.Fprintln(w, "DETECTED\tCHANGE\tBY\tSHA256")
+			fmt.Fprintln(w, "DETECTED\tKIND\tCHANGE\tBY\tSHA256")
 			for _, e := range es {
 				by := "hand"
 				if e.JobID != "" {
@@ -55,7 +59,11 @@ UTC, written 20261210T031500Z (or RFC 3339); a time means the copy in effect the
 				if len(e.SHA256) >= 8 {
 					sha = e.SHA256[:8]
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.DetectedAt.UTC().Format("20060102T150405Z"), e.Change, by, sha)
+				kind := e.Kind
+				if e.SetID != "" {
+					kind += " " + e.SetID
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.DetectedAt.UTC().Format("20060102T150405Z"), kind, e.Change, by, sha)
 			}
 			return w.Flush()
 		},
@@ -137,7 +145,7 @@ UTC, written 20261210T031500Z (or RFC 3339); a time means the copy in effect the
 	flags(diff)
 	diff.Flags().BoolVar(&q.Unified, "unified", false, "line by line instead of option by option")
 
-	c.AddCommand(hist, show, diff)
+	c.AddCommand(hist, show, diff, confPolicyCmd(), confBackupCmd())
 	return c
 }
 

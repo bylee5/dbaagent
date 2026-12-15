@@ -48,7 +48,8 @@ type Config struct {
 	Backup s3store.Config `yaml:"backup"`
 	// OplogEvery is how often new MongoDB oplog entries are shipped (DESIGN 7.8): the RPO.
 	OplogEvery time.Duration `yaml:"oplog_every"`
-	// ConfigEvery is how often my.cnf and mongod.conf are compared (DESIGN 8.2).
+	// ConfigEvery, when set, overrides the interval of the server's conf policy
+	// (docs/conf-backup-redesign.md 5.1); for labs and tests. 0 (the default) follows the policy.
 	ConfigEvery time.Duration `yaml:"config_every"`
 }
 
@@ -62,7 +63,6 @@ func Default() Config {
 		MetricsListen:     ":9900",
 		InventoryInterval: 5 * time.Minute,
 		OplogEvery:        5 * time.Minute,
-		ConfigEvery:       5 * time.Minute,
 	}
 }
 
@@ -110,8 +110,8 @@ func (c *Config) Validate() error {
 	if err := c.Backup.Validate(); err != nil {
 		return err
 	}
-	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 || c.InventoryInterval <= 0 || c.OplogEvery <= 0 || c.ConfigEvery <= 0 {
-		return errors.New("heartbeat_interval, poll_wait, cert_renew_check, inventory_interval, oplog_every and config_every must be positive")
+	if c.HeartbeatInterval <= 0 || c.PollWait <= 0 || c.CertRenewCheck <= 0 || c.InventoryInterval <= 0 || c.OplogEvery <= 0 || c.ConfigEvery < 0 {
+		return errors.New("heartbeat_interval, poll_wait, cert_renew_check, inventory_interval and oplog_every must be positive, config_every not negative")
 	}
 	return nil
 }

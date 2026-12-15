@@ -35,6 +35,8 @@ const (
 	JobBackupCopy     = "backup_copy"     // a local backup to S3
 	JobStorageCheck   = "storage_check"   // can the host write and read a storage
 	JobRestoreCleanup = "restore_cleanup" // delete the data directories a restore moved aside
+	// conf backup (docs/conf-backup-redesign.md 4.2)
+	JobConfBackup = "conf_backup" // a manual conf backup; created by POST /v1/conf/backups
 )
 
 var knownTypes = map[string]bool{
@@ -43,6 +45,7 @@ var knownTypes = map[string]bool{
 	JobAgentUpdate: true, JobToolUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
+	JobConfBackup: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).

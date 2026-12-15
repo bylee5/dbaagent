@@ -17,6 +17,12 @@ AGENT_EXTRA=$'backup: {bucket: dba-backups, region: us-east-1, endpoint: "http:/
 step "backup tool check (D15): the mysql * rule needs mysql-shell >= server"
 as_alice "dbactl pkg versions --host db1 --repo mysql84"
 
+step "conf backup on (docs/conf-backup-redesign.md 5): new servers start off"
+as_alice "dbactl conf policy show db1" | grep -E ' no '
+as_alice "dbactl conf policy set db1 --on"
+for _ in $(seq 90); do journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true' && break; sleep 1; done
+journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true'
+
 step "install mysql 8.4.13"
 as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mysql\",\"repo\":\"mysql84\",\"version\":\"8.4.13\"}' --wait" | tee /tmp/job.out | grep -E '^(state|result|message)|progress' || true
 grep -q '^state: *SUCCEEDED' /tmp/job.out || { journalctl -u dba-agent -n 40 --no-pager; tail -30 /data/mysql/logs/error.log; exit 1; }
@@ -62,21 +68,30 @@ as_alice "dbactl job create --host db1 --type update --params '{\"engine\":\"mys
 grep -q 'allow_downgrade' /tmp/job.out
 
 step "config history (DESIGN 8.2): the install job wrote my.cnf, a manual edit is reported by hand"
-hist() { as_alice "dbactl config history --host db1 --engine mysql"; }
+hist() { as_alice "dbactl conf history --host db1 --engine mysql"; }
 wait_for "first copy of my.cnf" "hist | grep -qE ' initial +j-'"
 hist
 prev=$(hist | tail -1 | awk '{print $1}')
 printf '\n[mysqld]\nmax_connections = 321\n[mysqldump]\npassword = e2e-secret\n' >> /etc/mysql/my.cnf
 wait_for "manual change" "hist | tail -1 | grep -qE ' modified +hand '"
 hist
-as_alice "dbactl config diff --host db1 --engine mysql $prev" | tee /tmp/diff.out
+as_alice "dbactl conf diff --host db1 --engine mysql $prev" | tee /tmp/diff.out
 grep -qE '^[+~] \[mysqld\] max_connections = (.* → )?321$' /tmp/diff.out
 grep -q '^+ \[mysqldump\] password = \*\*\*$' /tmp/diff.out
-as_alice "dbactl config diff --host db1 --engine mysql $prev --unified" | grep -q '^+max_connections = 321$'
-as_alice "dbactl config show --host db1 --engine mysql" > /tmp/show.out
+as_alice "dbactl conf diff --host db1 --engine mysql $prev --unified" | grep -q '^+max_connections = 321$'
+as_alice "dbactl conf show --host db1 --engine mysql" > /tmp/show.out
 grep -q '^password = \*\*\*$' /tmp/show.out
 if grep -q e2e-secret /tmp/show.out; then echo "secret in the copy"; exit 1; fi
 curl -sf localhost:9900/metrics | grep -E '^dba_config_last_(check|change)_timestamp_seconds\{engine="mysql"\} '
+
+step "manual conf backup: a conf_backup job copies my.cnf into a set kept until deleted"
+as_alice "dbactl conf backup run db1 --note 'e2e before tuning'" | tee /tmp/cb.out
+cb=$(awk '/^conf backup /{print $3}' /tmp/cb.out); cbjob=$(awk '/^conf backup /{print $7}' /tmp/cb.out)
+as_alice "dbactl job wait $cbjob" | grep -q 'SUCCEEDED'
+wait_for "manual copy recorded" "as_alice 'dbactl conf backup show $cb' | grep -q '/etc/mysql/my.cnf'"
+as_alice "dbactl conf history --host db1 --engine mysql" | grep -q "manual $cb"
+as_alice "dbactl conf backup delete $cb"
+if as_alice "dbactl conf backup list --host db1" | grep -q "$cb"; then echo "deleted conf backup still listed"; exit 1; fi
 
 step "backup (mysqlsh → S3, manifest last)"
 q "INSERT INTO app.t VALUES (3,'c')"
@@ -91,7 +106,7 @@ grep -q '"gtid_executed": "[0-9a-f-]*:1-' /tmp/b.json
 grep -q '"binlog_file": "mysql-bin.0000' /tmp/b.json
 grep -q '"consistent": true' /tmp/b.json
 grep -q '"config_key": "backups/dev/db1/mysql/config/my.cnf/history/' /tmp/b.json   # the my.cnf it was taken with
-[ "$(as_alice "dbactl config show --host db1 --engine mysql --backup $id" | head -1)" = "$(as_alice "dbactl config show --host db1 --engine mysql" | head -1)" ]
+[ "$(as_alice "dbactl conf show --host db1 --engine mysql --backup $id" | head -1)" = "$(as_alice "dbactl conf show --host db1 --engine mysql" | head -1)" ]
 
 step "an inconsistent dump is allowed in dev and recorded as such"
 as_alice "dbactl backup run --host db1 --inconsistent --threads 2 --wait"

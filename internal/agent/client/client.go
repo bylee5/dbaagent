@@ -532,6 +532,12 @@ func (c *Client) PostConfigChange(ctx context.Context, ch api.ConfigChange) erro
 	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/config-changes", body, nil)
 }
 
+// ConfPolicy fetches this host's conf backup policy (docs/conf-backup-redesign.md 5.4).
+func (c *Client) ConfPolicy(ctx context.Context) (api.ConfPolicy, error) {
+	var out api.ConfPolicy
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/conf-policy", nil, &out)
+}
+
 // BackupPolicy fetches the backup policy that applies to this host (D5).
 func (c *Client) BackupPolicy(ctx context.Context, engine string) (api.BackupPolicy, error) {
 	var out api.BackupPolicy

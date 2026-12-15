@@ -110,6 +110,13 @@ var webAPI = []string{
 	"GET /v1/config/history",
 	"GET /v1/config/show",
 	"GET /v1/config/diff",
+	"GET /v1/conf-policies",
+	"PUT /v1/conf-policies",
+	"POST /v1/conf-policies/apply",
+	"GET /v1/conf/backups",
+	"POST /v1/conf/backups",
+	"GET /v1/conf/backups/{id}",
+	"DELETE /v1/conf/backups/{id}",
 	"GET /v1/audit",
 	"GET /v1/compat",
 }

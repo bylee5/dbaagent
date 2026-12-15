@@ -1,6 +1,6 @@
 # conf 백업 재설계 (설정 이력 → conf 백업)
 
-- 상태: v0.2 결정 확정 (2026-12-15). 15장: D1은 **기본 꺼짐**으로 정했고, 나머지는 제안을 채택했다. 구현된 것은 메뉴 이름뿐이다(웹 탭 "설정 이력" → "conf 백업", URL `/config`는 그대로).
+- 상태: v0.2 결정 확정 (2026-12-15). 15장: D1은 **기본 꺼짐**으로 정했고, 나머지는 제안을 채택했다. **1단계 구현됨 (2026-12-16, DESIGN v0.5.29).** 구현과 다른 점은 14.1.
 - 관련: DESIGN 8.2(엔진 설정 파일 이력, M6), [backup-redesign.md](backup-redesign.md)(백업 종류·서버별 설정·저장 위치를 같은 틀로 맞춘다), [webui.md](webui.md) 6.5, [server-edit.md](server-edit.md)(change), [package-view.md](package-view.md)
 
 ## 1. 지금 문제
@@ -258,6 +258,18 @@ DESIGN의 2차 `config_apply`를 conf 복원으로 당긴다. 백업에 복구�
 - 서버마다 `conf_policies` 행을 만든다. **지금 설정 이력이 돌고 있는 서버(엔진을 관리하고 버킷이 있는 agent)는 켜짐으로 옮긴다.** 기본 꺼짐은 새 서버부터다. 이전 한 번으로 운영 중인 기록이 멈추지 않게 하려는 것이고, 백업 재설계 D3과 같은 규칙이다. 그 밖의 서버는 꺼짐이다. 대상은 엔진 파일이다(2단계에서 넓어짐).
 - agent.yaml `config_every` 값이 있으면 정책의 주기로 옮기고, 그 뒤로는 무시한다(경고 로그).
 - 지금 S3 사본을 `conf_copies`에 적재한다(controller가 한 번 목록을 읽음). 경로 처리는 D3.
+
+### 14.1 1단계 구현 메모 (설계와 다른 점)
+
+- **수동 conf 백업은 늘 새 객체를 쓴다.** 내용이 자동 사본과 같아도 그 객체를 다시 가리키지 않는다. 자동 사본의 보존과 엮이지 않게 하려는 것이다. 정책이 꺼진 서버의 DB 백업 사본(`backup`)은 sha가 같으면 직전 `backup` 사본을 다시 쓴다.
+- **S3 경로는 옛 경로 그대로**(`<engine>/config/<file>/history/`). 새 경로는 2단계에서 대상을 넓힐 때 쓴다. 수동·백업 사본은 `current.json`과 자동 감시 상태를 건드리지 않는다.
+- **`conf_copies`에 옛 사본을 적재하지 않았다.** 1단계 배포 뒤 새로 생긴 사본만 행이 있다. 행이 없는 옛 사본은 보존에서 자동 사본으로 다룬다.
+- **`config_every`는 지우지 않았다.** 0(기본)이면 정책 주기를 따르고, 값이 있으면 덮어쓴다(실험실·시험용). 옮기기·경고 로그는 하지 않는다.
+- **"변경 전 conf 백업" 체크박스**(설치·업데이트 Job과 엮기)는 미룬다.
+- 자동 이력 탭은 지금처럼 서버·엔진을 골라 보는 화면이다(패키지 축은 2단계).
+- Slack: 손 수정(Job id 없음, `initial` 제외)만 보낸다. 수준은 정책 `notify`(기본: prod warning·그 밖 info, `off`·`info`·`warning`). Job 변경은 감사 로그만 남는다.
+- 권한: 정책 바꾸기 operator, prod에서 끄기는 admin. 수동 conf 백업 operator, 삭제는 dev·stg operator·prod admin.
+- API: `GET /v1/agents/{id}/conf-policy`(agent), `GET·PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET·POST /v1/conf/backups`, `GET·DELETE /v1/conf/backups/{id}`. `POST /v1/jobs`로 `conf_backup`을 만들 수 없다.
 
 ## 15. 결정
 

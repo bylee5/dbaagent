@@ -1,0 +1,141 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/api"
+)
+
+func TestContractConfPolicies(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		if _, err := s.GetConfPolicy(ctx, "db1"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unset: %v", err)
+		}
+		p := api.ConfPolicy{Env: api.EnvProd, Hostname: "db1", Enabled: true, IntervalMin: 10, KeepDays: 30, KeepMin: 3,
+			Notify: api.ConfNotifyOff, UpdatedBy: "alice", UpdatedAt: t0}
+		if err := s.PutConfPolicy(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetConfPolicy(ctx, "db1")
+		if err != nil || got != p {
+			t.Fatalf("get %+v %v", got, err)
+		}
+		p.Enabled = false
+		_ = s.PutConfPolicy(ctx, p)
+		_ = s.PutConfPolicy(ctx, api.ConfPolicy{Env: api.EnvDev, Hostname: "db0", IntervalMin: 5, KeepDays: 400, KeepMin: 10, UpdatedBy: "bob", UpdatedAt: t0})
+		list, err := s.ListConfPolicies(ctx)
+		if err != nil || len(list) != 2 || list[0].Hostname != "db0" || list[1].Enabled {
+			t.Fatalf("list %+v %v", list, err)
+		}
+	})
+}
+
+func TestContractConfCopiesAndSets(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		p := "backups/prod/db1/mysql/config/my.cnf/history/"
+		mk := func(key, kind, set string, at time.Time) api.ConfCopy {
+			return api.ConfCopy{Key: p + key, Env: api.EnvProd, Hostname: "db1", Engine: "mysql", Path: "/etc/mysql/my.cnf",
+				Kind: kind, SetID: set, Change: api.ConfigModified, SHA256: "ab", DetectedAt: at}
+		}
+		for _, c := range []api.ConfCopy{mk("a.json", api.ConfAuto, "", t0), mk("b.json", api.ConfManual, "cb-1", t0.Add(time.Hour)),
+			mk("c.json", api.ConfAuto, "", t0.Add(2*time.Hour))} {
+			if err := s.PutConfCopy(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		other := mk("x.json", api.ConfAuto, "", t0)
+		other.Hostname = "db2"
+		_ = s.PutConfCopy(ctx, other)
+		got, err := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1"})
+		if err != nil || len(got) != 3 || got[0].Key != p+"c.json" || got[2].Key != p+"a.json" {
+			t.Fatalf("list %+v %v", got, err)
+		}
+		if got[0] != mk("c.json", api.ConfAuto, "", t0.Add(2*time.Hour)) {
+			t.Fatalf("round trip %+v", got[0])
+		}
+		if got, _ := s.ListConfCopies(ctx, ConfCopyFilter{SetID: "cb-1"}); len(got) != 1 || got[0].Kind != api.ConfManual {
+			t.Fatalf("by set %+v", got)
+		}
+		if err := s.MarkConfCopiesDeleted(ctx, []string{p + "a.json", "unknown"}, t0.Add(3*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		live, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Live: true})
+		all, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Kind: api.ConfAuto})
+		if len(live) != 2 || len(all) != 2 || all[1].DeletedAt == nil || !all[1].DeletedAt.Equal(t0.Add(3*time.Hour)) {
+			t.Fatalf("live %+v all %+v", live, all)
+		}
+
+		cs := api.ConfSet{ID: "cb-1", Env: api.EnvProd, Hostname: "db1", Note: "before tuning", JobID: "j-1", CreatedBy: "alice", CreatedAt: t0}
+		if err := s.CreateConfSet(ctx, cs); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateConfSet(ctx, cs); !errors.Is(err, ErrConflict) {
+			t.Fatalf("duplicate: %v", err)
+		}
+		_ = s.CreateConfSet(ctx, api.ConfSet{ID: "cb-2", Env: api.EnvDev, Hostname: "db9", Note: "n", CreatedBy: "bob", CreatedAt: t0.Add(time.Hour)})
+		if got, err := s.GetConfSet(ctx, "cb-1"); err != nil || got.Note != "before tuning" || got.JobID != "j-1" || !got.CreatedAt.Equal(t0) {
+			t.Fatalf("get %+v %v", got, err)
+		}
+		if list, _ := s.ListConfSets(ctx, ConfSetFilter{}); len(list) != 2 || list[0].ID != "cb-2" {
+			t.Fatalf("list %+v", list)
+		}
+		if err := s.MarkConfSetDeleted(ctx, "cb-1", "carol", t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkConfSetDeleted(ctx, "cb-1", "carol", t0.Add(time.Hour)); !errors.Is(err, ErrConflict) {
+			t.Fatalf("twice: %v", err)
+		}
+		if err := s.MarkConfSetDeleted(ctx, "nope", "carol", t0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		if list, _ := s.ListConfSets(ctx, ConfSetFilter{Hostname: "db1", Live: true}); len(list) != 0 {
+			t.Fatalf("live %+v", list)
+		}
+		if got, _ := s.GetConfSet(ctx, "cb-1"); got.DeletedBy != "carol" || got.DeletedAt == nil {
+			t.Fatalf("deleted %+v", got)
+		}
+	})
+}
+
+// TestMigrationConfPolicySeed runs migration 0018's last statement against agents that reported
+// engines before conf backup existed: they keep their history (policy on), others get no row.
+func TestMigrationConfPolicySeed(t *testing.T) {
+	dsn := os.Getenv("DBA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("DBA_TEST_MYSQL_DSN not set")
+	}
+	m := newTestMySQL(t, dsn)
+	for _, a := range []api.Agent{
+		{ID: "a1", Hostname: "db-old", Env: api.EnvProd, CertSerial: "s1", EnrolledAt: t0},
+		{ID: "a2", Hostname: "db-plain", Env: api.EnvDev, CertSerial: "s2", EnrolledAt: t0},
+	} {
+		if err := m.UpsertAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.SetInventory(ctx, "a1", api.Inventory{Instances: []api.Instance{{Engine: "mysql"}, {Engine: "mongodb"}}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetInventory(ctx, "a2", api.Inventory{}, t0); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := migrationFS.ReadFile("migrations/0018_conf_backup.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt := string(raw)[strings.LastIndex(string(raw), "INSERT INTO conf_policies"):]
+	if _, err := m.db.ExecContext(ctx, strings.TrimSuffix(strings.TrimSpace(stmt), ";")); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := m.ListConfPolicies(ctx)
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("%+v %v", ps, err)
+	}
+	if p := ps[0]; p.Hostname != "db-old" || p.Env != api.EnvProd || !p.Enabled || p.IntervalMin != 5 || p.KeepDays != 400 || p.KeepMin != 10 || p.UpdatedBy != "migration" {
+		t.Fatalf("%+v", p)
+	}
+}

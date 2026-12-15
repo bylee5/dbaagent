@@ -1,8 +1,10 @@
-// Package configwatch keeps the history of the engines' configuration files (DESIGN 8.2):
-// every few minutes it compares my.cnf and mongod.conf, with their secrets masked, to the last
-// copy; a change is copied to the bucket (config/<file>/history/) and reported to the
-// controller through the outbox. Once a day current.json is rewritten so the bucket shows the
-// file is still watched and its lifecycle rule never removes the only copy.
+// Package configwatch keeps the conf backups of the engines' configuration files (DESIGN 8.2,
+// docs/conf-backup-redesign.md): while the server's conf policy is on, every few minutes it
+// compares my.cnf and mongod.conf, with their secrets masked, to the last copy; a change is
+// copied to the bucket (config/<file>/history/) and reported to the controller through the
+// outbox. Once a day current.json is rewritten so the bucket shows the file is still watched and
+// its lifecycle rule never removes the only copy. Snapshot copies a file on request (a manual
+// conf backup, or a backup taken while the policy is off) without touching that history.
 package configwatch
 
 import (
@@ -43,14 +45,20 @@ type Watcher struct {
 	Report    func(api.ConfigChange) // to the controller (outbox)
 	Checked   func(engine string, at time.Time)
 	Changed   func(engine string, at time.Time)
-	Every     time.Duration // default 5m
+	Every     time.Duration // overrides the policy's interval when set (labs, tests); else 5m without a Policy
 	Daily     time.Duration // current.json; default 24h
-	Now       func() time.Time
-	Log       *slog.Logger
+	// Policy is the server's conf policy; nil means on, every Every (tests).
+	Policy func() api.ConfPolicy
+	// Off is told an engine is not watched (policy off), so its check time is not exported and
+	// the stale alert stays quiet.
+	Off func(engine string)
+	Now func() time.Time
+	Log *slog.Logger
 
 	mu    sync.Mutex // one check at a time
 	state map[string]*fileState
 	jobs  map[string]string // engine -> the job holding the instance
+	last  string            // the last key written, so two copies in one second differ
 }
 
 // fileState is what the last check saw, kept across restarts.
@@ -112,27 +120,50 @@ func (w *Watcher) metrics(engine string, st *fileState) {
 	}
 }
 
-// Run checks every Every until ctx ends.
-func (w *Watcher) Run(ctx context.Context) {
-	every := w.Every
-	if every <= 0 {
-		every = 5 * time.Minute
+// Enabled says whether the server's conf policy is on.
+func (w *Watcher) Enabled() bool { return w.Policy == nil || w.Policy().Enabled }
+
+func (w *Watcher) every() time.Duration {
+	switch {
+	case w.Every > 0:
+		return w.Every
+	case w.Policy != nil:
+		return w.Policy().Interval()
 	}
+	return 5 * time.Minute
+}
+
+// Run checks every interval of the policy while it is on, until ctx ends. A policy change
+// applies at the next minute at the latest.
+func (w *Watcher) Run(ctx context.Context) {
 	w.mu.Lock()
 	w.load()
 	w.mu.Unlock()
-	t := time.NewTicker(every)
-	defer t.Stop()
+	var last time.Time
 	for {
-		for _, f := range w.Files {
-			if _, err := w.Check(ctx, f.Engine); err != nil && ctx.Err() == nil {
-				w.Log.Warn("config check", "engine", f.Engine, "path", f.Path, "err", err)
+		if !w.Enabled() {
+			for _, f := range w.Files {
+				if w.Off != nil {
+					w.Off(f.Engine)
+				}
 			}
+			last = time.Time{}
+		} else if last.IsZero() || w.now().Sub(last) >= w.every() {
+			last = w.now()
+			for _, f := range w.Files {
+				if _, err := w.Check(ctx, f.Engine); err != nil && ctx.Err() == nil {
+					w.Log.Warn("config check", "engine", f.Engine, "path", f.Path, "err", err)
+				}
+			}
+		}
+		wait := min(w.every(), time.Minute)
+		if !last.IsZero() {
+			wait = min(wait, max(time.Second, w.every()-w.now().Sub(last)))
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 	}
 }
@@ -148,7 +179,9 @@ func (w *Watcher) Hold(ctx context.Context, engine, jobID string) (release func(
 	w.jobs[engine] = jobID
 	w.mu.Unlock()
 	return func() {
-		if _, err := w.Check(context.WithoutCancel(ctx), engine); err != nil {
+		if !w.Enabled() {
+			// policy off: no history to attribute the change in
+		} else if _, err := w.Check(context.WithoutCancel(ctx), engine); err != nil {
 			w.Log.Warn("config check after job", "engine", engine, "job", jobID, "err", err)
 		}
 		w.mu.Lock()
@@ -244,9 +277,14 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 	}
 
 	snap.Key = configfile.HistoryKey(prefix, now, snap.SHA256)
+	for t := now; w.taken(snap.Key); {
+		t = t.Add(time.Second)
+		snap.Key = configfile.HistoryKey(prefix, t, snap.SHA256)
+	}
 	if err := put(ctx, bucket, snap.Key, snap); err != nil {
 		return Ref{}, err
 	}
+	w.last = snap.Key
 	if err := put(ctx, bucket, configfile.CurrentKey(prefix), snap); err != nil {
 		return Ref{}, err
 	}
@@ -264,6 +302,103 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 	w.metrics(f.Engine, st)
 	w.Log.Info("config file "+snap.Change, "engine", f.Engine, "path", f.Path, "key", snap.Key, "job", snap.JobID)
 	return Ref{SHA256: st.SHA256, Key: st.Key}, w.save()
+}
+
+// file is the watched file of engine, if the agent manages the engine here.
+func (w *Watcher) file(engine string) (File, bool) {
+	for _, f := range w.Files {
+		if f.Engine == engine {
+			return f, f.Managed == nil || f.Managed()
+		}
+	}
+	return File{}, false
+}
+
+// Watched lists the engines whose file is watched on this host.
+func (w *Watcher) Watched() []string {
+	var out []string
+	for _, f := range w.Files {
+		if _, ok := w.file(f.Engine); ok {
+			out = append(out, f.Engine)
+		}
+	}
+	return out
+}
+
+// Snapshot copies engine's file now as kind (api.ConfManual with the manual conf backup setID,
+// or api.ConfBackup for a backup on a server whose policy is off) and reports the copy. It does
+// not change the automatic history. A backup copy whose content is that of the previous backup
+// copy is reused. ok is false when the engine is not managed here or its file does not exist.
+func (w *Watcher) Snapshot(ctx context.Context, engine, kind, setID string) (ref Ref, ok bool, err error) {
+	f, managed := w.file(engine)
+	if !managed {
+		return Ref{}, false, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.load()
+	fi, err := os.Stat(f.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Ref{}, false, nil
+	case err != nil:
+		return Ref{}, false, err
+	case !fi.Mode().IsRegular() || fi.Size() > maxSize:
+		return Ref{}, false, fmt.Errorf("%s is not a regular file of at most %d bytes", f.Path, maxSize)
+	}
+	raw, err := os.ReadFile(f.Path)
+	if err != nil {
+		return Ref{}, false, err
+	}
+	now := w.now()
+	snap := api.ConfigSnapshot{Engine: f.Engine, Path: f.Path, DetectedAt: now, CheckedAt: now, Change: api.ConfigCopied,
+		JobID: w.jobs[f.Engine], Kind: kind, SetID: setID}
+	snap.Content = configfile.Redact(f.Engine, string(raw))
+	snap.SHA256 = configfile.SHA256(snap.Content)
+	snap.Size, snap.Mode, snap.MTime = fi.Size(), fmt.Sprintf("%04o", fi.Mode().Perm()), fi.ModTime().UTC()
+	bkey := "backup:" + f.Engine
+	if prev := w.state[bkey]; kind == api.ConfBackup && prev != nil && prev.SHA256 == snap.SHA256 {
+		return Ref{SHA256: prev.SHA256, Key: prev.Key}, true, nil
+	}
+	bucket, err := w.Bucket(ctx)
+	if err != nil {
+		return Ref{}, false, err
+	}
+	prefix := configfile.Prefix(string(w.Env), w.Host, f.Engine)
+	snap.Key = configfile.HistoryKey(prefix, now, snap.SHA256)
+	for t := now; w.taken(snap.Key); { // never overwrite another copy written this second
+		t = t.Add(time.Second)
+		snap.Key = configfile.HistoryKey(prefix, t, snap.SHA256)
+	}
+	if err := put(ctx, bucket, snap.Key, snap); err != nil {
+		return Ref{}, false, err
+	}
+	w.last = snap.Key
+	if w.Report != nil {
+		w.Report(api.ConfigChange{Engine: f.Engine, Path: f.Path, Change: api.ConfigCopied, NewKey: snap.Key,
+			SHA256: snap.SHA256, JobID: snap.JobID, DetectedAt: now, Kind: kind, SetID: setID})
+	}
+	if kind == api.ConfBackup {
+		w.state[bkey] = &fileState{Exists: true, SHA256: snap.SHA256, Key: snap.Key, Changed: now, Checked: now}
+		if err := w.save(); err != nil {
+			return Ref{}, false, err
+		}
+	}
+	w.Log.Info("config file copied", "engine", f.Engine, "path", f.Path, "kind", kind, "set", setID, "key", snap.Key)
+	return Ref{SHA256: snap.SHA256, Key: snap.Key}, true, nil
+}
+
+// taken says whether key is a copy this watcher knows of.
+func (w *Watcher) taken(key string) bool {
+	if key == w.last {
+		return true
+	}
+	for _, st := range w.state {
+		if st.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Watcher) read(ctx context.Context, b *s3store.Store, key string) (api.ConfigSnapshot, error) {

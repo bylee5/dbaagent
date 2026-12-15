@@ -134,30 +134,60 @@ func Oplogs(objs []Object, kept []api.Backup, days int, now time.Time) []string 
 	return out
 }
 
-// ConfigDays is how long copies of a configuration file are kept (DESIGN 8.2).
+// ConfigDays is how long automatic copies of a configuration file are kept by default
+// (DESIGN 8.2, docs/conf-backup-redesign.md 9).
 const ConfigDays = 400
 
-// ConfigHistory returns the copies of one file's history to delete: those detected more than
-// days ago, except the newest copy (it describes the file now) and the copies a kept backup
-// names. objs are the objects under one config/<file>/history/ prefix.
-func ConfigHistory(objs []Object, days int, now time.Time, referenced map[string]bool) []string {
-	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
-	newest := ""
+// ConfigRule is a server's conf retention: automatic copies older than Days go, except the
+// newest Min of each file.
+type ConfigRule struct {
+	Days int
+	Min  int
+}
+
+// ConfigHistory returns the copies of one file's history to delete. objs are the objects under
+// one config/<file>/history/ prefix; referenced are the copies a kept backup or a live manual conf
+// backup names; special are the copies that are not automatic (manual, or taken with a backup).
+//   - an automatic copy stays when it is referenced, among the newest rule.Min automatic copies
+//     (the newest describes the file now), or detected within rule.Days;
+//   - a special copy stays while it is referenced and goes as soon as nothing names it.
+func ConfigHistory(objs []Object, rule ConfigRule, now time.Time, referenced, special map[string]bool) []string {
+	if rule.Days <= 0 {
+		rule.Days = ConfigDays
+	}
+	if rule.Min < 1 {
+		rule.Min = 1
+	}
+	cutoff := now.Add(-time.Duration(rule.Days) * 24 * time.Hour)
+	var autos []string
 	for _, o := range objs {
-		if o.Key > newest {
-			newest = o.Key
+		if !special[o.Key] {
+			autos = append(autos, o.Key)
 		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(autos))) // keys sort by time
+	newest := map[string]bool{}
+	for _, k := range autos[:min(rule.Min, len(autos))] {
+		newest[k] = true
 	}
 	var out []string
 	for _, o := range objs {
+		switch {
+		case referenced[o.Key]:
+			continue
+		case special[o.Key]:
+			out = append(out, o.Key)
+			continue
+		case newest[o.Key]:
+			continue
+		}
 		at, ok := configfile.HistoryTime(o.Key)
 		if !ok {
 			at = o.LastModified
 		}
-		if o.Key == newest || referenced[o.Key] || !at.Before(cutoff) {
-			continue
+		if at.Before(cutoff) {
+			out = append(out, o.Key)
 		}
-		out = append(out, o.Key)
 	}
 	return out
 }

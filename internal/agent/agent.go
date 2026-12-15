@@ -154,12 +154,16 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	if err != nil {
 		return err
 	}
+	// conf backup (docs/conf-backup-redesign.md): the server's policy turns the automatic copies
+	// on and off; manual conf backups and the copies backups are taken with work either way
+	confPol := &confPolicy{env: cfg.Env, host: cfg.Hostname, file: confPolicyFile(cfg.StateDir), fetch: c.ConfPolicy, log: log}
 	var watch *configwatch.Watcher // nil without a bucket: the copies have nowhere to go
 	if cfg.Backup.Enabled() {
 		watch = &configwatch.Watcher{Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: configwatch.DefaultStateFile(cfg.StateDir), Report: cfgBox.Record,
-			Checked: m.ConfigChecked, Changed: m.ConfigChanged, Every: cfg.ConfigEvery, Log: log}
+			Checked: m.ConfigChecked, Changed: m.ConfigChanged, Off: m.ConfigOff, Policy: confPol.Get, Every: cfg.ConfigEvery, Log: log}
 	}
+	runner.Register("conf_backup", confBackupJob{w: watch})
 	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
@@ -313,7 +317,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	go func() { defer wg.Done(); box.loop(ctx, time.Minute) }()
 	go func() { defer wg.Done(); cfgBox.loop(ctx, time.Minute) }()
 	if watch != nil {
-		wg.Add(1)
+		wg.Add(2)
+		go func() { defer wg.Done(); confPol.loop(ctx) }()
 		go func() { defer wg.Done(); watch.Run(ctx) }()
 	}
 	if ship != nil {
@@ -570,12 +575,21 @@ func (b *bucketOpener) open(ctx context.Context) (*s3store.Store, error) {
 	return st, nil
 }
 
-// configRef gives a backup the copy of the configuration file it was taken with (DESIGN 8.2).
+// configRef gives a backup the copy of the configuration file it was taken with (DESIGN 8.2):
+// the latest automatic copy while the conf policy is on, else a copy taken now and kept with the
+// backup (docs/conf-backup-redesign.md 4.3).
 func configRef(w *configwatch.Watcher, engine string) func(context.Context) (string, string) {
 	if w == nil {
 		return nil
 	}
 	return func(ctx context.Context) (string, string) {
+		if !w.Enabled() {
+			r, _, err := w.Snapshot(ctx, engine, api.ConfBackup, "")
+			if err != nil {
+				w.Log.Warn("config copy for the backup manifest", "engine", engine, "err", err)
+			}
+			return r.SHA256, r.Key
+		}
 		r, err := w.Check(ctx, engine)
 		if err != nil {
 			w.Log.Warn("config check for the backup manifest", "engine", engine, "err", err)

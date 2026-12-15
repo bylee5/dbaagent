@@ -28,6 +28,7 @@ type maintView struct {
 	Offered     int // rows that can be applied
 	Scheduled   int
 	Backups     []*backupCard
+	Conf        *confCard
 }
 
 type pendingRow struct {
@@ -178,6 +179,9 @@ func (s *Server) maintCard(r *http.Request, a api.Agent, canOperate bool, errs *
 	}
 	sort.SliceStable(v.Pending, func(i, j int) bool { return v.Pending[i].Pickable && !v.Pending[j].Pickable })
 	v.Backups = s.backupCardsOf(r, a, v.Info, errs)
+	if len(v.Backups) > 0 { // conf backup covers the engines' files for now
+		v.Conf = s.confCardOf(r, a, errs)
+	}
 	return v
 }
 

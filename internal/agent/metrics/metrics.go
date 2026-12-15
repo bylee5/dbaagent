@@ -102,6 +102,13 @@ func (m *Metrics) ConfigChecked(engine string, at time.Time) {
 	m.cfgChecked.WithLabelValues(engine).Set(float64(at.Unix()))
 }
 
+// ConfigOff stops exporting the check and change times of engine: its conf backup is off, so
+// no check is expected (DBAConfigCheckStale).
+func (m *Metrics) ConfigOff(engine string) {
+	m.cfgChecked.DeleteLabelValues(engine)
+	m.cfgChanged.DeleteLabelValues(engine)
+}
+
 // ConfigChanged records a config change.
 func (m *Metrics) ConfigChanged(engine string, at time.Time) {
 	m.cfgChanged.WithLabelValues(engine).Set(float64(at.Unix()))

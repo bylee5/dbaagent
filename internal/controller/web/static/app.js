@@ -507,6 +507,63 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 
+// conf backup: manual conf backups and policies (docs/conf-backup-redesign.md 10)
+document.addEventListener('DOMContentLoaded', function () {
+  var bf = $('[data-conf-backup-form]');
+  if (bf) bf.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var err = $('[data-form-error]', bf), note = bf.elements.note.value.trim();
+    if (!note) { showErr(err, '메모를 쓰세요: 왜 남기는지'); return; }
+    var btn = $('button', bf);
+    btn.disabled = true;
+    api('POST', '/v1/conf/backups', { hostname: bf.elements.host.value, note: note }).then(function (cs) {
+      location.href = cs.job_id ? '/jobs/' + encodeURIComponent(cs.job_id) : '/config?tab=manual';
+    }).catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+  });
+  $$('[data-conf-delete]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.confDelete;
+      if (!confirm(b.dataset.host + '의 수동 conf 백업 ' + id + ' (' + b.dataset.note + ')을 지울까요? 사본이 바로 지워지고 되돌릴 수 없습니다.')) return;
+      b.disabled = true;
+      api('DELETE', '/v1/conf/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
+        .catch(function (x) { alert(x.message); b.disabled = false; });
+    });
+  });
+
+  var pf = $('[data-conf-policy-form]');
+  if (!pf) return;
+  var pe = pf.elements, perr = $('[data-form-error]', pf), all = $('[data-conf-all]', pf);
+  function picked() { return $$('input[name=hosts]:checked', pf); }
+  function sync() {
+    var n = picked().length, cnt = $('[data-conf-count]', pf), warn = $('[data-conf-admin-off]', pf);
+    if (cnt) cnt.textContent = n + '대 선택';
+    if (warn) warn.hidden = !(pe.enabled && pe.enabled.value === 'off' && picked().some(function (c) { return c.hasAttribute('data-admin-off'); }));
+  }
+  if (all) all.addEventListener('change', function () {
+    $$('input[name=hosts]', pf).forEach(function (c) { c.checked = all.checked; });
+    sync();
+  });
+  pf.addEventListener('change', sync);
+  sync();
+  pf.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (!pe.enabled) return;
+    var hosts = picked().map(function (c) { return c.value; });
+    if (!hosts.length) { showErr(perr, '서버를 고르세요'); return; }
+    var pol = {}, fields = [];
+    if (pe.enabled.value) { pol.enabled = pe.enabled.value === 'on'; fields.push('enabled'); }
+    ['interval_min', 'keep_days', 'keep_min'].forEach(function (n) {
+      if (pe[n].value !== '') { pol[n] = parseInt(pe[n].value, 10) || 0; fields.push(n); }
+    });
+    if (pe.notify.value !== '-') { pol.notify = pe.notify.value; fields.push('notify'); }
+    if (!fields.length) { showErr(perr, '바꿀 항목을 고르세요'); return; }
+    if (pol.enabled === false && !confirm(hosts.length + '대의 conf 백업을 끌까요? 이후 파일 변경은 사본을 남기지 않습니다.')) return;
+    api('POST', '/v1/conf-policies/apply', { hosts: hosts, policy: pol, fields: fields }).then(function () {
+      location.href = '/config?tab=policy&' + hosts.map(function (h) { return 'host=' + encodeURIComponent(h); }).join('&');
+    }).catch(function (x) { showErr(perr, x.message); });
+  });
+});
+
 function waitJob(id, tries) {
   return new Promise(function (resolve, reject) {
     (function poll(n) {
