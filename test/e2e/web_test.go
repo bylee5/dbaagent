@@ -168,10 +168,8 @@ func TestWebLoginFlow(t *testing.T) {
 	if w.api("GET", "/v1/whoami", "", false) != 401 {
 		t.Fatalf("partial session reached the API: %d", w.code)
 	}
-	w.post("/auth/password", url.Values{"new": {"short"}, "confirm": {"short"}})
-	w.expect(400, "", "12자 이상")
-	w.post("/auth/password", url.Values{"new": {"alice-is-here-1"}, "confirm": {"alice-is-here-1"}})
-	w.expect(400, "", "ID를 포함하지")
+	w.post("/auth/password", url.Values{"new": {""}, "confirm": {""}})
+	w.expect(400, "", "비밀번호를 입력하세요")
 	const pw = "correct horse battery"
 	w.post("/auth/password", url.Values{"new": {pw}, "confirm": {pw}})
 	w.expect(200, "/auth/enroll", "OTP 앱")
@@ -249,7 +247,9 @@ func TestWebLoginFlow(t *testing.T) {
 	}
 }
 
-func TestWebLockout(t *testing.T) {
+// TestWebNoLockout: wrong passwords never lock an account, any non-empty password is
+// accepted, the ID included (docs/webui.md 4.3, 4.6); only the per-IP limit slows guessing.
+func TestWebNoLockout(t *testing.T) {
 	e := startController(t)
 	base := e.startWeb(t)
 	if err := e.op.SetRole(e.ctx, api.UserRole{User: "bob", Env: api.EnvProd, Role: api.RoleViewer}); err != nil {
@@ -260,22 +260,22 @@ func TestWebLockout(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := e.newWebClient(t, base)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 6; i++ {
 		w.login("bob", "wrong-password-123")
 		w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다")
 	}
-	w.login("bob", "wrong-password-123")
-	w.expect(401, "", "15분 동안 잠겼습니다")
-	w.login("bob", "wrong-password-123")
-	w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다") // a stranger learns nothing
-	w.login("bob", temp.TempPassword)
-	w.expect(401, "", "계정이 잠겨 있습니다")
-	if ev := e.alerts.wait(t, "web login locked"); ev.Env != api.EnvProd {
-		t.Errorf("lock alert env: %s", ev.Env)
-	}
-	locks, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "web.lock"})
-	if err != nil || len(locks) != 1 {
+	w.login("bob", temp.TempPassword) // "bob"
+	w.expect(200, "/auth/password", "임시 비밀번호입니다")
+	w.post("/auth/password", url.Values{"new": {"bob"}, "confirm": {"bob"}}) // the ID, kept as is
+	w.expect(200, "/auth/enroll", "OTP 앱")
+	if locks, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "web.lock"}); err != nil || len(locks) != 0 {
 		t.Fatalf("web.lock audit: %v %+v", err, locks)
+	}
+	if fails, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "web.login_failed"}); err != nil || len(fails) != 6 {
+		t.Fatalf("web.login_failed audit: %v %d", err, len(fails))
+	}
+	if u, err := e.store.GetWebUser(e.ctx, "bob"); err != nil || u.LockedUntil != nil {
+		t.Fatalf("locked: %v %+v", err, u)
 	}
 	// the per-IP limit: 10 attempts a minute (7 used above)
 	for i := 0; i < 3; i++ {
@@ -283,15 +283,6 @@ func TestWebLockout(t *testing.T) {
 	}
 	w.login("x", "y")
 	w.expect(429, "", "너무 많습니다")
-
-	// reset unlocks
-	if _, err := e.op.ResetWebUser(e.ctx, "bob", false); err != nil {
-		t.Fatal(err)
-	}
-	u, err := e.store.GetWebUser(e.ctx, "bob")
-	if err != nil || u.Locked(time.Now()) || u.FailedCount != 0 {
-		t.Fatalf("after reset: %v %+v", err, u)
-	}
 }
 
 // webFirstLogin creates a web account and walks its first login: temporary password, new

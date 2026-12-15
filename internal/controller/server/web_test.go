@@ -83,7 +83,13 @@ func TestWebSessionExpiry(t *testing.T) {
 	if got, _ := s.store.GetWebSession(ctx, sess.IDHash); !got.LastSeen.Equal(t0) {
 		t.Fatalf("background request touched the session: %s", got.LastSeen)
 	}
-	*clock = t0.Add(31 * time.Minute)
+	// by default a session is never ended for being idle (docs/webui.md 4.5)
+	*clock = t0.Add(11 * time.Hour)
+	if rec := call(h, "GET", "/api/v1/whoami", c, bg); rec.Code != 200 {
+		t.Fatalf("idle session without an idle limit: %d", rec.Code)
+	}
+	// with web.session_idle it is
+	s.cfg.Web.SessionIdle = config.Duration(30 * time.Minute)
 	if rec := call(h, "GET", "/api/v1/whoami", c, bg); rec.Code != 401 {
 		t.Fatalf("idle session: %d", rec.Code)
 	}

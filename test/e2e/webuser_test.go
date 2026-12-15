@@ -28,7 +28,7 @@ func TestWebUserAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.User != "alice" || len(p.TempPassword) != 16 {
+	if p.User != "alice" || p.TempPassword != "alice" { // the temporary password is the ID (docs/webui.md 4.3)
 		t.Fatalf("temp password: %+v", p)
 	}
 	u, err := e.store.GetWebUser(e.ctx, "alice")
@@ -49,8 +49,11 @@ func TestWebUserAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p2.TempPassword == p.TempPassword {
-		t.Fatal("reset kept the password")
+	if p2.TempPassword != "alice" {
+		t.Fatalf("reset: temporary password %q, want the ID", p2.TempPassword)
+	}
+	if u, _ := e.store.GetWebUser(e.ctx, "alice"); !u.MustChangePassword || u.Enrolled() {
+		t.Fatalf("after reset --totp: %+v", u)
 	}
 	if err := e.op.SetWebUserDisabled(e.ctx, "alice", true); err != nil {
 		t.Fatal(err)

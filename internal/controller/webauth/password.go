@@ -25,8 +25,8 @@ const (
 	keyLen       = 32
 )
 
-// MinPasswordLen is the shortest password accepted.
-const MinPasswordLen = 12
+// MinPasswordLen is the shortest password accepted: any non-empty password (docs/webui.md 4.3).
+const MinPasswordLen = 1
 
 // HashPassword returns an encoded argon2id hash:
 // $argon2id$v=19$m=65536,t=1,p=4$<salt>$<key> (base64, no padding).
@@ -73,36 +73,14 @@ func VerifyPassword(encoded, pw string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-// Password rule violations.
-var (
-	ErrPasswordShort   = fmt.Errorf("the password must be at least %d characters", MinPasswordLen)
-	ErrPasswordHasUser = errors.New("the password must not contain the user ID")
-)
+// ErrPasswordShort is the only password rule violation: an empty password.
+var ErrPasswordShort = errors.New("the password must not be empty")
 
-// CheckPassword applies the password rule: at least MinPasswordLen characters and not
-// containing the user ID. There are no composition rules (docs/webui.md 4.3).
-func CheckPassword(user, pw string) error {
+// CheckPassword applies the password rule: not empty. The user ID itself is allowed and there
+// are no length or composition rules (docs/webui.md 4.3).
+func CheckPassword(_, pw string) error {
 	if utf8.RuneCountInString(pw) < MinPasswordLen {
 		return ErrPasswordShort
 	}
-	if user != "" && strings.Contains(strings.ToLower(pw), strings.ToLower(user)) {
-		return ErrPasswordHasUser
-	}
 	return nil
-}
-
-// tempAlphabet leaves out look-alike characters (0/O, 1/l/I).
-const tempAlphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-// RandomPassword returns a 16-character temporary password.
-func RandomPassword() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	out := make([]byte, len(b))
-	for i, c := range b {
-		out[i] = tempAlphabet[int(c)%len(tempAlphabet)]
-	}
-	return string(out), nil
 }

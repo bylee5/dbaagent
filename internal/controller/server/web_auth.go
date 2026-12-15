@@ -9,11 +9,7 @@ import (
 	"html/template"
 	"net/http"
 	"strings"
-	"time"
 
-	"github.com/bylee5/dbaagent/internal/api"
-	"github.com/bylee5/dbaagent/internal/controller/notify"
-	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/controller/webauth"
 )
@@ -127,22 +123,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("web login password check", "user", user, "err", err)
 	}
 	ok = ok && known
-	if known && u.Locked(now) {
-		// only someone who knows the password learns that the account is locked
-		msg := msgBadLogin
-		if ok {
-			msg = "계정이 잠겨 있습니다. " + u.LockedUntil.Local().Format("15:04") + " 이후에 다시 시도하거나 admin에게 reset을 요청하세요."
-		}
-		s.audit(ctx, user, "web.login_failed", user, "", map[string]any{"stage": "password", "reason": "locked"})
-		fail(http.StatusUnauthorized, msg)
-		return
-	}
 	if !ok {
 		if known {
-			if locked := s.loginFailed(ctx, u, "password"); locked {
-				fail(http.StatusUnauthorized, "5회 실패해 15분 동안 잠겼습니다.")
-				return
-			}
+			s.loginFailed(ctx, u, "password")
 		} else {
 			s.audit(ctx, truncateActor(user), "web.login_failed", truncateActor(user), "", map[string]any{"stage": "password"})
 		}
@@ -164,29 +147,10 @@ func truncateActor(s string) string {
 	return s
 }
 
-// loginFailed counts a failure and reports whether it locked the account (4.6).
-func (s *Server) loginFailed(ctx context.Context, u store.WebUser, stage string) bool {
-	now := s.now()
-	nu, err := s.store.WebLoginFailed(ctx, u.User, now, webMaxFailures, webLockFor)
-	if err != nil {
-		s.log.Error("web login failure count", "user", u.User, "err", err)
-		return false
-	}
+// loginFailed records a failed password or code in the audit log. Accounts are never locked
+// (docs/webui.md 4.6); the per-IP limit still slows guessing.
+func (s *Server) loginFailed(ctx context.Context, u store.WebUser, stage string) {
 	s.audit(ctx, u.User, "web.login_failed", u.User, "", map[string]any{"stage": stage})
-	if !nu.Locked(now) || u.Locked(now) {
-		return false
-	}
-	_, _ = s.store.DeleteWebSessions(ctx, u.User)
-	s.audit(ctx, u.User, "web.lock", u.User, "", map[string]any{"until": nu.LockedUntil.UTC().Format(time.RFC3339)})
-	if roles, err := s.store.ListUserRoles(ctx, u.User); err == nil && policy.RoleIn(roles, api.EnvProd) != "" {
-		ip := ""
-		if v, ok := ctx.Value(auditViaKey{}).(auditVia); ok {
-			ip = v.IP
-		}
-		s.alerts.Notify(notify.Event{Env: api.EnvProd, Severity: notify.Warning,
-			Text: "web login locked for 15m after 5 failures: " + u.User + " (from " + ip + ")"})
-	}
-	return true
 }
 
 // stepHandler handles a login step with its session and account.
@@ -218,7 +182,7 @@ func (s *Server) step(full bool, h stepHandler) http.HandlerFunc {
 			}
 		}
 		u, err := s.store.GetWebUser(r.Context(), sess.User)
-		if err != nil || u.Disabled || u.Locked(s.now()) {
+		if err != nil || u.Disabled {
 			_ = s.store.DeleteWebSession(r.Context(), sess.IDHash)
 			clearCookie(w)
 			redirect(w, r, "/auth/login")
@@ -284,14 +248,9 @@ func (s *Server) handleTOTP(w http.ResponseWriter, r *http.Request, sess store.W
 	s.finishLogin(w, r, sess)
 }
 
-// totpFailed counts a wrong code and shows the page again, or the login page once locked.
+// totpFailed records a wrong code and shows the page again.
 func (s *Server) totpFailed(w http.ResponseWriter, r *http.Request, sess store.WebSession, u store.WebUser, stage, page string, p authPage) {
-	if s.loginFailed(r.Context(), u, stage) {
-		clearCookie(w)
-		s.render(w, http.StatusUnauthorized, "auth", "login",
-			authPage{Asset: s.web.asset, Error: "5회 실패해 15분 동안 잠겼습니다."})
-		return
-	}
+	s.loginFailed(r.Context(), u, stage)
 	base := s.authPage(sess)
 	p.Asset, p.CSRF, p.User = base.Asset, base.CSRF, base.User
 	p.Error = "코드가 맞지 않습니다. 앱에 지금 나온 6자리를 입력하세요."
@@ -424,11 +383,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, sess sto
 	if !temp {
 		ok, _ := s.checkPassword(ctx, u.PasswordHash, r.PostFormValue("current"))
 		if !ok {
-			if s.loginFailed(ctx, u, "password_change") {
-				clearCookie(w)
-				redirect(w, r, "/auth/login")
-				return
-			}
+			s.loginFailed(ctx, u, "password_change")
 			fail("현재 비밀번호가 맞지 않습니다.")
 			return
 		}
@@ -439,10 +394,6 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, sess sto
 	}
 	if err := webauth.CheckPassword(u.User, newPW); err != nil {
 		fail(passwordRuleMsg(err))
-		return
-	}
-	if same, _ := s.checkPassword(ctx, u.PasswordHash, newPW); same {
-		fail("지금 비밀번호와 다른 비밀번호를 정하세요.")
 		return
 	}
 	hash, err := webauth.HashPassword(newPW)
@@ -473,9 +424,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, sess sto
 func passwordRuleMsg(err error) string {
 	switch {
 	case errors.Is(err, webauth.ErrPasswordShort):
-		return "12자 이상이어야 합니다."
-	case errors.Is(err, webauth.ErrPasswordHasUser):
-		return "ID를 포함하지 않아야 합니다."
+		return "비밀번호를 입력하세요."
 	}
 	return err.Error()
 }

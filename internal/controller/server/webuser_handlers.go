@@ -47,7 +47,7 @@ func (s *Server) handleCreateWebUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	temp, hash, err := tempPassword()
+	temp, hash, err := tempPassword(req.User)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -67,12 +67,10 @@ func (s *Server) handleCreateWebUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, api.WebUserPassword{User: req.User, TempPassword: temp})
 }
 
-func tempPassword() (temp, hash string, err error) {
-	if temp, err = webauth.RandomPassword(); err != nil {
-		return "", "", err
-	}
-	hash, err = webauth.HashPassword(temp)
-	return temp, hash, err
+// tempPassword is the user ID itself (docs/webui.md 4.3): the first login asks for a new one.
+func tempPassword(user string) (temp, hash string, err error) {
+	hash, err = webauth.HashPassword(user)
+	return user, hash, err
 }
 
 func (s *Server) handleListWebUsers(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +140,7 @@ func (s *Server) handleResetWebUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	temp, hash, err := tempPassword()
+	temp, hash, err := tempPassword(user)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

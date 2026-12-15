@@ -92,7 +92,7 @@ web:
   cert_file: ""              # 비우면 내부 CA로 발급
   key_file: ""
   server_names: [dba-controller.internal]
-  session_idle: 30m
+  session_idle: 0            # 0이면 아무것도 안 해도 로그아웃하지 않는다 (기본)
   session_max: 12h
   trusted_proxies: []        # 앞에 LB를 둘 때만. X-Forwarded-For를 믿을 주소
 ```
@@ -104,10 +104,10 @@ web:
 - 계정은 admin이 dbactl로 만든다. 웹에서는 계정을 만들거나 역할을 바꿀 수 없다.
 
   ```
-  dbactl web user add <id>            # 임시 비밀번호를 한 번만 출력
-  dbactl web user reset <id> [--totp] # 새 임시 비밀번호, 잠금 해제. --totp면 OTP도 다시 등록
+  dbactl web user add <id>            # 임시 비밀번호는 ID와 같다
+  dbactl web user reset <id> [--totp] # 임시 비밀번호를 ID로 되돌림. --totp면 OTP도 다시 등록
   dbactl web user disable|enable <id>
-  dbactl web user list                # 상태, 마지막 로그인, 잠금 여부, OTP 등록 여부
+  dbactl web user list                # 상태, 마지막 로그인, OTP 등록 여부
   ```
 - `<id>`는 운영자의 OS 사용자 이름이다. `user_roles`에 역할이 없는 ID는 만들 수 없다.
 - `reset`과 `disable`은 그 사용자의 세션을 모두 끊는다. 이 명령들은 감사 로그에 남는다.
@@ -121,21 +121,22 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
      │                    │아니오                             │
      │fail                ▼                                   ▼
      ▼              OTP 등록되어 있나? ──아니오──▶ OTP 등록(QR) ──┤
-  실패 횟수 +1            │예                                 │
-  5회면 15분 잠금         ▼                                   │
+  실패 기록(감사)         │예                                 │
+  잠그지 않음             ▼                                   │
                     TOTP 6자리 ──ok──▶ 세션 발급 ◀────────────┘
                           │fail
                           ▼
-                       실패 횟수 +1
+                       실패 기록(감사)
 ```
 
 - 1단계를 통과하면 **5분 동안만 유효한 "반쯤 로그인" 토큰**을 쿠키로 준다. 이 토큰으로는 TOTP 입력, OTP 등록, 비밀번호 변경 말고는 아무것도 할 수 없다.
-- 실패 메시지는 "ID 또는 비밀번호가 맞지 않습니다" 하나로 통일한다. 없는 ID인지, 잠긴 계정인지 알려 주지 않는다. 잠겼다는 사실만은 알려 준다.
+- 실패 메시지는 "ID 또는 비밀번호가 맞지 않습니다" 하나로 통일한다. 없는 ID인지 알려 주지 않는다.
 
 ### 4.3 비밀번호
 
 - argon2id(`golang.org/x/crypto/argon2`)로 해시해 저장한다. 파라미터는 m=64MiB, t=1, p=4(RFC 9106 두 번째 권장값)이고, 해시 문자열에 함께 넣어서 나중에 바꿀 수 있게 한다.
-- 12자 이상이어야 하고, ID와 같거나 ID를 포함하면 안 된다. 그 밖의 조합 규칙은 두지 않는다.
+- 비어 있지만 않으면 된다. 길이 제한이 없고(1자도 된다), ID와 같아도 된다. 조합 규칙도 두지 않는다.
+- 임시 비밀번호는 ID와 같다(`add`, `reset`). 첫 로그인 때 새 비밀번호를 정하는 화면이 나오지만, ID를 그대로 다시 써도 된다.
 - 해시 계산에 메모리를 많이 쓰므로, 동시에 진행하는 로그인 검사는 4개로 제한한다(세마포어). 대량 로그인 시도로 메모리가 고갈되는 것을 막는다.
 
 ### 4.4 TOTP
@@ -155,14 +156,14 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|
 | 쿠키 | `dba_session`, 32바이트 난수. `HttpOnly; Secure; SameSite=Strict; Path=/` |
 | 저장 | 메타DB `web_sessions`에 쿠키 값의 sha256만 저장한다. controller가 여러 대여도 공유된다 |
-| 유휴 만료 | 30분. 화면 자동 갱신(polling)은 유휴 시간을 늘리지 않는다(`X-Background: 1` 헤더) |
+| 유휴 만료 | 없음(기본, `session_idle: 0`). 아무것도 안 해도 로그아웃하지 않는다. `session_idle`을 주면 그 시간 뒤 만료하고, 화면 자동 갱신(polling)은 유휴 시간을 늘리지 않는다(`X-Background: 1` 헤더) |
 | 최대 수명 | 12시간 |
 | 갱신 | `last_seen`은 1분에 한 번만 DB에 쓴다 |
 | 끊기 | 로그아웃, 비밀번호 변경·`reset`·`disable`, 역할이 모두 없어졌을 때 |
 
-### 4.6 잠금과 감사
+### 4.6 로그인 보호와 감사
 
-- 비밀번호 실패와 TOTP 실패를 합쳐 5회 연속 실패하면 15분 동안 잠근다. 성공하면 횟수를 0으로 되돌린다.
+- 비밀번호나 TOTP가 틀려도 계정을 잠그지 않는다. 실패는 감사 로그에만 남는다.
 - 같은 IP의 로그인 시도는 1분에 10회로 제한한다. 존재하지 않는 ID를 바꿔 가며 시도하는 경우에 대비한다.
 - 감사 로그 action 목록:
 
@@ -170,7 +171,6 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   |---|---|
   | `web.login` | 로그인 성공 (IP, User-Agent) |
   | `web.login_failed` | 실패 (단계, IP) |
-  | `web.lock` | 잠금. prod 역할을 가진 계정이면 Slack Warning도 보낸다 |
   | `web.logout` | 로그아웃 |
   | `web.password` | 비밀번호 변경 |
   | `web.totp_enroll` | OTP 등록 |
@@ -326,7 +326,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 - 필터: 누가, 동작, 대상, env, 기간.
 - "경로" 열은 `params.via` 값으로 웹과 CLI를 구분한다. 값이 없으면 CLI 또는 시스템이다.
 - 다음 이벤트는 강조해서 보여 준다.
-  - 로그인 실패·잠금: 빨간색
+  - 로그인 실패: 빨간색
   - `secret.read`, prod 대상 `job.create`: 굵게
 - viewer도 볼 수 있다. 다만 자기 역할이 있는 env의 행과 env가 없는 행(로그인 등)만 보인다. 남의 로그인 기록(IP)은 admin만 볼 수 있다.
 
@@ -392,7 +392,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 | XSS | `html/template` 자동 이스케이프를 쓰고, `innerHTML`을 쓰지 않는다. CSP는 `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'`. 인라인 스크립트·스타일은 쓰지 않는다. 시안의 인라인 스타일은 구현할 때 CSS 파일로 옮긴다 |
 | 클릭재킹 | `frame-ancestors 'none'`, `X-Frame-Options: DENY` |
 | 세션 탈취 | `HttpOnly`·`Secure` 쿠키, 짧은 유휴 만료, 비밀번호 변경 시 모든 세션 끊기 |
-| 무차별 대입 | 계정 잠금(5회·15분), IP별 속도 제한, argon2id |
+| 무차별 대입 | IP별 속도 제한(1분 10회), TOTP, argon2id. 계정 잠금은 하지 않는다 |
 | 정보 노출 | 비밀 조회 API를 열지 않는다. 설정 diff는 agent가 가린 값만 받는다. 오류 응답에 내부 경로나 SQL을 넣지 않는다 |
 | 로그 | 요청 로그에 쿠키, 비밀번호, TOTP 코드를 남기지 않는다 |
 
@@ -414,7 +414,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 
 | 종류 | 내용 |
 |---|---|
-| 단위 | TOTP(RFC 6238 시험 벡터, ±1스텝, 재사용 거부), argon2id 해시·검증, 잠금 횟수와 시간, 세션 유휴·최대 만료, CSRF·Origin 거부, allowlist 밖 경로는 404 |
+| 단위 | TOTP(RFC 6238 시험 벡터, ±1스텝, 재사용 거부), argon2id 해시·검증, 실패해도 잠그지 않음, 세션 유휴(설정했을 때)·최대 만료, CSRF·Origin 거부, allowlist 밖 경로는 404 |
 | 권한 | 역할(viewer·operator·admin) × env × Job 타입 조합을 표로 만들어, 웹 경로와 unix socket 경로가 **같은 결과**를 내는지 비교한다 |
 | e2e | `test/e2e`에서 controller(memory store) + 가짜 agent를 띄워 시험한다. 흐름: 로그인 → OTP 등록 → Job 생성(`confirm` 포함) → 진행 polling → 감사 로그에 `via=web`이 남는지 확인 |
 | 스크린샷 | DESIGN 3.3의 방식(chromedp, `go test ./test/e2e/ -run Screenshots`)이다. 이 문서 6장의 화면을 역할별로 찍고, 주요 상태도 찍는다: Job 실행 중·실패, 백업 없음, 오프라인 agent, 확인 창. 결과는 `test/e2e/out/screenshots/index.html` 갤러리로 본다. 픽셀 비교는 하지 않는다 |
@@ -444,7 +444,7 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 | mysqld_exporter | 0.17.2 → 0.21.0 | 칩만 표시. 업데이트는 `dbactl job create --type exporter_update` |
 | node_exporter | 없음 → 1.9.1 | 설치 가능 열에만 표시. 설치는 `dbactl job create --type exporter_install` |
 
-- 처음 `up`은 20~30분 걸린다. 끝나면 웹 주소와 alice의 임시 비밀번호를 출력한다. 처음 로그인하면 비밀번호를 바꾸고 OTP 앱에 QR을 등록한다.
+- 처음 `up`은 20~30분 걸린다. 끝나면 웹 주소와 alice의 임시 비밀번호(`alice`)를 출력한다. 처음 로그인하면 비밀번호를 바꾸고 OTP 앱에 QR을 등록한다.
 - `info`, `status`, `stop`·`start`(데이터 유지), `reset-login`(임시 비밀번호 다시 받기, OTP 지움), `shell <ctl|db1|db2|db3>`, `down`(모두 지움)을 쓴다.
 - `deploy`는 지금 소스로 controller·dbactl·agent 바이너리만 바꾸고 재시작한다(rpm 버전은 그대로). 개발 중에 다시 `up` 하지 않고 시험할 때 쓴다.
 - exporter·도구의 설치·삭제·중지는 서버 상세의 `수정`(6.8)으로도 할 수 있다.
@@ -467,4 +467,4 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 | W2 | TLS 인증서 | 사내 CA 인증서가 있으면 그것을 쓴다. 없으면 내부 CA로 발급하고, 운영자 PC에 CA를 배포한다 |
 | W3 | 한 사용자의 동시 세션 | 제한하지 않는다(브라우저 여러 개 허용). 대신 `dbactl web user list`에 세션 수를 보여 준다 |
 | W4 | 웹에서 역할·계정 관리 | 1차에서는 하지 않는다(dbactl만). 필요하면 2차에 admin 전용 화면 |
-| W5 | 로그인 잠금 Slack 알림 | prod 역할을 가진 계정만 Warning으로 보낸다 |
+| W5 | ~~로그인 잠금 Slack 알림~~ | 계정 잠금을 없애면서 뺐다(v0.5.26) |

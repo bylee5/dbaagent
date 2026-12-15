@@ -33,10 +33,8 @@ const (
 	webCookie        = "dba_session"
 	webPartialTTL    = 5 * time.Minute // password checked, waiting for TOTP (4.2)
 	webTouchEvery    = time.Minute     // last_seen is written at most this often (4.5)
-	webMaxFailures   = 5
-	webLockFor       = 15 * time.Minute
-	webIPAttempts    = 10 // login attempts per IP per minute (4.6)
-	webPasswordSlots = 4  // concurrent argon2id checks, 64 MiB each (4.3)
+	webIPAttempts    = 10              // login attempts per IP per minute (4.6)
+	webPasswordSlots = 4               // concurrent argon2id checks, 64 MiB each (4.3)
 	webCleanupEvery  = 5 * time.Minute
 )
 
@@ -159,7 +157,11 @@ func (s *Server) ServeWeb(ctx context.Context, ln net.Listener) {
 				return
 			case <-t.C:
 				now := s.now()
-				if n, err := s.store.DeleteExpiredWebSessions(ctx, now, now.Add(-s.cfg.Web.SessionIdle.D())); err != nil {
+				idleBefore := now.Add(-s.cfg.Web.SessionMax.D()) // no idle limit: only the lifetime ends sessions
+				if idle := s.cfg.Web.SessionIdle.D(); idle > 0 {
+					idleBefore = now.Add(-idle)
+				}
+				if n, err := s.store.DeleteExpiredWebSessions(ctx, now, idleBefore); err != nil {
 					s.log.Warn("web session cleanup", "err", err)
 				} else if n > 0 {
 					s.log.Debug("web sessions expired", "n", n)
@@ -430,7 +432,8 @@ func (s *Server) session(r *http.Request) (store.WebSession, bool) {
 		return store.WebSession{}, false
 	}
 	now := s.now()
-	if !now.Before(sess.ExpiresAt) || (sess.Stage == store.SessionFull && now.Sub(sess.LastSeen) > s.cfg.Web.SessionIdle.D()) {
+	idle := s.cfg.Web.SessionIdle.D()
+	if !now.Before(sess.ExpiresAt) || (idle > 0 && sess.Stage == store.SessionFull && now.Sub(sess.LastSeen) > idle) {
 		_ = s.store.DeleteWebSession(r.Context(), sess.IDHash)
 		return store.WebSession{}, false
 	}

@@ -116,15 +116,17 @@ func TestDatadog(t *testing.T) {
 		if c = waitChange(t, e, c.ID); c.State != api.ChangeSucceeded {
 			t.Fatalf("%s: %s %s", act, c.State, stepStates(c))
 		}
-	}
-	waitInventory(t, e, "db-dd", func(i *api.Inventory) bool {
-		for _, x := range i.Exporters {
-			if x.Name == "datadog-agent" && x.Active && !x.Stopped {
-				return true
+		// the next action is planned from the inventory: wait until it shows this one
+		running := act == api.ActionStart
+		waitInventory(t, e, "db-dd", func(i *api.Inventory) bool {
+			for _, x := range i.Exporters {
+				if x.Name == "datadog-agent" && x.Active == running && x.Stopped == !running {
+					return true
+				}
 			}
-		}
-		return false
-	})
+			return false
+		})
+	}
 
 	// update: the file someone edited is kept
 	if err := os.WriteFile(yaml, []byte("api_key: edited\n"), 0o640); err != nil {

@@ -58,7 +58,7 @@ UNIT
 controller)
   step "controller: MySQL metadata DB, S3, web UI on :8444"
   CTRL_HOST=ctl CTRL_CNF=$'[client]\nuser=dba_controller\npassword=metadb-pw\nhost=metadb\nport=3306' \
-    CTRL_EXTRA="$S3"$'\nweb:\n  listen: ":8444"\n  session_idle: 8h' CTRL_ENV="$S3ENV" setup_controller
+    CTRL_EXTRA="$S3"$'\nweb:\n  listen: ":8444"' CTRL_ENV="$S3ENV" setup_controller
   systemctl enable dba-controller
   for e in prod stg dev; do as_alice "dbactl role set alice $e admin" >/dev/null; done
   as_alice "dbactl web user add alice" | tee /root/web-alice.txt ;;

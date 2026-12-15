@@ -36,18 +36,14 @@ func TestCheckPassword(t *testing.T) {
 		user, pw string
 		ok       bool
 	}{
-		{"alice", "short", false},
-		{"alice", "twelve chars", true},
-		{"alice", "my-Alice-password", false},
-		{"bob", "비밀번호는열두글자이상입니다", true},
+		{"alice", "", false},
+		{"alice", "a", true},
+		{"alice", "alice", true}, // the ID itself is allowed (docs/webui.md 4.3)
+		{"bob", "비밀번호", true},
 	} {
 		if err := CheckPassword(c.user, c.pw); (err == nil) != c.ok {
 			t.Errorf("%s/%q: %v", c.user, c.pw, err)
 		}
-	}
-	p, err := RandomPassword()
-	if err != nil || len(p) != 16 || strings.ContainsAny(p, "0O1lI") {
-		t.Fatalf("random password %q %v", p, err)
 	}
 }
 

@@ -141,7 +141,7 @@ web:
   cert_file: /etc/dba-controller/web.crt       # 사내 CA 인증서. 비우면 내부 CA로 발급
   key_file: /etc/dba-controller/web.key
   server_names: [dba.internal.example]         # 내부 CA로 발급할 때 인증서에 넣을 이름
-  session_idle: 30m
+  session_idle: 0                              # 0이면 유휴 로그아웃 없음 (기본)
   session_max: 12h
   trusted_proxies: []                          # 앞에 LB가 있을 때만. X-Forwarded-For를 믿을 주소
 ```
@@ -163,14 +163,14 @@ web:
 
 ```bash
 dbactl role set alice prod operator         # 역할이 먼저
-dbactl web user add alice                   # 임시 비밀번호를 한 번만 보여 준다. 본인에게 따로 전한다
+dbactl web user add alice                   # 임시 비밀번호는 ID와 같다
 dbactl web user list                        # 상태, OTP 등록, 세션 수, 마지막 로그인
-dbactl web user reset alice                 # 비밀번호를 잊었을 때·잠금 해제. 새 임시 비밀번호
+dbactl web user reset alice                 # 비밀번호를 잊었을 때. 임시 비밀번호를 ID로
 dbactl web user reset alice --totp          # 휴대폰을 잃어버렸을 때: OTP도 다시 등록
 dbactl web user disable alice               # 퇴사·휴직. enable로 되돌린다
 ```
 
-- 처음 로그인하면 새 비밀번호(12자 이상, ID를 포함하지 않음)를 정하고, OTP 앱에 QR을 등록한다. QR을 찍을 수 없으면 화면의 Base32 문자열을 입력한다. 휴대폰을 쓸 수 없는 곳에서는 하드웨어 TOTP 토큰이나 PC용 OTP 프로그램을 쓴다.
+- 처음 로그인하면 새 비밀번호(비어 있지만 않으면 된다. ID 그대로도 된다)를 정하고, OTP 앱에 QR을 등록한다. QR을 찍을 수 없으면 화면의 Base32 문자열을 입력한다. 휴대폰을 쓸 수 없는 곳에서는 하드웨어 TOTP 토큰이나 PC용 OTP 프로그램을 쓴다.
 - `reset`·`disable`은 그 사람의 웹 세션을 바로 끊는다. 역할이 모두 없어진 계정은 다음 요청에서 세션이 끊긴다. 역할을 바꾸면 다음 요청부터 바뀐 역할로 동작한다.
 - 비밀번호와 OTP를 합쳐 5번 틀리면 15분 동안 잠긴다. prod 역할이 있는 계정이 잠기면 Slack Warning이 온다. 본인이 아니라면 그 IP를 감사 로그에서 확인한다. 기다리지 않고 풀려면 `reset`을 쓴다.
 - 30분 동안 아무것도 하지 않으면 로그아웃된다. 화면 자동 갱신은 시간을 늘리지 않는다. 로그인 뒤 12시간이 지나도 로그아웃된다.
@@ -188,7 +188,7 @@ dbactl audit list --before <id>            # 더 오래된 쪽으로 넘기기
 
 | 확인할 것 | action |
 |---|---|
-| 로그인 실패·잠금 | `web.login_failed`, `web.lock` |
+| 로그인 실패 | `web.login_failed` (계정은 잠그지 않는다) |
 | 계정 관리 | `web.user_add`, `web.user_reset`, `web.user_disable`, `web.user_enable` |
 | 웹에서 만든 Job·예약·정책 변경 | `job.create`, `job.cancel`, `schedule.create`, `backup_policy.put` (params의 `via`) |
 

@@ -112,7 +112,8 @@ type WebConfig struct {
 	KeyFile  string `yaml:"key_file"`
 	// ServerNames are the names operators type in the browser (default: server_names).
 	ServerNames []string `yaml:"server_names"`
-	// SessionIdle ends a session after this long without a request (default 30m).
+	// SessionIdle ends a session after this long without a request; 0 (the default) never
+	// does (docs/webui.md 4.5).
 	SessionIdle Duration `yaml:"session_idle"`
 	// SessionMax ends a session this long after login (default 12h).
 	SessionMax Duration `yaml:"session_max"`
@@ -135,8 +136,8 @@ func (w WebConfig) validate() error {
 	if (w.CertFile == "") != (w.KeyFile == "") {
 		return errors.New("web.cert_file and web.key_file go together")
 	}
-	if w.SessionIdle <= 0 || w.SessionMax < w.SessionIdle {
-		return errors.New("web.session_idle must be positive and not longer than web.session_max")
+	if w.SessionIdle < 0 || w.SessionMax <= 0 || w.SessionMax < w.SessionIdle {
+		return errors.New("web.session_idle must be 0 (no idle limit) or positive and not longer than web.session_max")
 	}
 	for _, p := range w.TrustedProxies {
 		if net.ParseIP(p) == nil {
@@ -185,7 +186,7 @@ func Default() Config {
 		OfflineAfter:      Duration(5 * time.Minute),
 		MonitorInterval:   Duration(30 * time.Second),
 		RetentionInterval: Duration(24 * time.Hour),
-		Web:               WebConfig{SessionIdle: Duration(30 * time.Minute), SessionMax: Duration(12 * time.Hour)},
+		Web:               WebConfig{SessionMax: Duration(12 * time.Hour)},
 		Maintenance:       MaintenanceConfig{Default: change.DefaultWindow},
 		Datadog:           DatadogConfig{Site: "datadoghq.com"},
 		Store: StoreConfig{

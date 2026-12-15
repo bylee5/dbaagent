@@ -40,7 +40,10 @@ func OpenMySQL(ctx context.Context, dsn string) (*MySQL, error) {
 		return nil, fmt.Errorf("metadata DB: %w", err)
 	}
 	m := &MySQL{db: db}
-	if err := m.migrate(ctx); err != nil {
+	// The caller's deadline covers connecting only. A migration cut off between its DDL
+	// (which commits at once) and its schema_migrations row would fail on every later start,
+	// so migrations run to the end however slow the server is.
+	if err := m.migrate(context.WithoutCancel(ctx)); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}

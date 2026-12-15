@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.25 (2026-12-11)
+- 상태: 초안 v0.5.26 (2026-12-15)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.26 | **웹 로그인 규칙 완화**([webui.md](webui.md) 4.3·4.5·4.6): 비밀번호는 비어 있지만 않으면 된다(길이 제한 없음, ID와 같아도 됨). 임시 비밀번호는 ID와 같다. 비밀번호·TOTP 실패로 계정을 잠그지 않는다(`web.lock` 없음, IP별 1분 10회 제한은 유지). 유휴 로그아웃 없음(`session_idle` 기본 0), 최대 수명 12시간은 유지 |
 | v0.5.25 | **서버 유지관리**([server-maintenance.md](server-maintenance.md)): 서버 상세에 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용` / `다음 유지관리 시간에 적용`, 예약 취소), 백업 카드. agent 인벤토리에 저장소별 버전 목록(`versions`)을 실어 버전 목록이 바로 뜬다(최신·권장·사용 중 서버 수). 패키지·저장소마다 **권장 버전**(모든 env admin). **자동 마이너 업그레이드**(기본 꺼짐, env 기본값 + 서버별): 권장 버전이 있는 도구·exporter·모니터링·agent를 유지관리 시간 1시간 전에 예약, dev → stg(3일) → prod(6일), 실패하면 전체 멈춤. 엔진은 나중. 유지관리 시간에 요일(`sat 03:00-06:00`). API `/v1/agents/{host}/maintenance·versions·auto-upgrade`, `/v1/recommendations`, `/v1/auto-upgrade`, dbactl `recommend`·`auto-upgrade`. 메타DB 0015 |
 | v0.5.24 | **패키지 화면·롤아웃**([package-view.md](package-view.md)): 서버 목록 패키지 보기(서버 × 패키지), 패키지 목록·상세, 패키지 하나를 여러 서버에 거는 **롤아웃**(= 서버별 change 묶음, 기본 동시 1대·실패 시 나머지 취소·env 순서 dev → stg → prod, prod가 있으면 `prod` 입력). 롤아웃에서는 엔진 설치·삭제·중지를 막는다. 웹 `변경` 메뉴(`/changes`), 서버 목록 여러 대 업데이트는 롤아웃 확인 화면으로. 웹 `POST /v1/jobs`는 backup·restore·restore_test·pkg_versions만(패키지 작업은 change·롤아웃으로, 예약은 그대로). catalog에 mysqltop·mongodbtop(도구), **datadog-agent**(모니터링: API 키는 controller vault에 하나, site는 `datadog.site` 하나, 설치·업그레이드 Job 동안만 agent에 내줌, conf.d는 관리하지 않음). API `/v1/rollouts`, `/v1/datadog`, dbactl `rollout`·`datadog`. 메타DB 0013(rollouts)·0014(global_secrets) |
 | v0.5.23 | **서버 수정**([server-edit.md](server-edit.md)): 서버 한 대의 프로그램마다 설치·업그레이드·삭제·중지·시작을 골라 **change** 하나로 즉시 또는 그 서버의 유지관리 시간(기본 매일 03:00-06:00 KST, 서버마다 바꿈)에 실행한다. 단계는 정해진 순서로 하나씩, 앞 단계가 실패하면 나머지는 취소. 새 Job `tool_install`·`tool_remove`·`exporter_remove`·`service`·`engine_remove`(5.1), `exporter_install`이 mysqld_exporter·mongodb_exporter도 설치, `pkg_versions`가 여러 저장소를 한 번에. 의도한 중지는 인벤토리 `stopped`로 와서 문제·알림·http_sd에서 빠진다. API `/v1/changes`, `PUT /v1/agents/{host}/maintenance`, dbactl `change`·`agent maintenance`, 웹 서버 상세·수정·요약·진행 화면. 메타DB 0012 |
@@ -162,10 +163,10 @@
   - sudo로 root가 되어 실행하면 `SUDO_USER`가 아니라 root로 인식된다. root는 역할 매핑이 없으면 거부한다.
 - 역할은 `viewer`, `operator`, `admin`. 역할은 **환경별로** 줄 수 있다(예: dev는 operator, prod는 viewer). `user_roles`의 `user_id`는 OS 사용자 이름이다.
 - 웹 UI(M7)는 별도 HTTPS 리스너와 **controller 자체 계정**(D19)으로 연다. 이때도 unix socket 경로는 그대로 둔다. 상세 설계는 [webui.md](webui.md)에 있다.
-  - 계정: ID는 운영자의 OS 사용자 이름과 같게 둔다. 그래서 `user_roles`를 dbactl과 함께 쓰고, 감사 로그에 같은 사람으로 남는다. 계정 생성·잠금 해제·비밀번호 초기화는 admin이 dbactl로 한다(`dbactl web user add|reset|disable`). 처음 받은 임시 비밀번호는 첫 로그인 때 바꿔야 한다.
-  - 비밀번호: 메타DB에 argon2id 해시로만 저장한다. 12자 이상. 5회 연속 실패하면 15분 잠근다.
+  - 계정: ID는 운영자의 OS 사용자 이름과 같게 둔다. 그래서 `user_roles`를 dbactl과 함께 쓰고, 감사 로그에 같은 사람으로 남는다. 계정 생성·비밀번호 초기화는 admin이 dbactl로 한다(`dbactl web user add|reset|disable`). 임시 비밀번호는 ID와 같고, 첫 로그인 때 새 비밀번호를 정한다(ID 그대로도 된다).
+  - 비밀번호: 메타DB에 argon2id 해시로만 저장한다. 비어 있지만 않으면 된다. 실패해도 계정을 잠그지 않는다(IP별 속도 제한만).
   - OTP: **TOTP(RFC 6238) 필수**. 첫 로그인 때 등록하고, 등록 전에는 다른 화면을 쓸 수 없다. TOTP 비밀은 vault master key로 암호화해 저장한다(3.5.5). 기기를 잃으면 admin이 초기화한다.
-  - 세션: HttpOnly·Secure 쿠키, 유휴 30분, 최대 12시간. 로그인 성공·실패, 잠금, 초기화는 감사 로그에 남긴다.
+  - 세션: HttpOnly·Secure 쿠키, 유휴 로그아웃 없음(기본), 최대 12시간. 로그인 성공·실패, 초기화는 감사 로그에 남긴다.
   - 권한은 dbactl과 같다: `viewer`·`operator`·`admin`을 환경별로 매핑하고, 위험 작업은 `confirm=<hostname>` 입력과 감사 로그를 똑같이 요구한다(3.6).
   - `secret get`(비밀 조회)은 웹에서 제공하지 않는다. dbactl로만 한다.
   - **스크린샷 테스트**: e2e 테스트(`test/e2e`)가 headless Chrome(Go의 chromedp, D1)으로 화면마다 스크린샷을 찍는다. 참고용이며 픽셀 비교로 테스트를 실패시키지는 않는다.
