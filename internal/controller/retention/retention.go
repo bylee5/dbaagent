@@ -161,3 +161,28 @@ func ConfigHistory(objs []Object, days int, now time.Time, referenced map[string
 	}
 	return out
 }
+
+// WithChains adds to keep the backups the kept incremental ones apply on (their parents up to
+// the full backup, docs/backup-redesign.md 5): an incremental backup cannot be restored without
+// them.
+func WithChains(backups []api.Backup, keep map[string]bool) map[string]bool {
+	byID := make(map[string]api.Backup, len(backups))
+	for _, b := range backups {
+		byID[b.ID] = b
+	}
+	out := make(map[string]bool, len(keep))
+	for id := range keep {
+		for cur, n := id, 0; cur != "" && !out[cur] && n < 1000; n++ {
+			out[cur] = true
+			cur = byID[cur].Manifest.ParentID
+		}
+	}
+	return out
+}
+
+// ChildrenFirst orders backups to delete so that an incremental one goes before its parent.
+func ChildrenFirst(bs []api.Backup) []api.Backup {
+	out := append([]api.Backup(nil), bs...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Manifest.StartedAt.After(out[j].Manifest.StartedAt) })
+	return out
+}

@@ -860,13 +860,13 @@ func TestContractBackups(t *testing.T) {
 		if err := s.PutBackup(ctx, b3); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.MarkBackupDeleted(ctx, "b1", t0.Add(10*24*time.Hour)); err != nil {
+		if err := s.MarkBackupDeleted(ctx, "b1", t0.Add(10*24*time.Hour), "alice"); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.SetBackupVerified(ctx, "b2", t0.Add(30*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.MarkBackupDeleted(ctx, "nope", t0); !errors.Is(err, ErrNotFound) {
+		if err := s.MarkBackupDeleted(ctx, "nope", t0, "alice"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("delete missing: %v", err)
 		}
 		if got := ids(BackupFilter{Hostname: "db1", Status: api.BackupOK}); got != "b3,b2" {
@@ -920,6 +920,57 @@ func TestContractBackupPolicies(t *testing.T) {
 		}
 		if err := s.DeleteBackupPolicy(ctx, api.EnvProd, "db1", "mysql"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("delete twice: %v", err)
+		}
+	})
+}
+
+func TestContractStorages(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 15, 1, 2, 3, 0, time.UTC)
+		st := api.Storage{Name: "archive", Bucket: "b2", Region: "ap-northeast-2", Prefix: "dba/", SSE: "aws:kms", KMSKey: "k1",
+			Note: "long term", UpdatedBy: "alice", UpdatedAt: t0}
+		if err := s.PutStorage(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetStorage(ctx, "archive")
+		if err != nil || got != st {
+			t.Fatalf("get %+v %v", got, err)
+		}
+		st.Region = "us-east-1"
+		_ = s.PutStorage(ctx, st)
+		_ = s.PutStorage(ctx, api.Storage{Name: "a2", Bucket: "b3", Region: "r", UpdatedBy: "bob", UpdatedAt: t0})
+		list, err := s.ListStorages(ctx)
+		if err != nil || len(list) != 2 || list[0].Name != "a2" || list[1].Region != "us-east-1" {
+			t.Fatalf("list %+v %v", list, err)
+		}
+		if err := s.DeleteStorage(ctx, "a2"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteStorage(ctx, "a2"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("second delete %v", err)
+		}
+		if _, err := s.GetStorage(ctx, "a2"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("deleted get %v", err)
+		}
+
+		rows := []api.StorageUsage{{Target: "s3:default", Hostname: "db1", Engine: "mysql", Env: api.EnvProd, Backups: 3, Bytes: 300},
+			{Target: "local:/backup", Hostname: "db1", Engine: "mysql", Env: api.EnvProd, Backups: 2, Bytes: 200}}
+		if err := s.PutStorageUsage(ctx, "2026-12-14", rows); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutStorageUsage(ctx, "2026-12-15", rows[:1]); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutStorageUsage(ctx, "2026-12-15", []api.StorageUsage{{Target: "s3:default", Hostname: "db1", Engine: "mysql", Env: api.EnvProd, Backups: 4, Bytes: 400}}); err != nil {
+			t.Fatal(err)
+		}
+		u, err := s.ListStorageUsage(ctx, "2026-12-14")
+		if err != nil || len(u) != 3 || u[0].Day != "2026-12-14" || u[0].Target != "local:/backup" || u[2].Bytes != 400 {
+			t.Fatalf("usage %+v %v", u, err)
+		}
+		if u, _ := s.ListStorageUsage(ctx, "2026-12-15"); len(u) != 1 {
+			t.Fatalf("since %+v", u)
 		}
 	})
 }

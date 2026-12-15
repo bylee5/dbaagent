@@ -24,7 +24,8 @@ import (
 
 // Install installs a MongoDB server from an rpmbuilder repository as a single-member replica
 // set, creates the agent's accounts with escrowed passwords, escrows the keyFile, and installs
-// mongosh, the backup tools and mongodb_exporter (DESIGN 7.6).
+// mongodb_exporter (DESIGN 7.6). mongosh and the backup tools are installed on their own
+// (tool_install).
 type Install struct{ *Engine }
 
 type installPlan struct {
@@ -125,16 +126,6 @@ func (h Install) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 			return nil, err
 		}
 	}
-	if sh, _ := h.Pkg.Installed(ctx, ShellPackage); sh == nil {
-		s, err := h.latest(ctx, ShellRepo, ShellPackage)
-		if err != nil {
-			return nil, err
-		}
-		prog("installing "+s.String(), 0.1)
-		if err := h.Pkg.Install(ctx, ShellRepo, s); err != nil {
-			return nil, err
-		}
-	}
 
 	// mongod.conf before the first start: replica set, keyFile, authorization (DESIGN 7.6)
 	prog("configuring "+h.Paths.Conf, 0.15)
@@ -220,13 +211,15 @@ func (h Install) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		return nil, err
 	}
 
+	// an installed backup tool too old for this server is upgraded (D15); a missing one is not
+	// installed: tools are chosen on their own (docs/server-edit.md 3)
 	if pl.tool != nil {
-		prog("installing "+pl.tool.String()+" (backup tool, D15)", 0.65)
+		prog("upgrading "+pl.tool.String()+" (backup tool, D15)", 0.65)
 		if err := h.Pkg.Install(ctx, pl.rule.ToolRepo, *pl.tool); err != nil {
 			return nil, err
 		}
 	}
-	if t, _ := h.Pkg.Installed(ctx, pl.rule.ToolPackage); t != nil {
+	if t, _ := h.Pkg.Installed(ctx, pl.rule.ToolPackage); pl.rule.ToolPackage != "" && t != nil {
 		res.Tool = t.EVR()
 	}
 

@@ -27,7 +27,7 @@
 | mongodbtop | 도구 | MongoDB 서버 (새로 추가) |
 | datadog-agent | 모니터링 agent | 모든 서버 (새로 추가, 2.2) |
 
-- 열 순서는 위 표와 같다. 열이 많으므로 도구·exporter·모니터링을 묶음 머리로 나누고, 열 고르기로 숨길 수 있다. 엔진 2개는 "엔진" 열 하나로 합친다(한 서버에 엔진 하나).
+- 열 순서는 위 표와 같다. 열이 많으므로 도구·exporter·모니터링을 묶음 머리로 나누고, 열 고르기로 숨길 수 있다. 엔진은 mysql·mongodb 열을 따로 둔다(한 서버에 둘 다 있을 수 있다). 도구·exporter는 그 엔진이 설치된 서버에서만 칸이 생긴다.
 - 그 밖에 rpmbuilder에 있는 것(postgresql, clickhouse, prometheus, grafana 등)은 이 서버들(1차 MySQL·MongoDB DB 서버)에 설치하지 않으므로 넣지 않는다.
 
 ### 2.1 mysqltop, mongodbtop (도구)

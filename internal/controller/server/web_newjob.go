@@ -47,6 +47,8 @@ type newJobView struct {
 	User   string
 	CanAny bool
 	Moved  bool // a package job was asked for
+	// Storages are the named S3 storages a backup can go to
+	Storages []string
 }
 
 // newJobTypes are the jobs the new job page makes. Package jobs moved to the package and
@@ -83,22 +85,37 @@ func (s *Server) handleNewJobPage(w http.ResponseWriter, r *http.Request) {
 			v.CanAny = true
 		}
 	}
+	var sts []api.Storage
+	_ = s.apiGet(r, "/v1/storages", &sts)
+	for _, st := range sts {
+		if !st.Builtin {
+			v.Storages = append(v.Storages, st.Name)
+		}
+	}
 	var agents []api.Agent
 	_ = s.apiGet(r, "/v1/agents", &agents)
 	for _, a := range agents {
 		h := njHost{Host: a.Hostname, Env: a.Env, Offline: a.OfflineSince != nil}
-		if a.Inventory != nil && len(a.Inventory.Instances) > 0 {
-			in := a.Inventory.Instances[0]
-			h.Engine, h.Version, h.Repo = in.Engine, in.Version, engineRepo(in.Engine, in.Version)
+		if a.Inventory == nil || len(a.Inventory.Instances) == 0 {
+			v.Hosts = append(v.Hosts, h)
+			continue
 		}
-		v.Hosts = append(v.Hosts, h)
+		// one option per engine: a host may run MySQL and MongoDB side by side
+		for _, in := range a.Inventory.Instances {
+			he := h
+			he.Engine, he.Version, he.Repo = in.Engine, in.Version, engineRepo(in.Engine, in.Version)
+			v.Hosts = append(v.Hosts, he)
+		}
 	}
 	sort.Slice(v.Hosts, func(i, j int) bool {
 		a, b := v.Hosts[i], v.Hosts[j]
 		if a.Env != b.Env {
 			return envRank(a.Env) < envRank(b.Env)
 		}
-		return a.Host < b.Host
+		if a.Host != b.Host {
+			return a.Host < b.Host
+		}
+		return a.Engine < b.Engine
 	})
 	if v.Source == "" && (v.Type == policy.JobRestore || v.Type == policy.JobRestoreTest) {
 		v.Source = v.Host

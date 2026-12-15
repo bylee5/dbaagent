@@ -86,26 +86,18 @@ func stateOf(a api.Agent) state {
 	return st
 }
 
-func (st state) engine() string {
-	for _, e := range Engines {
-		if _, ok := st.pkgs[e]; ok {
-			return e
-		}
-	}
-	return ""
+// installed says whether the engine's server package is on the host.
+func (st state) installed(engine string) bool {
+	_, ok := st.pkgs[engine]
+	return ok
 }
 
-// Programs lists the server's programs for the edit table: the engine (installed, or both
-// engines when none is), dba-agent, and the tools and exporters that fit the engine.
+// Programs lists the server's programs for the edit table: every engine (a host may run MySQL
+// and MongoDB side by side), dba-agent, and the tools and exporters of the installed engines.
 func Programs(a api.Agent) []Program {
 	st := stateOf(a)
-	eng := st.engine()
 	var out []Program
-	engines := Engines
-	if eng != "" {
-		engines = []string{eng}
-	}
-	for _, e := range engines {
+	for _, e := range Engines {
 		p := Program{Name: e, Kind: KindEngine}
 		if pk, ok := st.pkgs[e]; ok {
 			in := st.instances[e]
@@ -131,7 +123,7 @@ func Programs(a api.Agent) []Program {
 	}
 	out = append(out, ag)
 	for _, t := range catalog.Tools {
-		if eng == "" || t.Engine != eng {
+		if !st.installed(t.Engine) {
 			continue
 		}
 		p := Program{Name: t.Package, Kind: KindTool, Engine: t.Engine, Repo: t.Repo}
@@ -150,7 +142,7 @@ func Programs(a api.Agent) []Program {
 		out = append(out, p)
 	}
 	for _, e := range catalog.Exporters {
-		if e.Engine != "" && e.Engine != eng {
+		if e.Engine != "" && !st.installed(e.Engine) {
 			continue
 		}
 		p := Program{Name: e.Name, Kind: KindExporter, Engine: e.Engine, Repo: e.Repo}
@@ -241,8 +233,7 @@ func Plan(h Host, items []api.ChangeItem) (steps []api.PlanStep, blocks []string
 		}
 		chosen[it.Program] = it
 	}
-	installingEngine := ""
-	removingEngine := ""
+	removingEngine := map[string]bool{}
 	for name, it := range chosen {
 		p, ok := progs[name]
 		if !ok {
@@ -253,21 +244,9 @@ func Plan(h Host, items []api.ChangeItem) (steps []api.PlanStep, blocks []string
 			block("%s: %s 할 수 없습니다%s", name, actionKo(it.Action), noteSuffix(p.Note))
 			continue
 		}
-		if p.Kind == KindEngine && it.Action == api.ActionInstall {
-			installingEngine = name
-		}
 		if p.Kind == KindEngine && it.Action == api.ActionRemove {
-			removingEngine = name
+			removingEngine[name] = true
 		}
-	}
-	installs := 0
-	for name, it := range chosen {
-		if p, ok := progs[name]; ok && p.Kind == KindEngine && it.Action == api.ActionInstall {
-			installs++
-		}
-	}
-	if installs > 1 {
-		block("엔진은 하나만 설치할 수 있습니다")
 	}
 
 	add := func(p Program, it api.ChangeItem, auto string) {
@@ -284,19 +263,15 @@ func Plan(h Host, items []api.ChangeItem) (steps []api.PlanStep, blocks []string
 		if !ok || !contains(p.Actions, it.Action) {
 			continue
 		}
-		if installingEngine != "" && p.Engine == installingEngine && it.Action == api.ActionInstall {
-			block("%s: %s 설치가 함께 설치합니다", name, installingEngine)
-			continue
-		}
-		if removingEngine != "" && p.Engine == removingEngine {
+		if removingEngine[p.Engine] {
 			if it.Action != api.ActionRemove {
-				block("%s: %s를 삭제하므로 함께 삭제됩니다", name, removingEngine)
+				block("%s: %s를 삭제하므로 함께 삭제됩니다", name, p.Engine)
 			}
 			continue // added below with the engine
 		}
 		add(p, it, "")
 	}
-	if removingEngine != "" {
+	for _, removingEngine := range sortedKeys(removingEngine) {
 		p := progs[removingEngine]
 		// a server that is down but was not stopped on purpose (it failed) is stopped too:
 		// the agent removes only a server stopped by a service job
@@ -333,7 +308,7 @@ func Plan(h Host, items []api.ChangeItem) (steps []api.PlanStep, blocks []string
 	}
 	for name, it := range chosen {
 		// a backup tool may go only with its engine
-		if t, ok := catalog.ToolByPackage(name); ok && t.Backup && it.Action == api.ActionRemove && removingEngine != t.Engine {
+		if t, ok := catalog.ToolByPackage(name); ok && t.Backup && it.Action == api.ActionRemove && !removingEngine[t.Engine] {
 			block("%s: 백업 도구는 엔진이 있는 동안 삭제할 수 없습니다", name)
 		}
 	}
@@ -529,4 +504,13 @@ func Command(host, when string, items []api.ChangeItem) string {
 		b.WriteString(" --allow-downgrade")
 	}
 	return b.String()
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

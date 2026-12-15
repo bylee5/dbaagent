@@ -30,6 +30,8 @@ type Mem struct {
 	compat   map[[2]string]api.CompatRule
 	backup   map[string]api.Backup
 	policy   map[[3]string]api.BackupPolicy
+	storages map[string]api.Storage
+	usage    []api.StorageUsage
 	webU     map[string]*WebUser
 	webS     map[string]WebSession
 }
@@ -729,12 +731,14 @@ func (m *Mem) DeleteCompat(_ context.Context, pkg, series string) error {
 func normBackup(b api.Backup) api.Backup {
 	b.RecordedAt = b.RecordedAt.UTC()
 	b.Manifest.StartedAt, b.Manifest.FinishedAt = b.Manifest.StartedAt.UTC(), b.Manifest.FinishedAt.UTC()
+	b.Kind = b.Manifest.KindOf()
 	return b
 }
 
 func (m *Mem) PutBackup(_ context.Context, b api.Backup) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	b.DeletedBy = m.backup[b.ID].DeletedBy
 	m.backup[b.ID] = normBackup(b)
 	return nil
 }
@@ -756,7 +760,8 @@ func (m *Mem) ListBackups(_ context.Context, f BackupFilter) ([]api.Backup, erro
 	for _, b := range m.backup {
 		mf := b.Manifest
 		if (f.Hostname != "" && mf.Hostname != f.Hostname) || (f.Env != "" && mf.Env != f.Env) ||
-			(f.Engine != "" && mf.Engine != f.Engine) || (f.Status != "" && b.Status != f.Status) {
+			(f.Engine != "" && mf.Engine != f.Engine) || (f.Status != "" && b.Status != f.Status) ||
+			(f.Kind != "" && b.Kind != f.Kind) {
 			continue
 		}
 		out = append(out, b)
@@ -773,7 +778,7 @@ func (m *Mem) ListBackups(_ context.Context, f BackupFilter) ([]api.Backup, erro
 	return out, nil
 }
 
-func (m *Mem) MarkBackupDeleted(_ context.Context, id string, at time.Time) error {
+func (m *Mem) MarkBackupDeleted(_ context.Context, id string, at time.Time, by string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, ok := m.backup[id]
@@ -781,7 +786,7 @@ func (m *Mem) MarkBackupDeleted(_ context.Context, id string, at time.Time) erro
 		return ErrNotFound
 	}
 	at = at.UTC()
-	b.Status, b.DeletedAt = api.BackupDeleted, &at
+	b.Status, b.DeletedAt, b.DeletedBy = api.BackupDeleted, &at, by
 	m.backup[id] = b
 	return nil
 }
@@ -887,4 +892,91 @@ func (m *Mem) GetGlobalSecret(_ context.Context, name string, version int) (Secr
 		return SecretRecord{}, ErrNotFound
 	}
 	return *best, nil
+}
+
+// ---------- storages ----------
+
+func (m *Mem) PutStorage(_ context.Context, st api.Storage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.storages == nil {
+		m.storages = map[string]api.Storage{}
+	}
+	st.UpdatedAt = st.UpdatedAt.UTC()
+	st.Note = truncate(st.Note, 500)
+	m.storages[st.Name] = st
+	return nil
+}
+
+func (m *Mem) GetStorage(_ context.Context, name string) (api.Storage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.storages[name]
+	if !ok {
+		return st, ErrNotFound
+	}
+	return st, nil
+}
+
+func (m *Mem) ListStorages(_ context.Context) ([]api.Storage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.Storage
+	for _, st := range m.storages {
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *Mem) DeleteStorage(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.storages[name]; !ok {
+		return ErrNotFound
+	}
+	delete(m.storages, name)
+	return nil
+}
+
+func (m *Mem) PutStorageUsage(_ context.Context, day string, rows []api.StorageUsage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.usage[:0:0]
+	for _, r := range m.usage {
+		if r.Day != day {
+			kept = append(kept, r)
+		}
+	}
+	for _, r := range rows {
+		r.Day = day
+		kept = append(kept, r)
+	}
+	m.usage = kept
+	return nil
+}
+
+func (m *Mem) ListStorageUsage(_ context.Context, since string) ([]api.StorageUsage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []api.StorageUsage
+	for _, r := range m.usage {
+		if r.Day >= since {
+			out = append(out, r)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Day != b.Day {
+			return a.Day < b.Day
+		}
+		if a.Target != b.Target {
+			return a.Target < b.Target
+		}
+		if a.Hostname != b.Hostname {
+			return a.Hostname < b.Hostname
+		}
+		return a.Engine < b.Engine
+	})
+	return out, nil
 }

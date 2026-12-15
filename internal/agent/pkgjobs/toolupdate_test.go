@@ -170,6 +170,30 @@ func TestToolUpdate(t *testing.T) {
 	_ = f
 }
 
+// TestReportsVersion: the version line is found past noise, a hotfix matches its x.y.z.
+func TestReportsVersion(t *testing.T) {
+	const sh = "Cannot set LC_ALL to locale en_US.UTF-8: No such file or directory\n" +
+		"mysqlsh   Ver 26.10.0 for Linux on x86_64 - for MySQL 26.10.0 (MySQL Community Server (GPL))\n"
+	for _, c := range []struct {
+		out, want string
+		ok        bool
+		line      string
+	}{
+		{sh, "26.10.0.1", true, "mysqlsh   Ver 26.10.0 for"},
+		{sh, "26.10.0", true, "mysqlsh   Ver 26.10.0 for"},
+		{sh, "26.10.1", false, "mysqlsh   Ver 26.10.0 for"},
+		{"mysqlsh Ver 8.4.13 for Linux", "8.4.1", false, "mysqlsh Ver 8.4.13"},
+		{"2.14.3\n", "2.14.3", true, "2.14.3"},
+		{"mongodump version: 100.20.1\ngit version: abc\n", "100.20.1", true, "mongodump version: 100.20.1"},
+		{"oops\n", "1.0.0", false, "oops"},
+	} {
+		line, ok := reportsVersion(c.out, c.want)
+		if ok != c.ok || !strings.HasPrefix(line, c.line) {
+			t.Errorf("%q want %s: %q %v", c.out, c.want, line, ok)
+		}
+	}
+}
+
 // TestToolUpdateWaitsForBackup: a backup tool is not replaced while the instance is held.
 func TestToolUpdateWaitsForBackup(t *testing.T) {
 	f := &toolPkg{

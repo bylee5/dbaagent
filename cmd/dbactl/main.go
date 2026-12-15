@@ -34,7 +34,7 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&socketPath, "socket", "/run/dba-controller/api.sock", "controller operator socket")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
-	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), changeCmd(), rolloutCmd(), datadogCmd(), recommendCmd(), autoUpgradeCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd(), restoreCmd(), configCmd(), webCmd(), auditCmd())
+	root.AddCommand(whoamiCmd(), agentCmd(), jobCmd(), scheduleCmd(), changeCmd(), rolloutCmd(), datadogCmd(), recommendCmd(), autoUpgradeCmd(), secretCmd(), vaultCmd(), roleCmd(), pkgCmd(), compatCmd(), backupCmd(), storageCmd(), restoreCmd(), configCmd(), webCmd(), auditCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		var e *opclient.Error

@@ -79,7 +79,8 @@ func (h restoreTest) asRestore(j api.Job, p api.RestoreTestParams) (api.Job, err
 		mode = api.RestoreInPlace
 	}
 	rp := api.RestoreParams{Engine: p.Engine, Mode: mode, BackupID: p.BackupID, SourceHost: p.SourceHost,
-		SourceEnv: p.SourceEnv, Until: p.Until, Threads: p.Threads}
+		SourceEnv: p.SourceEnv, Until: p.Until, Threads: p.Threads,
+		Location: p.Location, Storage: p.Storage, Resolved: p.Resolved, LocalPath: p.LocalPath}
 	raw, err := json.Marshal(rp)
 	if err != nil {
 		return j, err

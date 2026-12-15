@@ -30,6 +30,8 @@ type Collector struct {
 	Latest *Latest
 	// Stopped reports the services a service job stopped on purpose (nil: none).
 	Stopped func(program string) bool
+	// OldDirs finds the data directories restores moved aside (nil: not reported).
+	OldDirs func([]api.Instance) []api.OldDir
 }
 
 // Collect returns the current inventory. Lookups that fail are left out.
@@ -75,6 +77,9 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 	}
 	if c.Latest != nil {
 		inv.Available = c.available(ctx, installed)
+	}
+	if c.OldDirs != nil {
+		inv.OldDirs = c.OldDirs(inv.Instances)
 	}
 	return inv
 }

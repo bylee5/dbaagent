@@ -58,6 +58,7 @@ type serverRow struct {
 	ToolUpdates       []string // "mysql-shell → 9.1.0", "node_exporter → 1.9.1"
 	Engine            string   // engine of the first instance, "" when none
 	EngineLabel       string   // "mysql 8.4.13"
+	EngineVer         string   // "8.4.13"
 	Problems          []chip
 	Features          []chip
 	Available         []chip // installable tools and exporters
@@ -181,7 +182,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 		if inv != nil {
 			for _, in := range inv.Instances {
 				if row.Engine == "" {
-					row.Engine, row.EngineLabel = in.Engine, in.Engine+" "+shortEVR(in.Version)
+					row.Engine, row.EngineLabel, row.EngineVer = in.Engine, in.Engine+" "+shortEVR(in.Version), shortEVR(in.Version)
 				}
 				// an engine update within the installed major (the agent looks it up every 6h)
 				if p := packageOf(inv, in.Engine); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {

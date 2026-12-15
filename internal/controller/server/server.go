@@ -40,6 +40,7 @@ type Server struct {
 	// promToken enables the Prometheus listener (cfg.Prometheus.Listen) when set.
 	promToken string
 	ret       retentionState
+	storages  storageCache
 	// sourceGrants marks restore jobs whose first source read was audited
 	sourceGrants sync.Map
 	configSeen   sync.Map // config change keys already reported (DESIGN 8.2)

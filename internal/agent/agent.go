@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bylee5/dbaagent/internal/agent/bstore"
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
 	"github.com/bylee5/dbaagent/internal/agent/configwatch"
@@ -139,6 +140,14 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			saveLastBackup(cfg.StateDir, b)
 		}
 	}
+	// stores: the bucket, named storages and local directories (docs/backup-redesign.md 8);
+	// recordCopies reports a backup whose copies changed (no new backup: no metrics)
+	stores := &bstore.Opener{Default: bucket.open}
+	recordCopies := box.Record
+	storeJobs := bstore.Jobs{Stores: stores, Env: cfg.Env, Host: cfg.Hostname, Record: recordCopies}
+	runner.Register("backup_delete", bstore.Delete{Jobs: storeJobs})
+	runner.Register("backup_copy", bstore.CopyJob{Jobs: storeJobs})
+	runner.Register("storage_check", bstore.Check{Jobs: storeJobs})
 	cfgBox, err := newOutbox(filepath.Join(cfg.StateDir, "outbox-config"), func(ch api.ConfigChange) string {
 		return ch.DetectedAt.UTC().Format("20060102T150405.000000000Z") + "-" + ch.Engine
 	}, c.PostConfigChange, log)
@@ -162,18 +171,21 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			return err
 		}
 		install, update, backup, restore := engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}
-		schedule := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) {
+		schedule := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) *backupScheduler {
 			// a server stopped on purpose has no backups until it is started again
 			running := func() bool { return managed() && !stopped.Has(eng) }
-			scheds = append(scheds, &backupScheduler{engine: eng, env: cfg.Env, fetch: c.BackupPolicy,
+			sc := &backupScheduler{engine: eng, env: cfg.Env, fetch: c.BackupPolicy,
 				managed: running, file: policyFile(cfg.StateDir, eng), log: log,
-				run: func(ctx context.Context, p api.BackupPolicy) error {
-					if !cfg.Backup.Enabled() {
+				run: func(ctx context.Context, p api.BackupPolicy, level string) error {
+					bp := scheduledParams(p, level)
+					if bp.LocationOf() != api.LocationLocal && bp.Resolved == nil && !cfg.Backup.Enabled() {
 						return errors.New("no backup bucket in agent.yaml")
 					}
-					_, err := do(ctx, api.BackupParams{Engine: eng, Threads: p.Threads}, "", func(string, float64) {})
+					_, err := do(ctx, bp, "", func(string, float64) {})
 					return err
-				}})
+				}}
+			scheds = append(scheds, sc)
+			return sc
 		}
 
 		my := &mysqleng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: paths, TmpDir: tmp, Lock: &sync.Mutex{}}
@@ -181,11 +193,11 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		ship = &mysqleng.Shipper{Engine: my, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "binlog-shipped.json"), Log: log}
 		update[api.EngineMySQL] = mysqleng.Update{Engine: my, Pause: ship.Pause}
-		myBackup := mysqleng.Backup{Engine: my, Bucket: bucket.open,
+		myBackup := mysqleng.Backup{Engine: my, Bucket: bucket.open, Stores: stores, RecordCopy: recordCopies, Log: log,
 			Env: cfg.Env, Host: cfg.Hostname, Record: record, Config: configRef(watch, api.EngineMySQL), ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
 		backup[api.EngineMySQL] = myBackup
-		schedule(api.EngineMySQL, my.Managed, myBackup.Do)
-		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open, Source: source.open,
+		ship.Enabled = schedule(api.EngineMySQL, my.Managed, myBackup.Do).pitr
+		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open, Stores: stores, Source: source.open,
 			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}
 		engines = append(engines, my.Detect)
 
@@ -198,11 +210,12 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		oplogShip = &mongoeng.Shipper{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "oplog-shipped.json"), Every: cfg.OplogEvery, Log: log}
 		update[api.EngineMongoDB] = mongoeng.Update{Engine: mg, Pause: oplogShip.Pause}
-		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Record: record,
+		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Stores: stores, RecordCopy: recordCopies, Log: log,
+			Env: cfg.Env, Host: cfg.Hostname, Record: record,
 			Config: configRef(watch, api.EngineMongoDB)}
 		backup[api.EngineMongoDB] = mgBackup
-		schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do)
-		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
+		oplogShip.Enabled = schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do).pitr
+		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Stores: stores, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
 		engines = append(engines, mg.Detect)
 
 		if watch != nil {
@@ -261,7 +274,17 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			log.Error("metrics listener", "addr", cfg.MetricsListen, "err", err)
 		}
 	}
-	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has}
+	oldDirs := &bstore.OldDirs{}
+	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has, OldDirs: oldDirs.Find}
+	runner.Register("restore_cleanup", bstore.Cleanup{Dirs: oldDirs, Instances: func(ctx context.Context) []api.Instance {
+		var out []api.Instance
+		for _, detect := range engines {
+			if in := detect(ctx); in != nil {
+				out = append(out, *in)
+			}
+		}
+		return out
+	}})
 	if pkg != nil {
 		col.Latest = &inventory.Latest{Pkg: pkg}
 	}
@@ -514,6 +537,13 @@ func (s *sourceOpener) open(ctx context.Context, jobID string) (*s3store.Store, 
 		return nil, nil, nil, err
 	}
 	return st, acc.Env(), release, nil
+}
+
+// scheduledParams are the params of a scheduled backup of level (full or incremental).
+func scheduledParams(p api.BackupPolicy, level string) api.BackupParams {
+	return api.BackupParams{Engine: p.Engine, Threads: p.Threads, Kind: api.BackupAuto, Method: p.Method, Level: level,
+		Location: p.Location, Storage: p.Storage, Resolved: p.Resolved, LocalPath: p.LocalPath, LocalKeep: p.LocalKeep,
+		IncrMax: p.IncrMax}
 }
 
 // bucketOpener connects to the backup bucket on first use and keeps the client.

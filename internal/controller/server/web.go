@@ -43,6 +43,7 @@ const (
 // /v1/rollouts, docs/package-view.md 4), not one by one.
 var webJobTypes = map[string]bool{
 	policy.JobBackup: true, policy.JobRestore: true, policy.JobRestoreTest: true, policy.JobPkgVersions: true,
+	policy.JobStorageCheck: true, policy.JobRestoreCleanup: true,
 }
 
 // packageJobTypes are the jobs the new job page used to make; asked for, it points to the
@@ -89,6 +90,13 @@ var webAPI = []string{
 	"DELETE /v1/recommendations/{program}/{repo}",
 	"GET /v1/backups",
 	"GET /v1/backups/{id}",
+	"DELETE /v1/backups/{id}",
+	"POST /v1/backups/{id}/copy",
+	"GET /v1/storages",
+	"GET /v1/storages/usage",
+	"PUT /v1/storages",
+	"DELETE /v1/storages/{name}",
+	"POST /v1/restores/plan",
 	"GET /v1/pitr",
 	"GET /v1/backup-policies",
 	"GET /v1/backup-policies/effective",
@@ -550,18 +558,25 @@ func (l *ipLimiter) sweep(now time.Time) {
 // ---------- rendering ----------
 
 var templateFuncs = template.FuncMap{
-	"since":     func(t time.Time) string { return humanSince(time.Since(t)) },
-	"when":      whenKST,
-	"utc":       func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
-	"kst":       func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
-	"dur":       func(a, b time.Time) string { return longDur(b.Sub(a)) },
-	"bytes":     humanBytes,
-	"list":      func(v ...int) []int { return v },
-	"actionKo":  change.ActionKo,
-	"changeKo":  changeKo,
-	"rolloutKo": rolloutKo,
-	"shortEVR":  shortEVR,
-	"pkgURL":    packageURL,
+	"since":      func(t time.Time) string { return humanSince(time.Since(t)) },
+	"when":       whenKST,
+	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
+	"kst":        func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
+	"dur":        func(a, b time.Time) string { return longDur(b.Sub(a)) },
+	"bytes":      humanBytes,
+	"list":       func(v ...int) []int { return v },
+	"actionKo":   change.ActionKo,
+	"changeKo":   changeKo,
+	"rolloutKo":  rolloutKo,
+	"jobKo":      jobKo,
+	"backupKo":   backupKo,
+	"copyName":   func(c api.ManifestCopy) string { return copyLabel(c) },
+	"stateClass": stateClass,
+	"ver":        verChip,
+	"verTo":      verToChip,
+	"verText":    verText,
+	"shortEVR":   shortEVR,
+	"pkgURL":     packageURL,
 	"short": func(s string, n int) string {
 		if len(s) > n {
 			return s[:n]

@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.26 (2026-12-15)
+- 상태: 초안 v0.5.28 (2026-12-15)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.28 | **백업 재설계 2~5단계**([backup-redesign.md](backup-redesign.md) 16). **저장 위치**: 백업마다 S3(기본 버킷 또는 이름 붙인 S3 저장소)·로컬(`/backup`)·둘 다. 사본은 manifest `copies`에 위치별로 남고, S3 사본은 controller가, 로컬 사본은 agent가 지운다(최근 `local_keep`개 사슬 정리, `backup_delete` Job). `S3로 복사`(`backup_copy`), 접근 확인(`storage_check`). 이름 붙인 저장소는 `storages` 표(모든 env admin), 일별 사용량은 `storage_usage`(보존 작업이 기록). binlog·oplog는 계속 기본 버킷. **물리 백업**(MySQL, Percona XtraBackup 8.4, `percona-xtrabackup-84`): xbstream + zstd를 10 GiB 조각으로, 증분은 LSN 사슬(`incr_cron`, `incr_max` 기본 13). 보존은 남는 증분의 앞 사슬을 함께 남긴다. 복구는 사슬을 풀고 prepare한 뒤 move-back, 옛 datadir는 옆에 남긴다. **복구 화면**(`/restore`): 3단계, controller 사전 확인(`POST /v1/restores/plan`, dbactl `restore run --plan`), 복구 이력, 옛 데이터 디렉터리 지우기(`restore_cleanup`). **스토리지 화면**(`/storage`). 메타DB 0017 |
+| v0.5.27 | **백업 재설계 1단계**([backup-redesign.md](backup-redesign.md) 14): 자동·수동 백업 구분(수동은 Job, 메모 필수, 보존 없음, `DELETE /v1/backups/{id}`로 직접 삭제·prod는 admin). 백업 설정은 서버별이고 기본은 자동 백업·PITR 모두 끔(env 행 없음, 마이그레이션 0016이 기존 서버에 지금 쓰던 값을 옮김: D3). PITR은 설정의 별도 스위치로 binlog·oplog 전송을 켜고 끈다. prod에서 끄려면 admin. 물리 백업·증분은 설정 항목만 있고 XtraBackup 패키지가 준비될 때까지 거부한다. **한 서버에 엔진 여러 개**([server-edit.md](server-edit.md) 3): MySQL과 MongoDB를 한 서버에 함께 설치할 수 있고, 설치된 엔진마다 도구·exporter를 설치할 수 있다. 패키지 화면은 엔진마다 열을 둔다. **엔진 설치는 도구(mysql-shell, mongodb-tools, mongosh)를 함께 설치하지 않는다**(D15 변경): 도구는 서버 수정에서 따로 설치하고, 백업 도구가 없으면 백업·복구 Job이 사전 확인에서, 자동 백업 켜기가 저장할 때 거부된다 |
 | v0.5.26 | **웹 로그인 규칙 완화**([webui.md](webui.md) 4.3·4.5·4.6): 비밀번호는 비어 있지만 않으면 된다(길이 제한 없음, ID와 같아도 됨). 임시 비밀번호는 ID와 같다. 비밀번호·TOTP 실패로 계정을 잠그지 않는다(`web.lock` 없음, IP별 1분 10회 제한은 유지). 유휴 로그아웃 없음(`session_idle` 기본 0), 최대 수명 12시간은 유지 |
 | v0.5.25 | **서버 유지관리**([server-maintenance.md](server-maintenance.md)): 서버 상세에 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용` / `다음 유지관리 시간에 적용`, 예약 취소), 백업 카드. agent 인벤토리에 저장소별 버전 목록(`versions`)을 실어 버전 목록이 바로 뜬다(최신·권장·사용 중 서버 수). 패키지·저장소마다 **권장 버전**(모든 env admin). **자동 마이너 업그레이드**(기본 꺼짐, env 기본값 + 서버별): 권장 버전이 있는 도구·exporter·모니터링·agent를 유지관리 시간 1시간 전에 예약, dev → stg(3일) → prod(6일), 실패하면 전체 멈춤. 엔진은 나중. 유지관리 시간에 요일(`sat 03:00-06:00`). API `/v1/agents/{host}/maintenance·versions·auto-upgrade`, `/v1/recommendations`, `/v1/auto-upgrade`, dbactl `recommend`·`auto-upgrade`. 메타DB 0015 |
 | v0.5.24 | **패키지 화면·롤아웃**([package-view.md](package-view.md)): 서버 목록 패키지 보기(서버 × 패키지), 패키지 목록·상세, 패키지 하나를 여러 서버에 거는 **롤아웃**(= 서버별 change 묶음, 기본 동시 1대·실패 시 나머지 취소·env 순서 dev → stg → prod, prod가 있으면 `prod` 입력). 롤아웃에서는 엔진 설치·삭제·중지를 막는다. 웹 `변경` 메뉴(`/changes`), 서버 목록 여러 대 업데이트는 롤아웃 확인 화면으로. 웹 `POST /v1/jobs`는 backup·restore·restore_test·pkg_versions만(패키지 작업은 change·롤아웃으로, 예약은 그대로). catalog에 mysqltop·mongodbtop(도구), **datadog-agent**(모니터링: API 키는 controller vault에 하나, site는 `datadog.site` 하나, 설치·업그레이드 Job 동안만 agent에 내줌, conf.d는 관리하지 않음). API `/v1/rollouts`, `/v1/datadog`, dbactl `rollout`·`datadog`. 메타DB 0013(rollouts)·0014(global_secrets) |
@@ -59,7 +61,7 @@
 | D12 | MSSQL은 **Windows 전용** | SQL Server for Linux는 AL2023 미지원 |
 | D13 | controller와 메타DB(MySQL 8.4)는 **EC2**에 둔다. 메타DB도 dba-agent가 관리한다(자체 적용) | |
 | D14 | agent ↔ controller 인증은 **mTLS**(내부 CA)로 한다. 공유 keyfile 방식은 쓰지 않는다 | 서버별 차단, 탈취 범위 제한 |
-| D15 | **백업할 수 없는 버전은 설치하지 않는다.** 서버 버전과 호환되는 백업 도구(mysqlsh, mongodb-tools)가 저장소에 없으면 install, update, major_upgrade를 사전 확인 단계에서 거부한다 | 백업 없는 운영 서버 방지 |
+| D15 | **설치된 백업 도구는 서버 버전을 따라간다.** 백업 도구(mysqlsh, mongodb-tools)가 설치된 서버에서는 호환되는 도구가 저장소에 없으면 update, major_upgrade를 사전 확인 단계에서 거부하고, 낮은 도구는 함께 올린다. 엔진 설치는 도구를 설치하지 않는다(v0.5.27): 도구는 서버 수정에서 따로 설치하고, 도구가 없으면 백업·복구 Job과 자동 백업 켜기를 거부한다. 물리 백업은 XtraBackup 8.4(`percona-xtrabackup-84`)가 있어야 하고 MySQL 8.4 서버에만 쓴다(v0.5.28) | 백업 없는 운영 서버 방지 |
 | D16 | RPO/RTO 기본 목표는 8.1의 표를 따른다 | |
 | D17 | KMS를 쓰지 않는다. vault master key는 controller의 파일로 관리한다(3.5.5) | KMS 사용 불가 |
 | D18 | 환경 이름은 **`prod` / `stg` / `dev`** 세 가지로 고정한다(3.6) | 경로, IAM, 라벨, 안전 규칙의 기준 |
@@ -509,7 +511,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
    - `dba_agent`, `exporter`, `datadog` 계정 생성과 권한 부여
    - 이후 agent는 root로 접속하지 않는다.
 7. 로컬 파일을 쓴다(3.5.2). root 비밀번호는 로컬에 쓰지 않는다.
-8. `mysql-shell`(저장소 `mysqlsh`), `mysqld-exporter`를 설치하고 패키지의 `/etc/mysqld-exporter/my.cnf`(소유자·권한 유지)에 exporter 계정을 쓴 뒤 재시작한다. Datadog 설정 파일은 Datadog 연동 때 추가한다.
+8. `mysqld-exporter`를 설치하고(백업 도구 `mysql-shell`은 설치하지 않는다: `tool_install`로 따로) 패키지의 `/etc/mysqld-exporter/my.cnf`(소유자·권한 유지)에 exporter 계정을 쓴 뒤 재시작한다. Datadog 설정 파일은 Datadog 연동 때 추가한다.
 9. binlog 수집은 agent가 상주 루프로 하므로 따로 시작하지 않는다(7.4). `no_binlog`면 binlog를 켜지 않고 PITR도 없다.
 
 구현 메모 (M3)
@@ -599,8 +601,8 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 - 다른 env의 백업(prod → stg)은 controller를 거쳐 읽는다(3.4, v0.5.15). 권한: prod 백업을 비prod에 넣으려면 admin, 비prod 백업은 prod에 넣을 수 없다(3.6 환경별 안전 규칙). 같은 env의 다른 호스트 백업은 agent 자신의 역할로 읽는다.
 
 ### 7.6 MongoDB install (단일 멤버 replica set)
-1. 사전 확인: **호환되는 mongodb-tools가 저장소에 있는지(D15)**.
-2. `.repo`를 배치하고 `dnf install mongodb-<NEVRA> mongosh mongodb-tools`를 실행한다.
+1. 사전 확인: 데이터 디렉터리·포트. 도구는 확인하지 않는다(D15).
+2. `.repo`를 배치하고 `dnf install mongodb-<NEVRA>`를 실행한다. mongosh·mongodb-tools는 `tool_install`로 따로 설치한다.
 3. agent가 keyFile(756바이트 base64)과 계정 비밀번호를 만들어 **escrow에 먼저 올리고** 로컬(3.5.2)에 저장한다. escrow에 실패하면 설치를 중단한다.
 4. mongod.conf 확인: rpmbuilder의 `common/mongod.conf`에 `replication.replSetName: rs0`과 `security.keyFile: /etc/mongodb/keyfile`이 **기본으로 들어간다**. agent는 이 값이 있는지 확인하고 keyFile을 둔다(`mongod:mongod 0400`).
    - keyFile이 없으면 mongod가 기동하지 않으므로 **rpm 설치 직후 mongod를 자동으로 기동하면 안 된다.**
@@ -615,7 +617,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 - rpmbuilder 패키지(v0.4의 Q4 반영)가 replSetName `rs0`, keyFile, authorization을 기본으로 넣고, `%post`에서 keyFile을 만들며 mongod를 기동하지 않는다. agent는 값이 없을 때만 채운다. keyFile은 새로 만들지 않고 **패키지가 만든 값을 escrow**한다(`mongodb.keyfile`).
 - 멤버 이름은 OS 호스트명(`<hostname>:<port>`)이다. replica set은 자기 자신이 아닌 멤버를 거부하므로, `net.bindIp`를 주지 않으면 호스트명의 주소를 패키지 기본값 `127.0.0.1`에 덧붙인다. 지정한 `net.bindIp`에 그 주소가 없으면 거부한다.
 - agent는 Go 드라이버(`go.mongodb.org/mongo-driver/v2`)로 `127.0.0.1`에 직접 접속한다. localhost exception으로 `replSetInitiate` → `dba_admin` 생성, 그다음 `dba_admin`으로 `dba_oplog_replay` 역할과 나머지 계정을 만든다.
-- mongosh는 `mongosh2` 저장소의 최신을 설치한다(agent는 쓰지 않음, 운영자용). exporter env 파일은 패키지 파일(0640 root:mongodb_exporter)의 `MONGODB_URI` 줄만 바꾼다.
+- mongosh는 agent가 쓰지 않는 운영자용 도구로, 필요하면 서버 수정에서 설치한다. exporter env 파일은 패키지 파일(0640 root:mongodb_exporter)의 `MONGODB_URI` 줄만 바꾼다.
 - 백업 도구 호환 규칙(6.3)이 없으면 거부한다. 관리 중이거나 dbPath가 비어 있지 않아도 거부한다.
 
 ### 7.7 MongoDB update (같은 메이저)
@@ -714,6 +716,8 @@ backup_id = 20261208T030000Z-<short_uuid>
 - 전제 조건: 데이터 볼륨 gp3 처리량은 load 속도에 직접 영향을 준다(권장 500MB/s 이상). install의 사전 확인에서 경고한다.
 
 ### 8.2 엔진 설정 파일 이력 (M6)
+
+> 웹 메뉴 이름은 "conf 백업"으로 바뀌었다. 모든 패키지의 conf 파일·서버별 정책·저장 위치·복원으로 넓히는 재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(v0.2 결정, 미구현). 새 서버는 기본 꺼짐.
 
 엔진 설정 파일을 매일 보관하고, 언제 무엇이 바뀌었는지 추적한다. 복구할 때 "그 백업을 뜰 때의 설정"을 찾을 수 있게 한다.
 

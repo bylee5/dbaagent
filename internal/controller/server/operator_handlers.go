@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -65,6 +66,13 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/compat/{pkg}/{series}", s.handleDeleteCompat)
 	mux.HandleFunc("GET /v1/backups", s.handleListBackups)
 	mux.HandleFunc("GET /v1/backups/{id}", s.handleGetBackup)
+	mux.HandleFunc("DELETE /v1/backups/{id}", s.handleDeleteBackup)
+	mux.HandleFunc("POST /v1/backups/{id}/copy", s.handleCopyBackup)
+	mux.HandleFunc("GET /v1/storages", s.handleListStorages)
+	mux.HandleFunc("GET /v1/storages/usage", s.handleStorageUsage)
+	mux.HandleFunc("PUT /v1/storages", s.handlePutStorage)
+	mux.HandleFunc("DELETE /v1/storages/{name}", s.handleDeleteStorage)
+	mux.HandleFunc("POST /v1/restores/plan", s.handleRestorePlan)
 	mux.HandleFunc("GET /v1/pitr", s.handlePITR)
 	mux.HandleFunc("GET /v1/backup-policies", s.handleListBackupPolicies)
 	mux.HandleFunc("GET /v1/backup-policies/effective", s.handleEffectiveBackupPolicy)
@@ -219,9 +227,19 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params, err := s.prepareParams(ctx, req.Type, a.Env, req.Params)
+	if err == nil {
+		params, err = s.prepareStorageParams(ctx, req.Type, a, params)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if req.Type == policy.JobBackup {
+		var bp api.BackupParams
+		if json.Unmarshal(params, &bp) != nil || bp.Note == "" {
+			writeErr(w, http.StatusBadRequest, errNoNote.Error())
+			return
+		}
 	}
 	now := s.now()
 	j := api.Job{

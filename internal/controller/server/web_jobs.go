@@ -22,10 +22,10 @@ const jobsPerPage = 50
 // Job state groups of the state facet.
 var jobStateGroups = []struct{ Key, Label, Class string }{
 	{"active", "실행 중", "t-run"},
-	{"pending", "PENDING", ""},
-	{"succeeded", "SUCCEEDED", ""},
-	{"failed", "FAILED·ROLLED_BACK", "t-bad"},
-	{"ended", "CANCELED·EXPIRED", ""},
+	{"pending", "대기", ""},
+	{"succeeded", "성공", ""},
+	{"failed", "실패·롤백됨", "t-bad"},
+	{"ended", "취소됨·만료", ""},
 }
 
 func jobStateGroup(s api.JobState) string {
@@ -288,7 +288,7 @@ func jobDetail(d api.JobDetail, operator bool) *jobDetailView {
 	}
 	order := []api.JobState{api.JobPending, api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck}
 	for i, st := range order {
-		step := jobStep{Label: string(st)}
+		step := jobStep{Label: jobKo(st)}
 		at, ok := reached[st]
 		if ok {
 			step.Class = "ok"
@@ -311,7 +311,7 @@ func jobDetail(d api.JobDetail, operator bool) *jobDetailView {
 		v.Steps = append(v.Steps, step)
 	}
 	if j.State.Terminal() {
-		v.Steps = append(v.Steps, jobStep{Label: string(j.State), Class: stateClass(j.State)})
+		v.Steps = append(v.Steps, jobStep{Label: jobKo(j.State), Class: stateClass(j.State)})
 	}
 	v.Context = jobContext(j)
 	v.Params = prettyJSON(j.Params)
@@ -324,7 +324,7 @@ func logLine(e api.JobEvent) string {
 	b.WriteString(e.Time.In(kstZone).Format("15:04:05"))
 	b.WriteString(" ")
 	if e.State != "" {
-		b.WriteString(string(e.State))
+		b.WriteString(jobKo(e.State))
 		b.WriteString("  ")
 	}
 	b.WriteString(e.Message)

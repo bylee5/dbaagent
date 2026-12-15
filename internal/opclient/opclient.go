@@ -223,13 +223,13 @@ func (c *Client) DeleteCompat(ctx context.Context, pkg, series string) error {
 
 // BackupQuery narrows ListBackups.
 type BackupQuery struct {
-	Host, Env, Engine, Status string
-	Limit                     int
+	Host, Env, Engine, Status, Kind string
+	Limit                           int
 }
 
 func (c *Client) ListBackups(ctx context.Context, q BackupQuery) ([]api.Backup, error) {
 	v := url.Values{}
-	for k, s := range map[string]string{"host": q.Host, "env": q.Env, "engine": q.Engine, "status": q.Status} {
+	for k, s := range map[string]string{"host": q.Host, "env": q.Env, "engine": q.Engine, "status": q.Status, "kind": q.Kind} {
 		if s != "" {
 			v.Set(k, s)
 		}
@@ -246,6 +246,41 @@ func (c *Client) GetBackup(ctx context.Context, id string) (api.Backup, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/backups/"+url.PathEscape(id), nil, &out)
 }
 
+// DeleteBackup deletes a manual backup's objects and marks it deleted.
+func (c *Client) DeleteBackup(ctx context.Context, id string) (api.Backup, error) {
+	var out api.Backup
+	return out, c.do(ctx, http.MethodDelete, "/v1/backups/"+url.PathEscape(id), nil, &out)
+}
+
+// CopyBackup creates a backup_copy job: a local backup to S3 ("" the default bucket).
+func (c *Client) CopyBackup(ctx context.Context, id, storage string) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/backups/"+url.PathEscape(id)+"/copy", map[string]string{"storage": storage}, &out)
+}
+
+// ListStorages lists the backup storages, the default bucket first.
+func (c *Client) ListStorages(ctx context.Context) ([]api.Storage, error) {
+	var out []api.Storage
+	return out, c.do(ctx, http.MethodGet, "/v1/storages", nil, &out)
+}
+
+// PutStorage adds or changes a named S3 storage (admin in every env).
+func (c *Client) PutStorage(ctx context.Context, st api.Storage) (api.Storage, error) {
+	var out api.Storage
+	return out, c.do(ctx, http.MethodPut, "/v1/storages", st, &out)
+}
+
+// DeleteStorage removes a named storage nothing uses.
+func (c *Client) DeleteStorage(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/storages/"+url.PathEscape(name), nil, nil)
+}
+
+// RestorePlan checks a restore before it is created.
+func (c *Client) RestorePlan(ctx context.Context, req api.RestorePlanRequest) (api.RestorePlan, error) {
+	var out api.RestorePlan
+	return out, c.do(ctx, http.MethodPost, "/v1/restores/plan", req, &out)
+}
+
 // ListBackupPolicies lists the stored backup policies of env ("" for all).
 func (c *Client) ListBackupPolicies(ctx context.Context, env string) ([]api.BackupPolicy, error) {
 	var out []api.BackupPolicy
@@ -258,7 +293,7 @@ func (c *Client) EffectiveBackupPolicy(ctx context.Context, host, engine string)
 	return out, c.do(ctx, http.MethodGet, "/v1/backup-policies/effective?host="+url.QueryEscape(host)+"&engine="+url.QueryEscape(engine), nil, &out)
 }
 
-// PutBackupPolicy sets the policy of an env (Hostname "") or a host override.
+// PutBackupPolicy sets the backup settings of a host.
 func (c *Client) PutBackupPolicy(ctx context.Context, p api.BackupPolicy) (api.BackupPolicy, error) {
 	var out api.BackupPolicy
 	return out, c.do(ctx, http.MethodPut, "/v1/backup-policies", p, &out)

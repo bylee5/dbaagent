@@ -1,15 +1,13 @@
 package mongodb
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +19,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/bylee5/dbaagent/internal/agent/bstore"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/oplog"
@@ -33,16 +32,21 @@ import (
 type Backup struct {
 	*Engine
 	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Stores opens named storages and local directories; nil: the bucket only.
+	Stores *bstore.Opener
 	Env    api.Env
 	Host   string
 	// Record sends the backup record to the controller (through the agent's outbox).
 	Record func(b api.Backup)
+	// RecordCopy reports a backup whose copies changed (pruned locally); nil: Record.
+	RecordCopy func(b api.Backup)
 	// Config checks the configuration file and returns its copy (DESIGN 8.2); nil: not recorded.
 	Config func(ctx context.Context) (sha256, key string)
 	Now    func() time.Time
 	// PartSize splits the archive (default 10 GiB, DESIGN 8: one S3 upload stays far below
 	// the 10000-part limit).
 	PartSize int64
+	Log      *slog.Logger
 }
 
 const (
@@ -75,7 +79,10 @@ func parseBackup(j api.Job) (api.BackupParams, error) {
 	if p.Inconsistent {
 		return p, errors.New("inconsistent is for MySQL: mongodump --oplog is always consistent")
 	}
-	return p, nil
+	if p.Method == api.MethodPhysical {
+		return p, errors.New("MongoDB backups are logical (mongodump) in this version")
+	}
+	return p, p.CheckMethod()
 }
 
 func (h Backup) check() error {
@@ -85,14 +92,25 @@ func (h Backup) check() error {
 	return nil
 }
 
+func (h Backup) stores() *bstore.Opener {
+	if h.Stores != nil {
+		return h.Stores
+	}
+	return &bstore.Opener{Default: h.Bucket}
+}
+
 func (h Backup) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) error {
-	if _, err := parseBackup(j); err != nil {
+	p, err := parseBackup(j)
+	if err != nil {
 		return err
 	}
 	if err := h.check(); err != nil {
 		return err
 	}
-	_, err := h.Bucket(ctx)
+	if err := h.needBackupTool(ctx); err != nil {
+		return err
+	}
+	_, _, err = h.stores().Targets(ctx, p)
 	return err
 }
 
@@ -122,77 +140,104 @@ func (h Backup) Do(ctx context.Context, p api.BackupParams, jobID string, prog j
 	id := NewBackupID(h.now())
 	m := api.Manifest{BackupID: id, Env: h.Env, Hostname: h.Host, Engine: api.EngineMongoDB, Tool: "mongodump",
 		StartedAt: h.now().UTC(), Prefix: FullPrefix(h.Env, h.Host, id), Consistent: true, Compression: "gzip", Checksum: true}
-	err := h.do(ctx, p, &m, prog)
+	p.Labels(&m, jobID)
+	warn, err := h.do(ctx, p, &m, prog)
 	if h.Record != nil {
 		b := api.Backup{ID: id, Status: api.BackupOK, JobID: jobID, Manifest: m}
 		if err != nil {
 			b.Status, b.Message = api.BackupFailed, err.Error()
+		} else if warn != nil {
+			b.Message = warn.Error()
 		}
 		h.Record(b)
+	}
+	if err == nil && m.HasLive(api.LocationLocal) {
+		local, lerr := h.stores().Local(p.LocalPathOf())
+		if lerr == nil {
+			rec := h.RecordCopy
+			if rec == nil {
+				rec = h.Record
+			}
+			_, lerr = bstore.Prune(ctx, local, h.Env, h.Host, api.EngineMongoDB, p.LocalKeep, h.now(), rec)
+		}
+		if lerr != nil && h.Log != nil {
+			h.Log.Warn("pruning local backups", "dir", p.LocalPathOf(), "err", lerr)
+		}
 	}
 	return m, err
 }
 
-func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, prog jobrunner.Progress) error {
+// do takes the backup. warn is a backup taken but not copied to S3 (both).
+func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, prog jobrunner.Progress) (warn, err error) {
 	if err := h.check(); err != nil {
-		return err
+		return nil, err
+	}
+	if err := h.needBackupTool(ctx); err != nil {
+		return nil, err
 	}
 	unlock, err := h.lock(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
-	bucket, err := h.Bucket(ctx)
-	if err != nil {
-		return err
+	if err := p.CheckLocation(); err != nil {
+		return nil, err
 	}
-	m.Bucket = bucket.Bucket
+	primary, mirror, err := h.stores().Targets(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	m.Copies = []api.ManifestCopy{primary.Copy}
+	if primary.Copy.Location == api.LocationS3 {
+		m.Bucket = primary.Copy.Bucket
+	}
+	bucket := primary.Store
 	srv, err := h.Pkg.Installed(ctx, ServerPackage)
 	if err != nil || srv == nil {
-		return fmt.Errorf("mongodb package: %v", err)
+		return nil, fmt.Errorf("mongodb package: %v", err)
 	}
 	tool, err := h.Pkg.Installed(ctx, toolPackage)
 	if err != nil || tool == nil {
-		return fmt.Errorf("%s is not installed (D15)", toolPackage)
+		return nil, fmt.Errorf("%s is not installed (D15)", toolPackage)
 	}
 	m.EngineVersion, m.ToolVersion = srv.EVR(), tool.EVR()
 
 	cl, c, err := h.admin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer cl.Disconnect(context.WithoutCancel(ctx))
 	if m.ServerVersion, err = serverVersion(ctx, cl); err != nil {
-		return fmt.Errorf("connecting as %s: %w", userAdmin, err)
+		return nil, fmt.Errorf("connecting as %s: %w", userAdmin, err)
 	}
 	if m.Position.ReplicaSetID, err = replicaSetID(ctx, cl); err != nil {
-		return err
+		return nil, err
 	}
 	first, last, err := oplogBounds(ctx, cl)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// PITR replays the shipped oplog from the last entry before the dump: the dump's own
 	// oplog section and the shipped chunks overlap, and oplog entries are idempotent
 	m.Position.OplogTS = last.String()
 	if m.DataBytes, err = sizeOnDisk(ctx, cl); err != nil {
-		return err
+		return nil, err
 	}
 	window := last.Time().Sub(first.Time())
 	threads := p.Threads
 	if threads == 0 {
 		threads = 4
 	}
-	prog(fmt.Sprintf("dumping %s (oplog window %s) to s3://%s/%sdata/ (%d collections in parallel)",
-		humanBytes(m.DataBytes), window.Round(time.Second), bucket.Bucket, m.Prefix, threads), 0.1)
+	prog(fmt.Sprintf("dumping %s (oplog window %s) to %s%sdata/ (%d collections in parallel)",
+		humanBytes(m.DataBytes), window.Round(time.Second), bucket, m.Prefix, threads), 0.1)
 
 	sec, err := loadSecrets(h.Paths.Secrets)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cfg, err := h.toolConfig(sec.Backup.Password)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.Remove(cfg)
 	dctx, cancel := context.WithCancel(ctx)
@@ -205,25 +250,25 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
 	size := h.PartSize
 	if size <= 0 {
 		size = defaultPartSize
 	}
-	parts, upErr := uploadParts(dctx, bucket, m.Prefix+"data/", out, size)
+	parts, upErr := bstore.PutParts(dctx, bucket, m.Prefix+"data/", ".archive.gz", out, size)
 	if upErr != nil {
 		cancel() // mongodump would block on a full pipe
 	}
 	waitErr := cmd.Wait()
 	if waitErr != nil {
-		return fmt.Errorf("mongodump: %v\n%s", waitErr, lastLines(redact(stderr.String(), sec.Backup.Password), 20))
+		return nil, fmt.Errorf("mongodump: %v\n%s", waitErr, lastLines(redact(stderr.String(), sec.Backup.Password), 20))
 	}
 	if upErr != nil {
-		return upErr
+		return nil, upErr
 	}
 	m.Parts = parts
 	m.Objects = len(parts)
@@ -234,41 +279,18 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	if h.Config != nil {
 		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
 	}
-	b, _ := json.MarshalIndent(m, "", "  ")
-	if err := bucket.PutBytes(ctx, m.Prefix+"manifest.json", b); err != nil {
-		return err
+	if mirror != nil {
+		prog("copying the backup to "+mirror.Copy.Name(), 0.95)
 	}
-	prog(fmt.Sprintf("backup %s: %d part(s), %s stored", m.BackupID, m.Objects, humanBytes(m.StoredBytes)), 1)
-	return nil
-}
-
-// uploadParts splits r into objects of at most size bytes (part-000000.archive.gz, ...) and
-// returns them with their sha256.
-func uploadParts(ctx context.Context, bucket *s3store.Store, prefix string, r io.Reader, size int64) ([]api.ManifestPart, error) {
-	br := bufio.NewReaderSize(r, 1<<20)
-	var parts []api.ManifestPart
-	for i := 0; ; i++ {
-		if _, err := br.Peek(1); err == io.EOF {
-			if i == 0 {
-				return nil, errors.New("mongodump wrote nothing")
-			}
-			return parts, nil
-		} else if err != nil {
-			return parts, err
+	if err := bstore.Finish(ctx, m, primary, mirror); err != nil {
+		if m.Copies == nil {
+			return nil, err
 		}
-		key := fmt.Sprintf("%spart-%06d.archive.gz", prefix, i)
-		sum := sha256.New()
-		var n countWriter
-		if err := bucket.Put(ctx, key, io.TeeReader(io.LimitReader(br, size), io.MultiWriter(sum, &n))); err != nil {
-			return parts, err
-		}
-		parts = append(parts, api.ManifestPart{Key: key, Size: int64(n), SHA256: hex.EncodeToString(sum.Sum(nil))})
+		warn = err
 	}
+	prog(fmt.Sprintf("backup %s: %d part(s), %s stored (%s)", m.BackupID, m.Objects, humanBytes(m.StoredBytes), m.LocationOf()), 1)
+	return warn, nil
 }
-
-type countWriter int64
-
-func (c *countWriter) Write(p []byte) (int, error) { *c += countWriter(len(p)); return len(p), nil }
 
 // oplogBounds returns the timestamps of the oldest and newest oplog entries.
 func oplogBounds(ctx context.Context, cl *mongo.Client) (first, last oplog.Timestamp, err error) {

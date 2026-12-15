@@ -122,11 +122,26 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 	if err != nil {
 		return err
 	}
+	if err := s.usageSnapshot(ctx, all); err != nil {
+		s.log.Warn("storage usage snapshot", "err", err)
+	}
+	// the copies retention deletes: S3 ones, in the default bucket (not another bucket's, after
+	// a move) or a named storage; local copies are the agent's to prune (local_keep)
+	mine := func(c api.ManifestCopy) bool {
+		return c.Location == api.LocationS3 && (c.Storage != "" || c.Bucket == "" || c.Bucket == bucket.Bucket)
+	}
 	groups := map[[3]string][]api.Backup{}
 	for _, b := range all {
 		m := b.Manifest
-		// another bucket's backups (a moved bucket) are not this controller's to delete
-		if b.Status == api.BackupDeleted || (m.Bucket != "" && m.Bucket != bucket.Bucket) {
+		// manual backups stay until someone deletes them and pin no binary logs (D6)
+		if b.Status == api.BackupDeleted || b.Kind == api.BackupManual {
+			continue
+		}
+		s3 := false
+		for _, c := range m.LiveCopies() {
+			s3 = s3 || mine(c)
+		}
+		if !s3 && b.Status == api.BackupOK {
 			continue
 		}
 		k := [3]string{string(m.Env), m.Hostname, m.Engine}
@@ -143,14 +158,28 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 		if err != nil {
 			loc = time.UTC
 		}
-		keep := retention.Keep(bs, pol.Retention, loc)
+		keep := retention.WithChains(bs, retention.Keep(bs, pol.Retention, loc))
 		st.CatalogBackups += len(keep)
-		for _, b := range retention.Doomed(bs, keep, s.now()) {
-			if err := s.deleteBackup(ctx, bucket, b); err != nil {
+		for _, b := range retention.ChildrenFirst(retention.Doomed(bs, keep, s.now())) {
+			if b.Status == api.BackupFailed && !b.Manifest.HasLive(api.LocationS3) {
+				// a failed local backup: the agent deletes what it left
+				if b.Manifest.HasLive(api.LocationLocal) {
+					if _, err := s.localDeleteJob(ctx, []api.Backup{b}, retentionUser); err != nil {
+						errs = append(errs, fmt.Sprintf("%s: %v", b.ID, err))
+					}
+				} else if err := s.store.MarkBackupDeleted(ctx, b.ID, s.now(), retentionUser); err != nil {
+					errs = append(errs, fmt.Sprintf("%s: %v", b.ID, err))
+				}
+				continue
+			}
+			got, objects, err := s.deleteS3Copies(ctx, b, retentionUser, mine)
+			if err != nil {
 				errs = append(errs, fmt.Sprintf("%s: %v", b.ID, err))
 				continue
 			}
 			st.Backups++
+			s.audit(ctx, retentionUser, "retention.backup", b.ID, b.Manifest.Env, map[string]any{"host": b.Manifest.Hostname,
+				"status": b.Status, "kind": b.Kind, "objects": objects, "left": got.Manifest.LocationOf()})
 		}
 		var prefix string
 		var pick func([]retention.Object, []api.Backup, int, time.Time) []string
@@ -197,33 +226,8 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 	return nil
 }
 
-// deleteBackup removes a backup's objects, manifest first (a backup without its manifest is
-// incomplete, so a half-deleted one is never restored), then marks the record deleted.
-func (s *Server) deleteBackup(ctx context.Context, bucket *s3store.Store, b api.Backup) error {
-	prefix := b.Manifest.Prefix
-	if !strings.HasPrefix(prefix, fmt.Sprintf("backups/%s/%s/", b.Manifest.Env, b.Manifest.Hostname)) || !strings.HasSuffix(prefix, "/"+b.ID+"/") {
-		return fmt.Errorf("refusing to delete unexpected prefix %q", prefix)
-	}
-	if err := bucket.Delete(ctx, []string{prefix + "manifest.json"}); err != nil {
-		return err
-	}
-	objs, err := bucket.List(ctx, prefix)
-	if err != nil {
-		return err
-	}
-	keys := make([]string, len(objs))
-	for i, o := range objs {
-		keys[i] = o.Key
-	}
-	if err := bucket.Delete(ctx, keys); err != nil {
-		return err
-	}
-	if err := s.store.MarkBackupDeleted(ctx, b.ID, s.now()); err != nil {
-		return err
-	}
-	s.audit(ctx, "dba-controller", "retention.backup", b.ID, b.Manifest.Env, map[string]any{"host": b.Manifest.Hostname, "status": b.Status, "objects": len(keys)})
-	return nil
-}
+// retentionUser is who retention deletes as.
+const retentionUser = "dba-controller"
 
 // configRetention deletes copies of the configuration files older than 400 days, keeping each
 // file's newest copy and the copies kept backups were taken with (DESIGN 8.2).

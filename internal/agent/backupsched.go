@@ -17,7 +17,8 @@ import (
 
 // The agent's own backup schedule (D5): the controller only distributes the policy. The last
 // policy fetched is kept on disk, so backups go on while the controller is down or the agent
-// restarts without it; with no policy ever fetched the built-in default applies.
+// restarts without it; with no policy ever fetched the built-in default (off) applies. The
+// same policy turns PITR (binlog/oplog shipping) on and off.
 
 var cronParser = cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
@@ -26,18 +27,26 @@ type backupScheduler struct {
 	env     api.Env
 	fetch   func(ctx context.Context, engine string) (api.BackupPolicy, error)
 	managed func() bool // the engine is installed and managed on this host
-	run     func(ctx context.Context, p api.BackupPolicy) error
+	run     func(ctx context.Context, p api.BackupPolicy, level string) error
 	file    string // cached policy
 	refresh time.Duration
 	log     *slog.Logger
 	now     func() time.Time
 
 	mu     sync.Mutex
+	loaded bool
 	policy api.BackupPolicy
 	next   time.Time
+	level  string // of the next run
 }
 
 func (s *backupScheduler) load() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loaded {
+		return
+	}
+	s.loaded = true
 	s.policy = api.DefaultBackupPolicy(s.env, s.engine)
 	if b, err := os.ReadFile(s.file); err == nil {
 		var p api.BackupPolicy
@@ -45,6 +54,14 @@ func (s *backupScheduler) load() {
 			s.policy = p
 		}
 	}
+}
+
+// pitr says whether the host's settings ship binary logs (oplogs).
+func (s *backupScheduler) pitr() bool {
+	s.load()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.policy.PITR
 }
 
 // update fetches the policy; on failure the cached one stays.
@@ -56,7 +73,7 @@ func (s *backupScheduler) update(ctx context.Context) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p == s.policy {
+	if samePolicy(p, s.policy) {
 		return
 	}
 	s.policy = p
@@ -67,23 +84,43 @@ func (s *backupScheduler) update(ctx context.Context) {
 			_ = os.Rename(tmp, s.file)
 		}
 	}
-	s.log.Info("backup policy", "engine", s.engine, "enabled", p.Enabled, "cron", p.Cron, "tz", p.TZ)
+	s.log.Info("backup policy", "engine", s.engine, "enabled", p.Enabled, "method", p.Method, "mode", p.Mode,
+		"cron", p.Cron, "tz", p.TZ, "location", p.Location, "storage", p.Storage, "pitr", p.PITR)
 }
 
-// nextRun is the policy's next time after t, or the zero time when it is off or invalid.
-func nextRun(p api.BackupPolicy, t time.Time) (time.Time, error) {
+func samePolicy(a, b api.BackupPolicy) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+
+// nextRun is the policy's next time after t and the level of that backup, or the zero time
+// when it is off or invalid. Physical incremental settings take incrementals on IncrCron
+// between the full backups of Cron; a slot both name is full.
+func nextRun(p api.BackupPolicy, t time.Time) (time.Time, string, error) {
 	if !p.Enabled {
-		return time.Time{}, nil
+		return time.Time{}, "", nil
 	}
 	loc, err := time.LoadLocation(p.TZ)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("tz %q: %w", p.TZ, err)
+		return time.Time{}, "", fmt.Errorf("tz %q: %w", p.TZ, err)
 	}
 	spec, err := cronParser.Parse(p.Cron)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("cron %q: %w", p.Cron, err)
+		return time.Time{}, "", fmt.Errorf("cron %q: %w", p.Cron, err)
 	}
-	return spec.Next(t.In(loc)), nil
+	full := spec.Next(t.In(loc))
+	if p.Method != api.MethodPhysical || p.Mode != api.LevelIncremental || p.IncrCron == "" {
+		return full, api.LevelFull, nil
+	}
+	ispec, err := cronParser.Parse(p.IncrCron)
+	if err != nil {
+		return time.Time{}, "", fmt.Errorf("incr_cron %q: %w", p.IncrCron, err)
+	}
+	if inc := ispec.Next(t.In(loc)); inc.Before(full) {
+		return inc, api.LevelIncremental, nil
+	}
+	return full, api.LevelFull, nil
 }
 
 // tick runs the backup when its time has come. A slot missed while the agent was down is not
@@ -93,24 +130,25 @@ func (s *backupScheduler) tick(ctx context.Context) {
 	s.mu.Lock()
 	p := s.policy
 	if s.next.IsZero() {
-		n, err := nextRun(p, now)
+		n, level, err := nextRun(p, now)
 		if err != nil {
 			s.mu.Unlock()
 			s.log.Error("backup policy", "engine", s.engine, "err", err)
 			return
 		}
-		s.next = n
+		s.next, s.level = n, level
 	}
 	due := !s.next.IsZero() && !now.Before(s.next)
+	level := s.level
 	if due {
-		s.next, _ = nextRun(p, now)
+		s.next, s.level, _ = nextRun(p, now)
 	}
 	s.mu.Unlock()
 	if !due || !s.managed() {
 		return
 	}
-	s.log.Info("scheduled backup", "engine", s.engine)
-	if err := s.run(ctx, p); err != nil {
+	s.log.Info("scheduled backup", "engine", s.engine, "level", level)
+	if err := s.run(ctx, p, level); err != nil {
 		s.log.Error("scheduled backup", "engine", s.engine, "err", err)
 	}
 }

@@ -4,6 +4,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -546,11 +549,65 @@ type Inventory struct {
 	MetricsPort int                `json:"metrics_port,omitempty"`
 	Packages    []InstalledPackage `json:"packages,omitempty"`
 	Exporters   []ExporterStatus   `json:"exporters,omitempty"`
-	// Instances are the database servers on the host (one per engine in 1차).
+	// Instances are the database servers on the host: one per engine, MySQL and MongoDB may
+	// run side by side.
 	Instances []Instance `json:"instances,omitempty"`
 	// Available are the tools and exporters for this host's engines that are not installed
 	// but are in their repositories, with the newest build there.
 	Available []AvailablePackage `json:"available,omitempty"`
+	// OldDirs are the data directories restores moved aside (*.before-restore-*), to delete
+	// with restore_cleanup when no longer needed (docs/backup-redesign.md 10).
+	OldDirs []OldDir `json:"old_dirs,omitempty"`
+}
+
+// OldDir is a directory a restore moved aside.
+type OldDir struct {
+	Engine  string    `json:"engine"`
+	Path    string    `json:"path"`
+	Bytes   int64     `json:"bytes"`
+	MovedAt time.Time `json:"moved_at"` // from its name
+}
+
+// RestoreCleanupParams are the params of a restore_cleanup job.
+type RestoreCleanupParams struct {
+	Paths []string `json:"paths"`
+}
+
+// RestoreCleanupResult is the result of a restore_cleanup job.
+type RestoreCleanupResult struct {
+	Deleted []string `json:"deleted"`
+	Bytes   int64    `json:"bytes"`
+}
+
+// RestorePlanRequest asks the controller to check a restore before it is created
+// (POST /v1/restores/plan, docs/backup-redesign.md 10).
+type RestorePlanRequest struct {
+	Hostname string        `json:"hostname"` // the target
+	Restore  RestoreParams `json:"restore"`
+	// Test plans a restore_test (into a scratch server on the target) instead.
+	Test bool `json:"test,omitempty"`
+}
+
+// RestoreCheck is one check of a restore plan.
+type RestoreCheck struct {
+	Name    string `json:"name"`
+	Level   string `json:"level"` // ok, warn or error
+	Message string `json:"message"`
+}
+
+// RestorePlan is the controller's view of a restore: what it reads, what it needs, what may fail.
+type RestorePlan struct {
+	OK       bool           `json:"ok"` // no check is an error
+	Checks   []RestoreCheck `json:"checks"`
+	Backup   *Backup        `json:"backup,omitempty"`
+	Chain    []string       `json:"chain,omitempty"` // physical: full first
+	Copy     string         `json:"copy,omitempty"`  // the copy read: s3:default, local:/backup
+	Bytes    int64          `json:"bytes"`           // to read
+	Role     Role           `json:"role,omitempty"`  // needed to create it
+	Confirm  bool           `json:"confirm"`         // the hostname must be typed
+	JobType  string         `json:"job_type"`
+	Params   *RestoreParams `json:"params,omitempty"` // as the job will get them
+	Coverage []PITRRange    `json:"coverage,omitempty"`
 }
 
 // AvailablePackage is a package that could be installed: the newest build in its repository.
@@ -739,31 +796,207 @@ type ManifestPart struct {
 // Manifest describes a finished full backup. It is uploaded last, as manifest.json next to
 // the data: a backup without it is incomplete (DESIGN 8).
 type Manifest struct {
-	BackupID      string         `json:"backup_id"`
-	Env           Env            `json:"env"`
-	Hostname      string         `json:"hostname"`
-	Engine        string         `json:"engine"`
-	EngineVersion string         `json:"engine_version"` // EVR of the server package
-	ServerVersion string         `json:"server_version"` // SELECT VERSION()
-	Tool          string         `json:"tool"`           // mysqlsh
-	ToolVersion   string         `json:"tool_version"`
-	StartedAt     time.Time      `json:"started_at"`
-	FinishedAt    time.Time      `json:"finished_at"`
-	Bucket        string         `json:"bucket"`
-	Prefix        string         `json:"prefix"` // backups/<env>/<host>/<engine>/full/<id>/
-	Position      BackupPosition `json:"position"`
-	Consistent    bool           `json:"consistent"`
-	Compression   string         `json:"compression"`
-	Checksum      bool           `json:"checksum"`
-	DataBytes     int64          `json:"data_bytes"`   // uncompressed table data
-	StoredBytes   int64          `json:"stored_bytes"` // objects in the bucket
-	Objects       int            `json:"objects"`
+	BackupID      string `json:"backup_id"`
+	Env           Env    `json:"env"`
+	Hostname      string `json:"hostname"`
+	Engine        string `json:"engine"`
+	EngineVersion string `json:"engine_version"` // EVR of the server package
+	ServerVersion string `json:"server_version"` // SELECT VERSION()
+	Tool          string `json:"tool"`           // mysqlsh
+	ToolVersion   string `json:"tool_version"`
+	// Kind is auto (the host's schedule) or manual (a backup job); Method logical or physical;
+	// Level full or incremental (docs/backup-redesign.md 3-5). Empty in older manifests: auto,
+	// logical, full.
+	Kind        string         `json:"kind,omitempty"`
+	Method      string         `json:"method,omitempty"`
+	Level       string         `json:"level,omitempty"`
+	Note        string         `json:"note,omitempty"` // why a manual backup was taken
+	StartedAt   time.Time      `json:"started_at"`
+	FinishedAt  time.Time      `json:"finished_at"`
+	Bucket      string         `json:"bucket"`
+	Prefix      string         `json:"prefix"` // backups/<env>/<host>/<engine>/full/<id>/
+	Position    BackupPosition `json:"position"`
+	Consistent  bool           `json:"consistent"`
+	Compression string         `json:"compression"`
+	Checksum    bool           `json:"checksum"`
+	DataBytes   int64          `json:"data_bytes"`   // uncompressed table data
+	StoredBytes int64          `json:"stored_bytes"` // objects in the bucket
+	Objects     int            `json:"objects"`
 	// Parts are the archive parts in order (MongoDB): restore concatenates them.
 	Parts []ManifestPart `json:"parts,omitempty"`
 	// Config is the engine configuration file when the backup was taken (DESIGN 8.2): the sha256
 	// of its masked copy and the history key of that copy. Empty when not watched.
 	ConfigSHA256 string `json:"config_sha256,omitempty"`
 	ConfigKey    string `json:"config_key,omitempty"`
+	// Copies are where the backup is kept (docs/backup-redesign.md 8): the same objects under
+	// Prefix in each. Empty in older manifests: one copy in Bucket.
+	Copies []ManifestCopy `json:"copies,omitempty"`
+	// ParentID is the backup an incremental one applies on (physical); FromLSN/ToLSN the InnoDB
+	// log range it covers (docs/backup-redesign.md 5).
+	ParentID string `json:"parent_id,omitempty"`
+	FromLSN  string `json:"from_lsn,omitempty"`
+	ToLSN    string `json:"to_lsn,omitempty"`
+}
+
+// Backup locations (docs/backup-redesign.md 8).
+const (
+	LocationS3    = "s3"    // the agent's bucket or a named storage
+	LocationLocal = "local" // a directory on the server itself
+	LocationBoth  = "both"  // local first, then copied to S3
+)
+
+// DefaultLocalPath is where local backups go unless a server's settings say otherwise.
+const DefaultLocalPath = "/backup"
+
+// ManifestCopy is one place a backup is kept.
+type ManifestCopy struct {
+	Location string `json:"location"`          // s3 or local
+	Storage  string `json:"storage,omitempty"` // named storage; "" the agent's bucket (s3)
+	Bucket   string `json:"bucket,omitempty"`  // s3
+	Path     string `json:"path,omitempty"`    // local: the directory the keys are under
+	// DeletedAt is set when this copy was deleted (by DeletedBy) and the others are kept.
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	DeletedBy string     `json:"deleted_by,omitempty"`
+}
+
+// Name is how the copy is shown: local:/backup, s3:default, s3:archive.
+func (c ManifestCopy) Name() string {
+	if c.Location == LocationLocal {
+		return "local:" + c.Path
+	}
+	if c.Storage == "" {
+		return "s3:default"
+	}
+	return "s3:" + c.Storage
+}
+
+// CopiesOf is the manifest's copies; an older manifest has one, in its bucket.
+func (m Manifest) CopiesOf() []ManifestCopy {
+	if len(m.Copies) == 0 {
+		// written before copies existed: the agent's bucket (Bucket may be empty in a failed one)
+		return []ManifestCopy{{Location: LocationS3, Bucket: m.Bucket}}
+	}
+	return m.Copies
+}
+
+// LiveCopies are the copies not deleted.
+func (m Manifest) LiveCopies() []ManifestCopy {
+	var out []ManifestCopy
+	for _, c := range m.CopiesOf() {
+		if c.DeletedAt == nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// HasLive reports whether a copy at location (s3 or local) is kept.
+func (m Manifest) HasLive(location string) bool {
+	for _, c := range m.LiveCopies() {
+		if c.Location == location {
+			return true
+		}
+	}
+	return false
+}
+
+// LocationOf summarizes the live copies: s3, local, both or "" (none).
+func (m Manifest) LocationOf() string {
+	s3, local := m.HasLive(LocationS3), m.HasLive(LocationLocal)
+	switch {
+	case s3 && local:
+		return LocationBoth
+	case s3:
+		return LocationS3
+	case local:
+		return LocationLocal
+	}
+	return ""
+}
+
+// Storage is a named S3 location for backups (docs/backup-redesign.md 8.2). The agents reach it
+// with their own credentials (instance role); "default" is the bucket of agent.yaml.
+type Storage struct {
+	Name      string    `json:"name"`
+	Bucket    string    `json:"bucket"`
+	Region    string    `json:"region"`
+	Endpoint  string    `json:"endpoint,omitempty"`
+	Prefix    string    `json:"prefix,omitempty"` // ends in /
+	SSE       string    `json:"sse,omitempty"`    // AES256 or aws:kms
+	KMSKey    string    `json:"kms_key,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Builtin   bool      `json:"builtin,omitempty"` // the default bucket (controller.yaml)
+	UpdatedBy string    `json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// StorageUsage is what one copy location held for one server and engine on a day (the
+// storage page's trend). Target is s3:<storage> or local:<dir>.
+type StorageUsage struct {
+	Day      string `json:"day"` // 2006-01-02
+	Target   string `json:"target"`
+	Hostname string `json:"hostname"`
+	Engine   string `json:"engine"`
+	Env      Env    `json:"env"`
+	Backups  int    `json:"backups"`
+	Bytes    int64  `json:"bytes"`
+}
+
+// DefaultStorage is the name of the agents' own bucket.
+const DefaultStorage = "default"
+
+// StorageCheckResult is the result of a storage_check job.
+type StorageCheckResult struct {
+	Target    string `json:"target"` // s3://bucket/prefix or the local directory
+	Writable  bool   `json:"writable"`
+	Readable  bool   `json:"readable"`
+	FreeBytes int64  `json:"free_bytes,omitempty"` // local
+	Millis    int64  `json:"millis"`
+}
+
+// StorageCheckParams are the params of a storage_check job.
+type StorageCheckParams struct {
+	Location  string   `json:"location"` // s3 or local
+	Storage   string   `json:"storage,omitempty"`
+	Resolved  *Storage `json:"resolved,omitempty"` // filled in by the controller
+	LocalPath string   `json:"local_path,omitempty"`
+}
+
+// BackupCopyParams are the params of a backup_copy job: copy a local backup to S3.
+type BackupCopyParams struct {
+	BackupID string   `json:"backup_id"`
+	Engine   string   `json:"engine,omitempty"`   // filled in by the controller
+	Path     string   `json:"path,omitempty"`     // the local copy's directory (controller)
+	Storage  string   `json:"storage,omitempty"`  // "" the agent's bucket
+	Resolved *Storage `json:"resolved,omitempty"` // filled in by the controller
+}
+
+// BackupCopyResult is the result of a backup_copy job.
+type BackupCopyResult struct {
+	BackupID string `json:"backup_id"`
+	Target   string `json:"target"` // s3://bucket/prefix
+	Bytes    int64  `json:"bytes"`
+}
+
+// BackupRef names a backup's local copy for backup_delete.
+type BackupRef struct {
+	ID     string `json:"id"`
+	Engine string `json:"engine"`
+	Path   string `json:"path"` // the local directory
+}
+
+// BackupDeleteParams are the params of a backup_delete job: delete the local copy of backups
+// (the controller deletes S3 copies itself, D9).
+type BackupDeleteParams struct {
+	Backups []BackupRef `json:"backups"`
+	By      string      `json:"by"` // who asked; recorded as the copy's deleted_by
+}
+
+// BackupDeleteResult is the result of a backup_delete job.
+type BackupDeleteResult struct {
+	Deleted []string `json:"deleted"`
+	Missing []string `json:"missing,omitempty"` // no local copy found
+	Bytes   int64    `json:"bytes"`
 }
 
 // Backup states.
@@ -773,13 +1006,50 @@ const (
 	BackupDeleted = "deleted"
 )
 
+// Backup kinds, methods and levels (docs/backup-redesign.md 3-5).
+const (
+	BackupAuto       = "auto"   // taken on the host's schedule; retention deletes it
+	BackupManual     = "manual" // taken by a job; kept until someone deletes it
+	MethodLogical    = "logical"
+	MethodPhysical   = "physical"
+	LevelFull        = "full"
+	LevelIncremental = "incremental"
+)
+
+// KindOf is the manifest's kind, auto for manifests written before kinds existed.
+func (m Manifest) KindOf() string {
+	if m.Kind == "" {
+		return BackupAuto
+	}
+	return m.Kind
+}
+
+// MethodOf is the manifest's method, logical for manifests written before methods existed.
+func (m Manifest) MethodOf() string {
+	if m.Method == "" {
+		return MethodLogical
+	}
+	return m.Method
+}
+
+// LevelOf is the manifest's level, full for manifests written before levels existed.
+func (m Manifest) LevelOf() string {
+	if m.Level == "" {
+		return LevelFull
+	}
+	return m.Level
+}
+
 // Backup is the controller's record of a backup attempt (DESIGN 4: backups).
 type Backup struct {
 	ID         string     `json:"id"` // backup_id
 	AgentID    string     `json:"agent_id"`
 	Status     string     `json:"status"`
-	Message    string     `json:"message,omitempty"` // why it failed
-	JobID      string     `json:"job_id,omitempty"`  // empty when the agent's own schedule ran it
+	Message    string     `json:"message,omitempty"`    // why it failed
+	JobID      string     `json:"job_id,omitempty"`     // empty when the agent's own schedule ran it
+	Kind       string     `json:"kind,omitempty"`       // auto or manual (the manifest's, set by the controller)
+	CreatedBy  string     `json:"created_by,omitempty"` // who ran the job of a manual backup
+	DeletedBy  string     `json:"deleted_by,omitempty"` // who deleted it; dba-controller for retention
 	Manifest   Manifest   `json:"manifest"`
 	VerifiedAt *time.Time `json:"verified_at,omitempty"` // last successful restore_test
 	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
@@ -793,6 +1063,86 @@ type BackupParams struct {
 	// Inconsistent dumps without the global read lock: no PITR, tables at different points in
 	// time. Refused in prod (DESIGN 7.4).
 	Inconsistent bool `json:"inconsistent,omitempty"`
+	// Kind is manual for a job (the default) and auto for the agent's own schedule.
+	Kind   string `json:"kind,omitempty"`
+	Method string `json:"method,omitempty"` // logical (default) or physical
+	Note   string `json:"note,omitempty"`   // required for a manual backup
+	// Level is full (default) or incremental (physical; the agent falls back to full when it
+	// has no parent).
+	Level string `json:"level,omitempty"`
+	// Location is s3 (default), local or both; Storage names the S3 storage ("" the agent's
+	// bucket), Resolved is that storage (filled in by the controller); LocalPath is the local
+	// directory (default /backup) and LocalKeep how many full backups (with their
+	// incrementals) stay there.
+	Location  string   `json:"location,omitempty"`
+	Storage   string   `json:"storage,omitempty"`
+	Resolved  *Storage `json:"resolved,omitempty"`
+	LocalPath string   `json:"local_path,omitempty"`
+	LocalKeep int      `json:"local_keep,omitempty"`
+	// IncrMax ends a chain: after this many incrementals the next backup is full (default 13).
+	IncrMax int `json:"incr_max,omitempty"`
+}
+
+// LocationOf is the params' location, s3 by default.
+func (p BackupParams) LocationOf() string {
+	if p.Location == "" {
+		return LocationS3
+	}
+	return p.Location
+}
+
+// LocalPathOf is the params' local directory, /backup by default.
+func (p BackupParams) LocalPathOf() string {
+	if p.LocalPath == "" {
+		return DefaultLocalPath
+	}
+	return p.LocalPath
+}
+
+// CheckLocation checks the location fields.
+func (p BackupParams) CheckLocation() error {
+	switch p.LocationOf() {
+	case LocationS3, LocationLocal, LocationBoth:
+	default:
+		return fmt.Errorf("location must be %s, %s or %s", LocationS3, LocationLocal, LocationBoth)
+	}
+	if p.LocalPath != "" && (!strings.HasPrefix(p.LocalPath, "/") || strings.Contains(p.LocalPath, "..") || p.LocalPath == "/") {
+		return fmt.Errorf("local_path %q must be an absolute directory other than /", p.LocalPath)
+	}
+	if p.LocalKeep < 0 || p.LocalKeep > 100 {
+		return errors.New("local_keep must be 0..100")
+	}
+	return nil
+}
+
+// Labels are the kind, method, level and note a backup taken with these params records: a
+// job's backup is manual unless the params say auto.
+func (p BackupParams) Labels(m *Manifest, jobID string) {
+	m.Kind, m.Method, m.Level, m.Note = p.Kind, MethodLogical, LevelFull, p.Note
+	if p.Method == MethodPhysical {
+		m.Method = MethodPhysical
+	}
+	if m.Kind == "" {
+		m.Kind = BackupAuto
+		if jobID != "" {
+			m.Kind = BackupManual
+		}
+	}
+}
+
+// CheckMethod refuses what the agent cannot take yet: physical backups need Percona
+// XtraBackup (docs/backup-redesign.md 4).
+func (p BackupParams) CheckMethod() error {
+	switch p.Method {
+	case "", MethodLogical:
+		return nil
+	case MethodPhysical:
+		if p.Level != "" && p.Level != LevelFull && p.Level != LevelIncremental {
+			return fmt.Errorf("level must be %s or %s", LevelFull, LevelIncremental)
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown method %q", p.Method)
 }
 
 // Restore modes (DESIGN 7.5).
@@ -815,6 +1165,12 @@ type RestoreParams struct {
 	// Include lists schemas ("app") or tables ("app.t") for partial.
 	Include []string `json:"include,omitempty"`
 	Threads int      `json:"threads,omitempty"` // default 4
+	// Location picks the copy to restore from: local (on the backup's own host only) or s3
+	// (Storage, Resolved by the controller). Empty: the agent's bucket, as before.
+	Location  string   `json:"location,omitempty"`
+	Storage   string   `json:"storage,omitempty"`
+	Resolved  *Storage `json:"resolved,omitempty"`
+	LocalPath string   `json:"local_path,omitempty"`
 }
 
 // RestoreResult is the result of a restore job.
@@ -926,6 +1282,11 @@ type RestoreTestParams struct {
 	BackupID string     `json:"backup_id,omitempty"`
 	Until    *time.Time `json:"until,omitempty"` // also replay the shipped logs up to this time
 	Threads  int        `json:"threads,omitempty"`
+	// the copy to restore from, as in RestoreParams (filled in by the controller)
+	Location  string   `json:"location,omitempty"`
+	Storage   string   `json:"storage,omitempty"`
+	Resolved  *Storage `json:"resolved,omitempty"`
+	LocalPath string   `json:"local_path,omitempty"`
 }
 
 // RestoreTestResult is the result of a restore_test job.
@@ -967,23 +1328,44 @@ type BackupPolicy struct {
 	Env       Env       `json:"env"`
 	Hostname  string    `json:"hostname,omitempty"`
 	Engine    string    `json:"engine"`
-	Enabled   bool      `json:"enabled"`
-	Cron      string    `json:"cron"` // in TZ
+	Enabled   bool      `json:"enabled"` // automatic backups
+	Method    string    `json:"method"`  // logical or physical
+	Mode      string    `json:"mode"`    // full, or incremental (full on FullDay, increments between)
+	Cron      string    `json:"cron"`    // in TZ
 	TZ        string    `json:"tz"`
 	Threads   int       `json:"threads"`
 	Retention Retention `json:"retention"`
+	// PITR ships the binary logs (oplogs) of the host so that a restore can stop at any time.
+	PITR bool `json:"pitr"`
 	// BinlogDays keeps shipped binary logs (oplogs) this many days, and never those the oldest
 	// kept backup needs for PITR.
-	BinlogDays int       `json:"binlog_days"`
-	UpdatedBy  string    `json:"updated_by,omitempty"` // "" for the built-in default
-	UpdatedAt  time.Time `json:"updated_at"`
+	BinlogDays int `json:"binlog_days"`
+	// Location is where automatic backups go: s3 (default), local or both. Storage names the
+	// S3 storage ("" the agent's bucket); LocalPath the directory (default /backup); LocalKeep
+	// the full backups kept there (default 2). Binary logs (oplogs) always go to the agent's
+	// bucket.
+	Location  string `json:"location,omitempty"`
+	Storage   string `json:"storage,omitempty"`
+	LocalPath string `json:"local_path,omitempty"`
+	LocalKeep int    `json:"local_keep,omitempty"`
+	// IncrCron takes physical incremental backups between the full ones (mode incremental),
+	// at most IncrMax in a row before a full one.
+	IncrCron string `json:"incr_cron,omitempty"`
+	IncrMax  int    `json:"incr_max,omitempty"`
+	// Resolved is the named storage, filled in for the agent.
+	Resolved  *Storage  `json:"resolved,omitempty"`
+	UpdatedBy string    `json:"updated_by,omitempty"` // "" for the built-in default
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// DefaultBackupPolicy applies where no policy was set (DESIGN 7.4, 8): daily at 03:00 KST,
-// 7 daily, 4 weekly and 12 monthly backups, binlogs 7 days.
+// DefaultBackupPolicy applies to a host whose backups were never set (docs/backup-redesign.md
+// 7): automatic backups and PITR off. The other values are what the settings page starts
+// from: logical full daily at 03:00 KST, 7 daily, 4 weekly and 12 monthly, binlogs 7 days.
 func DefaultBackupPolicy(env Env, engine string) BackupPolicy {
-	return BackupPolicy{Env: env, Engine: engine, Enabled: true, Cron: "0 3 * * *", TZ: "Asia/Seoul", Threads: 4,
-		Retention: Retention{Daily: 7, Weekly: 4, Monthly: 12}, BinlogDays: 7}
+	return BackupPolicy{Env: env, Engine: engine, Method: MethodLogical, Mode: LevelFull,
+		Cron: "0 3 * * *", TZ: "Asia/Seoul", Threads: 4,
+		Retention: Retention{Daily: 7, Weekly: 4, Monthly: 12}, BinlogDays: 7,
+		Location: LocationS3, LocalPath: DefaultLocalPath, LocalKeep: 2, IncrCron: "0 */6 * * *", IncrMax: 13}
 }
 
 // RetentionResult reports a retention run.

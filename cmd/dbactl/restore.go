@@ -15,7 +15,8 @@ import (
 func restoreCmd() *cobra.Command {
 	c := &cobra.Command{Use: "restore", Short: "Restore a full backup, optionally to a point in time (DESIGN 7.5)"}
 
-	var host, backup, mode, until, include, confirm string
+	var host, backup, mode, until, include, confirm, location, storage string
+	var planOnly bool
 	var threads int
 	var wait bool
 	run := &cobra.Command{
@@ -31,7 +32,11 @@ func restoreCmd() *cobra.Command {
 
 --until replays the source's shipped binary logs (MongoDB: oplog) up to that time (RFC 3339,
 e.g. 2026-12-08T14:05:00+09:00). Events at or after it are not applied. MongoDB needs a
-time after the backup finished.`,
+time after the backup finished.
+
+The controller checks the restore first (copy, chain, target, tool, PITR coverage) and refuses
+to create it when a check fails; --plan prints the checks without creating the job. A physical
+backup (XtraBackup) restores its whole chain and cannot be restored partially.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			b, err := cl().GetBackup(ctx, backup)
@@ -42,7 +47,7 @@ time after the backup finished.`,
 				return fmt.Errorf("backup %s is %s", b.ID, b.Status)
 			}
 			p := api.RestoreParams{Engine: b.Manifest.Engine, Mode: mode, BackupID: b.ID,
-				SourceHost: b.Manifest.Hostname, SourceEnv: b.Manifest.Env, Threads: threads}
+				SourceHost: b.Manifest.Hostname, SourceEnv: b.Manifest.Env, Threads: threads, Location: location, Storage: storage}
 			if until != "" {
 				t, err := time.Parse(time.RFC3339, until)
 				if err != nil {
@@ -56,6 +61,23 @@ time after the backup finished.`,
 			}
 			if mode == "" {
 				return errors.New("--mode is required")
+			}
+			plan, err := cl().RestorePlan(ctx, api.RestorePlanRequest{Hostname: host, Restore: p})
+			if err != nil {
+				return err
+			}
+			if planOnly && asJSON {
+				return printJSON(plan)
+			}
+			if planOnly || !plan.OK {
+				printRestorePlan(plan)
+				if !plan.OK {
+					return errors.New("the restore would fail: fix the errors above")
+				}
+				return nil
+			}
+			if plan.Params != nil {
+				p = *plan.Params
 			}
 			params, _ := json.Marshal(p)
 			j, err := cl().CreateJob(ctx, api.CreateJobRequest{Hostname: host, Type: "restore", Params: params, Confirm: confirm})
@@ -99,6 +121,9 @@ time after the backup finished.`,
 	f.IntVar(&threads, "threads", 0, "load threads (default 4)")
 	f.StringVar(&confirm, "confirm", "", "the target hostname, required for in-place")
 	f.BoolVar(&wait, "wait", false, "wait for the job and print the result")
+	f.StringVar(&location, "location", "", "read this copy: s3 or local (default: S3 if there is one)")
+	f.StringVar(&storage, "storage", "", "with --location s3: the named storage of the copy")
+	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
 	_ = run.MarkFlagRequired("host")
 	_ = run.MarkFlagRequired("backup")
 

@@ -7,7 +7,7 @@
     <a href="/packages" class="small">← 패키지 목록</a>
   </div>
   <section class="card pad-card">
-    <p>{{if .Newest}}가장 새 빌드 <b class="mono">{{.Newest}}</b> · {{end}}설치 {{.Installed}}대 · 설치 가능 {{.Missing}}대 · 해당 없음 {{.NA}}대</p>
+    <p>{{if .Newest}}가장 새 빌드 {{ver .Newest}} · {{end}}설치 {{.Installed}}대 · 설치 가능 {{.Missing}}대 · 해당 없음 {{.NA}}대</p>
     {{if .Versions}}<div class="verbar" role="img" aria-label="버전 분포">{{range .Versions}}<span class="vb{{if eq .Version "미설치"}} vb-miss{{end}}" data-flex="{{.Count}}" title="{{.Version}} {{.Count}}대">{{.Version}} · {{.Count}}</span>{{end}}</div>{{end}}
   </section>
   {{if .Recs}}
@@ -16,7 +16,7 @@
     {{range .Recs}}
     <form class="inline-field" data-recommend data-program="{{$.Data.Name}}" data-repo="{{.Repo}}">
       <span class="mono small">{{.Repo}}</span>
-      {{if .Version}}<b class="mono">{{.Version}}</b> <span class="muted small">{{.By}}</span>{{else}}<span class="muted">없음 (저장소 최신을 권장으로 봄)</span>{{end}}
+      {{if .Version}}{{ver .Version}} <span class="muted small">{{.By}}</span>{{else}}<span class="muted">없음 (저장소 최신을 권장으로 봄)</span>{{end}}
       {{if $.Data.CanRec}}<select class="input mono" name="version" aria-label="{{.Repo}} 권장 버전">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
         <button type="submit" class="btn sm primary">{{if .Halted}}다시 켜기{{else}}저장{{end}}</button>{{if .Version}} <button type="button" class="btn sm" data-recommend-clear>해제</button>{{end}}{{end}}
     </form>

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bylee5/dbaagent/internal/agent/bstore"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/s3store"
@@ -32,6 +33,9 @@ import (
 type Restore struct {
 	*Engine
 	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Stores opens named storages and local directories (a backup's other copies); nil: the
+	// bucket only.
+	Stores *bstore.Opener
 	// Source reads another env's backups for job jobID through the controller (DESIGN 3.4): the
 	// store, the environment mysqlsh needs to sign with the job's key, and a release. nil: only
 	// this env's backups can be restored.
@@ -59,8 +63,10 @@ var (
 
 type restorePlan struct {
 	p        api.RestoreParams
-	bucket   *s3store.Store
-	env      []string // for mysqlsh (another env's source)
+	data     *s3store.Store // the copy restored from
+	chain    []api.Manifest // physical: the full backup and its incrementals up to m
+	bucket   *s3store.Store // the binlogs (the agent's bucket, or another env's)
+	env      []string       // for mysqlsh (another env's source)
 	release  func()
 	m        api.Manifest
 	binlogs  []s3store.Object // to replay, in order (PITR)
@@ -89,6 +95,8 @@ func parseRestore(j api.Job, env api.Env, host string) (api.RestoreParams, error
 		return p, fmt.Errorf("params.source_env %q is not an env", p.SourceEnv)
 	case p.Threads < 0 || p.Threads > 64:
 		return p, errors.New("params.threads must be 1..64")
+	case p.Location != "" && p.Location != api.LocationS3 && p.Location != api.LocationLocal:
+		return p, fmt.Errorf("params.location must be %s or %s", api.LocationS3, api.LocationLocal)
 	}
 	if p.Mode == api.RestorePartial {
 		if len(p.Include) == 0 {
@@ -126,7 +134,7 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	if !h.managed() {
 		return pl, fmt.Errorf("MySQL is not managed by the agent (%s is missing): install it first (new-host)", h.Paths.Secrets)
 	}
-	if pl.bucket, pl.env, pl.release, err = h.source(ctx, j.ID, pl.p.SourceEnv); err != nil {
+	if err := h.open2(ctx, j.ID, &pl); err != nil {
 		return pl, err
 	}
 	ok := false
@@ -136,7 +144,7 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 		}
 	}()
 	prefix := FullPrefix(pl.p.SourceEnv, pl.p.SourceHost, pl.p.BackupID)
-	if err := getJSON(ctx, pl.bucket, prefix+"manifest.json", &pl.m); err != nil {
+	if err := getJSON(ctx, pl.data, prefix+"manifest.json", &pl.m); err != nil {
 		if errors.Is(err, s3store.ErrNotFound) {
 			return pl, fmt.Errorf("backup %s of %s has no manifest (unfinished or deleted)", pl.p.BackupID, pl.p.SourceHost)
 		}
@@ -144,6 +152,19 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	}
 	if pl.m.Engine != api.EngineMySQL || pl.m.Prefix != prefix {
 		return pl, fmt.Errorf("manifest of %s does not describe a MySQL backup at %s", pl.p.BackupID, prefix)
+	}
+	if pl.m.MethodOf() == api.MethodPhysical {
+		if pl.p.Mode == api.RestorePartial {
+			return pl, errors.New("a physical backup restores the whole server: partial restores need a logical backup")
+		}
+		if err := h.needXtraBackup(ctx); err != nil {
+			return pl, err
+		}
+		if pl.chain, err = physicalChain(ctx, pl.data, pl.m); err != nil {
+			return pl, err
+		}
+	} else if err := h.needBackupTool(ctx); err != nil {
+		return pl, err
 	}
 	srv, err := h.Pkg.Installed(ctx, ServerPackage)
 	if err != nil || srv == nil {
@@ -170,8 +191,12 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 		if err != nil {
 			return pl, err
 		}
-		// data + indexes + binlog/redo while loading; the old data stays aside (DESIGN 7.5)
+		// data + indexes + binlog/redo while loading; the old data stays aside (DESIGN 7.5);
+		// a physical chain is extracted next to the data directory and moved in
 		need := pl.m.DataBytes + pl.m.DataBytes/5
+		for _, c := range pl.chain[min(1, len(pl.chain)):] {
+			need += c.StoredBytes * 3
+		}
 		if free, err := freeBytes(filepath.Dir(opts["datadir"])); err == nil && free < need {
 			return pl, fmt.Errorf("%s has %s free; loading %s of data needs about %s", filepath.Dir(opts["datadir"]), humanBytes(free), humanBytes(pl.m.DataBytes), humanBytes(need))
 		}
@@ -183,6 +208,40 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	}
 	ok = true
 	return pl, nil
+}
+
+func (h Restore) stores() *bstore.Opener {
+	if h.Stores != nil {
+		return h.Stores
+	}
+	return &bstore.Opener{Default: h.Bucket}
+}
+
+// open2 opens the copy to restore from and, for PITR, the bucket with the binlogs: a local or
+// named-storage copy is restored in its own env only; the binlogs are always in the agent's
+// bucket.
+func (h Restore) open2(ctx context.Context, jobID string, pl *restorePlan) error {
+	var err error
+	if pl.p.Location == "" && pl.p.Resolved == nil {
+		if pl.bucket, pl.env, pl.release, err = h.source(ctx, jobID, pl.p.SourceEnv); err != nil {
+			return err
+		}
+		pl.data = pl.bucket
+		return nil
+	}
+	if pl.p.SourceEnv != h.Env {
+		return fmt.Errorf("a %s backup is restored on a %s host from the default bucket only", pl.p.SourceEnv, h.Env)
+	}
+	pl.release = func() {}
+	if pl.data, err = h.stores().Source(ctx, pl.p, h.Host); err != nil {
+		return err
+	}
+	if pl.p.Until != nil {
+		if pl.bucket, err = h.Bucket(ctx); err != nil {
+			return fmt.Errorf("PITR reads the binlogs from the agent's bucket: %w", err)
+		}
+	}
+	return nil
 }
 
 // source opens the bucket that holds env's backups: this host's own, or another env's through
@@ -299,7 +358,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	}
 	defer pl.release()
 	res := api.RestoreResult{Engine: api.EngineMySQL, Mode: pl.p.Mode, BackupID: pl.m.BackupID,
-		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
+		Source: pl.data.String() + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
 	work := filepath.Join(h.TmpDir, "restore-"+j.ID)
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
@@ -332,18 +391,27 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	if err != nil {
 		return nil, err
 	}
-	if pl.p.Mode != api.RestorePartial {
-		prog("re-initializing the data directory", 0.05)
-		if res.OldDirs, err = h.reinitialize(ctx, opts, h.now()); err != nil {
-			return nil, err
-		}
+	if len(pl.chain) > 0 {
+		res.OldDirs, err = h.restorePhysical(ctx, pl, opts, j.ID, prog)
 		if len(res.OldDirs) > 0 {
 			res.OldDatadir = res.OldDirs[0]
 		}
-	}
-
-	if err := h.load(ctx, pl, work, prog); err != nil {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if pl.p.Mode != api.RestorePartial {
+			prog("re-initializing the data directory", 0.05)
+			if res.OldDirs, err = h.reinitialize(ctx, opts, h.now()); err != nil {
+				return nil, err
+			}
+			if len(res.OldDirs) > 0 {
+				res.OldDatadir = res.OldDirs[0]
+			}
+		}
+		if err := h.load(ctx, pl, work, prog); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(files) > 0 {
@@ -393,13 +461,14 @@ func (h Restore) Postcheck(ctx context.Context, j api.Job, prog jobrunner.Progre
 		if p.SourceHost == "" {
 			p.SourceHost = h.Host
 		}
-		bucket, _, release, err := h.source(ctx, j.ID, p.SourceEnv)
-		if err != nil {
+		pl := restorePlan{p: p}
+		pl.p.Until = nil
+		if err := h.open2(ctx, j.ID, &pl); err != nil {
 			return err
 		}
-		defer release()
+		defer pl.release()
 		var m api.Manifest
-		if err := getJSON(ctx, bucket, FullPrefix(p.SourceEnv, p.SourceHost, p.BackupID)+"manifest.json", &m); err != nil {
+		if err := getJSON(ctx, pl.data, FullPrefix(p.SourceEnv, p.SourceHost, p.BackupID)+"manifest.json", &m); err != nil {
 			return err
 		}
 		if m.Position.GTIDExecuted != "" {
@@ -540,13 +609,10 @@ func (h Restore) load(ctx context.Context, pl restorePlan, work string, prog job
 	if threads == 0 {
 		threads = 4
 	}
-	o := map[string]any{
-		"s3BucketName": pl.bucket.Bucket, "s3Region": pl.bucket.Region,
-		"threads": threads, "progressFile": filepath.Join(work, "load-progress.json"),
-		"deferTableIndexes": "all", "showProgress": false, "checksum": true,
-	}
-	if pl.bucket.Endpoint != "" {
-		o["s3EndpointOverride"] = pl.bucket.Endpoint
+	path, o := dumpTarget(pl.data, pl.m.Prefix+"data")
+	for k, v := range map[string]any{"threads": threads, "progressFile": filepath.Join(work, "load-progress.json"),
+		"deferTableIndexes": "all", "showProgress": false, "checksum": true} {
+		o[k] = v
 	}
 	if full {
 		o["loadUsers"] = true
@@ -570,7 +636,7 @@ func (h Restore) load(ctx context.Context, pl restorePlan, work string, prog job
 		}
 	}
 	prog(fmt.Sprintf("loading %s of data from %s (%d threads)", humanBytes(pl.m.DataBytes), pl.m.Prefix+"data", threads), 0.2)
-	return h.shellAs(ctx, h.ShellHome, "util.loadDump", pl.m.Prefix+"data", o, pl.env...)
+	return h.shellAs(ctx, h.ShellHome, "util.loadDump", path, o, pl.env...)
 }
 
 // resetBinlogSQL clears the binary logs and gtid_executed (renamed in 8.4).

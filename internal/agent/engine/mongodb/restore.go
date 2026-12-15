@@ -24,6 +24,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"github.com/bylee5/dbaagent/internal/agent/bstore"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/oplog"
@@ -43,6 +44,9 @@ import (
 type Restore struct {
 	*Engine
 	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Stores opens named storages and local directories (a backup's other copies); nil: the
+	// bucket only.
+	Stores *bstore.Opener
 	// Source reads another env's backups for job jobID through the controller (DESIGN 3.4), with a
 	// release. nil: only this env's backups can be restored.
 	Source func(ctx context.Context, jobID string) (*s3store.Store, []string, func(), error)
@@ -69,7 +73,8 @@ var (
 
 type restorePlan struct {
 	p       api.RestoreParams
-	bucket  *s3store.Store
+	data    *s3store.Store // the copy restored from
+	bucket  *s3store.Store // the oplog chunks
 	release func()
 	m       api.Manifest
 	oplogs  []s3store.Object // chunks to replay, in order (PITR)
@@ -97,6 +102,8 @@ func parseRestore(j api.Job, env api.Env, host string) (api.RestoreParams, error
 		return p, fmt.Errorf("params.source_env %q is not an env", p.SourceEnv)
 	case p.Threads < 0 || p.Threads > 64:
 		return p, errors.New("params.threads must be 1..64")
+	case p.Location != "" && p.Location != api.LocationS3 && p.Location != api.LocationLocal:
+		return p, fmt.Errorf("params.location must be %s or %s", api.LocationS3, api.LocationLocal)
 	}
 	if p.Mode == api.RestorePartial {
 		if len(p.Include) == 0 {
@@ -128,13 +135,16 @@ func (h Restore) now() time.Time {
 func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	var pl restorePlan
 	var err error
+	if err := h.needBackupTool(ctx); err != nil {
+		return pl, err
+	}
 	if pl.p, err = parseRestore(j, h.Env, h.Host); err != nil {
 		return pl, err
 	}
 	if !h.Managed() {
 		return pl, fmt.Errorf("MongoDB is not managed by the agent (%s is missing): install it first (new-host)", h.Paths.Secrets)
 	}
-	if pl.bucket, _, pl.release, err = h.source(ctx, j.ID, pl.p.SourceEnv); err != nil {
+	if err := h.open2(ctx, j.ID, &pl); err != nil {
 		return pl, err
 	}
 	ok := false
@@ -144,7 +154,7 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 		}
 	}()
 	prefix := FullPrefix(pl.p.SourceEnv, pl.p.SourceHost, pl.p.BackupID)
-	raw, err := pl.bucket.Get(ctx, prefix+"manifest.json")
+	raw, err := pl.data.Get(ctx, prefix+"manifest.json")
 	if errors.Is(err, s3store.ErrNotFound) {
 		return pl, fmt.Errorf("backup %s of %s has no manifest (unfinished or deleted)", pl.p.BackupID, pl.p.SourceHost)
 	} else if err != nil {
@@ -189,6 +199,40 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 	}
 	ok = true
 	return pl, nil
+}
+
+func (h Restore) stores() *bstore.Opener {
+	if h.Stores != nil {
+		return h.Stores
+	}
+	return &bstore.Opener{Default: h.Bucket}
+}
+
+// open2 opens the copy to restore from and, for PITR, the bucket with the oplog chunks: a local
+// or named-storage copy is restored in its own env only; the chunks are always in the agent's
+// bucket.
+func (h Restore) open2(ctx context.Context, jobID string, pl *restorePlan) error {
+	var err error
+	if pl.p.Location == "" && pl.p.Resolved == nil {
+		if pl.bucket, _, pl.release, err = h.source(ctx, jobID, pl.p.SourceEnv); err != nil {
+			return err
+		}
+		pl.data = pl.bucket
+		return nil
+	}
+	if pl.p.SourceEnv != h.Env {
+		return fmt.Errorf("a %s backup is restored on a %s host from the default bucket only", pl.p.SourceEnv, h.Env)
+	}
+	pl.release = func() {}
+	if pl.data, err = h.stores().Source(ctx, pl.p, h.Host); err != nil {
+		return err
+	}
+	if pl.p.Until != nil {
+		if pl.bucket, err = h.Bucket(ctx); err != nil {
+			return fmt.Errorf("PITR reads the oplog from the agent's bucket: %w", err)
+		}
+	}
+	return nil
 }
 
 // source opens the bucket that holds env's backups: this host's own, or another env's through
@@ -302,7 +346,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	}
 	defer pl.release()
 	res := api.RestoreResult{Engine: api.EngineMongoDB, Mode: pl.p.Mode, BackupID: pl.m.BackupID,
-		Source: "s3://" + pl.bucket.Bucket + "/" + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
+		Source: pl.data.String() + pl.m.Prefix, Until: pl.p.Until, DataBytes: pl.m.DataBytes}
 	work := filepath.Join(h.TmpDir, "restore-"+j.ID)
 	if err := os.MkdirAll(filepath.Join(work, "replay"), 0o700); err != nil {
 		return nil, err
@@ -369,7 +413,7 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		args = append(args, "--oplogReplay")
 	}
 	prog(fmt.Sprintf("restoring %s from %s (%d part(s))", humanBytes(pl.m.StoredBytes), pl.m.Prefix+"data/", len(pl.m.Parts)), 0.2)
-	in := &partsReader{ctx: ctx, bucket: pl.bucket, parts: pl.m.Parts}
+	in := &partsReader{ctx: ctx, bucket: pl.data, parts: pl.m.Parts}
 	defer in.Close()
 	if err := h.restoreTool(ctx, args, in, tmpPw); err != nil {
 		return nil, err

@@ -2,7 +2,7 @@
 {{define "content"}}{{with .Data}}
 <main class="main" data-rollout-review data-request="{{.Request}}">
   <div class="head-row">
-    <h1><span class="mono">{{.Name}}</span> {{actionKo .Action}}{{if .Version}} <span class="mono">{{.Version}}</span>{{end}}</h1>
+    <h1><span class="mono">{{.Name}}</span> {{actionKo .Action}}{{if .Version}} {{ver .Version}}{{end}}</h1>
     <a href="/packages/{{.Name}}?{{.Query}}" class="small">← 다시 고르기</a>
   </div>
   {{range .Blocks}}<p class="err">{{.}}</p>{{end}}
@@ -15,7 +15,7 @@
         <tr{{if .ExcludedReason}} class="muted"{{end}}><th scope="row">{{if .Order}}{{.Order}}{{else}}제외{{end}}</th>
           <td><span class="mono">{{.Hostname}}</span>{{if .Env}} <span class="chip env-{{.Env}}">{{.Env}}</span>{{end}}</td>
           {{if .ExcludedReason}}<td colspan="4" class="small">{{.ExcludedReason}}</td>{{else}}
-          <td class="mono">{{if .FromShort}}{{.FromShort}}{{end}}{{if .To}}{{if .FromShort}} → {{end}}{{.To}}{{end}}</td>
+          <td>{{verTo .FromShort .To}}</td>
           <td class="small">{{range $i, $s := .Steps}}{{if $i}} · {{end}}{{$s.Program}} {{actionKo $s.Action}}{{end}}</td>
           <td class="small">{{.Start}}</td><td class="small">{{.MinRole}}</td>{{end}}</tr>
       {{end}}

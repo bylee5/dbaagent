@@ -32,8 +32,6 @@ import (
 // Names fixed by the rpmbuilder packages.
 const (
 	ServerPackage = "mongodb"
-	ShellPackage  = "mongosh"
-	ShellRepo     = "mongosh2"
 	Unit          = "mongod.service"
 	ExporterUnit  = "mongodb_exporter.service"
 	osUser        = "mongodb" // owner of the data directory and the keyFile
@@ -517,7 +515,19 @@ func (e *Engine) pick(ctx context.Context, repo, name, version string) (pkgmgr.N
 // toolFor checks D15 for server and returns the rule and the tool build to install (nil if
 // the installed tool is new enough). MongoDB has no built-in rule: an admin adds it after
 // checking the tools' compatibility (dbactl compat set mongodb 8.3 ...).
+//
+// The backup tool is optional: installing the engine does not install it (the server edit
+// page installs it on its own). When it is not on the host there is nothing to check.
 func (e *Engine) toolFor(ctx context.Context, server pkgmgr.NEVRA) (api.CompatRule, *pkgmgr.NEVRA, error) {
+	if bt, ok := catalog.BackupTool(api.EngineMongoDB); ok {
+		inst, err := e.Pkg.Installed(ctx, bt.Package)
+		if err != nil {
+			return api.CompatRule{}, nil, err
+		}
+		if inst == nil {
+			return api.CompatRule{ToolPackage: bt.Package, ToolRepo: bt.Repo}, nil, nil
+		}
+	}
 	rules, err := e.Compat.Compat(ctx)
 	if err != nil {
 		return api.CompatRule{}, nil, fmt.Errorf("compatibility rules: %w", err)
@@ -632,3 +642,20 @@ func humanBytes(n int64) string {
 }
 
 func bsonCmd(name string) bson.D { return bson.D{{Key: name, Value: 1}} }
+
+// needBackupTool fails when the engine's backup tool is not installed: installing the engine
+// does not install it, the server edit page does (tool_install).
+func (e *Engine) needBackupTool(ctx context.Context) error {
+	bt, ok := catalog.BackupTool(api.EngineMongoDB)
+	if !ok {
+		return nil
+	}
+	inst, err := e.Pkg.Installed(ctx, bt.Package)
+	if err != nil {
+		return err
+	}
+	if inst == nil {
+		return fmt.Errorf("backup tool %s is not installed: install it from the server edit page (tool_install)", bt.Package)
+	}
+	return nil
+}

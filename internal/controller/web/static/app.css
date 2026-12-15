@@ -71,8 +71,7 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .env-prod{border-color:var(--bad-bd);color:var(--bad)}
 .env-stg{border-color:var(--warn-bd);color:var(--warn)}
 .t-bad{color:var(--bad)}.t-warn{color:var(--warn)}.t-ok{color:var(--ok)}.b{font-weight:600}
-.ver{display:inline-block;border-radius:3px;padding:0 6px;font-weight:600;font-size:11.5px}
-.ver-ok{background:var(--ok-bg2);color:var(--ok)}.ver-old{background:var(--warn-bg2);color:var(--warn)}
+.chip.ver{font-family:'Consolas','D2Coding',ui-monospace,monospace}
 .t{border-collapse:separate;border-spacing:0;width:100%;font-size:12px}
 .t th,.t td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
 .t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
@@ -257,3 +256,18 @@ tr:target>*{background:var(--chip-bg)}
 .maint-grid>div:first-child{border-left:0;padding-left:0}
 .maint-grid form.inline{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .warn-note{margin:8px 0 0;padding:5px 8px;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--warn);border-radius:6px}
+
+/* restore and storage pages (docs/backup-redesign.md 10, 11) */
+.restore-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; align-items: start; }
+@media (max-width: 1100px) { .restore-steps { grid-template-columns: 1fr; } }
+.step-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent, #2563eb); color: #fff; font-size: 12px; margin-right: 6px; }
+.checks { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; font-size: 13px; }
+.checks .check-ok { color: var(--ok, #15803d); }
+.checks .check-warn { color: var(--warn, #b45309); }
+.checks .check-error { color: var(--bad, #b91c1c); font-weight: 600; }
+.dialog-actions.left { justify-content: flex-start; }
+.stat-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+@media (max-width: 900px) { .stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat-v { font-size: 22px; font-weight: 600; margin: 4px 0; }
+.spark { width: 120px; height: 24px; vertical-align: middle; color: var(--accent, #2563eb); }
+.chip.off { opacity: .55; }

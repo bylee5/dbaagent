@@ -18,7 +18,8 @@
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row">
       <h1>백업</h1>
-      <span class="muted small">보존은 백업 정책을 따릅니다 · <a href="/policies">정책 보기</a></span>
+      <span class="muted small">자동 백업은 서버별 설정의 보존을 따르고, 수동 백업은 직접 지울 때까지 남습니다 · <a href="/policies">백업 설정</a></span>
+      {{if .CanBackup}}<span class="bar-right"><a href="/jobs/new?type=backup" class="btn primary">수동 백업…</a></span>{{end}}
     </div>
     <section class="card detail" aria-label="PITR 가능 범위">
       <div class="head-row">
@@ -45,28 +46,30 @@
           {{range .Bars}}<option value="{{.Host}}" data-ranges="{{.Ranges}}">{{.Host}} ({{.Env}})</option>{{end}}</select></label>
         <label class="inline-field"><span class="muted small">시점 (KST)</span><input class="input sm-input" type="datetime-local" step="1" data-pitr-at></label>
         <span class="chip" data-pitr-state>시점을 고르세요</span>
-        <span class="bar-right"><a class="btn primary" data-pitr-go="restore_test" href="/jobs/new?type=restore_test">이 시점으로 복구 시험…</a><a class="btn" data-pitr-go="restore" href="/jobs/new?type=restore">복구…</a></span>
+        <span class="bar-right"><a class="btn primary" data-pitr-go="restore_test" href="/restore?test=1">이 시점으로 복구 시험…</a><a class="btn" data-pitr-go="restore" href="/restore">복구…</a></span>
       </div>
       {{end}}
     </section>
     <div class="table-card scroll">
       <table class="t">
-        <thead><tr><th scope="col">백업 ID</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col">걸린 시간</th><th scope="col">크기</th><th scope="col">복구 시험</th><th scope="col">설정</th><th scope="col"></th></tr></thead>
+        <thead><tr><th scope="col">백업 ID</th><th scope="col">서버</th><th scope="col">종류</th><th scope="col">위치</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col">걸린 시간</th><th scope="col">크기</th><th scope="col">복구 시험</th><th scope="col">설정</th><th scope="col"></th></tr></thead>
         <tbody>
         {{range .Rows}}
           <tr>
             <th scope="row" class="mono">{{.ID}}</th>
             <td class="mono">{{.Manifest.Hostname}} <span class="chip env-{{.Manifest.Env}}">{{.Manifest.Env}}</span></td>
-            <td><span class="chip {{if eq .Status "ok"}}ok{{else if eq .Status "failed"}}bad{{end}}">{{.Status}}</span>{{if and (eq .Status "ok") (not .Manifest.Consistent)}} <span class="chip warn" title="PITR 불가">inconsistent</span>{{end}}</td>
+            <td><span class="chip{{if eq .Kind "manual"}} warn{{end}}">{{backupKo .Manifest.KindOf}}</span> <span class="chip">{{backupKo .Manifest.MethodOf}}</span>{{if eq .Manifest.LevelOf "incremental"}} <span class="chip">증분</span>{{end}}{{if .Manifest.Note}}<div class="small muted" title="{{.Manifest.Note}}">{{if .CreatedBy}}{{.CreatedBy}}: {{end}}{{short .Manifest.Note 40}}</div>{{end}}</td>
+            <td class="nowrap">{{range .Manifest.CopiesOf}}{{if .DeletedAt}}<span class="chip off" title="{{.DeletedBy}} 삭제 · {{utc (ptime .DeletedAt)}}"><del>{{copyName .}}</del></span> {{else}}<span class="chip" title="{{if .Path}}{{.Path}}{{else}}{{.Bucket}}{{end}}">{{copyName .}}</span> {{end}}{{end}}{{if .CanCopy}}<button type="button" class="btn sm" data-backup-copy="{{.ID}}">S3로 복사</button>{{end}}</td>
+            <td><span class="chip {{if eq .Status "ok"}}ok{{else if eq .Status "failed"}}bad{{end}}">{{backupKo .Status}}</span>{{if and (eq .Status "ok") (not .Manifest.Consistent)}} <span class="chip warn" title="PITR 불가">일관성 없음</span>{{end}}</td>
             <td><span title="{{utc .Manifest.StartedAt}}">{{when .Manifest.StartedAt}}</span></td>
             <td>{{if .Took}}{{.Took}}{{else}}—{{end}}</td>
             <td>{{if eq .Status "ok"}}<span title="데이터 {{bytes .Manifest.DataBytes}}">{{bytes .Manifest.StoredBytes}}</span>{{else}}—{{end}}</td>
             <td>{{if .TestJob}}<a href="/jobs/{{.TestJob.ID}}" class="chip run">진행 중</a>{{else if .VerifiedAt}}<span class="chip ok" title="{{utc (ptime .VerifiedAt)}}">통과</span> <span class="muted small">{{when (ptime .VerifiedAt)}}</span>{{else if eq .Status "failed"}}<span class="t-bad small">{{short .Message 60}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
             <td>{{if .Manifest.ConfigSHA256}}<a href="/config?host={{.Manifest.Hostname}}&engine={{.Manifest.Engine}}&key={{.Manifest.ConfigKey}}" class="mono" title="{{.Manifest.ConfigSHA256}}">{{short .Manifest.ConfigSHA256 4}}…</a>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td class="nowrap">{{if .CanRestore}}<a href="/jobs/new?type=restore_test&source={{.Manifest.Hostname}}&backup={{.ID}}">시험…</a> · <a href="/jobs/new?type=restore&source={{.Manifest.Hostname}}&backup={{.ID}}">복구…</a>{{end}}</td>
+            <td class="nowrap">{{if .CanRestore}}<a href="/restore?backup={{.ID}}&test=1">시험…</a> · <a href="/restore?backup={{.ID}}">복구…</a>{{end}}{{if .CanDelete}}{{if .CanRestore}} · {{end}}<button type="button" class="btn sm" data-backup-delete="{{.ID}}" data-kind="{{.Kind}}" data-host="{{.Manifest.Hostname}}">삭제…</button>{{end}}{{if .DeletedBy}}<span class="muted small">{{.DeletedBy}} 삭제</span>{{end}}</td>
           </tr>
         {{else}}
-          <tr><td colspan="9" class="empty">조건에 맞는 백업이 없습니다.</td></tr>
+          <tr><td colspan="11" class="empty">조건에 맞는 백업이 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>

@@ -1127,13 +1127,13 @@ func (m *MySQL) DeleteCompat(ctx context.Context, pkg, series string) error {
 
 // ---------- backups ----------
 
-const backupCols = "id, agent_id, status, message, job_id, manifest, verified_at, deleted_at, recorded_at"
+const backupCols = "id, agent_id, status, message, job_id, kind, created_by, deleted_by, manifest, verified_at, deleted_at, recorded_at"
 
 func scanBackup(sc interface{ Scan(...any) error }) (api.Backup, error) {
 	var b api.Backup
 	var mf []byte
 	var verified, deleted sql.NullTime
-	if err := sc.Scan(&b.ID, &b.AgentID, &b.Status, &b.Message, &b.JobID, &mf, &verified, &deleted, &b.RecordedAt); err != nil {
+	if err := sc.Scan(&b.ID, &b.AgentID, &b.Status, &b.Message, &b.JobID, &b.Kind, &b.CreatedBy, &b.DeletedBy, &mf, &verified, &deleted, &b.RecordedAt); err != nil {
 		return b, err
 	}
 	if err := json.Unmarshal(mf, &b.Manifest); err != nil {
@@ -1158,12 +1158,13 @@ func (m *MySQL) PutBackup(ctx context.Context, b api.Backup) error {
 		return err
 	}
 	_, err = m.db.ExecContext(ctx, `INSERT INTO backups (id, agent_id, hostname, env, engine, status, message, job_id,
-		manifest, started_at, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+		kind, note, created_by, manifest, started_at, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE agent_id=VALUES(agent_id), hostname=VALUES(hostname), env=VALUES(env),
 		engine=VALUES(engine), status=VALUES(status), message=VALUES(message), job_id=VALUES(job_id),
+		kind=VALUES(kind), note=VALUES(note), created_by=VALUES(created_by),
 		manifest=VALUES(manifest), started_at=VALUES(started_at), recorded_at=VALUES(recorded_at)`,
 		b.ID, b.AgentID, b.Manifest.Hostname, string(b.Manifest.Env), b.Manifest.Engine, b.Status, b.Message, b.JobID,
-		mf, ut(b.Manifest.StartedAt), ut(b.RecordedAt))
+		b.Manifest.KindOf(), truncate(b.Manifest.Note, 500), b.CreatedBy, mf, ut(b.Manifest.StartedAt), ut(b.RecordedAt))
 	return mapErr(err)
 }
 
@@ -1178,7 +1179,7 @@ func (m *MySQL) GetBackup(ctx context.Context, id string) (api.Backup, error) {
 func (m *MySQL) ListBackups(ctx context.Context, f BackupFilter) ([]api.Backup, error) {
 	q := "SELECT " + backupCols + " FROM backups WHERE 1=1"
 	var args []any
-	for _, c := range []struct{ col, v string }{{"hostname", f.Hostname}, {"env", string(f.Env)}, {"engine", f.Engine}, {"status", f.Status}} {
+	for _, c := range []struct{ col, v string }{{"hostname", f.Hostname}, {"env", string(f.Env)}, {"engine", f.Engine}, {"status", f.Status}, {"kind", f.Kind}} {
 		if c.v != "" {
 			q += " AND " + c.col + "=?"
 			args = append(args, c.v)
@@ -1204,8 +1205,8 @@ func (m *MySQL) ListBackups(ctx context.Context, f BackupFilter) ([]api.Backup, 
 	return out, rows.Err()
 }
 
-func (m *MySQL) MarkBackupDeleted(ctx context.Context, id string, at time.Time) error {
-	return m.oneRow(ctx, "UPDATE backups SET status=?, deleted_at=? WHERE id=?", api.BackupDeleted, ut(at), id)
+func (m *MySQL) MarkBackupDeleted(ctx context.Context, id string, at time.Time, by string) error {
+	return m.oneRow(ctx, "UPDATE backups SET status=?, deleted_at=?, deleted_by=? WHERE id=?", api.BackupDeleted, ut(at), by, id)
 }
 
 func (m *MySQL) SetBackupVerified(ctx context.Context, id string, at time.Time) error {
@@ -1226,24 +1227,29 @@ func (m *MySQL) oneRow(ctx context.Context, q string, args ...any) error {
 
 // ---------- backup policies ----------
 
-const policyCols = "env, hostname, engine, enabled, cron_expr, tz, threads, keep_daily, keep_weekly, keep_monthly, binlog_days, updated_by, updated_at"
+const policyCols = "env, hostname, engine, enabled, method, mode, pitr_enabled, cron_expr, tz, threads, keep_daily, keep_weekly, keep_monthly, binlog_days, location, storage, local_path, local_keep, incr_cron, incr_max, updated_by, updated_at"
 
 func scanPolicy(sc interface{ Scan(...any) error }) (api.BackupPolicy, error) {
 	var p api.BackupPolicy
-	err := sc.Scan(&p.Env, &p.Hostname, &p.Engine, &p.Enabled, &p.Cron, &p.TZ, &p.Threads,
-		&p.Retention.Daily, &p.Retention.Weekly, &p.Retention.Monthly, &p.BinlogDays, &p.UpdatedBy, &p.UpdatedAt)
+	err := sc.Scan(&p.Env, &p.Hostname, &p.Engine, &p.Enabled, &p.Method, &p.Mode, &p.PITR, &p.Cron, &p.TZ, &p.Threads,
+		&p.Retention.Daily, &p.Retention.Weekly, &p.Retention.Monthly, &p.BinlogDays,
+		&p.Location, &p.Storage, &p.LocalPath, &p.LocalKeep, &p.IncrCron, &p.IncrMax, &p.UpdatedBy, &p.UpdatedAt)
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	return p, err
 }
 
 func (m *MySQL) PutBackupPolicy(ctx context.Context, p api.BackupPolicy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO backup_policies ("+policyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), cron_expr=VALUES(cron_expr), tz=VALUES(tz),
+	_, err := m.db.ExecContext(ctx, "INSERT INTO backup_policies ("+policyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), method=VALUES(method), mode=VALUES(mode),
+		pitr_enabled=VALUES(pitr_enabled), cron_expr=VALUES(cron_expr), tz=VALUES(tz),
 		threads=VALUES(threads), keep_daily=VALUES(keep_daily), keep_weekly=VALUES(keep_weekly),
-		keep_monthly=VALUES(keep_monthly), binlog_days=VALUES(binlog_days), updated_by=VALUES(updated_by),
+		keep_monthly=VALUES(keep_monthly), binlog_days=VALUES(binlog_days), location=VALUES(location),
+		storage=VALUES(storage), local_path=VALUES(local_path), local_keep=VALUES(local_keep),
+		incr_cron=VALUES(incr_cron), incr_max=VALUES(incr_max), updated_by=VALUES(updated_by),
 		updated_at=VALUES(updated_at)`,
-		string(p.Env), p.Hostname, p.Engine, p.Enabled, p.Cron, p.TZ, p.Threads,
-		p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly, p.BinlogDays, p.UpdatedBy, ut(p.UpdatedAt))
+		string(p.Env), p.Hostname, p.Engine, p.Enabled, p.Method, p.Mode, p.PITR, p.Cron, p.TZ, p.Threads,
+		p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly, p.BinlogDays,
+		p.Location, p.Storage, p.LocalPath, p.LocalKeep, p.IncrCron, p.IncrMax, p.UpdatedBy, ut(p.UpdatedAt))
 	return mapErr(err)
 }
 
@@ -1287,4 +1293,93 @@ func (m *MySQL) DeleteBackupPolicy(ctx context.Context, env api.Env, hostname, e
 		return ErrNotFound
 	}
 	return nil
+}
+
+// ---------- storages ----------
+
+const storageCols = "name, bucket, region, endpoint, prefix, sse, kms_key, note, updated_by, updated_at"
+
+func scanStorage(sc interface{ Scan(...any) error }) (api.Storage, error) {
+	var st api.Storage
+	err := sc.Scan(&st.Name, &st.Bucket, &st.Region, &st.Endpoint, &st.Prefix, &st.SSE, &st.KMSKey, &st.Note, &st.UpdatedBy, &st.UpdatedAt)
+	st.UpdatedAt = st.UpdatedAt.UTC()
+	return st, err
+}
+
+func (m *MySQL) PutStorage(ctx context.Context, st api.Storage) error {
+	_, err := m.db.ExecContext(ctx, "INSERT INTO storages ("+storageCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE bucket=VALUES(bucket), region=VALUES(region), endpoint=VALUES(endpoint),
+		prefix=VALUES(prefix), sse=VALUES(sse), kms_key=VALUES(kms_key), note=VALUES(note),
+		updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
+		st.Name, st.Bucket, st.Region, st.Endpoint, st.Prefix, st.SSE, st.KMSKey, truncate(st.Note, 500), st.UpdatedBy, ut(st.UpdatedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) GetStorage(ctx context.Context, name string) (api.Storage, error) {
+	st, err := scanStorage(m.db.QueryRowContext(ctx, "SELECT "+storageCols+" FROM storages WHERE name=?", name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, ErrNotFound
+	}
+	return st, err
+}
+
+func (m *MySQL) ListStorages(ctx context.Context) ([]api.Storage, error) {
+	rows, err := m.db.QueryContext(ctx, "SELECT "+storageCols+" FROM storages ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Storage
+	for rows.Next() {
+		st, err := scanStorage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) DeleteStorage(ctx context.Context, name string) error {
+	res, err := m.db.ExecContext(ctx, "DELETE FROM storages WHERE name=?", name)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *MySQL) PutStorageUsage(ctx context.Context, day string, rows []api.StorageUsage) error {
+	return m.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM storage_usage WHERE day=?", day); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO storage_usage (day, target, hostname, engine, env, backups, bytes)
+				VALUES (?,?,?,?,?,?,?)`, day, r.Target, r.Hostname, r.Engine, string(r.Env), r.Backups, r.Bytes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (m *MySQL) ListStorageUsage(ctx context.Context, since string) ([]api.StorageUsage, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT DATE_FORMAT(day, '%Y-%m-%d'), target, hostname, engine, env, backups, bytes
+		FROM storage_usage WHERE day >= ? ORDER BY day, target, hostname, engine`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.StorageUsage
+	for rows.Next() {
+		var r api.StorageUsage
+		if err := rows.Scan(&r.Day, &r.Target, &r.Hostname, &r.Engine, &r.Env, &r.Backups, &r.Bytes); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/bylee5/dbaagent/internal/agent/bstore"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
@@ -19,21 +22,29 @@ import (
 )
 
 // Backup dumps the server with MySQL Shell straight to S3 (DESIGN 7.4, option A: no local
-// staging) and uploads manifest.json last. The same code runs for backup jobs and for the
-// agent's own schedule (D5).
+// staging) or to a local directory, and writes manifest.json last; "both" copies the local
+// backup to S3 afterwards (docs/backup-redesign.md 8). Physical backups use XtraBackup
+// (xtrabackup.go). The same code runs for backup jobs and for the agent's own schedule (D5).
 type Backup struct {
 	*Engine
 	// Bucket opens the backup bucket; it fails when none is configured.
 	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Stores opens named storages and local directories; nil: the bucket only.
+	Stores *bstore.Opener
 	Env    api.Env
 	Host   string
 	// Record sends the backup record to the controller (through the agent's outbox).
 	Record func(b api.Backup)
+	// RecordCopy reports a backup whose copies changed (pruned locally); nil: Record.
+	RecordCopy func(b api.Backup)
 	// Config checks the configuration file and returns its copy (DESIGN 8.2); nil: not recorded.
 	Config func(ctx context.Context) (sha256, key string)
 	// ShellHome is MYSQLSH_USER_CONFIG_HOME (mysqlsh writes its log and history there).
 	ShellHome string
 	Now       func() time.Time
+	// PartSize splits a physical backup's stream (default 10 GiB).
+	PartSize int64
+	Log      *slog.Logger
 }
 
 // toolPackage is the MySQL Shell package (pkg_compat rule mysql * → mysqlsh/mysql-shell).
@@ -61,7 +72,7 @@ func parseBackup(j api.Job) (api.BackupParams, error) {
 	if p.Threads < 0 || p.Threads > 64 {
 		return p, errors.New("params.threads must be 1..64")
 	}
-	return p, nil
+	return p, p.CheckMethod()
 }
 
 func (h Backup) check(p api.BackupParams) error {
@@ -71,7 +82,21 @@ func (h Backup) check(p api.BackupParams) error {
 	if !h.managed() {
 		return fmt.Errorf("MySQL is not managed by the agent (%s is missing)", h.Paths.Secrets)
 	}
-	return nil
+	return p.CheckLocation()
+}
+
+func (h Backup) recordCopy() func(api.Backup) {
+	if h.RecordCopy != nil {
+		return h.RecordCopy
+	}
+	return h.Record
+}
+
+func (h Backup) stores() *bstore.Opener {
+	if h.Stores != nil {
+		return h.Stores
+	}
+	return &bstore.Opener{Default: h.Bucket}
 }
 
 func (h Backup) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) error {
@@ -82,7 +107,14 @@ func (h Backup) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) e
 	if err := h.check(p); err != nil {
 		return err
 	}
-	_, err = h.Bucket(ctx)
+	if p.Method == api.MethodPhysical {
+		if err := h.needXtraBackup(ctx); err != nil {
+			return err
+		}
+	} else if err := h.needBackupTool(ctx); err != nil {
+		return err
+	}
+	_, _, err = h.stores().Targets(ctx, p)
 	return err
 }
 
@@ -110,72 +142,124 @@ func (h Backup) Do(ctx context.Context, p api.BackupParams, jobID string, prog j
 	m := api.Manifest{BackupID: id, Env: h.Env, Hostname: h.Host, Engine: api.EngineMySQL, Tool: "mysqlsh",
 		StartedAt: now().UTC(), Prefix: FullPrefix(h.Env, h.Host, id), Consistent: !p.Inconsistent,
 		Compression: "zstd", Checksum: true}
-	err := h.do(ctx, p, &m, prog)
+	p.Labels(&m, jobID)
+	var err, warn error
+	if p.Method == api.MethodPhysical {
+		warn, err = h.doPhysical(ctx, p, &m, prog)
+	} else {
+		warn, err = h.do(ctx, p, &m, prog)
+	}
 	if h.Record != nil {
 		b := api.Backup{ID: id, Status: api.BackupOK, JobID: jobID, Manifest: m}
 		if err != nil {
 			b.Status, b.Message = api.BackupFailed, err.Error()
+		} else if warn != nil {
+			b.Message = warn.Error()
 		}
 		h.Record(b)
+	}
+	if err == nil {
+		h.prune(ctx, p, m)
 	}
 	return m, err
 }
 
-func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, prog jobrunner.Progress) error {
+// prune keeps the newest local_keep full backups (and their incrementals) in the local
+// directory after a backup that went there.
+func (h Backup) prune(ctx context.Context, p api.BackupParams, m api.Manifest) {
+	if !m.HasLive(api.LocationLocal) {
+		return
+	}
+	local, err := h.stores().Local(p.LocalPathOf())
+	if err == nil {
+		now := time.Now
+		if h.Now != nil {
+			now = h.Now
+		}
+		_, err = bstore.Prune(ctx, local, h.Env, h.Host, api.EngineMySQL, p.LocalKeep, now(), h.recordCopy())
+	}
+	if err != nil && h.Log != nil {
+		h.Log.Warn("pruning local backups", "dir", p.LocalPathOf(), "err", err)
+	}
+}
+
+// dumpTarget is the path and the S3 options mysqlsh writes a dump to in st.
+func dumpTarget(st *s3store.Store, key string) (string, map[string]any) {
+	if st.Local() {
+		return st.Path(key), map[string]any{}
+	}
+	o := map[string]any{"s3BucketName": st.Bucket, "s3Region": st.Region}
+	if st.Endpoint != "" {
+		o["s3EndpointOverride"] = st.Endpoint
+	}
+	return st.FullKey(key), o
+}
+
+// do takes a logical backup. warn is a backup taken but not copied to S3 (both).
+func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, prog jobrunner.Progress) (warn, err error) {
 	if err := h.check(p); err != nil {
-		return err
+		return nil, err
+	}
+	if err := h.needBackupTool(ctx); err != nil {
+		return nil, err
 	}
 	unlock, err := h.lock(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
-	bucket, err := h.Bucket(ctx)
+	primary, mirror, err := h.stores().Targets(ctx, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	m.Bucket = bucket.Bucket
+	m.Copies = []api.ManifestCopy{primary.Copy}
+	bucket := primary.Store
+	if !bucket.Local() {
+		m.Bucket = bucket.Bucket
+	}
 
 	srv, err := h.Pkg.Installed(ctx, ServerPackage)
 	if err != nil || srv == nil {
-		return fmt.Errorf("mysql package: %v", err)
+		return nil, fmt.Errorf("mysql package: %v", err)
 	}
 	tool, err := h.Pkg.Installed(ctx, toolPackage)
 	if err != nil || tool == nil {
-		return fmt.Errorf("%s is not installed (D15)", toolPackage)
+		return nil, fmt.Errorf("%s is not installed (D15)", toolPackage)
 	}
 	// decided locally so that backups run while the controller is down (D5)
 	if min := pkgmgr.MinTool(api.CompatRule{}, srv.Version); pkgmgr.Vercmp(tool.Version, min) < 0 {
-		return fmt.Errorf("%s %s cannot back up MySQL %s (needs >= %s): update the tool", toolPackage, tool.Version, srv.Version, min)
+		return nil, fmt.Errorf("%s %s cannot back up MySQL %s (needs >= %s): update the tool", toolPackage, tool.Version, srv.Version, min)
 	}
 	m.EngineVersion, m.ToolVersion = srv.EVR(), tool.EVR()
 
 	db, err := h.open()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	err = db.QueryRowContext(ctx, "SELECT VERSION(), @@server_uuid").Scan(&m.ServerVersion, &m.Position.ServerUUID)
 	db.Close()
 	if err != nil {
-		return fmt.Errorf("connecting as %s: %w", userAgent, err)
+		return nil, fmt.Errorf("connecting as %s: %w", userAgent, err)
 	}
 
 	threads := p.Threads
 	if threads == 0 {
 		threads = 4
 	}
-	opts := map[string]any{
-		"s3BucketName": bucket.Bucket, "s3Region": bucket.Region,
-		"threads": threads, "compression": "zstd", "bytesPerChunk": "256M",
-		"consistent": !p.Inconsistent, "checksum": true, "showProgress": false,
-	}
-	if bucket.Endpoint != "" {
-		opts["s3EndpointOverride"] = bucket.Endpoint
-	}
 	data := m.Prefix + "data"
-	prog(fmt.Sprintf("dumping to s3://%s/%s (%d threads)", bucket.Bucket, data, threads), 0.1)
-	if err := h.shell(ctx, "util.dumpInstance", data, opts); err != nil {
-		return err
+	path, opts := dumpTarget(bucket, data)
+	for k, v := range map[string]any{"threads": threads, "compression": "zstd", "bytesPerChunk": "256M",
+		"consistent": !p.Inconsistent, "checksum": true, "showProgress": false} {
+		opts[k] = v
+	}
+	if bucket.Local() {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	prog(fmt.Sprintf("dumping to %s%s (%d threads)", bucket, data, threads), 0.1)
+	if err := h.shell(ctx, "util.dumpInstance", path, opts); err != nil {
+		return nil, err
 	}
 
 	prog("reading the dump metadata", 0.9)
@@ -186,13 +270,13 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 		Inconsistent   bool   `json:"gtidExecutedInconsistent"`
 	}
 	if err := getJSON(ctx, bucket, data+"/@.json", &meta); err != nil {
-		return err
+		return nil, err
 	}
 	var done struct {
 		DataBytes int64 `json:"dataBytes"`
 	}
 	if err := getJSON(ctx, bucket, data+"/@.done.json", &done); err != nil {
-		return fmt.Errorf("the dump did not finish: %w", err)
+		return nil, fmt.Errorf("the dump did not finish: %w", err)
 	}
 	m.Position.BinlogFile, m.Position.BinlogPos, m.Position.GTIDExecuted = meta.BinlogFile, meta.BinlogPosition, meta.GTIDExecuted
 	if meta.Inconsistent {
@@ -201,7 +285,7 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	m.DataBytes = done.DataBytes
 	objs, err := bucket.List(ctx, data+"/")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, o := range objs {
 		m.StoredBytes += o.Size
@@ -214,12 +298,17 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	if h.Config != nil {
 		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
 	}
-	b, _ := json.MarshalIndent(m, "", "  ")
-	if err := bucket.PutBytes(ctx, m.Prefix+"manifest.json", b); err != nil {
-		return err
+	if mirror != nil {
+		prog("copying the backup to "+mirror.Copy.Name(), 0.95)
 	}
-	prog(fmt.Sprintf("backup %s: %d objects, %s stored", m.BackupID, m.Objects, humanBytes(m.StoredBytes)), 1)
-	return nil
+	if err := bstore.Finish(ctx, m, primary, mirror); err != nil {
+		if m.Copies == nil {
+			return nil, err
+		}
+		warn = err
+	}
+	prog(fmt.Sprintf("backup %s: %d objects, %s stored (%s)", m.BackupID, m.Objects, humanBytes(m.StoredBytes), m.LocationOf()), 1)
+	return warn, nil
 }
 
 func getJSON(ctx context.Context, b *s3store.Store, key string, v any) error {

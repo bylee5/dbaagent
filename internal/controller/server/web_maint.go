@@ -27,7 +27,7 @@ type maintView struct {
 	Pending     []pendingRow
 	Offered     int // rows that can be applied
 	Scheduled   int
-	Backup      *backupCard
+	Backups     []*backupCard
 }
 
 type pendingRow struct {
@@ -48,13 +48,15 @@ type versionChoice struct {
 
 type backupCard struct {
 	Engine   string
-	Policy   string // "매일 03:00 KST · 보존 7일·4주·12개월"
-	Custom   bool   // set for the env or the host rather than the default
-	PITR     string
+	Policy   string // "논리 · cron 0 3 * * * (Asia/Seoul) · 보존 7일·4주·12개월"
+	Custom   bool   // the host's settings were saved (else the default: off)
+	PITR     string // "binlog 7일"; empty when PITR is off
 	Last     string
 	Next     string
 	Overlap  string // the maintenance window overlaps the backup time
 	Disabled bool
+	Edit     string // the settings form
+	Manual   int    // manual backups kept
 }
 
 var envOrderKo = map[api.Env]string{api.EnvDev: "dev · 첫 번째", api.EnvStg: "stg · 두 번째", api.EnvProd: "prod · 마지막"}
@@ -175,33 +177,39 @@ func (s *Server) maintCard(r *http.Request, a api.Agent, canOperate bool, errs *
 		v.Pending = append(v.Pending, row)
 	}
 	sort.SliceStable(v.Pending, func(i, j int) bool { return v.Pending[i].Pickable && !v.Pending[j].Pickable })
-	v.Backup = s.backupCardOf(r, a, v.Info, errs)
+	v.Backups = s.backupCardsOf(r, a, v.Info, errs)
 	return v
 }
 
-// backupCardOf summarizes the backup policy of the host's engine (docs/server-maintenance.md 8).
-func (s *Server) backupCardOf(r *http.Request, a api.Agent, mi api.MaintenanceInfo, errs *[]string) *backupCard {
-	engine := ""
-	if a.Inventory != nil {
-		for _, in := range a.Inventory.Instances {
-			if catalog.BackedUp[in.Engine] {
-				engine = in.Engine
+// backupCardsOf summarizes the backup settings of each engine on the host
+// (docs/server-maintenance.md 8): a host may run MySQL and MongoDB side by side.
+func (s *Server) backupCardsOf(r *http.Request, a api.Agent, mi api.MaintenanceInfo, errs *[]string) []*backupCard {
+	var out []*backupCard
+	if a.Inventory == nil {
+		return nil
+	}
+	for _, in := range a.Inventory.Instances {
+		if catalog.BackedUp[in.Engine] {
+			if c := s.backupCardOf(r, a, in.Engine, mi, errs); c != nil {
+				out = append(out, c)
 			}
 		}
 	}
-	if engine == "" {
-		return nil
-	}
+	return out
+}
+
+func (s *Server) backupCardOf(r *http.Request, a api.Agent, engine string, mi api.MaintenanceInfo, errs *[]string) *backupCard {
 	q := "host=" + url.QueryEscape(a.Hostname) + "&engine=" + url.QueryEscape(engine)
 	var p api.BackupPolicy
 	if err := s.apiGet(r, "/v1/backup-policies/effective?"+q, &p); err != nil {
 		*errs = append(*errs, err.Error())
 		return nil
 	}
-	c := &backupCard{Engine: engine, Custom: p.UpdatedBy != "", Disabled: !p.Enabled}
+	c := &backupCard{Engine: engine, Custom: p.UpdatedBy != "", Disabled: !p.Enabled,
+		Edit: "/policies?edit=" + url.QueryEscape(policyKey(p))}
 	ret := fmt.Sprintf("보존 %d일·%d주·%d개월", p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly)
-	c.Policy = "cron " + p.Cron + " (" + p.TZ + ") · " + ret
-	if p.BinlogDays > 0 {
+	c.Policy = backupKo(p.Method) + " · cron " + p.Cron + " (" + p.TZ + ") · " + ret
+	if p.PITR {
 		c.PITR = fmt.Sprintf("binlog %d일", p.BinlogDays)
 		if engine == api.EngineMongoDB {
 			c.PITR = fmt.Sprintf("oplog %d일", p.BinlogDays)
@@ -216,6 +224,10 @@ func (s *Server) backupCardOf(r *http.Request, a api.Agent, mi api.MaintenanceIn
 				c.Overlap = "백업 시간(" + ts[0].In(kstZone).Format("15:04") + ")이 유지관리 시간과 겹치거나 가깝습니다. 엔진 업그레이드는 백업이 끝날 때까지 기다리다 시간이 모자라면 만료됩니다."
 			}
 		}
+	}
+	var manual []api.Backup
+	if err := s.apiGet(r, "/v1/backups?kind="+api.BackupManual+"&status="+api.BackupOK+"&"+q, &manual); err == nil {
+		c.Manual = len(manual)
 	}
 	var bs []api.Backup
 	if err := s.apiGet(r, "/v1/backups?limit=1&status="+api.BackupOK+"&"+q, &bs); err == nil && len(bs) > 0 {

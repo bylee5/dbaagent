@@ -72,9 +72,14 @@ engines)
   step "MySQL 8.4.13 on db-prod-01 (prod: confirm) and db-stg-01"
   job db-prod-01 install '{"engine":"mysql","repo":"mysql84","version":"8.4.13"}' db-prod-01
   job db-stg-01 install '{"engine":"mysql","repo":"mysql84","version":"8.4.13"}'
-  step "MongoDB 8.3.16 on db-dev-01 (compat rule: mongodb-tools for 8.3)"
+  step "MongoDB 8.3.16 on db-dev-01"
+  job db-dev-01 install '{"engine":"mongodb","repo":"mongodb83","version":"8.3.16","settings":{"replication.oplogSizeMB":"990"}}'
+  step "backup tools, installed on their own (compat rule: mongodb-tools for 8.3)"
   as_alice "dbactl compat set mongodb 8.3 --tool-repo mongodb-tools100 --tool mongodb-tools --min-tool 100.20.0 --note 'lab: tools 100.20 for 8.3'"
-  job db-dev-01 install '{"engine":"mongodb","repo":"mongodb83","version":"8.3.16","settings":{"replication.oplogSizeMB":"990"}}' ;;
+  job db-prod-01 tool_install '{"tool":"mysql-shell"}' db-prod-01
+  job db-stg-01 tool_install '{"tool":"mysql-shell"}'
+  job db-dev-01 tool_install '{"tool":"mongodb-tools"}'
+  job db-dev-01 tool_install '{"tool":"mongosh"}' ;;
 
 backups)
   step "a backup of each server, so the backups page has something"

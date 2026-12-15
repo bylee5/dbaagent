@@ -135,9 +135,19 @@ func names(ps []Program) string {
 
 func TestPrograms(t *testing.T) {
 	got := names(Programs(mysqlHost().Agent))
-	want := "mysql[update,stop,remove] dba-agent[update] mysql-shell[update] mysqltop[install] node_exporter[install] mysqld_exporter[update,stop,remove] datadog-agent[install]"
+	want := "mysql[update,stop,remove] mongodb[install] dba-agent[update] mysql-shell[update] percona-xtrabackup-84[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,stop,remove] datadog-agent[install]"
 	if got != want {
 		t.Errorf("mysql host:\n got %s\nwant %s", got, want)
+	}
+	// MySQL and MongoDB side by side: both engines' tools and exporters
+	both := mysqlHost().Agent
+	both.Inventory.Packages = append(both.Inventory.Packages, api.InstalledPackage{Name: "mongodb", EVR: "8.3.16-1.DBA"})
+	both.Inventory.Instances = append(both.Inventory.Instances, api.Instance{Engine: "mongodb", Version: "8.3.16-1.DBA", Active: true, Managed: true})
+	got = names(Programs(both))
+	for _, w := range []string{"mongodb[update,stop,remove]", "mongodb-tools[install]", "mongosh[install]", "mongodbtop[install]", "mongodb_exporter[install]", "mysql-shell[update]", "mysqld_exporter[update,stop,remove]"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("both engines: %s missing in\n%s", w, got)
+		}
 	}
 	empty := names(Programs(api.Agent{AgentVersion: "0.1.0", Inventory: &api.Inventory{}}))
 	if want := "mysql[install] mongodb[install] dba-agent[update] node_exporter[install] datadog-agent[install]"; empty != want {
@@ -279,8 +289,17 @@ func TestPlanEngineInstall(t *testing.T) {
 	if _, blocks := Plan(h, []api.ChangeItem{{Program: "mysql", Action: "install", Repo: "mongodb83"}}); !hasBlock(blocks, "저장소가 아닙니다") {
 		t.Errorf("wrong repo: %v", blocks)
 	}
-	if _, blocks := Plan(h, []api.ChangeItem{{Program: "mysql", Action: "install", Repo: "mysql84"}, {Program: "mongodb", Action: "install", Repo: "mongodb83"}}); !hasBlock(blocks, "하나만") {
-		t.Errorf("two engines: %v", blocks)
+	// both engines at once, and a second engine next to a running one
+	steps, blocks = Plan(h, []api.ChangeItem{{Program: "mysql", Action: "install", Repo: "mysql84", Version: "8.4.13"},
+		{Program: "mongodb", Action: "install", Repo: "mongodb83", Version: "8.3.16"}})
+	if len(blocks) > 0 || stepsOf(steps) != "mongodb:install=install mysql:install=install" && stepsOf(steps) != "mysql:install=install mongodb:install=install" {
+		t.Errorf("two engines: %s %v", stepsOf(steps), blocks)
+	}
+	my := mysqlHost()
+	my.Agent.Inventory.Available = append(my.Agent.Inventory.Available, api.AvailablePackage{Name: "mongodb", Repo: "mongodb83", Latest: "8.3.16-1.DBA"})
+	steps, blocks = Plan(my, []api.ChangeItem{{Program: "mongodb", Action: "install", Repo: "mongodb83", Version: "8.3.16"}})
+	if len(blocks) > 0 || stepsOf(steps) != "mongodb:install=install" {
+		t.Errorf("mongodb next to mysql: %s %v", stepsOf(steps), blocks)
 	}
 }
 

@@ -184,9 +184,11 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | `GET /v1/whoami`, `GET /v1/agents` | ✅ | agent 목록에 인벤토리가 들어 있다 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>` 추가(7) |
-| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test와 조회 전용 `pkg_versions`(버전 목록)만 허용. 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장) |
+| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup과 조회 전용 `pkg_versions`(버전 목록)만 허용. 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장) |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
 | `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`는 새 API(7) |
+| `DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `POST /v1/restores/plan` | ✅ | 백업 삭제, S3로 복사, 복구 사전 확인([backup-redesign.md](backup-redesign.md) 8·10) |
+| `GET/PUT /v1/storages`, `DELETE /v1/storages/{name}`, `GET /v1/storages/usage` | ✅ | 스토리지 화면. 쓰기는 모든 env admin |
 | `GET/PUT/DELETE /v1/backup-policies`, `GET .../effective` | ✅ | |
 | `GET/POST /v1/schedules`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용 |
 | `GET /v1/config/history`, `/show`, `/diff` | ✅ | |
@@ -230,9 +232,11 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 공통 레이아웃
 
-- **상단**: 탭(서버, 패키지, 변경, Job, 백업, 설정 이력, 정책·일정, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
-- **목록 화면**(서버, Job, 백업, 설정 이력, 감사 로그): 왼쪽에 필터를 두고, 항목마다 개수를 보여 준다. 필터 값은 URL 쿼리에 담는다. 그래서 링크로 공유할 수 있고, 서버가 걸러서 렌더링한다.
+- **상단**: 탭(서버, 패키지, 변경, Job, 백업, conf 백업, 정책·일정, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
+- **목록 화면**(서버, Job, 백업, conf 백업, 감사 로그): 왼쪽에 필터를 두고, 항목마다 개수를 보여 준다. 필터 값은 URL 쿼리에 담는다. 그래서 링크로 공유할 수 있고, 서버가 걸러서 렌더링한다.
 - **시각**: Asia/Seoul로 보여 준다. 마우스를 올리면 UTC를 함께 보여 준다.
+- **버전**: 버전은 어디서나 고정폭 글꼴의 칩으로 보여 준다(`8.4.13`, 바뀌는 버전은 칩 하나에 `0.17.2 → 0.21.0`). 글 속의 버전(필터, 묶기 제목, 안내 카드, Job 설명)도 칩으로 바꾼다. 선택 상자(`<select>`) 안의 버전만 글자다.
+- **상태 값**: 모두 한글로 보여 준다. Job은 대기·수락됨·사전 점검·실행 중·사후 점검·성공·실패·롤백됨·만료·취소됨, 백업은 성공·실패, 일정 실행은 건너뜀·권한 없음·중단됨. API·dbactl·감사 로그는 영어 값(`SUCCEEDED` 등) 그대로다.
 
 어두운 테마의 같은 화면은 `webui/screens/dark/`에 있다.
 
@@ -267,7 +271,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   - 실패하면 실패 단계와 메시지를 맨 위에 보여 준다
   - `restore`·`restore_test`는 원본 백업과 복구 시점도 보여 준다
 - **실행 중인 Job은 2초마다** `GET /v1/jobs/{id}?after=<seq>`로 새 로그만 받아 붙인다.
-- 취소 버튼은 PENDING·ACCEPTED일 때만 켜진다(DESIGN 5.2).
+- 취소 버튼은 대기(PENDING)·수락됨(ACCEPTED)일 때만 켜진다(DESIGN 5.2).
 
 ### 6.3 새 Job
 
@@ -290,14 +294,21 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   - 검은 눈금은 전체 백업 위치다.
   - binlog·oplog가 끊긴 구간은 빈 칸으로 두고, 오른쪽에 빨간 글씨로 알린다.
 - 복구 시점을 고르고 `이 시점으로 복구 시험…`을 누르면 새 Job 화면(restore_test)으로 간다. 서버와 시점은 채워진 상태다.
-- 백업 표에는 다음 열을 둔다.
-  - 백업 ID, 서버, 상태, 걸린 시간, 크기
+- 백업 표에는 다음 열을 둔다([backup-redesign.md](backup-redesign.md) 3).
+  - 백업 ID, 서버, 종류(자동·수동, 논리·물리, 수동이면 누가·메모), 상태, 걸린 시간, 크기
   - 복구 시험 결과(`verified_at`)
   - 그 백업 때의 설정 sha. 누르면 설정 이력으로 간다(manifest `config_key`).
+  - 삭제: 수동 백업은 operator(prod는 admin), 자동 백업은 admin만. 확인 창을 거친다.
+- 왼쪽 필터에 종류(자동·수동)를 둔다. 오른쪽 위 `수동 백업…`은 새 Job 화면(backup)으로 간다. 수동 백업은 메모가 필수다.
 
-### 6.5 설정 이력
+- 위치 열에 사본(`로컬`·`S3`·`S3 <이름>`)을 칩으로 보이고, 지운 사본은 줄을 긋는다. 로컬에만 있는 백업에는 `S3로 복사`(operator). 왼쪽 필터에 위치를 둔다.
+- `복구…`·`복구 시험…`·PITR 막대의 버튼은 복구 화면(6.10)으로 간다.
 
-![설정 이력](webui/screens/config.png)
+### 6.5 conf 백업 (옛 설정 이력)
+
+재설계는 [conf-backup-redesign.md](conf-backup-redesign.md).
+
+![conf 백업](webui/screens/config.png)
 
 - 왼쪽 이력 표: 감지 시각, 누가 바꿨는지, 변경 요약, sha.
   - 누가 바꿨는지는 "손 수정" 또는 Job으로 나뉜다. Job이면 Job으로 가는 링크를 단다.
@@ -307,13 +318,15 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   - **파일 diff**: unified diff로 보여 준다.
 - 비밀 값은 agent가 이미 `***`로 가려서 올렸다(DESIGN 8.2). 웹은 받은 그대로 보여 준다.
 
-### 6.6 백업 정책·일정
+### 6.6 백업 설정·일정
 
-![백업 정책·일정](webui/screens/policies.png)
+![백업 설정·일정](webui/screens/policies.png)
 
-- 백업 정책 표(DESIGN 7.4.1): env 기본 행과 호스트 행을 보여 준다. 호스트 행이 env 기본 행을 덮어쓴다.
-  - 추가·수정 폼에서 **cron 식 아래에 다음 실행 시각 3개**를 미리 보여 준다.
-  - 호스트를 고르면 실제로 적용될 정책을 함께 보여 준다(`/effective`).
+- 서버별 백업 설정 표([backup-redesign.md](backup-redesign.md) 7): 엔진이 있는 서버마다(한 서버에 엔진이 둘이면 두 행) 자동 백업(켬·끔, 도구, 실행, 보존)과 PITR(켬·끔, 보관 일수)을 보여 준다. 설정한 적 없는 서버는 둘 다 꺼짐이다. env 기본 행은 없다.
+  - 설정 폼에서 **cron 식 아래에 다음 실행 시각 3개**를 미리 보여 준다.
+  - 물리 백업과 전체+증분은 XtraBackup 패키지가 준비될 때까지 고를 수 없다.
+  - prod에서 자동 백업이나 PITR을 끄는 것(설정 지우기 포함)은 admin만 할 수 있다.
+  - 서버 상세의 백업 카드(엔진마다)에서도 설정으로 갈 수 있다.
 - 예약 표(DESIGN 5.3): 이름, env, Job, 실행, 동시 실행 수·실패 시 동작, 다음 실행, 마지막 결과, 켜기·끄기.
   - 예약 이름을 누르면 run 목록과 각 run의 Job을 볼 수 있다.
   - restore는 예약할 수 없다(DESIGN 5.3). 그래서 종류 목록에 넣지 않는다.
@@ -353,6 +366,20 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | 롤아웃 확인 | `/packages/{name}/review` | 서버마다 순서·버전·단계·시작·필요한 권한, 빠지는 서버와 이유. 시작 시점(즉시 / 각 서버의 유지관리 시간), 동시 대수, 실패 시 멈춤·계속, env 순서. prod가 있으면 `prod` 입력 |
 | 롤아웃 진행 | `/rollouts/{id}` | 서버별 변경 상태·진행률. 끝날 때까지 3초마다 갱신. `남은 서버 취소` |
 | 변경 | `/changes` | 롤아웃 목록과, 롤아웃에 속하지 않은 서버 변경 목록 |
+
+### 6.10 복구 (`/restore`, [backup-redesign.md](backup-redesign.md) 10)
+
+- 3단계: ① 원본 서버와 백업 하나 또는 시점(PITR), ② 대상 서버와 방식(new-host·in-place·partial, 복구 시험), ③ `사전 확인` → controller의 확인 목록(오류가 있으면 실행 불가), 필요한 역할, in-place·prod는 서버 이름 입력 → `복구 시작`은 Job 상세로 간다.
+- 물리 백업이면 partial을 끄고 사슬(전체 + 증분)을 보인다. 로컬 사본은 그 서버로만 복구한다.
+- 복구 이력: 최근 restore·restore_test Job(시작, 종류, 원본 → 대상, 백업, 결과, 요청자).
+- 옛 데이터 디렉터리: 인벤토리의 `old_dirs`(서버, 경로, 크기, 옮긴 시각)와 `지우기…`(restore_cleanup, operator, prod는 confirm).
+
+### 6.11 스토리지 (`/storage`, [backup-redesign.md](backup-redesign.md) 11)
+
+- 요약 카드: 백업이 쓰는 공간(S3·로컬), 남은 백업 수, 로컬에만 있는 백업 수, 옛 데이터 디렉터리 크기.
+- 저장소 표: 기본 버킷, 이름 붙인 S3 저장소, 로컬. 백업 수, 크기, 30일 추세(`storage_usage`), `접근 확인…`(서버를 골라 storage_check Job). admin은 `S3 저장소 추가`·수정·삭제.
+- 서버별 표: 자동 백업 설정의 저장 위치, 남은 백업, S3·로컬 크기, 마지막 백업.
+- 정리할 만한 것: 90일 넘은 수동 백업, 실패한 백업, 옛 데이터 디렉터리(큰 것부터).
 
 ## 7. 새로 필요한 API
 

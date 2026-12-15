@@ -12,7 +12,7 @@
     <dl class="kv">
       <dt>주소·OS</dt><dd>{{if .Agent.Address}}<span class="mono">{{.Agent.Address}}</span> · {{end}}{{.OS}}</dd>
       <dt>마지막 연락</dt><dd>{{if .Agent.OfflineSince}}<span class="t-bad">오프라인</span> · {{end}}<span title="{{utc .Agent.LastSeen}}">{{when .Agent.LastSeen}}</span></dd>
-      <dt>agent</dt><dd>{{.Agent.AgentVersion}}</dd>
+      <dt>agent</dt><dd>{{ver .Agent.AgentVersion}}</dd>
     </dl>
   </section>
   {{with .Maint}}
@@ -55,9 +55,9 @@
           <tr>
             <td class="pick">{{if .Pickable}}<input type="checkbox" name="a.{{.Program}}" value="update" data-pending-pick aria-label="{{.Program}} 선택">{{end}}</td>
             <th scope="row" class="mono">{{.Program}}</th><td>{{.KindLabel}}</td>
-            <td><span class="mono">{{.From}}</span> →
+            <td>{{ver .From}} →
               {{if .Pickable}}<select class="input mono" name="v.{{.Program}}" aria-label="{{.Program}} 버전">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</option>{{end}}</select>
-              {{else}}<span class="mono">{{.To}}</span>{{if .Recommended}} <span class="chip">권장</span>{{end}}{{end}}</td>
+              {{else}}{{ver .To}}{{if .Recommended}} <span class="chip">권장</span>{{end}}{{end}}</td>
             <td><span class="chip {{.StateClass}}">{{.StateLabel}}</span></td>
             <td>{{if .When}}{{.When}}{{else}}<span class="muted">—</span>{{end}}
               {{if .ChangeID}} <a href="/changes/{{.ChangeID}}" class="mono small">{{.ChangeID}}</a>
@@ -72,12 +72,13 @@
     </div>
     <p class="muted small">버튼을 누르면 요약 화면에서 단계·다운타임을 확인한 뒤 적용합니다. 설치·삭제·중지 같은 다른 작업은 <a href="/servers/{{$.Data.Agent.Hostname}}/edit">수정</a>에서 합니다.</p>
   </form>
-  {{with .Backup}}
-  <section class="card pad-card" aria-labelledby="backup-h">
-    <h2 id="backup-h" class="card-h">백업 <span class="muted small">{{.Engine}}</span></h2>
+  {{range .Backups}}
+  <section class="card pad-card" aria-labelledby="backup-h-{{.Engine}}">
+    <h2 id="backup-h-{{.Engine}}" class="card-h">백업 <span class="muted small">{{.Engine}}</span></h2>
     <dl class="kv">
-      <dt>정책</dt><dd>{{if .Disabled}}<span class="chip off">꺼짐</span> {{end}}{{.Policy}}{{if not .Custom}} <span class="muted">· 기본값</span>{{end}} <a href="/policies" class="small">정책 보기</a></dd>
-      {{if .PITR}}<dt>PITR</dt><dd>{{.PITR}}</dd>{{end}}
+      <dt>자동 백업</dt><dd>{{if .Disabled}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{else}}<span class="chip ok">켬</span> {{.Policy}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
+      <dt>PITR</dt><dd>{{if .PITR}}<span class="chip ok">켬</span> {{.PITR}}{{else}}<span class="chip off">끔</span>{{end}}</dd>
+      <dt>수동 백업</dt><dd>{{if .Manual}}<a href="/backups?kind=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/jobs/new?type=backup&host={{$.Data.Agent.Hostname}}" class="small">수동 백업…</a></dd>
       <dt>마지막 성공</dt><dd>{{if .Last}}{{.Last}}{{else}}<span class="muted">없음</span>{{end}}</dd>
       {{if .Next}}<dt>다음 백업</dt><dd>{{.Next}}</dd>{{end}}
     </dl>
@@ -92,8 +93,8 @@
       <tbody>
       {{range .Programs}}
         <tr><th scope="row" class="mono">{{.Name}}</th><td>{{.KindLabel}}</td>
-          <td>{{if .Installed}}{{.Installed}}{{else}}<span class="muted">—</span>{{end}}</td>
-          <td>{{if .Latest}}<span class="chip {{if .Installed}}warn{{else}}avail{{end}}">{{.Latest}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+          <td>{{if .Installed}}{{ver .Installed}}{{else}}<span class="muted">—</span>{{end}}</td>
+          <td>{{if .Latest}}<span class="chip ver {{if .Installed}}warn{{else}}avail{{end}}">{{.Latest}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
           <td><span class="chip {{.State.Class}}" title="{{.State.Title}}">{{.State.Text}}</span></td></tr>
       {{end}}
       </tbody>

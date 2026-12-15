@@ -27,6 +27,13 @@ type Config struct {
 	// Endpoint is an S3-compatible endpoint (MinIO in tests); empty means AWS. Path-style
 	// addressing is used with it.
 	Endpoint string `yaml:"endpoint"`
+	// Prefix is put in front of every key (a named storage that shares a bucket,
+	// docs/backup-redesign.md 8.2). Empty or ending in "/".
+	Prefix string `yaml:"prefix"`
+	// SSE is the server-side encryption: "" (AES256 on AWS, none on an S3-compatible
+	// endpoint), "AES256" or "aws:kms" with KMSKey (empty: the bucket's AWS managed key).
+	SSE    string `yaml:"sse"`
+	KMSKey string `yaml:"kms_key"`
 }
 
 // Enabled reports whether a bucket is configured.
@@ -43,13 +50,43 @@ func (c Config) Validate() error {
 	if c.Endpoint != "" && !strings.HasPrefix(c.Endpoint, "http://") && !strings.HasPrefix(c.Endpoint, "https://") {
 		return fmt.Errorf("backup.endpoint %q must be an http(s) URL", c.Endpoint)
 	}
+	if c.Prefix != "" && (!strings.HasSuffix(c.Prefix, "/") || strings.HasPrefix(c.Prefix, "/") || strings.Contains(c.Prefix, "..")) {
+		return fmt.Errorf("prefix %q must end in / and not start with / or contain ..", c.Prefix)
+	}
+	switch c.SSE {
+	case "", "AES256", "aws:kms":
+	default:
+		return fmt.Errorf("sse %q: AES256 or aws:kms", c.SSE)
+	}
+	if c.KMSKey != "" && c.SSE != "aws:kms" {
+		return errors.New("kms_key needs sse aws:kms")
+	}
 	return nil
 }
 
-// Store reads and writes objects of one bucket.
+// Store reads and writes objects of one bucket, or of a local directory (NewLocal): the same
+// keys, so backups and restores do not care where the objects are.
 type Store struct {
 	Config
-	c *s3.Client
+	c     *s3.Client
+	local string // the directory of a local store
+}
+
+// key is the object key of k (with the store's prefix).
+func (s *Store) key(k string) string { return s.Prefix + k }
+
+// unkey is k without the store's prefix.
+func (s *Store) unkey(k string) string { return strings.TrimPrefix(k, s.Prefix) }
+
+// FullKey is the object key a tool that writes to the bucket itself (mysqlsh) must use.
+func (s *Store) FullKey(k string) string { return s.key(k) }
+
+// String names the store for messages: s3://bucket/prefix or the local directory.
+func (s *Store) String() string {
+	if s.local != "" {
+		return s.local
+	}
+	return "s3://" + s.Bucket + "/" + s.Prefix
 }
 
 // Option changes how New connects.
@@ -102,10 +139,13 @@ var ErrNotFound = errors.New("object not found")
 
 // Put uploads r (multipart when large) to key with server-side encryption (SSE-S3, DESIGN 8).
 func (s *Store) Put(ctx context.Context, key string, r io.Reader) error {
+	if s.local != "" {
+		return s.localPut(key, r)
+	}
 	up := manager.NewUploader(s.c, func(u *manager.Uploader) { u.PartSize = 64 << 20 })
 	_, err := up.Upload(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(s.Bucket), Key: aws.String(key), Body: r,
-		ServerSideEncryption: s.sse(),
+		Bucket: aws.String(s.Bucket), Key: aws.String(s.key(key)), Body: r,
+		ServerSideEncryption: s.sse(), SSEKMSKeyId: s.kmsKey(),
 	})
 	if err != nil {
 		return fmt.Errorf("put s3://%s/%s: %w", s.Bucket, key, err)
@@ -115,10 +155,20 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader) error {
 
 // sse is AES256 on AWS; S3-compatible test servers may not implement it.
 func (s *Store) sse() types.ServerSideEncryption {
-	if s.Endpoint != "" {
+	switch {
+	case s.SSE != "":
+		return types.ServerSideEncryption(s.SSE)
+	case s.Endpoint != "":
 		return ""
 	}
 	return types.ServerSideEncryptionAes256
+}
+
+func (s *Store) kmsKey() *string {
+	if s.SSE == "aws:kms" && s.KMSKey != "" {
+		return aws.String(s.KMSKey)
+	}
+	return nil
 }
 
 // PutBytes uploads a small object.
@@ -128,7 +178,10 @@ func (s *Store) PutBytes(ctx context.Context, key string, b []byte) error {
 
 // Get reads a whole object (manifests, dump metadata).
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
-	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
+	if s.local != "" {
+		return s.localGet(key)
+	}
+	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(s.key(key))})
 	if err != nil {
 		var nk *types.NoSuchKey
 		if errors.As(err, &nk) {
@@ -142,7 +195,16 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 
 // Download writes an object to w.
 func (s *Store) Download(ctx context.Context, key string, w io.Writer) error {
-	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
+	if s.local != "" {
+		r, err := s.localOpen(key)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		_, err = io.Copy(w, r)
+		return err
+	}
+	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(s.key(key))})
 	if err != nil {
 		return fmt.Errorf("get s3://%s/%s: %w", s.Bucket, key, err)
 	}
@@ -153,7 +215,10 @@ func (s *Store) Download(ctx context.Context, key string, w io.Writer) error {
 
 // Open streams an object; the caller closes it.
 func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
-	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
+	if s.local != "" {
+		return s.localOpen(key)
+	}
+	out, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(s.key(key))})
 	if err != nil {
 		var nk *types.NoSuchKey
 		if errors.As(err, &nk) {
@@ -166,15 +231,18 @@ func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 
 // List returns the objects under prefix.
 func (s *Store) List(ctx context.Context, prefix string) ([]Object, error) {
+	if s.local != "" {
+		return s.localList(prefix)
+	}
 	var out []Object
-	p := s3.NewListObjectsV2Paginator(s.c, &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(prefix)})
+	p := s3.NewListObjectsV2Paginator(s.c, &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(s.key(prefix))})
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("list s3://%s/%s: %w", s.Bucket, prefix, err)
 		}
 		for _, o := range page.Contents {
-			out = append(out, Object{Key: aws.ToString(o.Key), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
+			out = append(out, Object{Key: s.unkey(aws.ToString(o.Key)), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
 		}
 	}
 	return out, nil
@@ -183,9 +251,12 @@ func (s *Store) List(ctx context.Context, prefix string) ([]Object, error) {
 // ListPage returns up to 1000 objects under prefix after the key startAfter, and the key to
 // continue after ("" at the end).
 func (s *Store) ListPage(ctx context.Context, prefix, startAfter string) ([]Object, string, error) {
-	in := &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(prefix), MaxKeys: aws.Int32(1000)}
+	if s.local != "" {
+		return s.localListPage(prefix, startAfter)
+	}
+	in := &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(s.key(prefix)), MaxKeys: aws.Int32(1000)}
 	if startAfter != "" {
-		in.StartAfter = aws.String(startAfter)
+		in.StartAfter = aws.String(s.key(startAfter))
 	}
 	page, err := s.c.ListObjectsV2(ctx, in)
 	if err != nil {
@@ -193,7 +264,7 @@ func (s *Store) ListPage(ctx context.Context, prefix, startAfter string) ([]Obje
 	}
 	out := make([]Object, 0, len(page.Contents))
 	for _, o := range page.Contents {
-		out = append(out, Object{Key: aws.ToString(o.Key), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
+		out = append(out, Object{Key: s.unkey(aws.ToString(o.Key)), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
 	}
 	next := ""
 	if aws.ToBool(page.IsTruncated) && len(out) > 0 {
@@ -204,27 +275,34 @@ func (s *Store) ListPage(ctx context.Context, prefix, startAfter string) ([]Obje
 
 // Prefixes returns the "directories" directly under prefix (delimiter /).
 func (s *Store) Prefixes(ctx context.Context, prefix string) ([]string, error) {
+	if s.local != "" {
+		return s.localPrefixes(prefix)
+	}
 	var out []string
-	p := s3.NewListObjectsV2Paginator(s.c, &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(prefix), Delimiter: aws.String("/")})
+	p := s3.NewListObjectsV2Paginator(s.c, &s3.ListObjectsV2Input{Bucket: aws.String(s.Bucket), Prefix: aws.String(s.key(prefix)), Delimiter: aws.String("/")})
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("list s3://%s/%s: %w", s.Bucket, prefix, err)
 		}
 		for _, cp := range page.CommonPrefixes {
-			out = append(out, aws.ToString(cp.Prefix))
+			out = append(out, s.unkey(aws.ToString(cp.Prefix)))
 		}
 	}
 	return out, nil
 }
 
-// Delete removes keys (controller only: the agent role has no s3:DeleteObject, D9).
+// Delete removes keys (controller only: the agent role has no s3:DeleteObject, D9; the agent
+// deletes from its local stores only).
 func (s *Store) Delete(ctx context.Context, keys []string) error {
+	if s.local != "" {
+		return s.localDelete(keys)
+	}
 	for len(keys) > 0 {
 		n := min(len(keys), 1000)
 		ids := make([]types.ObjectIdentifier, 0, n)
 		for _, k := range keys[:n] {
-			ids = append(ids, types.ObjectIdentifier{Key: aws.String(k)})
+			ids = append(ids, types.ObjectIdentifier{Key: aws.String(s.key(k))})
 		}
 		out, err := s.c.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: aws.String(s.Bucket),
 			Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)}})
@@ -242,7 +320,10 @@ func (s *Store) Delete(ctx context.Context, keys []string) error {
 
 // Presign returns a GET URL for key valid for ttl (cross-env restores, DESIGN 3.4).
 func (s *Store) Presign(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	r, err := s3.NewPresignClient(s.c).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)},
+	if s.local != "" {
+		return "", errors.New("a local store has no URLs")
+	}
+	r, err := s3.NewPresignClient(s.c).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(s.key(key))},
 		s3.WithPresignExpires(ttl))
 	if err != nil {
 		return "", err

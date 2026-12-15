@@ -6,19 +6,19 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 )
 
-// Backup policies and schedules (docs/webui.md 6.6). Policies are run by the agents on their
-// own clock; schedules are run by the controller, which creates the jobs.
+// Backup settings and schedules (docs/webui.md 6.6, docs/backup-redesign.md 7). Settings are
+// per server, off until someone turns them on, and run by the agents on their own clock;
+// schedules are run by the controller, which creates the jobs.
 
 type policyRow struct {
 	api.BackupPolicy
-	Builtin bool   // no stored row: the built-in default applies
+	Builtin bool   // no stored row: the built-in default (off) applies
 	Key     string // env/host/engine, the ?edit= value
 	CanEdit bool
 	On      bool // being edited
@@ -26,14 +26,15 @@ type policyRow struct {
 
 type policyForm struct {
 	api.BackupPolicy
-	New     bool
-	Stored  bool // a stored row: it can be deleted
-	Title   string
-	Next    []string
-	NextErr string
-	Applies string // which hosts run this policy
-	Hosts   map[api.Env][]string
-	Envs    []api.Env // where the caller may edit
+	Stored   bool // a stored row: it can be reset to the default
+	Title    string
+	Next     []string
+	NextErr  string
+	AdminOff bool // prod: turning backups or PITR off needs admin, which the caller lacks
+	Physical bool // physical backups can be chosen (MySQL: Percona XtraBackup)
+	// PhysicalReady: XtraBackup is installed on the server
+	PhysicalReady bool
+	Storages      []string // named S3 storages
 }
 
 type scheduleRow struct {
@@ -54,7 +55,7 @@ func runSummary(run *api.ScheduleRun) (string, string) {
 	case api.RunDenied:
 		return "권한 없음", "bad"
 	case api.RunHalted:
-		return "halted", "bad"
+		return "중단됨", "bad"
 	}
 	var active, failed, ok int
 	for st, n := range run.JobStates {
@@ -181,17 +182,21 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 		v.Errors = append(v.Errors, err.Error())
 	}
 
-	// hosts by env and by env+engine, for the default rows and "applies to"
+	// hosts by env, for the schedule form; every server with an engine gets a settings row
 	hosts := map[api.Env][]string{}
-	engines := map[string][]string{} // env/engine → hosts
+	var defaults []api.BackupPolicy
 	for _, a := range agents {
 		hosts[a.Env] = append(hosts[a.Env], a.Hostname)
 		if a.Inventory == nil {
 			continue
 		}
 		for _, in := range a.Inventory.Instances {
-			k := string(a.Env) + "/" + in.Engine
-			engines[k] = append(engines[k], a.Hostname)
+			if in.Engine != api.EngineMySQL && in.Engine != api.EngineMongoDB {
+				continue
+			}
+			p := api.DefaultBackupPolicy(a.Env, in.Engine)
+			p.Hostname = a.Hostname
+			defaults = append(defaults, p)
 		}
 	}
 	var editable []api.Env
@@ -206,9 +211,7 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 	for _, p := range stored {
 		rows[policyKey(p)] = policyRow{BackupPolicy: p}
 	}
-	for k := range engines {
-		env, engine, _ := strings.Cut(k, "/")
-		p := api.DefaultBackupPolicy(api.Env(env), engine)
+	for _, p := range defaults {
 		if _, ok := rows[policyKey(p)]; !ok && o.can(p.Env, api.RoleViewer) {
 			rows[policyKey(p)] = policyRow{BackupPolicy: p, Builtin: true}
 		}
@@ -223,48 +226,37 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 		if a.Env != b.Env {
 			return envRank(a.Env) < envRank(b.Env)
 		}
-		if (a.Hostname == "") != (b.Hostname == "") {
-			return a.Hostname == ""
-		}
 		if a.Hostname != b.Hostname {
 			return a.Hostname < b.Hostname
 		}
 		return a.Engine < b.Engine
 	})
 
-	// the form: ?edit=env/host/engine or ?new=1
-	if q.Get("new") != "" && v.CanAdd {
-		p := api.DefaultBackupPolicy(editable[0], api.EngineMySQL)
-		v.Form = &policyForm{BackupPolicy: p, New: true, Title: "정책 추가"}
-	} else if edit != "" {
+	// the form: ?edit=env/host/engine
+	if edit != "" {
 		for _, row := range v.Policies {
 			if row.Key == edit && row.CanEdit {
-				v.Form = &policyForm{BackupPolicy: row.BackupPolicy, Stored: !row.Builtin}
-				v.Form.Title = fmt.Sprintf("정책 수정 · %s %s (%s)", row.Env, row.Engine, orDefault(row.Hostname, "env 기본"))
+				v.Form = &policyForm{BackupPolicy: row.BackupPolicy, Stored: !row.Builtin,
+					Title:    fmt.Sprintf("백업 설정 · %s %s", row.Hostname, row.Engine),
+					AdminOff: row.Env == api.EnvProd && !o.can(row.Env, api.RoleAdmin),
+					Physical: row.Engine == api.EngineMySQL}
+				for _, a := range agents {
+					if a.Hostname == row.Hostname {
+						v.Form.PhysicalReady = v.Form.Physical && missingPhysicalTool(a, row.Engine) == "" && a.Inventory != nil
+					}
+				}
+				var sts []api.Storage
+				_ = s.apiGet(r, "/v1/storages", &sts)
+				for _, st := range sts {
+					if !st.Builtin {
+						v.Form.Storages = append(v.Form.Storages, st.Name)
+					}
+				}
 			}
 		}
 	}
 	if f := v.Form; f != nil {
-		f.Envs, f.Hosts = editable, hosts
 		f.Next, f.NextErr = s.nextRuns(f.Cron, f.TZ)
-		if f.Hostname != "" {
-			f.Applies = f.Hostname
-		} else if !f.New {
-			var own, rest []string
-			for _, h := range engines[string(f.Env)+"/"+f.Engine] {
-				if _, ok := rows[string(f.Env)+"/"+h+"/"+f.Engine]; ok {
-					own = append(own, h)
-				} else {
-					rest = append(rest, h)
-				}
-			}
-			sort.Strings(rest)
-			sort.Strings(own)
-			f.Applies = orDefault(strings.Join(rest, ", "), "없음")
-			if len(own) > 0 {
-				f.Applies += fmt.Sprintf(" (%s는 자체 정책)", strings.Join(own, ", "))
-			}
-		}
 	}
 
 	var scheds []api.Schedule

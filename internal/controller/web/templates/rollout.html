@@ -3,7 +3,7 @@
 <main class="main">
 <div id="rollout-live"{{if .Live}} data-live="3"{{end}}>
   <div class="head-row">
-    <h1>롤아웃 <span class="mono">{{.Rollout.ID}}</span> · <a href="/packages/{{.Rollout.Program}}" class="mono">{{.Rollout.Program}}</a> {{actionKo .Rollout.Action}}{{if .Rollout.Version}} <span class="mono">{{.Rollout.Version}}</span>{{end}}</h1>
+    <h1>롤아웃 <span class="mono">{{.Rollout.ID}}</span> · <a href="/packages/{{.Rollout.Program}}" class="mono">{{.Rollout.Program}}</a> {{actionKo .Rollout.Action}}{{if .Rollout.Version}} {{ver .Rollout.Version}}{{end}}</h1>
     <span class="head-actions">{{if .CanCancel}}<button type="button" class="btn" data-cancel-rollout="{{.Rollout.ID}}">남은 서버 취소</button>{{end}}</span>
   </div>
   <section class="card pad-card">
@@ -23,7 +23,7 @@
           <tr><th scope="row" class="host"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
             <td><a href="/changes/{{.ID}}" class="mono small">{{.ID}}</a></td>
             <td><span class="chip {{.StateClass}}">{{changeKo .State}}</span>{{if ge .Progress 0}} {{.Progress}}%{{end}}{{if .Start}}<div class="small muted">{{.Start}}</div>{{end}}</td>
-            <td class="mono small">{{range .Steps}}{{if eq .Program $.Data.Rollout.Program}}{{shortEVR .From}}{{if .To}} → {{.To}}{{end}}{{end}}{{end}}</td>
+            <td>{{range .Steps}}{{if eq .Program $.Data.Rollout.Program}}{{verTo (shortEVR .From) .To}}{{end}}{{end}}</td>
             <td class="small">{{if .Message}}{{.Message}}{{else}}{{with .Job}}{{.Message}}{{end}}{{end}}</td></tr>
         {{end}}
         {{range .Excluded}}

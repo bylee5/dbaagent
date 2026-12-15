@@ -20,6 +20,19 @@ var errNoBackup = errors.New("no backup to test")
 // a schedule): a restore_test without backup_id gets the newest consistent successful backup
 // of its source, so a weekly schedule always tests the latest one (DESIGN 8).
 func (s *Server) prepareParams(ctx context.Context, jobType string, env api.Env, params json.RawMessage) (json.RawMessage, error) {
+	if jobType == policy.JobBackup {
+		_, p, err := prepareBackup(params)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.resolveBackupParams(ctx, &p); err != nil {
+			return nil, err
+		}
+		return json.Marshal(p)
+	}
+	if jobType == policy.JobRestore {
+		return s.prepareRestore(ctx, params)
+	}
 	if jobType != policy.JobRestoreTest {
 		return params, nil
 	}
@@ -60,6 +73,38 @@ func (s *Server) prepareParams(ctx context.Context, jobType string, env api.Env,
 		if p.BackupID == "" {
 			return nil, fmt.Errorf("%w: no successful consistent %s backup of %s (%s)", errNoBackup, p.Engine, p.SourceHost, p.SourceEnv)
 		}
+	}
+	if b, err := s.store.GetBackup(ctx, p.BackupID); err == nil {
+		rp := api.RestoreParams{Location: p.Location, Storage: p.Storage}
+		if err := s.fillRestoreSource(ctx, b, &rp); err != nil {
+			return nil, err
+		}
+		p.Location, p.Storage, p.Resolved, p.LocalPath = rp.Location, rp.Storage, rp.Resolved, rp.LocalPath
+	}
+	return json.Marshal(p)
+}
+
+// prepareRestore fills in the copy a restore reads from (the backup record's copies).
+func (s *Server) prepareRestore(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+	var p api.RestoreParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("restore params: %w", err)
+	}
+	b, err := s.store.GetBackup(ctx, p.BackupID)
+	if errors.Is(err, store.ErrNotFound) {
+		return params, nil // the agent reads the manifest from the bucket
+	}
+	if err != nil {
+		return nil, err
+	}
+	if b.Status != api.BackupOK {
+		return nil, fmt.Errorf("%w: backup %s is %s", errNoBackup, b.ID, b.Status)
+	}
+	if b.Manifest.MethodOf() == api.MethodPhysical && p.Mode == api.RestorePartial {
+		return nil, errors.New("a physical backup restores the whole server: partial restores need a logical backup")
+	}
+	if err := s.fillRestoreSource(ctx, b, &p); err != nil {
+		return nil, err
 	}
 	return json.Marshal(p)
 }

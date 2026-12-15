@@ -121,6 +121,9 @@ func (s *Server) fire(ctx context.Context, sc api.Schedule, now time.Time) error
 			break
 		}
 		params, err := s.prepareParams(ctx, sc.JobType, sc.Target.Env, sc.Params)
+		if err == nil && sc.JobType == policy.JobBackup {
+			params, err = scheduleNote(params, sc.Name)
+		}
 		if err != nil {
 			if !errors.Is(err, errNoBackup) {
 				return err

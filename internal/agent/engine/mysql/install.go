@@ -17,7 +17,8 @@ import (
 )
 
 // Install installs a MySQL server from an rpmbuilder repository, creates the agent's accounts
-// with escrowed passwords, the backup tool and mysqld_exporter (DESIGN 7.2).
+// with escrowed passwords, and mysqld_exporter (DESIGN 7.2). The backup tool is installed on
+// its own (tool_install).
 type Install struct{ *Engine }
 
 // fixedAtInit are options mysqld refuses to change after --initialize.
@@ -182,13 +183,15 @@ func (h Install) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		return nil, err
 	}
 
+	// an installed backup tool too old for this server is upgraded (D15); a missing one is not
+	// installed: tools are chosen on their own (docs/server-edit.md 3)
 	if pl.tool != nil {
-		prog("installing "+pl.tool.String()+" (backup tool, D15)", 0.65)
+		prog("upgrading "+pl.tool.String()+" (backup tool, D15)", 0.65)
 		if err := h.Pkg.Install(ctx, pl.rule.ToolRepo, *pl.tool); err != nil {
 			return nil, err
 		}
 	}
-	if t, _ := h.Pkg.Installed(ctx, pl.rule.ToolPackage); t != nil {
+	if t, _ := h.Pkg.Installed(ctx, pl.rule.ToolPackage); pl.rule.ToolPackage != "" && t != nil {
 		res.Tool = t.EVR()
 	}
 

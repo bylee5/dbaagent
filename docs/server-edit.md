@@ -90,9 +90,9 @@ dbactl change apply --host db-stg-01 --at maintenance \
 
 | 프로그램 | 없을 때 | 있을 때 | 규칙 |
 |---|---|---|---|
-| 엔진 (mysql·mongodb) | 설치 (`install`: 저장소·버전·초기 설정) | 업그레이드 (`update`), 중지·시작 (`service`), 삭제 (`engine_remove`) | 한 서버에 엔진 하나. 삭제는 4.3 |
+| 엔진 (mysql·mongodb) | 설치 (`install`: 저장소·버전·초기 설정) | 업그레이드 (`update`), 중지·시작 (`service`), 삭제 (`engine_remove`) | 한 서버에 MySQL과 MongoDB를 함께 둘 수 있다(한 번에 둘 다 설치해도 된다). 삭제는 4.3 |
 | dba-agent | — | 업그레이드 (`agent_update`) | 삭제·중지는 없다. agent가 멈추면 다시 켤 방법이 없다 |
-| 백업 도구 (mysql-shell, mongodb-tools) | 설치 (`tool_install`) | 업그레이드 (`tool_update`) | 엔진이 있으면 삭제할 수 없다. 버전은 D15 최소 버전 이상 |
+| 백업 도구 (mysql-shell, mongodb-tools) | 설치 (`tool_install`) | 업그레이드 (`tool_update`) | 엔진 설치가 함께 설치하지 않는다. 엔진이 설치된 뒤에 목록에 나온다. 없으면 백업·복구를 할 수 없다. 엔진이 있으면 삭제할 수 없다. 버전은 D15 최소 버전 이상 |
 | mongosh | 설치 (`tool_install`) | 업그레이드 (`tool_update`), 삭제 (`tool_remove`) | MongoDB가 있는 서버에만 |
 | node_exporter | 설치 (`exporter_install`) | 업그레이드 (`exporter_update`), 중지·시작 (`service`), 삭제 (`exporter_remove`) | 모든 서버 |
 | mysqld_exporter, mongodb_exporter | 설치 (`exporter_install`) | node_exporter와 같음 | 그 엔진이 있는 서버에만. 설치할 때 agent가 exporter용 DB 계정을 만든다(이미 있으면 escrow 비밀번호로 맞춤) |

@@ -16,14 +16,11 @@ import (
 
 // The package pages (docs/package-view.md 5): every package we manage across the servers.
 
-// packageNames are the packages of the package pages, in the server list's column order
-// with the engines apart.
+// packageNames are the packages of the package pages, in the server list's column order.
 func packageNames() []string {
-	out := append([]string{}, change.Engines...)
+	var out []string
 	for _, c := range packageColumns() {
-		if c.Key != "engine" {
-			out = append(out, c.Key)
-		}
+		out = append(out, c.Key)
 	}
 	return out
 }

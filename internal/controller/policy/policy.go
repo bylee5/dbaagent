@@ -30,6 +30,11 @@ const (
 	JobExporterRemove = "exporter_remove"
 	JobService        = "service"
 	JobEngineRemove   = "engine_remove"
+	// backup storage (docs/backup-redesign.md 8)
+	JobBackupDelete   = "backup_delete"   // local copies; created by DELETE /v1/backups/{id}
+	JobBackupCopy     = "backup_copy"     // a local backup to S3
+	JobStorageCheck   = "storage_check"   // can the host write and read a storage
+	JobRestoreCleanup = "restore_cleanup" // delete the data directories a restore moved aside
 )
 
 var knownTypes = map[string]bool{
@@ -37,6 +42,7 @@ var knownTypes = map[string]bool{
 	JobRestoreTest: true, JobExporterInstall: true, JobExporterUpdate: true,
 	JobAgentUpdate: true, JobToolUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
+	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -116,6 +122,13 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 
 	case JobPkgVersions:
 		return Requirement{MinRole: api.RoleViewer, Reason: "read-only package query"}, nil
+
+	case JobBackupDelete:
+		// the controller creates it for DELETE /v1/backups/{id}, which checks the backup's kind
+		return Requirement{MinRole: api.RoleAdmin, Reason: "deletes backups"}, nil
+
+	case JobRestoreCleanup:
+		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "deletes old data directories"}, nil
 	}
 	// noop, backup
 	return Requirement{MinRole: api.RoleOperator}, nil
@@ -138,7 +151,7 @@ func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && wan
 // change data or engines irreversibly and are always created per host, with confirm.
 func Schedulable(jobType string) error {
 	switch jobType {
-	case JobRestore, JobMajorUpgrade, JobEngineRemove:
+	case JobRestore, JobMajorUpgrade, JobEngineRemove, JobBackupDelete, JobRestoreCleanup:
 		return fmt.Errorf("%s cannot be scheduled; create a job per host (not_before can delay it)", jobType)
 	}
 	if !knownTypes[jobType] {

@@ -62,8 +62,8 @@ func TestScreenshots(t *testing.T) {
 		{"job-running", "/jobs/j-running", "Job · 실행 중"},
 		{"job-failed", "/jobs/j-failed", "Job · 실패"},
 		{"backups", "/backups", "백업"},
-		{"config", "/config?host=db-prod-01&engine=mysql", "설정 이력 · 옵션별"},
-		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "설정 이력 · 파일 diff"},
+		{"config", "/config?host=db-prod-01&engine=mysql", "conf 백업 · 옵션별"},
+		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "conf 백업 · 파일 diff"},
 		{"audit", "/audit", "감사 로그"},
 		{"policies", "/policies", "정책·일정"},
 		{"policy-edit", "/policies?edit=prod//mysql", "정책·일정 · 정책 수정"},
@@ -71,6 +71,9 @@ func TestScreenshots(t *testing.T) {
 		{"schedule-new", "/policies?new_schedule=1", "정책·일정 · 예약 만들기"},
 		{"job-new", "/jobs/new?type=backup&host=db-prod-01", "새 Job · backup"},
 		{"job-new-restore", "/jobs/new?type=restore_test&source=db-prod-01&backup=20261210T180000Z-a1", "새 Job · 복구 시험"},
+		{"restore", "/restore?backup=20261210T180000Z-a1", "복구 · 백업 골라 둠"},
+		{"storage", "/storage", "스토리지"},
+		{"storage-new", "/storage?new=1", "스토리지 · S3 저장소 추가"},
 	}
 	type role struct{ user, label string }
 	roles := []role{{"alice", "admin (모든 env)"}, {"vic", "dev operator · prod viewer"}}

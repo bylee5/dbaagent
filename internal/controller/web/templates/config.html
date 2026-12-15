@@ -1,4 +1,4 @@
-{{define "title"}}설정 이력{{end}}
+{{define "title"}}conf 백업{{end}}
 {{define "content"}}{{with .Data}}
 <div class="split">
   <aside class="facets" aria-label="서버">
@@ -9,7 +9,7 @@
   </aside>
   <main class="main">
     <div class="head-row">
-      <h1>설정 이력{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Engine}} · {{.File}}</span>{{end}}{{end}}</h1>
+      <h1>conf 백업{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Engine}} · {{.File}}</span>{{end}}{{end}}</h1>
       {{if .LastChecked}}<span class="muted small">마지막 변경 감지 {{.LastChecked}}</span>{{end}}
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{else}}

@@ -237,7 +237,7 @@ func TestJobLifecycle(t *testing.T) {
 	})
 
 	t.Run("unsupported job type fails on the agent", func(t *testing.T) {
-		d := e.wait(t, e.job(t, "db-dev-01", "backup", ``, nil).ID)
+		d := e.wait(t, e.job(t, "db-dev-01", "backup", `{"note":"e2e"}`, nil).ID)
 		if d.Job.State != api.JobFailed || !strings.Contains(d.Job.Message, "not supported") {
 			t.Fatalf("got %s %q", d.Job.State, d.Job.Message)
 		}

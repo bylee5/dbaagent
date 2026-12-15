@@ -1,11 +1,11 @@
 package pkgjobs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -237,14 +237,47 @@ func (h ToolUpdate) reported(ctx context.Context, pl toolPlan) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s after the change: %w", pl.tool.Package, err)
 	}
-	line := strings.TrimSpace(string(out))
-	if i := bytes.IndexByte([]byte(line), '\n'); i >= 0 {
-		line = strings.TrimSpace(line[:i])
-	}
-	if !strings.Contains(string(out), pl.target.Version) {
+	line, ok := reportsVersion(string(out), pl.target.Version)
+	if !ok {
 		return line, fmt.Errorf("%s reports %q, want %s", pl.tool.Package, line, pl.target.Version)
 	}
 	return line, nil
+}
+
+var versionish = regexp.MustCompile(`\d+\.\d+`)
+
+// reportsVersion finds want in a tool's --version output and returns the line that says it.
+// Other lines are noise: mysqlsh 26.10 first prints "Cannot set LC_ALL to locale en_US.UTF-8"
+// on hosts without that locale, whatever LC_ALL is. An upstream hotfix (26.10.0.1, 8.4.13.1)
+// keeps the x.y.z of its release in the binary, so a four-part want also matches its x.y.z.
+// A match must stand alone: 8.4.1 is not in "8.4.13".
+func reportsVersion(out, want string) (string, bool) {
+	wants := []string{want}
+	if p := strings.Split(want, "."); len(p) == 4 {
+		wants = append(wants, strings.Join(p[:3], "."))
+	}
+	var first, shown string
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if first == "" {
+			first = l
+		}
+		if shown == "" && versionish.MatchString(l) {
+			shown = l
+		}
+		for _, w := range wants {
+			if regexp.MustCompile(`(?:^|[^\d.])` + regexp.QuoteMeta(w) + `(?:$|[^\d.]|\.(?:$|\D))`).MatchString(l) {
+				return l, true
+			}
+		}
+	}
+	if shown == "" {
+		shown = first
+	}
+	return shown, false
 }
 
 func (ToolUpdate) Postcheck(context.Context, api.Job, jobrunner.Progress) error { return nil }

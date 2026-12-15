@@ -185,8 +185,9 @@ type Store interface {
 	GetBackup(ctx context.Context, id string) (api.Backup, error)
 	// ListBackups lists records newest first (by manifest started_at).
 	ListBackups(ctx context.Context, f BackupFilter) ([]api.Backup, error)
-	// MarkBackupDeleted records that retention removed the backup's objects.
-	MarkBackupDeleted(ctx context.Context, id string, at time.Time) error
+	// MarkBackupDeleted records that the backup's objects were removed, and by whom
+	// (dba-controller for retention).
+	MarkBackupDeleted(ctx context.Context, id string, at time.Time, by string) error
 	// SetBackupVerified records a successful restore_test of the backup.
 	SetBackupVerified(ctx context.Context, id string, at time.Time) error
 
@@ -196,6 +197,16 @@ type Store interface {
 	// ListBackupPolicies lists the stored policies of env ("" for all), env policies first.
 	ListBackupPolicies(ctx context.Context, env api.Env) ([]api.BackupPolicy, error)
 	DeleteBackupPolicy(ctx context.Context, env api.Env, hostname, engine string) error
+
+	// Named S3 storages (docs/backup-redesign.md 8.2).
+	PutStorage(ctx context.Context, st api.Storage) error
+	GetStorage(ctx context.Context, name string) (api.Storage, error)
+	ListStorages(ctx context.Context) ([]api.Storage, error)
+	DeleteStorage(ctx context.Context, name string) error
+	// PutStorageUsage replaces the rows of day.
+	PutStorageUsage(ctx context.Context, day string, rows []api.StorageUsage) error
+	// ListStorageUsage lists the rows from day since on, oldest first.
+	ListStorageUsage(ctx context.Context, since string) ([]api.StorageUsage, error)
 }
 
 // AuditFilter narrows ListAudit. Zero values mean "any"; BeforeID pages backwards.
@@ -216,6 +227,7 @@ type BackupFilter struct {
 	Env      api.Env
 	Engine   string
 	Status   string
+	Kind     string // auto or manual
 	Limit    int
 }
 

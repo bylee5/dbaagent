@@ -1,35 +1,35 @@
-{{define "title"}}정책·일정{{end}}
+{{define "title"}}백업 설정·일정{{end}}
 {{define "content"}}{{with .Data}}
 <main class="main" data-rules="{{.Rules}}">
-  <div class="head-row"><h1>백업 정책·일정</h1></div>
+  <div class="head-row"><h1>백업 설정·일정</h1></div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
 
   <section class="table-card scroll" aria-labelledby="pol-h">
     <div class="table-bar">
-      <h2 id="pol-h">백업 정책</h2><span class="muted small">agent가 직접 실행 · 호스트 행이 env 기본 행을 덮어씀</span>
-      {{if .CanAdd}}<span class="bar-right"><a href="/policies?new=1" class="btn primary sm">정책 추가</a></span>{{end}}
+      <h2 id="pol-h">서버별 백업 설정</h2><span class="muted small">agent가 직접 실행 · 새 서버는 자동 백업·PITR 모두 꺼짐 · prod에서 끄려면 admin</span>
     </div>
     <table class="t">
-      <thead><tr><th scope="col">env</th><th scope="col">호스트</th><th scope="col">엔진</th><th scope="col">실행 (KST)</th><th scope="col">threads</th><th scope="col">보존 일·주·월</th><th scope="col">binlog·oplog</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
+      <thead><tr><th scope="col">env</th><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">자동 백업</th><th scope="col">실행 (KST)</th><th scope="col">보존 일·주·월</th><th scope="col">위치</th><th scope="col">PITR</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
       <tbody>
       {{range .Policies}}
         <tr{{if .On}} class="sel"{{end}}>
           <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
-          <th scope="row">{{if .Hostname}}<span class="mono">{{.Hostname}}</span>{{else}}<span class="muted">(env 기본)</span>{{end}}</th>
+          <th scope="row"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a></th>
           <td>{{.Engine}}</td>
           {{if .Enabled}}
+          <td><span class="chip ok">켬</span> <span class="chip">{{if eq .Method "physical"}}물리{{else}}논리{{end}}</span>{{if eq .Mode "incremental"}} <span class="chip">전체+증분</span>{{end}}</td>
           <td class="mono">{{.Cron}}{{if ne .TZ "Asia/Seoul"}} <span class="muted small">{{.TZ}}</span>{{end}}</td>
-          <td>{{.Threads}}</td>
           <td>{{.Retention.Daily}} · {{.Retention.Weekly}} · {{.Retention.Monthly}}</td>
-          <td>{{.BinlogDays}}일</td>
+          <td class="small">{{if eq .Location "local"}}로컬 <span class="mono">{{.LocalPath}}</span>{{else if eq .Location "both"}}로컬+S3{{if .Storage}} <span class="mono">{{.Storage}}</span>{{end}}{{else}}S3{{if .Storage}} <span class="mono">{{.Storage}}</span>{{end}}{{end}}</td>
           {{else}}
           <td><span class="chip">끔</span></td><td>—</td><td>—</td><td>—</td>
           {{end}}
-          <td>{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
-          <td>{{if .CanEdit}}<a href="/policies?edit={{.Key}}">수정</a>{{end}}</td>
+          <td>{{if .PITR}}<span class="chip ok">켬</span> <span class="small">{{.BinlogDays}}일</span>{{else}}<span class="chip">끔</span>{{end}}</td>
+          <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
+          <td>{{if .CanEdit}}<a href="/policies?edit={{.Key}}">설정</a>{{end}}</td>
         </tr>
       {{else}}
-        <tr><td colspan="9" class="empty">정책이 없습니다. 엔진이 있는 서버에는 기본값(매일 03:00, 7·4·12, 7일)이 적용됩니다.</td></tr>
+        <tr><td colspan="10" class="empty">엔진이 있는 서버가 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>
@@ -66,34 +66,72 @@
     {{with .Form}}
     <section class="card pad-card" aria-labelledby="form-h">
       <form class="stack" data-policy-form{{if .Stored}} data-stored="1"{{end}}>
-        <div class="head-row"><h2 id="form-h">{{.Title}}</h2></div>
-        {{if .New}}
-        <div class="row3">
-          <label class="field"><span>env</span><select class="input" name="env">{{range .Envs}}<option{{if eq . $.Data.Form.Env}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-          <label class="field"><span>호스트</span><select class="input" name="host"><option value="">(env 기본)</option>{{range $env, $hs := .Hosts}}{{range $hs}}<option data-env="{{$env}}">{{.}}</option>{{end}}{{end}}</select></label>
-          <label class="field"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option></select></label>
-        </div>
-        {{else}}
+        <div class="head-row"><h2 id="form-h" class="mono">{{.Title}}</h2> <span class="chip env-{{.Env}}">{{.Env}}</span></div>
         <input type="hidden" name="env" value="{{.Env}}"><input type="hidden" name="host" value="{{.Hostname}}"><input type="hidden" name="engine" value="{{.Engine}}">
-        {{end}}
-        <label class="check"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> 백업 실행</label>
-        <label class="field"><span>실행 (cron, <span data-tz-label>{{if eq .TZ "Asia/Seoul"}}KST{{else}}{{.TZ}}{{end}}</span>)</span><input class="input mono" name="cron" value="{{.Cron}}" required data-cron-preview autocomplete="off"></label>
-        <input type="hidden" name="tz" value="{{.TZ}}">
-        <p class="muted small" data-cron-next>{{if .NextErr}}<span class="t-bad">{{.NextErr}}</span>{{else}}다음 실행: {{range $i, $t := .Next}}{{if $i}} · {{end}}{{$t}}{{end}}{{end}}</p>
-        <div class="row3">
-          <label class="field"><span>일</span><input class="input" type="number" min="1" name="daily" value="{{.Retention.Daily}}"></label>
-          <label class="field"><span>주</span><input class="input" type="number" min="0" name="weekly" value="{{.Retention.Weekly}}"></label>
-          <label class="field"><span>월</span><input class="input" type="number" min="0" name="monthly" value="{{.Retention.Monthly}}"></label>
-        </div>
-        <div class="row3">
+        <fieldset class="stack">
+          <legend><label class="check"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> 자동 백업</label></legend>
+          <div class="row2">
+            <label class="field"><span>백업 도구</span>
+              <select class="input" name="method">
+                <option value="logical"{{if ne .Method "physical"}} selected{{end}}>논리 · {{if eq .Engine "mongodb"}}mongodump{{else}}mysqlsh{{end}}</option>
+                <option value="physical"{{if eq .Method "physical"}} selected{{end}}{{if not .Physical}} disabled{{end}}>물리 · {{if eq .Engine "mongodb"}}지원 안 함{{else}}XtraBackup{{if not .PhysicalReady}} (도구 설치 필요){{end}}{{end}}</option>
+              </select>
+            </label>
+            <label class="field"><span>방식</span>
+              <select class="input" name="mode">
+                <option value="full"{{if ne .Mode "incremental"}} selected{{end}}>매번 전체</option>
+                <option value="incremental"{{if eq .Mode "incremental"}} selected{{end}}{{if not .Physical}} disabled{{end}}>전체 + 증분 (물리만)</option>
+              </select>
+            </label>
+          </div>
+          <label class="field"><span>실행 (cron, <span data-tz-label>{{if eq .TZ "Asia/Seoul"}}KST{{else}}{{.TZ}}{{end}}</span>)</span><input class="input mono" name="cron" value="{{.Cron}}" required data-cron-preview autocomplete="off"></label>
+          <input type="hidden" name="tz" value="{{.TZ}}">
+          <p class="muted small" data-cron-next>{{if .NextErr}}<span class="t-bad">{{.NextErr}}</span>{{else}}다음 실행: {{range $i, $t := .Next}}{{if $i}} · {{end}}{{$t}}{{end}}{{end}}</p>
+          <div class="row3">
+            <label class="field"><span>보존 · 일</span><input class="input" type="number" min="1" name="daily" value="{{.Retention.Daily}}"></label>
+            <label class="field"><span>주</span><input class="input" type="number" min="0" name="weekly" value="{{.Retention.Weekly}}"></label>
+            <label class="field"><span>월</span><input class="input" type="number" min="0" name="monthly" value="{{.Retention.Monthly}}"></label>
+          </div>
           <label class="field"><span>threads</span><input class="input" type="number" min="1" max="64" name="threads" value="{{.Threads}}"></label>
-          <label class="field"><span>binlog·oplog 보관 (일)</span><input class="input" type="number" min="1" name="binlog_days" value="{{.BinlogDays}}"></label>
-          <span></span>
-        </div>
-        {{if .Applies}}<p class="muted small">적용 대상: {{.Applies}}</p>{{end}}
+          {{if .Physical}}
+          <div class="row2" data-incr>
+            <label class="field"><span>증분 실행 (cron, 전체+증분일 때)</span><input class="input mono" name="incr_cron" value="{{.IncrCron}}" autocomplete="off"></label>
+            <label class="field"><span>연속 증분 최대</span><input class="input" type="number" min="1" max="100" name="incr_max" value="{{.IncrMax}}"></label>
+          </div>
+          {{else}}<input type="hidden" name="incr_cron" value="{{.IncrCron}}"><input type="hidden" name="incr_max" value="{{.IncrMax}}">{{end}}
+        </fieldset>
+        <fieldset class="stack">
+          <legend>저장 위치</legend>
+          <div class="row2">
+            <label class="field"><span>위치</span>
+              <select class="input" name="location">
+                <option value="s3"{{if or (eq .Location "s3") (eq .Location "")}} selected{{end}}>S3</option>
+                <option value="local"{{if eq .Location "local"}} selected{{end}}>로컬 디렉터리</option>
+                <option value="both"{{if eq .Location "both"}} selected{{end}}>로컬 + S3 (로컬에 쓴 뒤 복사)</option>
+              </select>
+            </label>
+            <label class="field"><span>S3 저장소</span>
+              <select class="input" name="storage">
+                <option value="">default (agent 버킷)</option>
+                {{$cur := .Storage}}{{range .Storages}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}
+              </select>
+            </label>
+          </div>
+          <div class="row2">
+            <label class="field"><span>로컬 경로</span><input class="input mono" name="local_path" value="{{.LocalPath}}" autocomplete="off"></label>
+            <label class="field"><span>로컬에 남길 전체 백업 수</span><input class="input" type="number" min="1" max="100" name="local_keep" value="{{.LocalKeep}}"></label>
+          </div>
+          <p class="muted small">로컬 사본은 agent가 지웁니다(남길 수를 넘는 오래된 자동 백업). S3 사본은 위 보존 규칙으로 controller가 지웁니다. binlog·oplog는 언제나 기본 버킷으로 갑니다.</p>
+        </fieldset>
+        <fieldset class="stack">
+          <legend><label class="check"><input type="checkbox" name="pitr"{{if .PITR}} checked{{end}}> 시점 복구 (PITR)</label></legend>
+          <p class="muted small">{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}}를 5분마다 버킷에 올립니다. 기준이 될 전체 백업(자동 또는 수동)이 있어야 시점 복구가 됩니다.</p>
+          <label class="field"><span>{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}} 보관 (일)</span><input class="input" type="number" min="1" name="binlog_days" value="{{.BinlogDays}}"></label>
+        </fieldset>
+        {{if .AdminOff}}<p class="note-warn small">prod에서 자동 백업이나 PITR을 끄려면 admin 역할이 필요합니다.</p>{{end}}
         <p class="err" data-form-error hidden></p>
         <div class="dialog-actions">
-          {{if .Stored}}<button type="button" class="btn" data-policy-delete>삭제</button>{{end}}
+          {{if .Stored}}<button type="button" class="btn" data-policy-delete>설정 지우기 (모두 끔)</button>{{end}}
           <a href="/policies" class="btn">닫기</a>
           <button class="btn primary">저장</button>
         </div>

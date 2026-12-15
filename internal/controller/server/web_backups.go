@@ -34,9 +34,12 @@ type backupRow struct {
 	Took       string
 	TestJob    *api.Job // a restore test of this backup still running
 	CanRestore bool
+	CanDelete  bool // the caller may delete it (deleteRole)
+	CanCopy    bool // a local copy only: it can be copied to S3
 }
 
 type backupsView struct {
+	CanBackup bool // operator somewhere: the manual backup button
 	PITRError string
 	Bars      []pitrBar
 	Axis      []string
@@ -54,6 +57,9 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	now := s.now()
 	v := backupsView{Now: now}
+	for _, e := range allEnvs {
+		v.CanBackup = v.CanBackup || o.can(e, api.RoleOperator)
+	}
 
 	var infos []api.PITRInfo
 	if err := s.apiGet(r, "/v1/pitr?days="+strconv.Itoa(pitrDays), &infos); err != nil {
@@ -129,7 +135,7 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sel := map[string]map[string]bool{}
-	for _, k := range []string{"host", "status", "env", "engine"} {
+	for _, k := range []string{"host", "status", "env", "engine", "kind", "location"} {
 		for _, val := range q[k] {
 			if sel[k] == nil {
 				sel[k] = map[string]bool{}
@@ -145,6 +151,13 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 			return b.Status
 		case "env":
 			return string(b.Manifest.Env)
+		case "kind":
+			return b.Manifest.KindOf()
+		case "location":
+			if b.Status == api.BackupDeleted {
+				return "none"
+			}
+			return b.Manifest.LocationOf()
 		}
 		return b.Manifest.Engine
 	}
@@ -156,7 +169,7 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
-	for _, fd := range []struct{ key, label string }{{"status", "상태"}, {"env", "env"}, {"engine", "엔진"}, {"host", "서버"}} {
+	for _, fd := range []struct{ key, label string }{{"kind", "종류"}, {"location", "위치"}, {"status", "상태"}, {"env", "env"}, {"engine", "엔진"}, {"host", "서버"}} {
 		counts := map[string]int{}
 		seen := map[string]bool{}
 		for _, b := range all {
@@ -176,7 +189,11 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 			if k == api.BackupFailed {
 				cls = "t-bad"
 			}
-			fc.Values = append(fc.Values, facetValue{Value: k, Label: k, Class: cls, Count: counts[k],
+			label := k
+			if fd.key == "status" || fd.key == "kind" || fd.key == "location" {
+				label = backupKo(k)
+			}
+			fc.Values = append(fc.Values, facetValue{Value: k, Label: label, Class: cls, Count: counts[k],
 				Checked: sel[fd.key][k] || len(sel[fd.key]) == 0})
 		}
 		v.Facets = append(v.Facets, fc)
@@ -191,7 +208,9 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		row := backupRow{Backup: b, TestJob: testing[b.ID],
-			CanRestore: b.Status == api.BackupOK && o.can(b.Manifest.Env, api.RoleOperator)}
+			CanRestore: b.Status == api.BackupOK && o.can(b.Manifest.Env, api.RoleOperator),
+			CanDelete:  b.Status != api.BackupDeleted && o.can(b.Manifest.Env, deleteRole(b)),
+			CanCopy:    b.Status == api.BackupOK && b.Manifest.LocationOf() == api.LocationLocal && o.can(b.Manifest.Env, api.RoleOperator)}
 		if b.Status == api.BackupOK {
 			row.Took = longDur(b.Manifest.FinishedAt.Sub(b.Manifest.StartedAt))
 		}

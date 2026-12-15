@@ -36,10 +36,14 @@ type pkgColumn struct {
 	Key, Label, Group string
 }
 
-// packageColumns are the columns in order: the engine, the agent, each engine's tools,
-// the exporters.
+// packageColumns are the columns in order: each engine (a host may run both), the agent,
+// each engine's tools, the exporters.
 func packageColumns() []pkgColumn {
-	cols := []pkgColumn{{Key: "engine", Label: "엔진", Group: "엔진"}, {Key: catalog.AgentPackage, Label: "agent", Group: "agent"}}
+	var cols []pkgColumn
+	for _, e := range change.Engines {
+		cols = append(cols, pkgColumn{Key: e, Label: e, Group: "엔진"})
+	}
+	cols = append(cols, pkgColumn{Key: catalog.AgentPackage, Label: "agent", Group: "agent"})
 	for _, e := range change.Engines {
 		for _, t := range catalog.Tools {
 			if t.Engine == e {
@@ -100,8 +104,8 @@ func cellOf(row serverRow, key string) pkgCell {
 }
 
 // programCells are the cells of every program of the host, by program name (mysql,
-// mongodb, dba-agent, tools, exporters), plus "engine" for the host's engine column.
-// Programs that do not belong on the host are left out (not applicable).
+// mongodb, dba-agent, tools, exporters). Programs that do not belong on the host are left
+// out (not applicable).
 func programCells(a api.Agent, canEdit bool) map[string]pkgCell {
 	href := func(name string) string {
 		if canEdit {
@@ -110,7 +114,6 @@ func programCells(a api.Agent, canEdit bool) map[string]pkgCell {
 		return "/servers/" + a.Hostname
 	}
 	out := map[string]pkgCell{}
-	engine := ""
 	for _, p := range change.Programs(a) {
 		c := pkgCell{Key: p.Name, Href: href(p.Name)}
 		if p.Installed == "" {
@@ -122,9 +125,6 @@ func programCells(a api.Agent, canEdit bool) map[string]pkgCell {
 			}
 			out[p.Name] = c
 			continue
-		}
-		if p.Kind == change.KindEngine {
-			engine = p.Name
 		}
 		c.Installed = shortEVR(p.Installed)
 		c.Text, c.Title, c.State = c.Installed, p.Name+" "+p.Installed, cellInstalled
@@ -142,14 +142,6 @@ func programCells(a api.Agent, canEdit bool) map[string]pkgCell {
 			c.Title += " → 저장소 최신 " + p.Latest
 		}
 		out[p.Name] = c
-	}
-	if engine != "" {
-		c := out[engine]
-		c.Key, c.Text = "engine", engine+" "+c.Text
-		out["engine"] = c
-	} else {
-		out["engine"] = pkgCell{Key: "engine", State: cellMissing, Text: "○ 없음", Class: "avail",
-			Title: "엔진 없음: 서버 수정에서 mysql 또는 mongodb 설치", Href: href("mysql")}
 	}
 	return out
 }

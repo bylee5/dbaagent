@@ -26,6 +26,7 @@ func Family(repoID string) string {
 var packages = map[string]string{
 	"mysql":            "mysql",
 	"mysqlsh":          "mysql-shell",
+	"pxb":              "percona-xtrabackup-84",
 	"mongodb":          "mongodb",
 	"mongodb-tools":    "mongodb-tools",
 	"mongosh":          "mongosh",
@@ -89,6 +90,9 @@ type Tool struct {
 	// Backup tools must stay new enough for the installed server (D15); the controller's
 	// pkg_compat rule for the server, when there is one, names their repository and minimum.
 	Backup bool
+	// Physical is the engine's physical backup tool (Percona XtraBackup, docs/backup-redesign.md
+	// 4): needed only by servers whose settings take physical backups.
+	Physical bool
 }
 
 // Tools are the tools tool_update knows (DESIGN 6.3, 7.2, 7.6).
@@ -96,6 +100,8 @@ var Tools = []Tool{
 	{Package: "mysql-shell", Repo: "mysqlsh", Engine: "mysql", Backup: true},
 	{Package: "mongodb-tools", Repo: "mongodb-tools100", Engine: "mongodb", Backup: true},
 	{Package: "mongosh", Repo: "mongosh2", Engine: "mongodb"},
+	// Percona XtraBackup 8.4 (Percona's RPM in a repository named pxb84)
+	{Package: "percona-xtrabackup-84", Repo: "pxb84", Engine: "mysql", Physical: true},
 	// the TUI monitors (rpmbuilder mysqltop0, mongodbtop0): no service, no data
 	{Package: "mysqltop", Repo: "mysqltop0", Engine: "mysql"},
 	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
@@ -113,7 +119,7 @@ func ToolByPackage(name string) (Tool, bool) {
 
 // TrackedPackages are reported in the agent inventory when installed.
 var TrackedPackages = []string{
-	"dba-agent", "mysql", "mysql-shell", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
+	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup-84", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
 	"prometheus", "grafana", "dba-controller",
 }
@@ -122,3 +128,23 @@ var TrackedPackages = []string{
 // tool for it is in the repository (DESIGN 6.3). A package listed here without a matching
 // pkg_compat rule cannot be installed.
 var BackedUp = map[string]bool{"mysql": true, "mongodb": true}
+
+// PhysicalTool is the physical backup tool of an engine (percona-xtrabackup-84 for mysql).
+func PhysicalTool(engine string) (Tool, bool) {
+	for _, t := range Tools {
+		if t.Engine == engine && t.Physical {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
+// BackupTool is the backup tool of an engine (mysql-shell, mongodb-tools).
+func BackupTool(engine string) (Tool, bool) {
+	for _, t := range Tools {
+		if t.Engine == engine && t.Backup {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}

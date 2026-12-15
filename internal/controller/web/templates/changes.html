@@ -10,7 +10,7 @@
       <tbody>
       {{range .Rollouts}}
         <tr><th scope="row"><a href="/rollouts/{{.ID}}" class="mono small">{{.ID}}</a></th>
-          <td><span class="mono">{{.Program}}</span> {{actionKo .Action}}{{if .Version}} <span class="mono small">{{.Version}}</span>{{end}}</td>
+          <td><span class="mono">{{.Program}}</span> {{actionKo .Action}}{{if .Version}} {{ver .Version}}{{end}}</td>
           <td><span class="chip {{.StateClass}}">{{rolloutKo .State}}</span> <span class="small muted">{{.Counts}}</span></td>
           <td>{{.Done}}/{{len .Changes}}</td>
           <td>{{if eq .When "now"}}즉시{{else}}유지관리 시간{{end}}</td>

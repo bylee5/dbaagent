@@ -18,7 +18,9 @@ var webNav = []navItem{
 	{Href: "/changes", Label: "변경"},
 	{Href: "/jobs", Label: "Job"},
 	{Href: "/backups", Label: "백업"},
-	{Href: "/config", Label: "설정 이력"},
+	{Href: "/restore", Label: "복구"},
+	{Href: "/storage", Label: "스토리지"},
+	{Href: "/config", Label: "conf 백업"},
 	{Href: "/policies", Label: "정책·일정"},
 	{Href: "/audit", Label: "감사 로그"},
 }
@@ -71,6 +73,8 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /jobs/new", s.handleNewJobPage)
 	page("GET /jobs/{id}", s.handleJobPage)
 	page("GET /backups", s.handleBackupsPage)
+	page("GET /restore", s.handleRestorePage)
+	page("GET /storage", s.handleStoragePage)
 	page("GET /config", s.handleConfigPage)
 	page("GET /policies", s.handlePoliciesPage)
 	page("GET /policies/cron", s.handleCronPreview)

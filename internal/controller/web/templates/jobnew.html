@@ -18,6 +18,29 @@
       <p class="muted small">패키지 설치·업데이트·중지·삭제는 <a href="/packages">패키지</a> 화면이나 서버의 수정 화면에서 합니다</p>
       <p class="err" data-rule-msg hidden></p>
 
+      <div data-for="backup" class="stack">
+        <div class="row2">
+          <label class="field"><span>백업 도구</span>
+            <select class="input" name="method">
+              <option value="logical">논리 백업 · mysqlsh / mongodump</option>
+              <option value="physical" data-mysql-only>물리 백업 · XtraBackup (MySQL)</option>
+            </select>
+          </label>
+          <label class="field"><span>종류</span><input class="input" value="수동 · 전체" readonly></label>
+        </div>
+        <div class="row3">
+          <label class="field"><span>저장 위치</span>
+            <select class="input" name="location"><option value="s3">S3</option><option value="local">로컬</option><option value="both">로컬 + S3</option></select>
+          </label>
+          <label class="field"><span>S3 저장소</span>
+            <select class="input" name="storage"><option value="">default (agent 버킷)</option>{{range .Storages}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+          </label>
+          <label class="field"><span>로컬 경로</span><input class="input mono" name="local_path" value="/backup" autocomplete="off"></label>
+        </div>
+        <label class="field"><span>메모 (필수: 왜 백업하는지)</span><input class="input" name="note" maxlength="500" placeholder="예: 스키마 변경 전" autocomplete="off"></label>
+        <p class="muted small">수동 백업은 보존 기간 없이 직접 지울 때까지 남고, 자동 백업 설정과 상관없이 실행됩니다.</p>
+      </div>
+
       <div data-for="restore restore_test" class="stack">
         <label class="field"><span>원본 서버</span>
           <select class="input" name="source">

@@ -21,8 +21,8 @@
         <tbody>
         {{range .Steps}}
           {{$cls := .StateClass}}<tr><th scope="row">{{.Step}}</th><td class="mono">{{.Program}}</td><td>{{actionKo .Action}}</td>
-            <td>{{if .FromShort}}{{.FromShort}}{{end}}{{if .To}} → {{.To}}{{end}}</td>
-            <td>{{with .Job}}<span class="chip {{$cls}}">{{.State}}</span>{{end}}{{if ge .Progress 0}} {{.Progress}}%{{end}}
+            <td>{{verTo .FromShort .To}}</td>
+            <td>{{with .Job}}<span class="chip {{$cls}}">{{jobKo .State}}</span>{{end}}{{if ge .Progress 0}} {{.Progress}}%{{end}}
               {{with .Job}}{{if .Message}}<div class="small muted">{{.Message}}</div>{{end}}{{end}}</td>
             <td>{{with .Job}}<a href="/jobs/{{.ID}}" class="mono small">{{.ID}}</a>{{end}}</td></tr>
         {{end}}

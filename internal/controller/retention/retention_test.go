@@ -126,3 +126,18 @@ func TestConfigHistory(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWithChains(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	mk := func(id, parent string, d int) api.Backup {
+		return api.Backup{ID: id, Status: api.BackupOK, Manifest: api.Manifest{BackupID: id, ParentID: parent, StartedAt: t0.Add(time.Duration(d) * time.Hour)}}
+	}
+	bs := []api.Backup{mk("f1", "", 0), mk("i1", "f1", 1), mk("i2", "i1", 2), mk("f2", "", 3), mk("i3", "f2", 4)}
+	got := WithChains(bs, map[string]bool{"i2": true, "i3": true})
+	if ids(got) != "f1 f2 i1 i2 i3" {
+		t.Fatalf("kept %s", ids(got))
+	}
+	if got := ChildrenFirst(bs); got[0].ID != "i3" || got[4].ID != "f1" {
+		t.Fatalf("order %v", got)
+	}
+}

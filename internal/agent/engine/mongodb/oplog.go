@@ -29,7 +29,9 @@ import (
 // paused while an update or a restore replaces the server.
 type Shipper struct {
 	*Engine
-	Bucket    func(ctx context.Context) (*s3store.Store, error)
+	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Enabled says whether PITR is on in the host's backup settings; nil means on.
+	Enabled   func() bool
 	Env       api.Env
 	Host      string
 	StateFile string        // the last entry shipped, so a restarted agent goes on from there
@@ -122,7 +124,7 @@ func (s *Shipper) run(ctx context.Context, force bool) error {
 }
 
 func (s *Shipper) pass(ctx context.Context, force bool) error {
-	if !s.Managed() {
+	if !s.Managed() || (s.Enabled != nil && !s.Enabled()) {
 		return errIdle
 	}
 	bucket, err := s.Bucket(ctx)

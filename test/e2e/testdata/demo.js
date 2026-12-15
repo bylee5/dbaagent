@@ -148,7 +148,7 @@
     ['/jobs/j-running', '실행 중 Job', '진행률과 이벤트 로그'],
     ['/jobs/j-failed', '실패한 Job', '사전 점검에서 멈춘 update'],
     ['/backups', '백업 · PITR', '복구 가능 구간 막대, 시점 고르기'],
-    ['/config?engine=mysql&host=db-prod-01&view=diff', '설정 이력', 'my.cnf 파일 diff'],
+    ['/config?engine=mysql&host=db-prod-01&view=diff', 'conf 백업', 'my.cnf 파일 diff'],
     ['/policies', '정책 · 일정', '백업 정책, 예약과 실행 기록'],
     ['/audit', '감사 로그', '누가 무엇을 했는지']
   ];

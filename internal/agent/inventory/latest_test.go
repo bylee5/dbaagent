@@ -87,30 +87,30 @@ func TestLatestCachesAndRetries(t *testing.T) {
 			t.Fatalf("mysql versions = %v at %v, want oldest first", p.Versions, p.VersionsAt)
 		}
 	}
-	if f.calls != 7 {
-		t.Fatalf("calls = %d, want 7 (mysql, dba-agent, mysql-shell, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)
+	if f.calls != 8 {
+		t.Fatalf("calls = %d, want 8 (mysql, dba-agent, mysql-shell, percona-xtrabackup-84, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)
 	}
 
 	// within 6 hours: from memory, even when the repository is gone
 	f.fail = true
 	now = now.Add(5 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 7 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 8 {
 		t.Fatalf("cached: latest = %v, calls = %d", got, f.calls)
 	}
 	// after 6 hours it asks again; a failure keeps the old answer and retries in 30 minutes
 	now = now.Add(2 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 14 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 16 {
 		t.Fatalf("failed refresh: latest = %v, calls = %d", got, f.calls)
 	}
 	now = now.Add(10 * time.Minute)
 	c.Collect(context.Background())
-	if f.calls != 14 {
+	if f.calls != 16 {
 		t.Fatalf("asked again before the retry: calls = %d", f.calls)
 	}
 	f.fail = false
 	f.versions["mysql84"] = append(f.versions["mysql84"], nevra("mysql", "8.4.11"))
 	now = now.Add(25 * time.Minute)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 21 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 24 {
 		t.Fatalf("after retry: latest = %v, calls = %d", got, f.calls)
 	}
 }

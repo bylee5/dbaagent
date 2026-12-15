@@ -70,7 +70,9 @@ func CompleteLength(r io.ReaderAt, size int64) (int64, error) {
 // configured. It is paused while an update or a restore replaces the server.
 type Shipper struct {
 	*Engine
-	Bucket      func(ctx context.Context) (*s3store.Store, error)
+	Bucket func(ctx context.Context) (*s3store.Store, error)
+	// Enabled says whether PITR is on in the host's backup settings; nil means on.
+	Enabled     func() bool
 	Env         api.Env
 	Host        string
 	StateFile   string        // what was shipped, so a restarted agent does not upload again
@@ -166,7 +168,7 @@ func (s *Shipper) run(ctx context.Context, force bool) error {
 }
 
 func (s *Shipper) pass(ctx context.Context, force bool) error {
-	if !s.managed() {
+	if !s.managed() || (s.Enabled != nil && !s.Enabled()) {
 		return errIdle
 	}
 	opts, err := s.serverOptions()

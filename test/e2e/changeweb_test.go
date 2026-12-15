@@ -169,7 +169,7 @@ func TestServerChangeWeb(t *testing.T) {
 	do(chromedp.Navigate(base + "/servers?view=packages"))
 	until("package view", `document.querySelector('table.pk')`)
 	cells := eval(`[...document.querySelectorAll('table.pk tbody tr')].find(r => r.innerText.includes('db-web')).innerText`)
-	for _, want := range []string{"mongodb 8.3.16", "1.8.2", "○"} {
+	for _, want := range []string{"8.3.16", "1.8.2", "○"} { // mysql and mongodb have a column each
 		if !strings.Contains(cells, want) {
 			t.Fatalf("package row lacks %q: %q", want, cells)
 		}

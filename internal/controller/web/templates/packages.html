@@ -20,7 +20,7 @@
           <td class="num">{{if .Stopped}}<a href="{{pkgURL .Name "stopped"}}" class="chip off">{{.Stopped}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
           <td class="num">{{if .Down}}<a href="{{pkgURL .Name "down"}}" class="chip bad">{{.Down}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
           <td class="num">{{if .Missing}}<a href="{{pkgURL .Name "missing"}}" class="chip avail">{{.Missing}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
-          <td>{{if .Newest}}<span class="mono">{{.Newest}}</span>{{else}}<span class="muted">—</span>{{end}}</td></tr>
+          <td>{{if .Newest}}{{ver .Newest}}{{else}}<span class="muted">—</span>{{end}}</td></tr>
       {{end}}
       </tbody>
     </table>

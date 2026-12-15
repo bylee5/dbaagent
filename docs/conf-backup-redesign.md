@@ -1,0 +1,275 @@
+# conf 백업 재설계 (설정 이력 → conf 백업)
+
+- 상태: v0.2 결정 확정 (2026-12-15). 15장: D1은 **기본 꺼짐**으로 정했고, 나머지는 제안을 채택했다. 구현된 것은 메뉴 이름뿐이다(웹 탭 "설정 이력" → "conf 백업", URL `/config`는 그대로).
+- 관련: DESIGN 8.2(엔진 설정 파일 이력, M6), [backup-redesign.md](backup-redesign.md)(백업 종류·서버별 설정·저장 위치를 같은 틀로 맞춘다), [webui.md](webui.md) 6.5, [server-edit.md](server-edit.md)(change), [package-view.md](package-view.md)
+
+## 1. 지금 문제
+
+| 지금 | 불편 |
+|---|---|
+| 대상은 `my.cnf`·`mongod.conf` 두 파일뿐이다 | exporter, datadog-agent, dba-agent처럼 서버에 깔린 다른 프로그램의 설정은 바뀌어도 모르고, 되찾을 사본이 없다 |
+| 설정이 없다. 엔진을 관리하는 서버라면 늘 켜져 있고, 주기는 agent.yaml `config_every`, 보존은 400일로 고정이다 | 서버마다 다르게 켜고 끌 수 없다. 화면에서는 볼 수도 바꿀 수도 없다 |
+| 사람이 "지금 이 상태를 남겨 둔다"는 사본을 만들 수 없다 | 작업 전 설정을 따로 표시해 둘 방법이 없다. 400일이 지나면 그 사본도 지워진다 |
+| 저장 위치는 S3 버킷 하나뿐이고, 버킷이 없는 agent는 아무것도 남기지 않는다 | 백업 재설계(8장)에서 로컬 위치를 허용했는데, conf 백업만 S3가 꼭 필요하다 |
+| 기록은 S3 목록에만 있다 | 로컬 사본은 controller가 목록을 볼 수 없다. 서버 여러 대를 걸러 보거나 개수를 셀 수 없다 |
+| 되돌리기가 없다(2차 `config_apply`) | 사본을 보고 사람이 손으로 고쳐야 한다 |
+
+## 2. 바꾸는 것 한눈에
+
+| 항목 | 지금 | 바뀐 뒤 |
+|---|---|---|
+| 이름 | 설정 이력 | **conf 백업** (메뉴, 화면 제목, 문서) |
+| 대상 | 엔진 설정 파일 2개 | **서버에 설치된 모든 프로그램의 conf 파일**(카탈로그, 3장) + 서버별 추가 경로 |
+| 종류 | 변경 사본 하나뿐 | **자동**(변경 감지, 보존 적용) / **수동**(사람이 남김, 보존 없음) |
+| 설정 | 없음(늘 켜짐, agent.yaml) | **서버마다 conf 백업 정책 하나**: 켜기, 대상, 주기, 위치, 보존, 알림 |
+| 저장 위치 | S3 하나 | 백업과 같이 **로컬 / S3(이름 붙인 저장소) / 로컬 + S3** |
+| 기록 | S3 목록 | 메타DB `conf_copies` (위치와 상관없이 controller가 안다) |
+| 보존 | 400일 고정 | 정책의 기간 + **파일마다 최소 개수** |
+| 되돌리기 | 없음 | **conf 복원** Job (4단계, 13장) |
+| 화면 | 이력 표 + diff | **자동 · 수동 · 정책** 탭, 서버 상세 카드, 일괄 적용 |
+
+바꾸지 않는 것: 옵션 단위 diff, 비밀 가리기 원칙(가린 뒤 저장·비교), Job 귀속(그 Job이 바꾼 파일은 Job id로 남김), controller가 멈춰도 agent가 계속 남기는 것, 지표·알림 이름(`dba_config_*`, `DBAConfigCheckStale`). 대시보드와 알림 규칙을 고치지 않기 위해서다.
+
+## 3. 대상 파일
+
+### 3.1 카탈로그
+
+대상은 controller가 정하지 않고 **공용 `internal/catalog`의 conf 목록**에 둔다(새 `catalog.ConfFiles`). agent는 인벤토리에서 **설치된 패키지**를 보고, 그 패키지의 파일만 본다. 패키지를 새로 깔면 다음 확인에서 `initial`로 첫 사본을 남기고, 지우면 `deleted`로 남긴다.
+
+| 패키지 | 파일 | 형식 | 가리는 값 |
+|---|---|---|---|
+| mysql | `/etc/mysql/my.cnf` | ini | 이름에 `password` (지금 그대로) |
+| mongodb | `/etc/mongodb/mongod.conf` | yaml | 점 경로 마지막 키에 `password` (지금 그대로) |
+| mysqld-exporter | `/etc/mysqld-exporter/my.cnf` | ini | `password` |
+| mysqld-exporter | `/etc/mysqld-exporter/mysqld-exporter.env` | env | 기본 규칙 |
+| mongodb-exporter | `/etc/mongodb-exporter/mongodb-exporter.env` | env | `MONGODB_URI`의 userinfo 비밀번호(`mongodb://exporter:***@...`) |
+| node-exporter | `/etc/node-exporter/node-exporter.env` | env | 기본 규칙 |
+| datadog-agent | `/etc/datadog-agent/datadog.yaml`, `/etc/datadog-agent/conf.d/**/*.yaml` | yaml | `api_key`, `app_key`, `password`, `pass`, `token` |
+| dba-agent | `/etc/dba-agent/agent.yaml` | yaml | `bootstrap_token` |
+| prometheus (모니터링 서버) | `/etc/prometheus/prometheus.yml`, `/etc/prometheus/prometheus.env`, `/etc/prometheus/rules/*.yml` | yaml·env | `password`, `bearer_token`, `credentials` |
+| alertmanager (모니터링 서버) | `/etc/alertmanager/alertmanager.yml`, `/etc/alertmanager/alertmanager.env` | yaml·env | `api_url`, `password`, `token`, `*_key` |
+| grafana (모니터링 서버) | `/etc/grafana/grafana.ini`, `/etc/grafana/provisioning/**/*.yml` | ini·yaml | `password`, `secret_key`, `client_secret` |
+
+- 경로는 rpmbuilder spec의 `%config` 파일(`conf_dir` = `/etc/<제품>`)과 이 저장소 `deploy/monitoring`의 배치를 기준으로 했다(2026-12-15 확인). datadog.yaml은 패키지에 없고 사람이 만든다(spec 주석).
+- alertmanager는 지금 `catalog.TrackedPackages`에 없다. 2단계에서 인벤토리 보고 대상에 더한다.
+- Grafana 대시보드 JSON(`/etc/grafana/dashboards/`)은 이 저장소에서 배포하므로 대상이 아니다.
+- 시스템 설정 파일이 **없는** 프로그램은 대상이 아니다.
+  - percona-xtrabackup: `my.cnf`의 `[xtrabackup]` 섹션을 읽으므로 mysql 대상에 포함된다.
+  - mysql-shell·mongosh(사용자 홈의 `~/.mysqlsh`, `~/.mongoshrc.js`), mongodb-tools, mysqltop·mongodbtop: 서버 전체 설정 파일이 없다. 필요하면 추가 경로(3.2)로 넣는다.
+- **절대 대상이 아닌 것**: `/etc/dba-agent/secrets/*`, mongodb keyFile, TLS 개인 키(`*.key`, `*.pem`), vault 파일, 비밀 값만 담은 파일(`/etc/alertmanager/*.url`의 Slack webhook, `/etc/prometheus/dba-sd.token`). 추가 경로로도 넣을 수 없다(agent가 거부한다).
+- glob(`conf.d/**/*.yaml`)은 파일마다 따로 사본을 남긴다. 한 패키지에 파일은 최대 200개, 파일 하나는 1MiB까지 본다(지금 `maxSize`). 넘으면 건너뛰고 경고 칩을 남긴다.
+
+### 3.2 서버별 추가 경로
+
+- 정책에 경로를 더 넣을 수 있다. 예: `/etc/my.cnf.d/*.cnf`, `/etc/systemd/system/mysqld.service.d/*.conf`, `/etc/logrotate.d/mysql`.
+- `/etc/` 아래 일반 파일만 받는다. 3.1의 금지 목록과 symlink는 거부한다.
+- 형식은 확장자로 정한다(`.cnf`·`.ini` → ini, `.yaml`·`.yml` → yaml, `.env`·`/etc/sysconfig/*` → env, 그 밖은 text). text 형식은 옵션 단위 diff 없이 **줄 단위 diff만** 보여 준다.
+- 가리는 키는 형식별 기본 규칙(이름에 `password`·`secret`·`token`·`api_key`가 들어간 키)을 쓰고, 정책에서 키를 더 넣을 수 있다. text 형식은 키를 알 수 없으므로 **가리지 않는다는 경고**를 저장 전에 보여 준다.
+
+### 3.3 형식별 파서 (`internal/configfile`)
+
+| 형식 | 옵션 키 | 지금 |
+|---|---|---|
+| ini | `[섹션] 키` | 있음 (my.cnf) |
+| yaml | 점 경로 | 있음 (mongod.conf) |
+| env | 변수 이름. 값이 URI면 userinfo만 가림 | 새로 |
+| text | 없음 (줄 단위 diff만) | 새로 |
+
+agent와 controller가 같은 파서를 쓰는 원칙은 그대로다.
+
+## 4. conf 백업 종류
+
+### 4.1 자동 conf 백업
+
+- 정책이 켜진 서버에서 agent가 주기(기본 5분)마다 대상 파일의 sha256(가린 뒤)을 비교하고, 바뀐 파일만 사본을 남긴다. 지금 configwatch 동작 그대로다.
+- 바뀐 것은 `initial`·`modified`·`created`·`deleted`로 나눈다. 누가 바꿨는지는 Job id 또는 `hand`(수동 변경)로 남긴다.
+- Job 귀속을 넓힌다. 엔진 Job(install·update·restore·restore_test)뿐 아니라 **패키지를 건드리는 모든 Job**(exporter_install·exporter_update, tool_update, datadog 설치, agent_update, change의 단계)이 끝날 때 그 패키지의 파일을 한 번 더 비교한다.
+- 보존(9장)이 적용된다.
+- 하루 1회 확인 기록(`current.json`)도 지금처럼 남긴다.
+
+### 4.2 수동 conf 백업
+
+- 사람이 웹(`지금 conf 백업`) 또는 dbactl(`conf backup`)로 만든다. 설정을 손으로 고치기 전, 이관 전처럼 지금 상태를 남겨 둘 때 쓴다.
+- 서버의 **대상 파일 전부**를 한 번에 사본으로 남기고, 하나의 수동 conf 백업 ID(`cb-<ts>-<host>`)로 묶는다. 파일을 골라 일부만 남길 수도 있다.
+- 메모는 필수다. **보존이 없다.** 사람이 지울 때까지 남는다. 정책이 꺼진 서버에서도 만들 수 있다(위치는 정책이 있으면 정책의 위치, 없으면 S3 `default`).
+- 내용이 직전 자동 사본과 같으면 새 객체를 올리지 않고 그 사본을 가리킨다(같은 sha256). 그 사본은 수동 백업이 남아 있는 동안 지워지지 않는다.
+- server-edit의 change 요약에 `변경 전 conf 백업` 체크를 둔다(기본 체크). change의 첫 단계가 수동 conf 백업이 되고, 메모는 change ID와 내용으로 채운다. DB 백업의 `변경 전 수동 백업 받기`와 같은 자리다.
+- 삭제: dev·stg operator, prod admin. 감사 로그 `conf.backup.delete`.
+
+### 4.3 DB 백업과 연결
+
+- DB 백업 manifest의 `config_sha256`·`config_key`는 그대로 둔다(엔진 설정 파일). 여기에 **그 시점의 conf 묶음 키**(`conf_set`, 서버의 대상 파일별 최신 사본 목록)를 더한다.
+- 그래서 DB 백업 하나에서 그때의 my.cnf뿐 아니라 exporter·datadog 설정까지 볼 수 있다. DB 백업이 보존 중이면 그 묶음이 가리키는 사본도 지우지 않는다(지금 규칙을 넓힘).
+- conf 백업 정책이 **꺼진 서버**도 DB 백업을 받을 때 agent가 그 엔진의 conf 파일(엔진과 그 exporter)만 그 자리에서 사본을 남겨 `conf_set`을 채운다(`kind=backup`). 이 사본의 보존은 DB 백업을 따라간다. 그래야 기본이 꺼짐이어도 "그 백업을 뜰 때의 설정"을 찾을 수 있다(DESIGN 8.2의 목적).
+
+## 5. 서버별 conf 백업 정책
+
+### 5.1 항목
+
+| 항목 | 기본값 | 설명 |
+|---|---|---|
+| conf 백업 | **꺼짐** (15장 D1) | 켜야 자동 conf 백업이 돈다. 끄면 멈추고, 이미 남긴 사본은 보존 규칙대로 남는다. 꺼져 있어도 수동 conf 백업과 DB 백업 때의 사본(4.3)은 남는다 |
+| 대상 | 설치된 패키지 전부 | 패키지별로 끌 수 있다. 새로 설치한 패키지는 자동으로 들어간다 |
+| 추가 경로 | 없음 | 3.2 |
+| 추가로 가릴 키 | 없음 | 형식별 기본 규칙에 더한다 |
+| 확인 주기 | 5분 | 1~60분. agent.yaml `config_every`를 대신한다 |
+| 위치 | S3 `default` | 로컬 / S3 / 로컬 + S3 (8장) |
+| 로컬 경로 | `/backup/conf` | |
+| 보존 (자동) | 400일, 파일마다 최소 10개 | 9장 |
+| 알림 | 수동 변경: prod warning, 그 밖 info | 끄기 / info / warning. Job 변경은 감사 로그만 |
+
+- 키는 `hostname` 하나다. 백업 정책은 `(hostname, engine)`이지만, conf 백업은 서버의 모든 프로그램을 덮으므로 서버 단위로 둔다.
+- 처음 값은 controller 설정 `conf_backup.defaults.<env>`(틀)에서 온다. 화면에서는 틀을 바꾸지 않는다(백업과 같다).
+
+### 5.2 어디서 바꾸나
+
+- **서버 상세의 conf 백업 카드** → `설정`. 카드에는 켜짐 여부, 대상 파일 수, 위치, 마지막 확인, 마지막 변경(누가), 사용 공간을 보인다.
+- **conf 백업 화면의 `정책` 탭**: 모든 서버를 표 하나로 보인다(켜짐, 대상 수, 주기, 위치, 보존, 알림). 여러 대를 골라 `일괄 적용`할 수 있다. 한 서버의 설정을 복사하거나 바꿀 항목만 고르고, 적용 전에 서버별 차이를 보여 준다. 추가 경로는 일괄 적용에서 빼거나(기본) 덧붙이기를 고른다.
+- dbactl: `conf policy show|set|copy <host>`.
+
+### 5.3 권한
+
+- 정책 바꾸기: 그 env의 operator. prod에서 **끄기**나 대상 줄이기는 admin + 서버 이름 입력.
+- 조회(이력·내용·diff): viewer 이상. 가린 내용만 보이므로 비밀 조회 권한은 필요 없다.
+
+### 5.4 agent에 전달
+
+- 백업 정책처럼 agent가 controller에서 받아 `/var/lib/dba-agent/conf-policy.json`에 둔다. controller가 멈춰도 마지막 정책으로 계속 돈다.
+- 정책 파일이 없는 agent(새로 등록해 controller에서 아직 받지 못함)는 **꺼짐**으로 본다. 이 기능 이전의 agent는 새 버전으로 바뀔 때까지 지금 동작(엔진 파일 두 개, S3, 5분)을 그대로 한다. 기존 서버는 이전 때 켜짐 정책을 받는다(14장).
+
+## 6. 저장 형식
+
+### 6.1 S3
+
+```
+backups/<env>/<host>/conf/<package>/<file-id>/history/<ts>-<sha8>.json
+backups/<env>/<host>/conf/<package>/<file-id>/current.json
+```
+
+- `<file-id>`는 절대 경로의 `/`를 `%2F`로 바꾼 것이다(`etc%2Fmysql%2Fmy.cnf`). 같은 파일 이름(`my.cnf`가 mysql과 mysqld-exporter에 다 있음)이 겹치지 않는다.
+- 추가 경로는 `<package>` 자리에 `_extra`를 쓴다.
+- 객체 내용은 지금과 같고, 필드를 더한다: `package`, `format`, `kind`(auto·manual), `set_id`(수동 묶음).
+- 지금 경로(`backups/<env>/<host>/<engine>/config/<file>/`)의 사본은 15장 D3.
+
+### 6.2 로컬
+
+- `<로컬 경로>/<package>/<file-id>/history/<ts>-<sha8>.json`, 파일 0600 root.
+- "로컬 + S3"는 로컬에 쓰고 S3에도 올린다. 보존은 위치별로 따로다(9장).
+
+### 6.3 메타DB 기록
+
+agent가 사본을 남길 때마다 outbox로 controller에 보고하고(지금 `config-changes`를 넓힘), controller가 `conf_copies`에 기록한다. 화면과 dbactl은 S3 목록이 아닌 이 표를 읽는다. 내용은 그 위치에서 읽는다. S3는 controller가 읽고, 로컬은 agent에 요청한다(12장 `GET /v1/agents/{host}/conf/{copy}` 중계).
+
+## 7. 변경 알림
+
+- controller는 지금처럼 앞뒤 사본으로 옵션 단위 diff를 만들어 감사 로그 `config.changed`를 남긴다. 이름은 그대로 두고, `package`·`path`를 더한다.
+- Slack은 정책의 알림 수준을 따른다. 한 서버에서 1분 안에 여러 파일이 바뀌면(패키지 설치 등) **한 메시지로 묶는다**.
+- `initial`은 감사 로그만 남긴다(지금과 같다). 패키지를 새로 설치하면 initial이 한꺼번에 생기기 때문이다.
+
+## 8. 저장 위치
+
+- 백업 재설계 8장의 위치 모델과 **S3 저장소(`storages`)를 그대로 쓴다**. conf 백업만의 저장소를 따로 두지 않는다.
+- 로컬만 쓰는 서버에는 `conf 로컬만` 경고 칩을 붙인다. 서버 디스크를 잃으면 conf 사본도 잃는다.
+- 로컬 사본은 그 서버에서만 복원할 수 있다. 다른 서버에서 내용을 보는 것은 된다(controller 중계).
+- 버킷이 없는 agent도 로컬 위치로 conf 백업을 남길 수 있다. 지금 "버킷이 없으면 남기지 않는다"는 규칙은 없어진다.
+
+## 9. 보존
+
+| 종류 | 규칙 |
+|---|---|
+| 자동 (S3) | 정책 기간(기본 400일)이 지난 사본을 지운다. 단 **파일마다 최근 N개**(기본 10)와 **가장 최근 사본**은 기간이 지나도 남긴다 |
+| 자동 (로컬) | 파일마다 최근 N개(기본 10) |
+| 수동 | 보존 없음. 사람이 지운다. 90일 넘으면 정리 후보(스토리지 화면) |
+| 붙잡힘 | 수동 conf 백업과 보존 중인 DB 백업의 `conf_set`이 가리키는 사본은 지우지 않는다 |
+
+- S3는 controller의 일일 보존 주기가 지우고(지금과 같음, 감사 로그 `retention.config`), 로컬은 agent가 확인할 때 스스로 지운다(보고 → `conf_copies.deleted_at`).
+- 정책을 꺼도 바로 지우지 않는다. 기간이 지나면 지운다. 마지막 사본은 남긴다.
+- `current.json`은 지우지 않고, 하루 1회 다시 쓴다(S3 Lifecycle 대비, 지금과 같음).
+
+## 10. 화면
+
+### 10.1 메뉴
+
+- 상단 탭 이름: `conf 백업` (완료). URL `/config`는 바꾸지 않는다(공유된 링크 유지).
+- 백업 재설계의 메뉴(백업, 복구, 스토리지, 일정)와 나란히 둔다.
+
+### 10.2 conf 백업 화면
+
+- 위: `지금 conf 백업`(서버 선택 → 파일 확인 → 메모).
+- 탭
+  - **자동**: 감지 시각, 서버, 패키지, 파일, 변경(`initial`·`modified`·`created`·`deleted`), 누가(Job 링크 또는 `손 수정`), 요약(`~ / + / -` 개수), sha, 위치.
+  - **수동**: conf 백업 ID, 서버, 메모, 파일 수, 만든 사람, 나이(90일 넘으면 노랑), 위치. 여러 개 골라 `삭제`.
+  - **정책**: 5.2의 표와 일괄 적용.
+- 행을 누르면 오른쪽 비교 창이 열린다(지금과 같다): **옵션별** / **파일 diff** / **파일 전체**. 비교 대상은 직전 사본, 현재, 또는 고른 다른 사본(수동 묶음 포함).
+- 왼쪽 필터: 서버, env, 패키지, 파일, 변경, 누가(Job·손 수정), 종류, 위치, 기간.
+- 서버 하나를 고르면 **파일 트리 보기**가 된다. 패키지 → 파일 → 사본 목록 순서이고, 파일마다 마지막 변경과 사본 수를 보인다.
+
+### 10.3 서버 상세
+
+- conf 백업 카드(5.2).
+- 패키지 화면(package-view)의 패키지 행에 `conf` 링크를 단다. 누르면 그 패키지의 파일로 걸러진 conf 백업 화면으로 간다.
+
+### 10.4 DB 백업 화면
+
+- 백업 행의 "설정 sha"(지금 my.cnf)를 **conf 묶음**으로 바꾼다. 누르면 그 시점의 파일 전체 목록을 보여 준다.
+
+## 11. 감시
+
+- 지표(이름 유지, 라벨 추가): `dba_config_last_check_timestamp_seconds`, `dba_config_last_change_timestamp_seconds` (라벨 `engine`은 두고 `package`·`path`를 더함). 새 지표: `dba_config_files{package}`(대상 파일 수), `dba_config_skipped_total{reason}`(크기·개수 초과, 읽기 실패).
+- `DBAConfigCheckStale`은 그대로 쓴다. 정책이 켜진 서버에서 30분 넘게 확인하지 못하면 warning이다.
+- 정책이 꺼진 서버는 서버 목록 기능 칩에 `conf 백업 꺼짐`을 보인다.
+
+## 12. 데이터·API
+
+| 대상 | 바뀌는 것 |
+|---|---|
+| `conf_policies` (새) | `hostname`(키), `enabled`(기본 false), `packages_off`(끈 패키지), `extra_paths`, `extra_mask_keys`, `interval`, `location`, `storage`, `local_path`, `keep_days`, `keep_min`, `local_keep`, `notify` |
+| `conf_copies` (새) | `id`, `hostname`, `package`, `path`, `format`, `kind`(auto·manual), `set_id`, `change`, `job_id`, `sha256`, `size`, `detected_at`, `location`, `key`, `deleted_at` |
+| `conf_sets` (새) | 수동 conf 백업: `id`, `hostname`, `note`, `created_by`, `created_at`, `deleted_by`. DB 백업의 `conf_set`도 같은 표(`kind=backup`, `backup_id`) |
+| `backups` | manifest에 `conf_set` |
+| API | `GET/PUT /v1/agents/{host}/conf-policy`, `POST /v1/conf-policies/apply`, `GET /v1/conf/copies?host=&package=&path=&kind=&since=`, `GET /v1/conf/show?copy=` 또는 `?host=&path=&at=`, `GET /v1/conf/diff?from=&to=[&unified=1]`, `POST /v1/conf/backups`(수동), `DELETE /v1/conf/backups/{id}`, `POST /v1/conf/restores`(13장). 지금 `/v1/config/history|show|diff`는 엔진 파일용 별칭으로 남긴다 |
+| agent → controller | `POST /v1/agents/{id}/config-changes`에 `package`·`format`·`kind`·`set_id`·`location`. agent는 인벤토리에 정책 적용 상태와 대상 파일 목록을 보낸다 |
+| Job | 새 `conf_backup`(수동, 파일 사본), `conf_read`(로컬 사본 읽기 중계, 기록 안 남김), `conf_restore`(13장) |
+| agent | configwatch를 카탈로그·정책 기반으로 바꾼다(패키지별 파일, glob, 추가 경로, 형식별 가리기), 로컬 출력, 로컬 보존, 정책 파일 |
+| dbactl | `conf history|show|diff`(지금 `config`는 별칭), `conf backup --host --note [--path]`, `conf backup delete`, `conf policy show|set|copy`, `conf restore` |
+
+## 13. conf 복원 (4단계)
+
+DESIGN의 2차 `config_apply`를 conf 복원으로 당긴다. 백업에 복구가 있듯이 conf 백업에도 되돌리기를 둔다.
+
+- 흐름: 사본 고르기 → 현재와 diff 확인 → 적용 방식 → 실행.
+- **가린 값 다루기**: 사본에는 비밀이 `***`로 들어 있다. agent는 복원할 때 **지금 파일의 같은 키 값**을 넣는다. 지금 파일에 그 키가 없으면(비밀이 있는 옵션을 되살리는 경우) 복원을 거부하고 그 키를 보여 준다. text 형식은 가린 값이 없으므로 그대로 쓴다.
+- 적용 방식: `파일만 쓰기` / `쓰고 서비스 재시작`(패키지의 unit, 예: `mysqld`, `mongod`, `mysqld_exporter`, `datadog-agent`). 엔진 재시작은 server-edit change로 돌려 **유지관리 시간 예약**을 고를 수 있게 한다.
+- 쓰기 전에 지금 파일을 수동 conf 백업으로 남긴다(메모 "복원 전: <copy id>"). 재시작 뒤 서비스가 뜨지 않으면 그 사본으로 되돌리고 다시 시작한다(롤백).
+- 엔진 설정은 형식 검사를 먼저 한다. mysqld는 `mysqld --validate-config`, mongod는 YAML 파싱과 알려진 키 확인을 거친다. 실패하면 쓰지 않는다.
+- 권한: operator, prod는 admin + 서버 이름 입력. 감사 로그 `conf.restore`. 복원 뒤 생긴 사본은 그 Job id로 남는다.
+- 범위 밖: 다른 서버로 복원(복제), 여러 서버에 한 번에 복원.
+
+## 14. 이전과 단계
+
+0. **선행**: 백업 재설계 2단계(`storages`)가 3단계 전에 있어야 한다. 패키지별 conf 경로는 확인했다(D2).
+1. **1단계: 이름·정책·수동 백업** — 메뉴 이름(완료), 문서 용어 변경, `conf_policies`(기본 꺼짐), 정책 탭·서버 카드·일괄 적용, `conf_copies` 기록, 수동 conf 백업과 삭제, 보존 규칙(기간 + 최소 개수), 정책이 꺼진 서버의 DB 백업 때 엔진 conf 사본(4.3, 지금 manifest `config_key`가 비지 않게). 대상은 엔진 파일 두 개 그대로, 위치는 S3.
+2. **2단계: 대상 확장** — `catalog.ConfFiles`, 패키지별 파일·glob, env·text 파서, 형식별 가리기, 추가 경로, Job 귀속 넓히기, Slack 묶기, DB 백업 `conf_set`.
+3. **3단계: 저장 위치** — 로컬 / 로컬 + S3, 로컬 보존, 로컬 사본 읽기 중계.
+4. **4단계: conf 복원**.
+
+이전(1단계 배포 때)
+
+- 서버마다 `conf_policies` 행을 만든다. **지금 설정 이력이 돌고 있는 서버(엔진을 관리하고 버킷이 있는 agent)는 켜짐으로 옮긴다.** 기본 꺼짐은 새 서버부터다. 이전 한 번으로 운영 중인 기록이 멈추지 않게 하려는 것이고, 백업 재설계 D3과 같은 규칙이다. 그 밖의 서버는 꺼짐이다. 대상은 엔진 파일이다(2단계에서 넓어짐).
+- agent.yaml `config_every` 값이 있으면 정책의 주기로 옮기고, 그 뒤로는 무시한다(경고 로그).
+- 지금 S3 사본을 `conf_copies`에 적재한다(controller가 한 번 목록을 읽음). 경로 처리는 D3.
+
+## 15. 결정
+
+2026-12-15 D1은 제안(켜짐)과 달리 **꺼짐**으로 정했다. 나머지는 제안을 채택했다.
+
+| # | 질문 | 결정 |
+|---|---|---|
+| D1 | 새 서버의 conf 백업 기본값 | **꺼짐.** DB 백업·PITR과 같게, 필요한 서버에서 켠다. 기존에 돌던 서버는 이전 때 켜짐으로 옮긴다(14장). 꺼진 서버도 수동 conf 백업과 DB 백업 때의 엔진 conf 사본(4.3)은 남는다 |
+| D2 | 패키지별 conf 경로 | rpmbuilder spec의 `%config` 파일과 `deploy/monitoring` 배치로 확인했다(3.1). alertmanager를 대상에 더하고, Slack webhook·SD 토큰 파일은 금지 목록에 넣었다 |
+| D3 | 지금 S3 경로(`<engine>/config/<file>/`)의 사본 | **옮기지 않고 그대로 읽는다.** `conf_copies.key`에 옛 경로를 적고, 새 사본만 새 경로로 쓴다. 옛 사본은 보존 기간이 지나면 지금처럼 지워진다 |
+| D4 | 수동 conf 백업 삭제 권한 | DB 수동 백업과 같다(dev·stg operator, prod admin) |
+| D5 | 추가 경로 범위 | `/etc/` 아래만 받는다. 데이터 경로·홈 디렉터리는 넣지 않는다 |
+| D6 | conf 복원(13장) | **1차 4단계에 넣는다.** 가린 값은 지금 파일 값으로 채우고, 못 채우면 거부한다. DESIGN 11.2의 2차 `config_apply`는 이것으로 대신한다 |
+| D7 | 정책 단위 | **서버 하나에 정책 하나**(패키지별 끄기만) |
+| D8 | 옛 이름의 dbactl·API(`config ...`, `/v1/config/*`) | 별칭으로 남기고 도움말에 "conf로 바뀜"을 보인다. 없애는 시점은 정하지 않는다 |

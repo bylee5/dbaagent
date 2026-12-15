@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mongodb.sh : run.sh mongodb 이 컨테이너 안에서 실행. rpmbuilder spec 으로 만든 실제 MongoDB 8.3 rpm 으로
-# install(rs0·keyFile·계정·escrow·mongosh·mongodb-tools·mongodb_exporter), update(8.3.16 → 8.3.17),
+# install(rs0·keyFile·계정·escrow·mongodb_exporter; mongosh·mongodb-tools 는 따로 tool_install), update(8.3.16 → 8.3.17),
 # mongodump 백업을 확인한다.
 set -euo pipefail
 . /usr/local/bin/lib.sh
@@ -22,14 +22,17 @@ AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://
 oplog_every: 15s
 config_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
 
-step "no pkg_compat rule for mongodb yet: install is refused (D15)"
-as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mongodb\",\"repo\":\"mongodb83\"}' --wait" 2>&1 | grep -E '^(state|message)' | tee /tmp/job.out || true
-grep -q 'no pkg_compat rule for mongodb' /tmp/job.out
-as_alice "dbactl compat set mongodb 8.3 --tool-repo mongodb-tools100 --tool mongodb-tools --min-tool 100.20.0 --note 'tools 100.20 supports 8.3'"
 as_alice "dbactl pkg versions --host db1 --repo mongodb83"
 
 step "install mongodb 8.3.16"
 job '{"engine":"mongodb","repo":"mongodb83","version":"8.3.16","settings":{"replication.oplogSizeMB":"990"}}' install
+
+step "the engine install leaves the tools alone; tool_install adds them"
+! rpm -q mongosh mongodb-tools
+# the rule for 8.3 (D15): later updates keep mongodb-tools new enough
+as_alice "dbactl compat set mongodb 8.3 --tool-repo mongodb-tools100 --tool mongodb-tools --min-tool 100.20.0 --note 'tools 100.20 supports 8.3'"
+job '{"tool":"mongodb-tools"}' tool_install
+job '{"tool":"mongosh"}' tool_install
 
 step "replica set, accounts and files"
 stat -c '%a %U %n' $SECRETS | grep '^600 root'
@@ -48,6 +51,7 @@ for s in mongodb.keyfile mongodb.dba_admin mongodb.dba_backup mongodb.dba_export
 [ "$(as_alice 'dbactl secret get db1 mongodb.keyfile' | tr -d '\n')" = "$(tr -d '\n' < /etc/mongodb/keyfile)" ]
 stat -c '%a %U:%G' /etc/mongodb-exporter/mongodb-exporter.env | grep '^640 root:mongodb_exporter'
 curl -sf localhost:9216/metrics | grep -E '^mongodb_up(\{.*\})? 1$'
+
 command -v mongosh mongodump mongorestore
 wait_for "inventory with mongodb" "as_alice 'dbactl agent get db1' | grep -qE '^mongodb .*8.3.16-1.DBA .*running +yes +yes'"
 as_alice "dbactl agent get db1" | sed -n '/^ENGINE/,$p'

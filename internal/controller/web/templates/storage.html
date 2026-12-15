@@ -1,0 +1,113 @@
+{{define "title"}}스토리지{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+  <div class="head-row">
+    <h1>스토리지</h1>
+    <span class="muted small">백업 사본이 있는 곳과 쓰는 공간 · S3 사본은 controller가, 로컬 사본은 agent가 지웁니다</span>
+    {{if .Admin}}<span class="bar-right"><a href="/storage?new=1#form" class="btn">S3 저장소 추가</a></span>{{end}}
+  </div>
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+
+  <div class="stat-cards">
+    {{range .Cards}}<section class="card pad-card stat"><div class="muted small">{{.Label}}</div><div class="stat-v {{.Class}}">{{.Value}}</div><div class="muted small">{{.Note}}</div></section>{{end}}
+  </div>
+
+  <section class="table-card scroll" aria-labelledby="st-h">
+    <div class="table-bar"><h2 id="st-h">저장소</h2><span class="muted small">agent는 자기 자격 증명(인스턴스 역할)으로 접근 · 추세는 하루 한 번(보존 작업 때) 기록</span></div>
+    <table class="t">
+      <thead><tr><th scope="col">이름</th><th scope="col">위치</th><th scope="col">리전 · 암호화</th><th scope="col">백업</th><th scope="col">크기</th><th scope="col">30일 추세</th><th scope="col"><span class="hidden">작업</span></th></tr></thead>
+      <tbody>
+      {{range .Storages}}
+        <tr>
+          <th scope="row">{{.Name}}{{if .Builtin}} <span class="chip">기본</span>{{end}}{{if .Note}}<div class="muted small">{{.Note}}</div>{{end}}</th>
+          <td class="small{{if ne .Target "local"}} mono{{end}}">{{.Where}}{{if .Endpoint}}<div class="muted">{{.Endpoint}}</div>{{end}}</td>
+          <td class="small">{{if .Region}}{{.Region}} · {{if .SSE}}{{.SSE}}{{if .KMSKey}} <span class="mono">{{short .KMSKey 16}}</span>{{end}}{{else if .Endpoint}}없음{{else}}AES256{{end}}{{else}}—{{end}}</td>
+          <td>{{.Backups}}</td>
+          <td>{{bytes .Bytes}}</td>
+          <td>{{if .Trend}}<svg class="spark" viewBox="0 0 290 32" preserveAspectRatio="none" role="img" aria-label="30일 추세"><polyline points="{{.Trend}}" fill="none" stroke="currentColor" stroke-width="2"/></svg> <span class="muted small">{{.TrendTo}}</span>{{else}}<span class="muted small">기록 없음</span>{{end}}</td>
+          <td class="nowrap">
+            {{if ne .Target "local"}}<button type="button" class="btn sm" data-storage-check="{{.Name}}" data-location="s3">접근 확인…</button>{{else}}<button type="button" class="btn sm" data-storage-check="" data-location="local">접근 확인…</button>{{end}}
+            {{if .CanEdit}} <a href="/storage?edit={{.Name}}#form" class="btn sm">수정</a> <button type="button" class="btn sm" data-storage-delete="{{.Name}}">삭제…</button>{{end}}
+          </td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    <div class="table-bar small" data-check-bar>
+      <label class="inline-field"><span class="muted small">확인할 서버</span>
+        <select class="input sm-input" data-check-host>{{range .Hosts}}<option value="{{.Host}}">{{.Host}} ({{.Env}}){{if .Offline}} · 오프라인{{end}}</option>{{end}}</select></label>
+      <label class="inline-field"><span class="muted small">로컬 경로</span><input class="input sm-input mono" data-check-path value="/backup"></label>
+      <span class="muted small">접근 확인은 그 서버에서 작은 파일을 쓰고 읽는 storage_check Job입니다</span>
+    </div>
+  </section>
+
+  {{with .Edit}}
+  <section class="card pad-card" id="form" aria-labelledby="form-h">
+    <form class="stack" data-storage-form>
+      <div class="head-row"><h2 id="form-h">{{if $.Data.New}}S3 저장소 추가{{else}}{{.Name}} 수정{{end}}</h2></div>
+      <div class="row2">
+        <label class="field"><span>이름 (영소문자·숫자·-)</span><input class="input mono" name="name" value="{{.Name}}" required{{if not $.Data.New}} readonly{{end}} autocomplete="off"></label>
+        <label class="field"><span>버킷</span><input class="input mono" name="bucket" value="{{.Bucket}}" required autocomplete="off"></label>
+      </div>
+      <div class="row2">
+        <label class="field"><span>리전</span><input class="input mono" name="region" value="{{.Region}}" required autocomplete="off"></label>
+        <label class="field"><span>접두사 (선택, /로 끝남)</span><input class="input mono" name="prefix" value="{{.Prefix}}" placeholder="dba/" autocomplete="off"></label>
+      </div>
+      <label class="field"><span>엔드포인트 (S3 호환일 때만)</span><input class="input mono" name="endpoint" value="{{.Endpoint}}" placeholder="https://minio.example:9000" autocomplete="off"></label>
+      <div class="row2">
+        <label class="field"><span>서버 측 암호화</span>
+          <select class="input" name="sse"><option value=""{{if eq .SSE ""}} selected{{end}}>기본 (AWS면 AES256)</option><option value="AES256"{{if eq .SSE "AES256"}} selected{{end}}>AES256</option><option value="aws:kms"{{if eq .SSE "aws:kms"}} selected{{end}}>aws:kms</option></select>
+        </label>
+        <label class="field"><span>KMS 키 (aws:kms, 비우면 AWS 관리 키)</span><input class="input mono" name="kms_key" value="{{.KMSKey}}" autocomplete="off"></label>
+      </div>
+      <label class="field"><span>메모</span><input class="input" name="note" value="{{.Note}}" maxlength="500" autocomplete="off"></label>
+      <p class="muted small">자격 증명은 저장하지 않습니다. 모든 agent의 인스턴스 역할에 이 버킷(접두사)의 PutObject·GetObject·ListBucket 권한을, controller에는 DeleteObject 권한을 주세요.</p>
+      <p class="err" data-form-error hidden></p>
+      <div class="dialog-actions"><a href="/storage" class="btn">닫기</a><button class="btn primary">저장</button></div>
+    </form>
+  </section>
+  {{end}}
+
+  <section class="table-card scroll" aria-labelledby="sv-h">
+    <div class="table-bar"><h2 id="sv-h">서버별</h2><span class="muted small">자동 백업 설정의 저장 위치와 지금 남은 사본 · <a href="/policies">설정 바꾸기</a></span></div>
+    <table class="t">
+      <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">설정</th><th scope="col">백업</th><th scope="col">S3</th><th scope="col">로컬</th><th scope="col">마지막 백업</th></tr></thead>
+      <tbody>
+      {{range .Servers}}
+        <tr>
+          <th scope="row" class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <td>{{.Engine}}</td>
+          <td class="small">{{.Setting}}</td>
+          <td>{{.Backups}}{{if .LocalOnly}} <span class="chip warn" title="S3 사본 없음">로컬만 {{.LocalOnly}}</span>{{end}}</td>
+          <td>{{bytes .S3}}</td>
+          <td>{{bytes .Local}}</td>
+          <td>{{if .Last.IsZero}}—{{else}}<span title="{{utc .Last}}">{{when .Last}}</span>{{end}}</td>
+        </tr>
+      {{else}}
+        <tr><td colspan="7" class="empty">백업이 있는 서버가 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="table-card scroll" aria-labelledby="cl-h">
+    <div class="table-bar"><h2 id="cl-h">정리할 만한 것</h2><span class="muted small">90일 넘은 수동 백업 · 실패한 백업 · 복구가 남긴 옛 데이터 디렉터리 (큰 것부터)</span></div>
+    <table class="t">
+      <thead><tr><th scope="col">종류</th><th scope="col">대상</th><th scope="col">내용</th><th scope="col">크기</th><th scope="col"><span class="hidden">이동</span></th></tr></thead>
+      <tbody>
+      {{range .Cleanup}}
+        <tr>
+          <th scope="row" class="{{.Class}}">{{.Kind}}</th>
+          <td class="mono small">{{.What}}</td>
+          <td class="small">{{.Detail}}</td>
+          <td>{{if .Bytes}}{{bytes .Bytes}}{{else}}—{{end}}</td>
+          <td>{{if .Href}}<a href="{{.Href}}">보기</a>{{end}}</td>
+        </tr>
+      {{else}}
+        <tr><td colspan="5" class="empty">정리할 것이 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </section>
+</main>
+{{end}}{{end}}

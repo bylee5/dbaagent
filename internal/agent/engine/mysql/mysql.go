@@ -56,6 +56,8 @@ type Paths struct {
 	ExporterCnf string // mysqld_exporter's [client] file (0640 root:mysqld_exporter)
 	BinDir      string // mysql, mysqladmin, mysqlbinlog
 	Mysqlsh     string // MySQL Shell
+	Xtrabackup  string // Percona XtraBackup (physical backups)
+	Xbstream    string
 }
 
 // DefaultPaths are the rpmbuilder package paths.
@@ -65,6 +67,8 @@ var DefaultPaths = Paths{
 	ExporterCnf: "/etc/mysqld-exporter/my.cnf",
 	BinDir:      "/opt/mysql/bin",
 	Mysqlsh:     "/usr/local/bin/mysqlsh",
+	Xtrabackup:  "/usr/bin/xtrabackup",
+	Xbstream:    "/usr/bin/xbstream",
 }
 
 // Escrow stores secrets on the controller (implemented by *client.Client).
@@ -382,7 +386,19 @@ func (e *Engine) pick(ctx context.Context, repo, name, version string) (pkgmgr.N
 
 // toolFor checks D15 for server and returns the rule and the tool build to install (nil if
 // the installed tool is new enough).
+//
+// The backup tool is optional: installing the engine does not install it (the server edit
+// page installs it on its own). When it is not on the host there is nothing to check.
 func (e *Engine) toolFor(ctx context.Context, server pkgmgr.NEVRA) (api.CompatRule, *pkgmgr.NEVRA, error) {
+	if bt, ok := catalog.BackupTool(api.EngineMySQL); ok {
+		inst, err := e.Pkg.Installed(ctx, bt.Package)
+		if err != nil {
+			return api.CompatRule{}, nil, err
+		}
+		if inst == nil {
+			return api.CompatRule{ToolPackage: bt.Package, ToolRepo: bt.Repo}, nil, nil
+		}
+	}
 	rules, err := e.Compat.Compat(ctx)
 	if err != nil {
 		return api.CompatRule{}, nil, fmt.Errorf("compatibility rules: %w", err)
@@ -448,4 +464,21 @@ func (e *Engine) probeExporter(ctx context.Context, within time.Duration) error 
 func sameSeries(a, b string) bool {
 	pa, pb := strings.SplitN(a, ".", 3), strings.SplitN(b, ".", 3)
 	return len(pa) >= 2 && len(pb) >= 2 && pa[0] == pb[0] && pa[1] == pb[1]
+}
+
+// needBackupTool fails when the engine's backup tool is not installed: installing the engine
+// does not install it, the server edit page does (tool_install).
+func (e *Engine) needBackupTool(ctx context.Context) error {
+	bt, ok := catalog.BackupTool(api.EngineMySQL)
+	if !ok {
+		return nil
+	}
+	inst, err := e.Pkg.Installed(ctx, bt.Package)
+	if err != nil {
+		return err
+	}
+	if inst == nil {
+		return fmt.Errorf("backup tool %s is not installed: install it from the server edit page (tool_install)", bt.Package)
+	}
+	return nil
 }

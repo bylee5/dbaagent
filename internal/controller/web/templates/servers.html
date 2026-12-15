@@ -15,7 +15,7 @@
       {{range .Facets}}
       <fieldset class="facet-group"{{if ne .Key "problem"}} data-all-is-none{{end}}><legend class="fh">{{.Label}}</legend>
         {{$key := .Key}}{{range .Values}}
-        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}">{{.Label}}</span><span class="count">{{.Count}}</span></label>
+        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}">{{verText .Label}}</span><span class="count">{{.Count}}</span></label>
         {{end}}
       </fieldset>
       {{end}}
@@ -33,7 +33,7 @@
     <div class="cards" id="server-cards" data-live="10">
       <section class="card-s">
         <div class="card-top"><div class="ico warn-bg">{{template "i-up"}}</div>
-          <div><div class="b">업데이트 대상 {{.UpdateCount}}대</div><div class="muted small">{{if .AgentOld}}agent → {{.AgentLatest}} {{.AgentOld}}대{{else}}agent는 모두 최신{{if .AgentLatest}} ({{.AgentLatest}}){{end}}{{end}}{{range .EngineUpdates}} · {{.}}{{end}}</div></div></div>
+          <div><div class="b">업데이트 대상 {{.UpdateCount}}대</div><div class="muted small">{{if .AgentOld}}agent → {{ver .AgentLatest}} {{.AgentOld}}대{{else}}agent는 모두 최신{{if .AgentLatest}} {{ver .AgentLatest}}{{end}}{{end}}{{range .EngineUpdates}} · {{verText .}}{{end}}</div></div></div>
         <div class="card-links"><a href="/servers?problem=update">대상만 보기</a>{{if .CanOperate}}<a href="/servers?problem=update" data-hint="표에서 서버를 고른 뒤 agent·엔진·도구 업데이트를 누르세요">업데이트 예약 →</a>{{end}}</div>
       </section>
       <section class="card-s">
@@ -97,18 +97,18 @@
         </tr></thead>
         {{range .Groups}}
         <tbody>
-          {{if .Label}}<tr class="group-row"><th colspan="9" scope="rowgroup">{{.Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+          {{if .Label}}<tr class="group-row"><th colspan="9" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
           {{range .Rows}}
           <tr>
             <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
             <th scope="row" class="host"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
             <td data-col="host" class="sub"><span title="{{utc .LastSeen}}">{{since .LastSeen}}</span>{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}} · {{.OS}}</td>
-            <td>{{if .EngineLabel}}{{.EngineLabel}}{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="agent">{{if .AgentVersion}}<span class="ver {{if .AgentLatest}}ver-ok{{else}}ver-old{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td>{{if .EngineLabel}}{{.Engine}} {{ver .EngineVer}}{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="agent">{{if .AgentVersion}}<span class="chip ver {{if .AgentLatest}}ok{{else}}warn{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
             <td data-col="status"><div class="st" title="{{range $i, $c := .Problems}}{{if $i}} · {{end}}{{$c.Text}}{{end}}{{if and .Problems .Features}} · {{end}}{{range $i, $c := .Features}}{{if $i}} · {{end}}{{$c.Text}}{{end}}">{{range .Problems}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{range .Features}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}</div></td>
             <td data-col="avail">{{range .Available}}<span class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</span>{{end}}</td>
             <td data-col="backup">{{with .LastBackup}}<span title="{{utc .Manifest.StartedAt}}">{{when .Manifest.StartedAt}}</span>{{if eq .Status "failed"}} <span class="t-bad" title="{{.Message}}">실패</span>{{else}}<span class="sub" title="{{bytes .Manifest.StoredBytes}}"> · {{dur .Manifest.StartedAt .Manifest.FinishedAt}}{{if .VerifiedAt}} · <span class="t-ok">시험 ✓</span>{{end}}</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="job">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a>{{if lt .ActiveProgress 0}} <span class="sub">{{.ActiveJob.State}}</span>{{end}}{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="job">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a>{{if lt .ActiveProgress 0}} <span class="sub">{{jobKo .ActiveJob.State}}</span>{{end}}{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -140,7 +140,7 @@
   </thead>
   {{range .Groups}}
   <tbody>
-    {{if .Label}}<tr class="group-row"><th colspan="99" scope="rowgroup">{{.Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+    {{if .Label}}<tr class="group-row"><th colspan="99" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
     {{range .Rows}}
     <tr>
       <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>

@@ -7,7 +7,7 @@
       {{range .Facets}}
       <fieldset class="facet-group" data-all-is-none><legend class="fh">{{.Label}}</legend>
         {{$key := .Key}}{{range .Values}}
-        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}">{{.Label}}</span><span class="count">{{.Count}}</span></label>
+        <label class="facet"><input type="checkbox" name="{{$key}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> <span class="{{.Class}}">{{verText .Label}}</span><span class="count">{{.Count}}</span></label>
         {{end}}
       </fieldset>
       {{end}}
@@ -37,7 +37,7 @@
             <th scope="row"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
             <td>{{.Type}}</td>
             <td class="mono">{{.Hostname}} <span class="chip env-{{.Env}}">{{.Env}}</span></td>
-            <td><span class="chip {{.StateClass}}">{{.State}}</span></td>
+            <td><span class="chip {{.StateClass}}">{{jobKo .State}}</span></td>
             <td>{{if ge .Progress 0}}<div class="progress"><progress value="{{.Progress}}" max="100" aria-label="진행률"></progress>{{.Progress}}%</div>{{else}}<span class="{{.SumClass}}">{{.Summary}}</span>{{end}}</td>
             <td>{{if .ScheduleID}}<a href="/policies?schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
             <td><span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
@@ -59,11 +59,11 @@
         <h2><span class="mono">{{.Job.ID}}</span> · {{.Job.Type}} · <span class="mono">{{.Job.Hostname}}</span> <span class="chip env-{{.Job.Env}}">{{.Job.Env}}</span></h2>
         <span class="head-actions">
           {{if .CanCancel}}<button type="button" class="btn" data-cancel-job="{{.Job.ID}}">취소</button>
-          {{else if .Live}}<button type="button" class="btn" disabled title="PENDING·ACCEPTED일 때만 취소할 수 있습니다">취소 ({{.Job.State}}라 불가)</button>{{end}}
+          {{else if .Live}}<button type="button" class="btn" disabled title="대기·수락됨 상태일 때만 취소할 수 있습니다">취소 ({{jobKo .Job.State}} 상태라 불가)</button>{{end}}
         </span>
       </div>
-      {{if or (eq .Job.State "FAILED") (eq .Job.State "ROLLED_BACK")}}<p class="err"><b>{{.Job.State}}</b> · {{.Job.Message}}</p>{{end}}
-      <div class="muted small">{{if .Context}}{{.Context}} · {{end}}요청 {{if .ScheduleID}}schedule (<a href="/policies?schedule={{.ScheduleID}}">{{.ScheduleID}}</a>, {{.Job.CreatedBy}}){{else}}{{.Job.CreatedBy}}{{end}} · <span title="{{utc .Job.CreatedAt}}">{{kst .Job.CreatedAt}} KST</span></div>
+      {{if or (eq .Job.State "FAILED") (eq .Job.State "ROLLED_BACK")}}<p class="err"><b>{{jobKo .Job.State}}</b> · {{.Job.Message}}</p>{{end}}
+      <div class="muted small">{{if .Context}}{{verText .Context}} · {{end}}요청 {{if .ScheduleID}}schedule (<a href="/policies?schedule={{.ScheduleID}}">{{.ScheduleID}}</a>, {{.Job.CreatedBy}}){{else}}{{.Job.CreatedBy}}{{end}} · <span title="{{utc .Job.CreatedAt}}">{{kst .Job.CreatedAt}} KST</span></div>
       <ol class="steps" aria-label="단계">{{range .Steps}}<li class="chip {{.Class}}">{{.Label}}</li>{{end}}</ol>
       <pre class="log" aria-label="로그" data-log>{{range .Log}}{{.}}
 {{else}}(아직 로그가 없습니다){{end}}</pre>
