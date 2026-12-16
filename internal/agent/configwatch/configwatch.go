@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -188,21 +189,27 @@ func (w *Watcher) every() time.Duration {
 }
 
 // watched lists the files to consider now: the managed engine files and the targets, minus the
-// packages the policy turns off.
+// packages and files the policy turns off.
 func (w *Watcher) watched(ctx context.Context) []File {
-	var off map[string]bool
+	var pol api.ConfPolicy
 	if w.Policy != nil {
-		if p := w.Policy(); len(p.Off) > 0 {
-			off = map[string]bool{}
-			for _, o := range p.Off {
-				off[o] = true
-			}
+		pol = w.Policy()
+	}
+	var out []File
+	for _, f := range w.candidates(ctx) {
+		if !slices.Contains(pol.Off, f.pkg()) && !pol.FileOff(f.Path) {
+			out = append(out, f)
 		}
 	}
+	return out
+}
+
+// candidates are the files that can be watched, whatever the policy turns off.
+func (w *Watcher) candidates(ctx context.Context) []File {
 	var out []File
 	seen := map[string]bool{}
 	add := func(f File) {
-		if !seen[f.Path] && !off[f.pkg()] {
+		if !seen[f.Path] {
 			seen[f.Path] = true
 			out = append(out, f)
 		}
@@ -216,6 +223,20 @@ func (w *Watcher) watched(ctx context.Context) []File {
 		for _, f := range w.Targets(ctx) {
 			add(f)
 		}
+	}
+	return out
+}
+
+// Candidates lists the files this host can file-back up, for the inventory (the policy's
+// per-file rules are set on them, docs/conf-backup-redesign.md 5.5).
+func (w *Watcher) Candidates(ctx context.Context) []api.ConfTarget {
+	var out []api.ConfTarget
+	for _, f := range w.candidates(ctx) {
+		t := api.ConfTarget{Package: f.pkg(), Path: f.Path, Engine: f.Engine, Format: f.format()}
+		if _, err := os.Stat(f.Path); errors.Is(err, fs.ErrNotExist) {
+			t.Missing = true
+		}
+		out = append(out, t)
 	}
 	return out
 }

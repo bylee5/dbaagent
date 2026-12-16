@@ -21,11 +21,11 @@ func notifyText(n string) string {
 }
 
 func confPolicyCmd() *cobra.Command {
-	c := &cobra.Command{Use: "policy", Short: "Conf backup settings per server (off until turned on)"}
+	c := &cobra.Command{Use: "policy", Short: "File backup settings per server (off until turned on)"}
 
 	show := &cobra.Command{
 		Use:   "show [<host>]",
-		Short: "List every server's conf policy",
+		Short: "List every server's file backup policy",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			host := ""
@@ -98,8 +98,8 @@ func confPolicyCmd() *cobra.Command {
 		return p, fs, nil
 	}
 	setFlags := func(cmd *cobra.Command) {
-		cmd.Flags().BoolVar(&on, "on", false, "turn conf backup on")
-		cmd.Flags().BoolVar(&off, "off", false, "turn conf backup off (admin in prod)")
+		cmd.Flags().BoolVar(&on, "on", false, "turn file backup on")
+		cmd.Flags().BoolVar(&off, "off", false, "turn file backup off (admin in prod)")
 		cmd.Flags().IntVar(&every, "every", 5, "minutes between two comparisons (1-60)")
 		cmd.Flags().IntVar(&days, "keep-days", 400, "automatic copies older than this are deleted...")
 		cmd.Flags().IntVar(&keep, "keep-min", 10, "...except the newest this many of each file")
@@ -111,7 +111,7 @@ func confPolicyCmd() *cobra.Command {
 
 	set := &cobra.Command{
 		Use:   "set <host> [--on|--off] [--every N] [--keep-days N] [--keep-min N] [--notify L]",
-		Short: "Change one server's conf policy (only the flags given)",
+		Short: "Change one server's file backup policy (only the flags given)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, fs, err := fields(cmd)
@@ -128,7 +128,7 @@ func confPolicyCmd() *cobra.Command {
 			if asJSON {
 				return printJSON(got)
 			}
-			fmt.Printf("%s: conf backup %s, every %dm, keep %dd (min %d), notify %s\n", got[0].Hostname,
+			fmt.Printf("%s: file backup %s, every %dm, keep %dd (min %d), notify %s\n", got[0].Hostname,
 				map[bool]string{true: "on", false: "off"}[got[0].Enabled], got[0].IntervalMin, got[0].KeepDays, got[0].KeepMin, notifyText(got[0].Notify))
 			return nil
 		},
@@ -164,7 +164,7 @@ func confPolicyCmd() *cobra.Command {
 					return fmt.Errorf("no server %s", copyFrom)
 				}
 				p = ps[0]
-				fs = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify", "off", "extra_keys"}
+				fs = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify", "off", "extra_keys", "files"}
 				if withPaths {
 					fs = append(fs, "extra_paths")
 				}
@@ -184,20 +184,108 @@ func confPolicyCmd() *cobra.Command {
 	}
 	setFlags(apply)
 	apply.Flags().StringVar(&hostsCSV, "hosts", "", "comma-separated servers")
-	apply.Flags().StringVar(&copyFrom, "from", "", "copy every setting of this server but its extra paths")
+	apply.Flags().StringVar(&copyFrom, "from", "", "copy every setting of this server (its file rules too) but its extra paths")
 	apply.Flags().BoolVar(&withPaths, "with-paths", false, "with --from: its extra paths too")
 
-	c.AddCommand(show, set, apply)
+	var (
+		fOn, fOff, fReset bool
+		fNotify           string
+		fDays, fKeep      int
+	)
+	file := &cobra.Command{
+		Use:   "file <host> <path> [--off|--on] [--notify L] [--keep-days N] [--keep-min N] [--reset]",
+		Short: "Set one file's own rule: turn it off, or its own notify level and retention",
+		Long: `A file without a rule follows the server's policy. --off stops copying the file (automatic
+and manual file backups; admin in prod), --on copies it again. --notify, --keep-days and
+--keep-min override the server's for this file; "default" or 0 goes back to the server's.
+--reset drops the file's rule. conf files --host lists the files and their rules.`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			host, path := args[0], args[1]
+			if fOn && fOff {
+				return errors.New("--on or --off, not both")
+			}
+			ps, err := cl().ListConfPolicies(cmd.Context(), host)
+			if err != nil {
+				return err
+			}
+			if len(ps) != 1 {
+				return fmt.Errorf("no server %s", host)
+			}
+			p := ps[0]
+			r := p.Rule(path)
+			changed := fReset
+			if fReset {
+				r = api.ConfFileRule{Path: path}
+			}
+			if fOn || fOff {
+				r.Off, changed = fOff, true
+			}
+			if cmd.Flags().Changed("notify") {
+				if fNotify == "default" {
+					fNotify = ""
+				}
+				r.Notify, changed = fNotify, true
+			}
+			if cmd.Flags().Changed("keep-days") {
+				r.KeepDays, changed = fDays, true
+			}
+			if cmd.Flags().Changed("keep-min") {
+				r.KeepMin, changed = fKeep, true
+			}
+			if !changed {
+				return errors.New("nothing to change: give --off, --on, --notify, --keep-days, --keep-min or --reset")
+			}
+			var rules []api.ConfFileRule
+			for _, x := range p.Files {
+				if x.Path != path {
+					rules = append(rules, x)
+				}
+			}
+			rules = append(rules, r)
+			got, err := cl().ApplyConfPolicy(cmd.Context(), api.ConfPolicyApply{Hosts: []string{host},
+				Policy: api.ConfPolicy{Files: rules}, Fields: []string{"files"}})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(got)
+			}
+			fmt.Printf("%s %s: %s\n", host, path, ruleText(got[0], path))
+			return nil
+		},
+	}
+	file.Flags().BoolVar(&fOff, "off", false, "stop copying this file (admin in prod)")
+	file.Flags().BoolVar(&fOn, "on", false, "copy this file again")
+	file.Flags().StringVar(&fNotify, "notify", "default", "Slack for a change by hand of this file: default (the server's), off, info, warning")
+	file.Flags().IntVar(&fDays, "keep-days", 0, "days to keep this file's automatic copies (0: the server's)")
+	file.Flags().IntVar(&fKeep, "keep-min", 0, "copies of this file always kept (0: the server's)")
+	file.Flags().BoolVar(&fReset, "reset", false, "drop the file's rule: the server's policy again")
+
+	c.AddCommand(show, set, apply, file)
 	return c
 }
 
+// ruleText says how the policy treats the file at path.
+func ruleText(p api.ConfPolicy, path string) string {
+	r := p.Rule(path)
+	if r.Off {
+		return "off"
+	}
+	if r.Empty() {
+		return "server's"
+	}
+	days, keepMin := p.KeepOf(path)
+	return fmt.Sprintf("on, keep %dd (min %d), notify %s", days, keepMin, notifyText(p.NotifyOf(path)))
+}
+
 func confBackupCmd() *cobra.Command {
-	c := &cobra.Command{Use: "backup", Short: "Manual conf backups: every watched file copied now, kept until deleted"}
+	c := &cobra.Command{Use: "backup", Short: "Manual file backups: every watched file copied now, kept until deleted"}
 
 	var note string
 	run := &cobra.Command{
 		Use:   "run <host> --note <why>",
-		Short: "Take a manual conf backup (a conf_backup job)",
+		Short: "Take a manual file backup (a conf_backup job)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cs, err := cl().CreateConfBackup(cmd.Context(), args[0], note)
@@ -207,7 +295,7 @@ func confBackupCmd() *cobra.Command {
 			if asJSON {
 				return printJSON(cs)
 			}
-			fmt.Printf("conf backup %s of %s: job %s (dbactl job wait %s)\n", cs.ID, cs.Hostname, cs.JobID, cs.JobID)
+			fmt.Printf("file backup %s of %s: job %s (dbactl job wait %s)\n", cs.ID, cs.Hostname, cs.JobID, cs.JobID)
 			return nil
 		},
 	}
@@ -218,7 +306,7 @@ func confBackupCmd() *cobra.Command {
 	var deleted bool
 	list := &cobra.Command{
 		Use:   "list [--host <host>] [--deleted]",
-		Short: "List manual conf backups, newest first",
+		Short: "List manual file backups, newest first",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sets, err := cl().ListConfBackups(cmd.Context(), host, deleted)
 			if err != nil {
@@ -245,7 +333,7 @@ func confBackupCmd() *cobra.Command {
 
 	show := &cobra.Command{
 		Use:   "show <id>",
-		Short: "Show a manual conf backup and its copies (dbactl conf show --host H --engine E <time> prints one)",
+		Short: "Show a manual file backup and its copies (dbactl conf show --host H --engine E <time> prints one)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cs, err := cl().GetConfBackup(cmd.Context(), args[0])
@@ -271,7 +359,7 @@ func confBackupCmd() *cobra.Command {
 
 	del := &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Delete a manual conf backup and its copies (operator; admin in prod)",
+		Short: "Delete a manual file backup and its copies (operator; admin in prod)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cs, err := cl().DeleteConfBackup(cmd.Context(), args[0])
@@ -281,7 +369,7 @@ func confBackupCmd() *cobra.Command {
 			if asJSON {
 				return printJSON(cs)
 			}
-			fmt.Printf("conf backup %s of %s deleted\n", cs.ID, cs.Hostname)
+			fmt.Printf("file backup %s of %s deleted\n", cs.ID, cs.Hostname)
 			return nil
 		},
 	}
@@ -308,6 +396,20 @@ func targetsText(p api.ConfPolicy) string {
 	}
 	if len(p.ExtraPaths) > 0 {
 		t += fmt.Sprintf(" +%d path(s)", len(p.ExtraPaths))
+	}
+	off, own := 0, 0
+	for _, r := range p.Files {
+		if r.Off {
+			off++
+		} else {
+			own++
+		}
+	}
+	if off > 0 {
+		t += fmt.Sprintf(" -%d file(s)", off)
+	}
+	if own > 0 {
+		t += fmt.Sprintf(", %d file rule(s)", own)
 	}
 	return t
 }

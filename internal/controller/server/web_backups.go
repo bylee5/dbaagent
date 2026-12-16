@@ -87,7 +87,7 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		case in.Error != "":
 			bar.Note, bar.NoteClass = in.Error, "t-bad"
 		case len(in.Ranges) == 0:
-			bar.Note, bar.NoteClass = "로그가 없어 전체 백업 시점으로만 복구", "muted"
+			bar.Note, bar.NoteClass = "로그가 없어 전체 DB백업 시점으로만 DB복구", "muted"
 		default:
 			first, last := in.Ranges[0], in.Ranges[len(in.Ranges)-1]
 			bar.Note = first.From.In(kstZone).Format("01-02 15:04") + " ~ " + shortDur(now.Sub(last.To)) + " 전"

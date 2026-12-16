@@ -184,7 +184,7 @@ document.addEventListener('DOMContentLoaded', function () {
   update();
 });
 
-var bulkLabels = { agent_update: 'agent 업데이트', update: '엔진 업데이트', backup: '백업 실행' };
+var bulkLabels = { agent_update: 'agent 업데이트', update: '엔진 업데이트', backup: 'DB백업 실행' };
 
 // rolloutURL is the rollout review page for program updated on hosts (docs/package-view.md 5.3).
 function rolloutURL(program, hosts) {
@@ -355,7 +355,7 @@ document.addEventListener('DOMContentLoaded', function () {
       var t = new Date(at.value + (at.value.length === 16 ? ':00' : '') + '+09:00');
       iso = t.toISOString().replace('.000Z', 'Z');
       var ok = ranges.some(function (r) { return new Date(r.from) <= t && t <= new Date(r.to); });
-      state.textContent = ok ? '이 시점으로 복구 가능' : '이 시점은 로그가 없어 복구할 수 없음';
+      state.textContent = ok ? '이 시점으로 DB복구 가능' : '이 시점은 로그가 없어 DB복구할 수 없음';
       state.className = 'chip ' + (ok ? 'ok' : 'bad');
     }
     $$('[data-pitr-go]', box).forEach(function (a) {
@@ -427,7 +427,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     var del = $('[data-policy-delete]', pf);
     if (del) del.addEventListener('click', function () {
-      if (!confirm(pe.host.value + '의 백업 설정을 지울까요? 자동 백업과 PITR이 모두 꺼집니다.')) return;
+      if (!confirm(pe.host.value + '의 백업정책을 지울까요? 자동 DB백업과 PITR이 모두 꺼집니다.')) return;
       api('DELETE', '/v1/backup-policies?env=' + encodeURIComponent(pe.env.value) + '&host=' +
         encodeURIComponent(pe.host.value) + '&engine=' + encodeURIComponent(pe.engine.value))
         .then(function () { location.href = '/policies'; }).catch(function (x) { showErr(perr, x.message); });
@@ -499,7 +499,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-backup-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var id = b.dataset.backupDelete;
-      if (!confirm(b.dataset.host + '의 ' + (b.dataset.kind === 'auto' ? '자동' : '수동') + ' 백업 ' + id + '을 지울까요? S3 사본은 바로, 로컬 사본은 agent가 지웁니다. 되돌릴 수 없습니다.')) return;
+      if (!confirm(b.dataset.host + '의 ' + (b.dataset.kind === 'auto' ? '자동' : '수동') + ' DB백업 ' + id + '을 지울까요? S3 사본은 바로, 로컬 사본은 agent가 지웁니다. 되돌릴 수 없습니다.')) return;
       b.disabled = true;
       api('DELETE', '/v1/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
         .catch(function (x) { alert(x.message); b.disabled = false; });
@@ -523,12 +523,60 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-conf-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var id = b.dataset.confDelete;
-      if (!confirm(b.dataset.host + '의 수동 conf 백업 ' + id + ' (' + b.dataset.note + ')을 지울까요? 사본이 바로 지워지고 되돌릴 수 없습니다.')) return;
+      if (!confirm(b.dataset.host + '의 수동 파일백업 ' + id + ' (' + b.dataset.note + ')을 지울까요? 사본이 바로 지워지고 되돌릴 수 없습니다.')) return;
       b.disabled = true;
       api('DELETE', '/v1/conf/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
         .catch(function (x) { alert(x.message); b.disabled = false; });
     });
   });
+
+  // one server's per-file policy (docs/conf-backup-redesign.md 5.5)
+  var ff = $('[data-conf-files-form]');
+  if (ff) {
+    var fall = $('[data-cf-all]', ff), ferr = $('[data-form-error]', ff), fwarn = $('[data-cf-admin-off]', ff);
+    var rows = function () { return $$('[data-cf-row]', ff); };
+    var box = function (tr) { return $('input[name=on]', tr); };
+    var newlyOff = function () {
+      return rows().filter(function (tr) { return !tr.hasAttribute('data-pkg-off') && tr.dataset.was === 'on' && !box(tr).checked; });
+    };
+    var fsync = function () {
+      rows().forEach(function (tr) { tr.classList.toggle('off', !box(tr).checked); });
+      if (fwarn) fwarn.hidden = !(fwarn.hasAttribute('data-admin-only') && newlyOff().length > 0);
+      if (fall) {
+        var live = rows().filter(function (tr) { return !box(tr).disabled; });
+        fall.checked = live.length > 0 && live.every(function (tr) { return box(tr).checked; });
+      }
+    };
+    if (fall) fall.addEventListener('change', function () {
+      rows().forEach(function (tr) { if (!box(tr).disabled) box(tr).checked = fall.checked; });
+      fsync();
+    });
+    ff.addEventListener('change', fsync);
+    fsync();
+    ff.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var files = [];
+      rows().forEach(function (tr) {
+        var r = { path: tr.dataset.path };
+        // a file of a package left out keeps its own rule as it was
+        r.off = tr.hasAttribute('data-pkg-off') ? tr.dataset.was === 'off' : !box(tr).checked;
+        var n = $('select[name=notify]', tr).value;
+        if (n) r.notify = n;
+        var d = parseInt($('input[name=keep_days]', tr).value, 10), m = parseInt($('input[name=keep_min]', tr).value, 10);
+        if (d > 0) r.keep_days = d;
+        if (m > 0) r.keep_min = m;
+        if (r.off || r.notify || r.keep_days || r.keep_min) files.push(r);
+      });
+      var off = newlyOff();
+      if (off.length && !confirm('다음 파일을 파일백업에서 뺄까요? 이후 바뀌어도 사본을 남기지 않습니다.\n' +
+        off.map(function (tr) { return tr.dataset.path; }).join('\n'))) return;
+      var btn = $('button', ff);
+      btn.disabled = true;
+      api('POST', '/v1/conf-policies/apply', { hosts: [ff.dataset.host], policy: { files: files }, fields: ['files'] }).then(function () {
+        location.reload();
+      }).catch(function (x) { showErr(ferr, x.message); btn.disabled = false; });
+    });
+  }
 
   var pf = $('[data-conf-policy-form]');
   if (!pf) return;
@@ -570,7 +618,7 @@ document.addEventListener('DOMContentLoaded', function () {
       pol.extra_keys = pe.extra_keys.value.split(',').map(function (k) { return k.trim(); }).filter(Boolean); fields.push('extra_keys');
     }
     if (!fields.length) { showErr(perr, '바꿀 항목을 고르세요'); return; }
-    if (pol.enabled === false && !confirm(hosts.length + '대의 conf 백업을 끌까요? 이후 파일 변경은 사본을 남기지 않습니다.')) return;
+    if (pol.enabled === false && !confirm(hosts.length + '대의 파일백업을 끌까요? 이후 파일 변경은 사본을 남기지 않습니다.')) return;
     api('POST', '/v1/conf-policies/apply', { hosts: hosts, policy: pol, fields: fields }).then(function () {
       location.href = '/config?tab=policy&' + hosts.map(function (h) { return 'host=' + encodeURIComponent(h); }).join('&');
     }).catch(function (x) { showErr(perr, x.message); });
@@ -630,7 +678,7 @@ document.addEventListener('DOMContentLoaded', function () {
       else if (r && !r.ok) stop.push(h.env + '에서 ' + r.role + ' 역할이 필요합니다');
       if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
     }
-    if (!e.note.value.trim()) stop.push('메모를 적으세요 (왜 백업하는지)');
+    if (!e.note.value.trim()) stop.push('메모를 적으세요 (왜 DB백업하는지)');
     showErr(msg, stop.concat(warn).join(' · '));
     msg.className = stop.length ? 'err' : 'note-warn';
     next.disabled = stop.length > 0;
@@ -653,11 +701,11 @@ document.addEventListener('DOMContentLoaded', function () {
     ev.preventDefault();
     if (next.disabled) return;
     var h = info(), r = rule(h) || {}, req = build(), p = req.params, later = !!req.not_before;
-    $('[data-c-title]', dlg).textContent = h.env + ' 서버의 수동 백업을 ' + (later ? '예약합니다' : '시작합니다');
+    $('[data-c-title]', dlg).textContent = h.env + ' 서버의 수동 DB백업을 ' + (later ? '예약합니다' : '시작합니다');
     dlg.classList.toggle('danger-dialog', !!r.confirm);
     var ul = $('[data-c-list]', dlg);
     clearNode(ul);
-    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine + ' 수동 전체 백업 (' + (p.method === 'physical' ? '물리' : '논리') + ', ' +
+    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine + ' 수동 전체 DB백업 (' + (p.method === 'physical' ? '물리' : '논리') + ', ' +
       ({ s3: 'S3', local: '로컬', both: '로컬+S3' }[p.location] || 'S3') + (p.storage ? ' ' + p.storage : '') + ') · 메모: ' + p.note]));
     ul.appendChild(el('li', { text: (later ? kstText(new Date(req.not_before)) + ' KST에 시작' : '지금 시작') +
       (req.not_after ? ', ' + kstText(new Date(req.not_after)) + '까지 시작하지 못하면 만료' : '') }));
@@ -750,7 +798,7 @@ document.addEventListener('DOMContentLoaded', function () {
         : v.evr + (i === 0 ? ' · 최신' : '') + (v.evr === inst ? ' · 설치됨' : '');
       var o = el('option', { value: v.evr });
       if (!keep && v.recommended && (act !== 'update' || !inst || cmpNewer(v.evr, inst) > 0)) o.selected = true;
-      if (v.backup && !v.backup.ok) { if (!v.label) label += ' · 백업 도구 없음'; if (v.backup.need) label += ' (' + v.backup.need + ')'; o.disabled = true; }
+      if (v.backup && !v.backup.ok) { if (!v.label) label += ' · DB백업 도구 없음'; if (v.backup.need) label += ' (' + v.backup.need + ')'; o.disabled = true; }
       o.textContent = label;
       if (v.evr === keep || shortEVR(v.evr) === keep) o.selected = true;
       vsel.appendChild(o);
@@ -1032,7 +1080,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var test = e.test.checked, eng = key().split('|')[1] || '';
     $$('[data-not-test]', f).forEach(function (x) { x.hidden = test; });
     $('[data-partial]', f).hidden = test || mode() !== 'partial';
-    $('[data-target-label]', f).textContent = test ? '시험 서버 (데이터가 지워집니다)' : '복구할 서버';
+    $('[data-target-label]', f).textContent = test ? '시험 서버 (데이터가 지워집니다)' : 'DB복구할 서버';
     $$('option', e.target).forEach(function (o) {
       o.disabled = (' ' + o.dataset.engines).indexOf(' ' + eng + ' ') < 0;
     });

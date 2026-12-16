@@ -18,6 +18,7 @@ func TestContractConfPolicies(t *testing.T) {
 		}
 		p := api.ConfPolicy{Env: api.EnvProd, Hostname: "db1", Enabled: true, IntervalMin: 10, KeepDays: 30, KeepMin: 3,
 			Notify: api.ConfNotifyOff, Off: []string{"datadog-agent"}, ExtraPaths: []string{"/etc/my.cnf.d/*.cnf"}, ExtraKeys: []string{"dsn"},
+			Files:     []api.ConfFileRule{{Path: "/etc/dba-agent/agent.yaml", Off: true}, {Path: "/etc/mysql/my.cnf", Notify: api.ConfNotifyWarning, KeepDays: 90, KeepMin: 20}},
 			UpdatedBy: "alice", UpdatedAt: t0}
 		if err := s.PutConfPolicy(ctx, p); err != nil {
 			t.Fatal(err)
@@ -26,9 +27,9 @@ func TestContractConfPolicies(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, p) {
 			t.Fatalf("get %+v %v", got, err)
 		}
-		p.Enabled, p.Off, p.ExtraPaths, p.ExtraKeys = false, nil, nil, nil
+		p.Enabled, p.Off, p.ExtraPaths, p.ExtraKeys, p.Files = false, nil, nil, nil, []api.ConfFileRule{}
 		_ = s.PutConfPolicy(ctx, p)
-		if got, _ := s.GetConfPolicy(ctx, "db1"); got.Off != nil || got.ExtraPaths != nil || got.ExtraKeys != nil {
+		if got, _ := s.GetConfPolicy(ctx, "db1"); got.Off != nil || got.ExtraPaths != nil || got.ExtraKeys != nil || got.Files != nil {
 			t.Fatalf("cleared %+v", got)
 		}
 		_ = s.PutConfPolicy(ctx, api.ConfPolicy{Env: api.EnvDev, Hostname: "db0", IntervalMin: 5, KeepDays: 400, KeepMin: 10, UpdatedBy: "bob", UpdatedAt: t0})

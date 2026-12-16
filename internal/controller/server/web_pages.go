@@ -17,11 +17,11 @@ var webNav = []navItem{
 	{Href: "/packages", Label: "패키지"},
 	{Href: "/changes", Label: "변경"},
 	{Href: "/jobs", Label: "Job"},
-	{Href: "/backups", Label: "백업"},
-	{Href: "/restore", Label: "복구"},
+	{Href: "/backups", Label: "DB백업"},
+	{Href: "/restore", Label: "DB복구"},
 	{Href: "/storage", Label: "스토리지"},
-	{Href: "/config", Label: "파일"},
-	{Href: "/policies", Label: "정책·일정"},
+	{Href: "/config", Label: "파일백업"},
+	{Href: "/policies", Label: "백업정책"},
 	{Href: "/audit", Label: "감사 로그"},
 }
 

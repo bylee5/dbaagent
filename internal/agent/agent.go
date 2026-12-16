@@ -293,6 +293,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	oldDirs := &bstore.OldDirs{}
 	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has, OldDirs: oldDirs.Find}
+	if watch != nil {
+		col.ConfFiles = watch.Candidates
+	}
 	runner.Register("restore_cleanup", bstore.Cleanup{Dirs: oldDirs, Instances: func(ctx context.Context) []api.Instance {
 		var out []api.Instance
 		for _, detect := range engines {

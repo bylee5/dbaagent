@@ -30,6 +30,11 @@ func (m *Mem) PutConfPolicy(_ context.Context, p api.ConfPolicy) error {
 	defer m.mu.Unlock()
 	p.UpdatedAt, p.Builtin = p.UpdatedAt.UTC(), false
 	p.Off, p.ExtraPaths, p.ExtraKeys = clone(p.Off), clone(p.ExtraPaths), clone(p.ExtraKeys)
+	if len(p.Files) == 0 {
+		p.Files = nil
+	} else {
+		p.Files = append([]api.ConfFileRule(nil), p.Files...)
+	}
 	m.conf().policies[p.Hostname] = p
 	return nil
 }
@@ -108,7 +113,7 @@ func (m *Mem) CreateConfSet(_ context.Context, cs api.ConfSet) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.conf().sets[cs.ID]; ok {
-		return fmt.Errorf("%w: conf backup %s exists", ErrConflict, cs.ID)
+		return fmt.Errorf("%w: file backup %s exists", ErrConflict, cs.ID)
 	}
 	cs.CreatedAt, cs.Copies = cs.CreatedAt.UTC(), nil
 	m.conf().sets[cs.ID] = cs
@@ -155,7 +160,7 @@ func (m *Mem) MarkConfSetDeleted(_ context.Context, id, by string, at time.Time)
 	case !ok:
 		return ErrNotFound
 	case cs.DeletedAt != nil:
-		return fmt.Errorf("%w: conf backup %s is deleted already", ErrConflict, id)
+		return fmt.Errorf("%w: file backup %s is deleted already", ErrConflict, id)
 	}
 	at = at.UTC()
 	cs.DeletedAt, cs.DeletedBy = &at, by

@@ -148,7 +148,7 @@ func TestConfBackup(t *testing.T) {
 		// a manual copy must name a manual conf backup of its own host
 		bad := api.ConfigChange{Engine: api.EngineMySQL, Path: path, Change: api.ConfigCopied, Kind: api.ConfManual, SetID: "cb-nope",
 			NewKey: "backups/dev/db-n/mysql/config/my.cnf/history/20261210T000000Z-00000000.json", DetectedAt: time.Now()}
-		if err := ag.PostConfigChange(e.ctx, bad); err == nil || !strings.Contains(err.Error(), "no conf backup") {
+		if err := ag.PostConfigChange(e.ctx, bad); err == nil || !strings.Contains(err.Error(), "no file backup") {
 			t.Fatalf("unknown set: %v", err)
 		}
 	})
@@ -236,7 +236,7 @@ func TestConfBackupWeb(t *testing.T) {
 	w.csrf = "screenshot-csrf-token-000000000000000000000"
 
 	w.get("/config?tab=policy")
-	w.expect(200, "/config", "서버별 conf 백업 정책")
+	w.expect(200, "/config", "서버별 파일백업 정책")
 	if !strings.Contains(w.body, `value="db-w"`) || !strings.Contains(w.body, "설정 안 함") {
 		t.Fatalf("policy tab: %.2000s", w.body)
 	}
@@ -247,7 +247,7 @@ func TestConfBackupWeb(t *testing.T) {
 	w.expect(200, "/config", "15분")
 
 	w.get("/config?host=db-w")
-	w.expect(200, "/config", "자동 conf 백업 켬 · 15분마다")
+	w.expect(200, "/config", "자동 파일백업 켬 · 15분마다")
 
 	if code := w.api("POST", "/v1/conf/backups", `{"hostname":"db-w","note":"web before tuning"}`, true); code != 201 {
 		t.Fatalf("conf backup %d %s", code, w.body)
@@ -259,7 +259,7 @@ func TestConfBackupWeb(t *testing.T) {
 	}
 
 	w.get("/servers/db-w")
-	w.expect(200, "/servers/db-w", "conf 백업")
+	w.expect(200, "/servers/db-w", "파일백업")
 	if !strings.Contains(w.body, "1개 보관 중") {
 		t.Fatalf("server card: %.3000s", w.body)
 	}

@@ -131,7 +131,7 @@ func Programs(a api.Agent) []Program {
 			p.Installed, p.Latest = pk.EVR, pk.Latest
 			p.Actions = []string{api.ActionUpdate}
 			if t.Backup {
-				p.Note = "백업 도구는 엔진이 있는 동안 삭제할 수 없습니다"
+				p.Note = "DB백업 도구는 엔진이 있는 동안 삭제할 수 없습니다"
 			} else {
 				p.Actions = append(p.Actions, api.ActionRemove)
 			}
@@ -297,19 +297,19 @@ func Plan(h Host, items []api.ChangeItem) (steps []api.PlanStep, blocks []string
 		if len(backupTools) > 0 {
 			for i := range ps {
 				if ps[i].Program == removingEngine && ps[i].Action == api.ActionRemove {
-					ps[i].Impact += ". 백업 도구 " + strings.Join(backupTools, ", ") + "도 함께 삭제"
+					ps[i].Impact += ". DB백업 도구 " + strings.Join(backupTools, ", ") + "도 함께 삭제"
 				}
 			}
 		}
 		last, ok := h.LastBackup[removingEngine]
 		if !ok || h.Now.Sub(last) > BackupMaxAge {
-			block("%s 삭제: 24시간 안에 성공한 전체 백업이 없습니다", removingEngine)
+			block("%s 삭제: 24시간 안에 성공한 전체 DB백업이 없습니다", removingEngine)
 		}
 	}
 	for name, it := range chosen {
 		// a backup tool may go only with its engine
 		if t, ok := catalog.ToolByPackage(name); ok && t.Backup && it.Action == api.ActionRemove && !removingEngine[t.Engine] {
-			block("%s: 백업 도구는 엔진이 있는 동안 삭제할 수 없습니다", name)
+			block("%s: DB백업 도구는 엔진이 있는 동안 삭제할 수 없습니다", name)
 		}
 	}
 	sort.SliceStable(ps, func(i, k int) bool {
@@ -391,9 +391,9 @@ func impact(p Program, it api.ChangeItem) string {
 			}
 			return "mongod 재시작(수 초~수 분), oplog 수집 잠시 멈춤"
 		case api.ActionStop:
-			return "DB 접속 불가. 백업·binlog·oplog 수집 멈춤(알림 없음)"
+			return "DB 접속 불가. DB백업·binlog·oplog 수집 멈춤(알림 없음)"
 		case api.ActionStart:
-			return "DB 기동, 수집과 백업 정책 다시 시작"
+			return "DB 기동, 수집과 백업정책 다시 시작"
 		case api.ActionRemove:
 			return "패키지만 삭제. 데이터 디렉터리와 설정은 남음"
 		}

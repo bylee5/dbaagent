@@ -63,7 +63,7 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "a manual or backup copy has change copied")
 		return
 	case (ch.Kind == api.ConfManual) != (ch.SetID != ""):
-		writeErr(w, http.StatusBadRequest, "set_id names the manual conf backup of a manual copy, and only of one")
+		writeErr(w, http.StatusBadRequest, "set_id names the manual file backup of a manual copy, and only of one")
 		return
 	case !strings.HasPrefix(ch.NewKey, prefix+"history/") || strings.Contains(ch.NewKey, ".."),
 		ch.OldKey != "" && (!strings.HasPrefix(ch.OldKey, prefix+"history/") || strings.Contains(ch.OldKey, "..")):
@@ -73,7 +73,7 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	if ch.SetID != "" {
 		if cs, err := s.store.GetConfSet(ctx, ch.SetID); err != nil || cs.Hostname != a.Hostname {
-			writeErr(w, http.StatusBadRequest, "no conf backup "+ch.SetID+" of "+a.Hostname)
+			writeErr(w, http.StatusBadRequest, "no file backup "+ch.SetID+" of "+a.Hostname)
 			return
 		}
 	}
@@ -134,7 +134,7 @@ func (s *Server) confNotify(ctx context.Context, a api.Agent, ch api.ConfigChang
 	if err != nil {
 		p = api.DefaultConfPolicy(a.Env, a.Hostname)
 	}
-	switch p.Notify {
+	switch p.NotifyOf(ch.Path) { // the file's own level, else the server's (5.5)
 	case api.ConfNotifyOff:
 		return "", false
 	case api.ConfNotifyInfo:

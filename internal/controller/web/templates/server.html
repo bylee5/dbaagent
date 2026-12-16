@@ -74,24 +74,24 @@
   </form>
   {{range .Backups}}
   <section class="card pad-card" aria-labelledby="backup-h-{{.Engine}}">
-    <h2 id="backup-h-{{.Engine}}" class="card-h">백업 <span class="muted small">{{.Engine}}</span></h2>
+    <h2 id="backup-h-{{.Engine}}" class="card-h">DB백업 <span class="muted small">{{.Engine}}</span></h2>
     <dl class="kv">
-      <dt>자동 백업</dt><dd>{{if .Disabled}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{else}}<span class="chip ok">켬</span> {{.Policy}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
+      <dt>자동 DB백업</dt><dd>{{if .Disabled}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{else}}<span class="chip ok">켬</span> {{.Policy}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
       <dt>PITR</dt><dd>{{if .PITR}}<span class="chip ok">켬</span> {{.PITR}}{{else}}<span class="chip off">끔</span>{{end}}</dd>
-      <dt>수동 백업</dt><dd>{{if .Manual}}<a href="/backups?kind=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/backups/new?host={{$.Data.Agent.Hostname}}&engine={{.Engine}}" class="small">수동 백업…</a></dd>
+      <dt>수동 DB백업</dt><dd>{{if .Manual}}<a href="/backups?kind=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/backups/new?host={{$.Data.Agent.Hostname}}&engine={{.Engine}}" class="small">수동 DB백업…</a></dd>
       <dt>마지막 성공</dt><dd>{{if .Last}}{{.Last}}{{else}}<span class="muted">없음</span>{{end}}</dd>
-      {{if .Next}}<dt>다음 백업</dt><dd>{{.Next}}</dd>{{end}}
+      {{if .Next}}<dt>다음 DB백업</dt><dd>{{.Next}}</dd>{{end}}
     </dl>
     {{if .Overlap}}<p class="warn-note small">{{.Overlap}}</p>{{end}}
   </section>
   {{end}}
   {{with .Conf}}
   <section class="card pad-card" aria-labelledby="conf-h">
-    <h2 id="conf-h" class="card-h">conf 백업</h2>
+    <h2 id="conf-h" class="card-h">파일백업</h2>
     <dl class="kv">
-      <dt>자동 conf 백업</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> {{.Policy}}{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
-      <dt>수동 conf 백업</dt><dd>{{if .Manual}}<a href="/config?tab=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/config?tab=manual&host={{$.Data.Agent.Hostname}}#new" class="small">지금 conf 백업…</a></dd>
-      <dt>파일</dt><dd>{{if .Files}}{{.Files}}개{{else}}<span class="muted">없음</span>{{end}} · <a href="/config?host={{$.Data.Agent.Hostname}}">사본과 diff 보기</a></dd>
+      <dt>자동 파일백업</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> {{.Policy}}{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
+      <dt>수동 파일백업</dt><dd>{{if .Manual}}<a href="/config?tab=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/config?tab=manual&host={{$.Data.Agent.Hostname}}#new" class="small">지금 파일백업…</a></dd>
+      <dt>파일</dt><dd>{{if .Files}}백업 {{.FilesOn}} / {{.Files}}개{{if .Rules}} <span class="muted small">따로 정한 파일 {{.Rules}}개</span>{{end}}{{else}}<span class="muted">없음</span>{{end}} · <a href="{{.Per}}">파일별 설정</a> · <a href="/config?host={{$.Data.Agent.Hostname}}">사본과 diff 보기</a></dd>
     </dl>
   </section>
   {{end}}

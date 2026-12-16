@@ -260,7 +260,7 @@ func TestPlanBlocks(t *testing.T) {
 		{"install installed", []api.ChangeItem{{Program: "mysqld_exporter", Action: "install"}}, "설치 할 수 없습니다"},
 		{"update missing", []api.ChangeItem{{Program: "node_exporter", Action: "update"}}, "업그레이드 할 수 없습니다"},
 		{"stop running agent", []api.ChangeItem{{Program: "dba-agent", Action: "stop"}}, "업그레이드만"},
-		{"remove backup tool", []api.ChangeItem{{Program: "mysql-shell", Action: "remove"}}, "백업 도구"},
+		{"remove backup tool", []api.ChangeItem{{Program: "mysql-shell", Action: "remove"}}, "DB백업 도구"},
 		{"start running", []api.ChangeItem{{Program: "mysql", Action: "start"}}, "시작 할 수 없습니다"},
 		{"twice", []api.ChangeItem{{Program: "mysql", Action: "update"}, {Program: "mysql", Action: "stop"}}, "한 번만"},
 	} {

@@ -3,7 +3,7 @@
 <main class="main">
   <div class="head-row">
     <h1>스토리지</h1>
-    <span class="muted small">백업 사본이 있는 곳과 쓰는 공간 · S3 사본은 controller가, 로컬 사본은 agent가 지웁니다</span>
+    <span class="muted small">DB백업 사본이 있는 곳과 쓰는 공간 · S3 사본은 controller가, 로컬 사본은 agent가 지웁니다</span>
     {{if .Admin}}<span class="bar-right"><a href="/storage?new=1#form" class="btn">S3 저장소 추가</a></span>{{end}}
   </div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
@@ -15,7 +15,7 @@
   <section class="table-card scroll" aria-labelledby="st-h">
     <div class="table-bar"><h2 id="st-h">저장소</h2><span class="muted small">agent는 자기 자격 증명(인스턴스 역할)으로 접근 · 추세는 하루 한 번(보존 작업 때) 기록</span></div>
     <table class="t">
-      <thead><tr><th scope="col">이름</th><th scope="col">위치</th><th scope="col">리전 · 암호화</th><th scope="col">백업</th><th scope="col">크기</th><th scope="col">30일 추세</th><th scope="col"><span class="hidden">작업</span></th></tr></thead>
+      <thead><tr><th scope="col">이름</th><th scope="col">위치</th><th scope="col">리전 · 암호화</th><th scope="col">DB백업</th><th scope="col">크기</th><th scope="col">30일 추세</th><th scope="col"><span class="hidden">작업</span></th></tr></thead>
       <tbody>
       {{range .Storages}}
         <tr>
@@ -69,9 +69,9 @@
   {{end}}
 
   <section class="table-card scroll" aria-labelledby="sv-h">
-    <div class="table-bar"><h2 id="sv-h">서버별</h2><span class="muted small">자동 백업 설정의 저장 위치와 지금 남은 사본 · <a href="/policies">설정 바꾸기</a></span></div>
+    <div class="table-bar"><h2 id="sv-h">서버별</h2><span class="muted small">백업정책의 저장 위치와 지금 남은 사본 · <a href="/policies">설정 바꾸기</a></span></div>
     <table class="t">
-      <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">설정</th><th scope="col">백업</th><th scope="col">S3</th><th scope="col">로컬</th><th scope="col">마지막 백업</th></tr></thead>
+      <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">설정</th><th scope="col">DB백업</th><th scope="col">S3</th><th scope="col">로컬</th><th scope="col">마지막 DB백업</th></tr></thead>
       <tbody>
       {{range .Servers}}
         <tr>
@@ -84,14 +84,14 @@
           <td>{{if .Last.IsZero}}—{{else}}<span title="{{utc .Last}}">{{when .Last}}</span>{{end}}</td>
         </tr>
       {{else}}
-        <tr><td colspan="7" class="empty">백업이 있는 서버가 없습니다.</td></tr>
+        <tr><td colspan="7" class="empty">DB백업이 있는 서버가 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>
   </section>
 
   <section class="table-card scroll" aria-labelledby="cl-h">
-    <div class="table-bar"><h2 id="cl-h">정리할 만한 것</h2><span class="muted small">90일 넘은 수동 백업 · 실패한 백업 · 복구가 남긴 옛 데이터 디렉터리 (큰 것부터)</span></div>
+    <div class="table-bar"><h2 id="cl-h">정리할 만한 것</h2><span class="muted small">90일 넘은 수동 DB백업 · 실패한 DB백업 · DB복구가 남긴 옛 데이터 디렉터리 (큰 것부터)</span></div>
     <table class="t">
       <thead><tr><th scope="col">종류</th><th scope="col">대상</th><th scope="col">내용</th><th scope="col">크기</th><th scope="col"><span class="hidden">이동</span></th></tr></thead>
       <tbody>

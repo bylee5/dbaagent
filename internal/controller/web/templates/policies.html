@@ -1,15 +1,15 @@
-{{define "title"}}백업 설정·일정{{end}}
+{{define "title"}}백업정책{{end}}
 {{define "content"}}{{with .Data}}
 <main class="main" data-rules="{{.Rules}}">
-  <div class="head-row"><h1>백업 설정·일정</h1></div>
+  <div class="head-row"><h1>백업정책</h1></div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
 
   <section class="table-card scroll" aria-labelledby="pol-h">
     <div class="table-bar">
-      <h2 id="pol-h">서버별 백업 설정</h2><span class="muted small">agent가 직접 실행 · 새 서버는 자동 백업·PITR 모두 꺼짐 · prod에서 끄려면 admin</span>
+      <h2 id="pol-h">서버별 백업정책</h2><span class="muted small">agent가 직접 실행 · 새 서버는 자동 DB백업·PITR 모두 꺼짐 · prod에서 끄려면 admin</span>
     </div>
     <table class="t">
-      <thead><tr><th scope="col">env</th><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">자동 백업</th><th scope="col">실행 (KST)</th><th scope="col">보존 일·주·월</th><th scope="col">위치</th><th scope="col">PITR</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
+      <thead><tr><th scope="col">env</th><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">자동 DB백업</th><th scope="col">실행 (KST)</th><th scope="col">보존 일·주·월</th><th scope="col">위치</th><th scope="col">PITR</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
       <tbody>
       {{range .Policies}}
         <tr{{if .On}} class="sel"{{end}}>
@@ -69,9 +69,9 @@
         <div class="head-row"><h2 id="form-h" class="mono">{{.Title}}</h2> <span class="chip env-{{.Env}}">{{.Env}}</span></div>
         <input type="hidden" name="env" value="{{.Env}}"><input type="hidden" name="host" value="{{.Hostname}}"><input type="hidden" name="engine" value="{{.Engine}}">
         <fieldset class="stack">
-          <legend><label class="check"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> 자동 백업</label></legend>
+          <legend><label class="check"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> 자동 DB백업</label></legend>
           <div class="row2">
-            <label class="field"><span>백업 도구</span>
+            <label class="field"><span>DB백업 도구</span>
               <select class="input" name="method">
                 <option value="logical"{{if ne .Method "physical"}} selected{{end}}>논리 · {{if eq .Engine "mongodb"}}mongodump{{else}}mysqlsh{{end}}</option>
                 <option value="physical"{{if eq .Method "physical"}} selected{{end}}{{if not .Physical}} disabled{{end}}>물리 · {{if eq .Engine "mongodb"}}지원 안 함{{else}}XtraBackup{{if not .PhysicalReady}} (도구 설치 필요){{end}}{{end}}</option>
@@ -119,16 +119,16 @@
           </div>
           <div class="row2">
             <label class="field"><span>로컬 경로</span><input class="input mono" name="local_path" value="{{.LocalPath}}" autocomplete="off"></label>
-            <label class="field"><span>로컬에 남길 전체 백업 수</span><input class="input" type="number" min="1" max="100" name="local_keep" value="{{.LocalKeep}}"></label>
+            <label class="field"><span>로컬에 남길 전체 DB백업 수</span><input class="input" type="number" min="1" max="100" name="local_keep" value="{{.LocalKeep}}"></label>
           </div>
-          <p class="muted small">로컬 사본은 agent가 지웁니다(남길 수를 넘는 오래된 자동 백업). S3 사본은 위 보존 규칙으로 controller가 지웁니다. binlog·oplog는 언제나 기본 버킷으로 갑니다.</p>
+          <p class="muted small">로컬 사본은 agent가 지웁니다(남길 수를 넘는 오래된 자동 DB백업). S3 사본은 위 보존 규칙으로 controller가 지웁니다. binlog·oplog는 언제나 기본 버킷으로 갑니다.</p>
         </fieldset>
         <fieldset class="stack">
-          <legend><label class="check"><input type="checkbox" name="pitr"{{if .PITR}} checked{{end}}> 시점 복구 (PITR)</label></legend>
-          <p class="muted small">{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}}를 5분마다 버킷에 올립니다. 기준이 될 전체 백업(자동 또는 수동)이 있어야 시점 복구가 됩니다.</p>
+          <legend><label class="check"><input type="checkbox" name="pitr"{{if .PITR}} checked{{end}}> 시점 DB복구 (PITR)</label></legend>
+          <p class="muted small">{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}}를 5분마다 버킷에 올립니다. 기준이 될 전체 DB백업(자동 또는 수동)이 있어야 시점 DB복구가 됩니다.</p>
           <label class="field"><span>{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}} 보관 (일)</span><input class="input" type="number" min="1" name="binlog_days" value="{{.BinlogDays}}"></label>
         </fieldset>
-        {{if .AdminOff}}<p class="note-warn small">prod에서 자동 백업이나 PITR을 끄려면 admin 역할이 필요합니다.</p>{{end}}
+        {{if .AdminOff}}<p class="note-warn small">prod에서 자동 DB백업이나 PITR을 끄려면 admin 역할이 필요합니다.</p>{{end}}
         <p class="err" data-form-error hidden></p>
         <div class="dialog-actions">
           {{if .Stored}}<button type="button" class="btn" data-policy-delete>설정 지우기 (모두 끔)</button>{{end}}

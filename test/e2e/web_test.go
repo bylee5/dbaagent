@@ -350,7 +350,7 @@ func TestWebJobFlow(t *testing.T) {
 	}
 	// the old new job page sends bookmarks to where those jobs are made now
 	w.get("/jobs/new?type=backup&host=db-prod-01")
-	w.expect(200, "/backups/new?host=db-prod-01", "수동 백업")
+	w.expect(200, "/backups/new?host=db-prod-01", "수동 DB백업")
 	w.get("/jobs/new?type=restore_test&source=db-prod-01&backup=b-1")
 	w.expect(200, "/restore?", "data-restore-form")
 	if !strings.Contains(w.at, "test=1") || !strings.Contains(w.at, "backup=b-1") {

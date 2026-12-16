@@ -17,8 +17,8 @@
 | mysql | 엔진 | 엔진이 없는 서버 또는 MySQL 서버 |
 | mongodb | 엔진 | 엔진이 없는 서버 또는 MongoDB 서버 |
 | dba-agent | agent | 모든 서버 |
-| mysql-shell | 도구(백업) | MySQL 서버 |
-| mongodb-tools | 도구(백업) | MongoDB 서버 |
+| mysql-shell | 도구(DB백업) | MySQL 서버 |
+| mongodb-tools | 도구(DB백업) | MongoDB 서버 |
 | mongosh | 도구 | MongoDB 서버 |
 | node_exporter | exporter | 모든 서버 |
 | mysqld_exporter | exporter | MySQL 서버 |
@@ -37,7 +37,7 @@ rpmbuilder `mysqltop0`·`mongodbtop0` 저장소. 확인한 spec(읽기만):
 - `/opt/<이름>`, 명령 `/usr/local/bin/<이름>`, 설정 `/etc/<이름>/<이름>.ini`(`%config(noreplace)`, 서버 목록만, 비밀번호 없음). 서비스·데이터 없음. 시스템 python3로 동작(휠 동봉).
 - `--version`을 지원한다(`mysqltop 0.1.0`). `tool_install`·`tool_update`가 설치 뒤 이것으로 확인한다.
 
-mongosh와 같은 **비백업 도구**로 catalog `Tools`에 더한다. 작업은 설치·업그레이드·삭제. 엔진의 인스턴스 잠금은 잡지 않는다(백업과 무관). 엔진을 지우면 함께 지운다(server-edit 4.3 자동 선택).
+mongosh와 같은 **비DB백업 도구**로 catalog `Tools`에 더한다. 작업은 설치·업그레이드·삭제. 엔진의 인스턴스 잠금은 잡지 않는다(DB백업과 무관). 엔진을 지우면 함께 지운다(server-edit 4.3 자동 선택).
 
 ### 2.2 datadog-agent (모니터링 agent)
 
@@ -86,7 +86,7 @@ db-new-01     dev   ○ 없음            0.1.0    ·            ·             
 - 열 머리를 누르면 그 패키지의 패키지 화면(5장)으로 간다.
 - 왼쪽 필터는 그대로 쓴다. 패키지 보기에서는 "패키지 상태" 필터를 더한다: `mysqld_exporter: 미설치`, `dba-agent: 업데이트 있음` 같은 조합.
 - 데이터는 지금처럼 `GET /v1/agents` 인벤토리 하나에서 온다(`packages`, `latest`, `available`, `exporters`, `instances`). 새 API는 필요 없다.
-- `상태` 보기를 없애지 않는 이유: 백업·PITR·인증서·진행 중 Job은 패키지 표에 들어갈 자리가 없다. 운영자가 아침에 보는 것은 `상태`, 변경을 계획할 때 보는 것은 `패키지`다.
+- `상태` 보기를 없애지 않는 이유: DB백업·PITR·인증서·진행 중 Job은 패키지 표에 들어갈 자리가 없다. 운영자가 아침에 보는 것은 `상태`, 변경을 계획할 때 보는 것은 `패키지`다.
 
 ## 4. Job 화면을 패키지 화면으로 바꿀지 (의견)
 
@@ -100,7 +100,7 @@ db-new-01     dev   ○ 없음            0.1.0    ·            ·             
 
 - Job의 절반 이상은 패키지와 무관하다(backup, restore, restore_test, pkg_versions). Job 화면을 없애면 이것들을 볼 곳이 없다. 장애 분석, 감사, 진행률과 로그 보기도 Job 단위다.
 - 대신 **패키지 변경을 만드는 입구를 패키지 화면과 서버 수정으로 옮긴다.** "새 Job"에서는 패키지 작업(install, update, exporter_*, tool_*, agent_update)을 빼고 backup·restore·restore_test만 남긴다. 패키지를 바꾸는 길이 두 개(새 Job / 서버 수정)면 규칙(순서, 유지관리 시간, 의도한 중지)이 한쪽에만 걸린다.
-- 메뉴: `서버 | 패키지 | 변경 | Job | 백업 | 설정 이력 | 정책·일정 | 감사 로그`. `변경`은 change와 롤아웃(6장) 목록이다. 운영자는 변경에서 시작하고 필요할 때 Job으로 내려간다.
+- 메뉴: `서버 | 패키지 | 변경 | Job | DB백업 | 설정 이력 | 백업정책 | 감사 로그`. `변경`은 change와 롤아웃(6장) 목록이다. 운영자는 변경에서 시작하고 필요할 때 Job으로 내려간다.
 
 ## 5. 패키지 화면
 
@@ -172,12 +172,12 @@ node_exporter 설치 1.9.1 — 2대
 | 작업 | 롤아웃 | 이유 |
 |---|---|---|
 | 엔진 설치 | ✗ | 저장소·설정(datadir, oplog 크기 등)이 서버마다 다르다 |
-| 엔진 삭제 | ✗ | admin + 서버 이름 확인 + 서버별 백업 확인. 여러 대를 한 번에 지울 이유가 없다 |
+| 엔진 삭제 | ✗ | admin + 서버 이름 확인 + 서버별 DB백업 확인. 여러 대를 한 번에 지울 이유가 없다 |
 | 엔진 중지 | ✗ | 여러 DB를 한꺼번에 멈추는 사고를 막는다 |
 | 엔진 시작 | ✓ | |
 | 엔진 업그레이드(같은 메이저) | ✓ | 기본 `max_parallel 1`, env 순서 켬, 실패 시 멈춤 |
 | agent 업그레이드 | ✓ | |
-| 도구·exporter 모든 작업 | ✓ | 백업 도구 삭제는 지금처럼 막힘 |
+| 도구·exporter 모든 작업 | ✓ | DB백업 도구 삭제는 지금처럼 막힘 |
 
 ## 8. 화면·API 변경 요약
 

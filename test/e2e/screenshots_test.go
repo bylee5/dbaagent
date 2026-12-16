@@ -61,17 +61,17 @@ func TestScreenshots(t *testing.T) {
 		{"jobs", "/jobs", "Job"},
 		{"job-running", "/jobs/j-running", "Job · 실행 중"},
 		{"job-failed", "/jobs/j-failed", "Job · 실패"},
-		{"backups", "/backups", "백업"},
-		{"config", "/config?host=db-prod-01&engine=mysql", "파일 · 옵션별"},
-		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "파일 · 파일 diff"},
+		{"backups", "/backups", "DB백업"},
+		{"config", "/config?host=db-prod-01&engine=mysql", "파일백업 · 옵션별"},
+		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "파일백업 · 파일 diff"},
 		{"audit", "/audit", "감사 로그"},
-		{"policies", "/policies", "정책·일정"},
-		{"policy-edit", "/policies?edit=prod//mysql", "정책·일정 · 정책 수정"},
-		{"schedule", "/policies?schedule=stg-restore-test", "정책·일정 · 예약 run"},
-		{"schedule-new", "/policies?new_schedule=1", "정책·일정 · 예약 만들기"},
-		{"backup-new", "/backups/new?host=db-prod-01", "수동 백업"},
-		{"restore-test", "/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1", "복구 · 복구 시험"},
-		{"restore", "/restore?backup=20261210T180000Z-a1", "복구 · 백업 골라 둠"},
+		{"policies", "/policies", "백업정책"},
+		{"policy-edit", "/policies?edit=prod//mysql", "백업정책 · 정책 수정"},
+		{"schedule", "/policies?schedule=stg-restore-test", "백업정책 · 예약 run"},
+		{"schedule-new", "/policies?new_schedule=1", "백업정책 · 예약 만들기"},
+		{"backup-new", "/backups/new?host=db-prod-01", "수동 DB백업"},
+		{"restore-test", "/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1", "DB복구 · DB복구 시험"},
+		{"restore", "/restore?backup=20261210T180000Z-a1", "DB복구 · DB백업 골라 둠"},
 		{"storage", "/storage", "스토리지"},
 		{"storage-new", "/storage?new=1", "스토리지 · S3 저장소 추가"},
 	}
@@ -178,7 +178,7 @@ func TestScreenshots(t *testing.T) {
 					chromedp.SendKeys(chromedp.CSS(`input[name=note]`), "스키마 변경 전"),
 					chromedp.Click(chromedp.CSS(`button[data-next]`)),
 					chromedp.WaitVisible(chromedp.CSS(`#confirm-dialog`))) {
-					add(file, "수동 백업 · prod 확인 창 · "+theme)
+					add(file, "수동 DB백업 · prod 확인 창 · "+theme)
 				}
 			}
 			cancel()

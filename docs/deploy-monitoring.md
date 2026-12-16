@@ -212,7 +212,7 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 
 - agent가 down이면 같은 호스트의 exporter down 알림은 억제한다(alertmanager.yml `inhibit_rules`).
 - agent 오프라인(heartbeat 없음)은 controller도 Slack으로 바로 알린다(DESIGN 9.6). 두 경로가 겹치는 것은 의도한 것이다. controller가 죽으면 controller 알림이 끊기기 때문이다.
-- 백업·PITR 알림은 M3에서 agent 지표와 함께 추가한다(파일 끝의 주석).
+- DB백업·PITR 알림은 M3에서 agent 지표와 함께 추가한다(파일 끝의 주석).
 - 규칙을 고치면 단위 테스트를 같이 고친다: `cd deploy/monitoring/tests && promtool test rules dba_test.yml`.
 - 서버에 반영: 파일을 복사하고 `promtool check rules /etc/prometheus/rules/dba.yml && systemctl reload prometheus`.
 
@@ -228,7 +228,7 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 
 ## 10. 다시 만들 때
 
-- 지표는 30일 보존용이고 백업하지 않는다. 새 서버는 빈 상태에서 다시 수집한다.
+- 지표는 30일 보존용이고 DB백업하지 않는다. 새 서버는 빈 상태에서 다시 수집한다.
 - 보존할 것은 설정뿐이고 모두 이 저장소와 controller에 있다: `deploy/monitoring/`, controller의 `ca.crt`와 `prometheus.token`, Slack webhook URL.
 - Alertmanager의 silence 기록(`/data/alertmanager`)은 사라진다. 진행 중인 silence가 있으면 다시 만든다.
 - 이 서버의 dba-agent는 새로 등록한다. 옛 agent는 `dbactl agent list`에서 OFFLINE으로 남는다.

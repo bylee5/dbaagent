@@ -51,9 +51,9 @@ node_exporter       없음         —        [설치 ▾]          [1.9.1 ▾]
 ```
 
 - **작업** 칸에는 그 프로그램과 상태에서 할 수 있는 것만 나온다(3장 표). 기본값은 `유지`.
-- **버전** 칸은 설치·업그레이드일 때만 켜진다. 기본은 저장소 최신이다. `낮은 버전도 보기`를 켜면 다운그레이드할 수 있다(`allow_downgrade`). 백업 도구 호환(D15)에 맞지 않는 버전은 고를 수 없게 하고, 이유를 툴팁으로 보여 준다.
+- **버전** 칸은 설치·업그레이드일 때만 켜진다. 기본은 저장소 최신이다. `낮은 버전도 보기`를 켜면 다운그레이드할 수 있다(`allow_downgrade`). DB백업 도구 호환(D15)에 맞지 않는 버전은 고를 수 없게 하고, 이유를 툴팁으로 보여 준다.
 - 버전 목록은 화면을 열 때 `pkg_versions` Job 하나로 그 서버의 저장소를 모두 조회해 채운다(6장). 몇 초 걸리므로 그동안 "버전 목록 불러오는 중"을 보여 준다. 실패하면 인벤토리의 최신 버전 하나만 고를 수 있다.
-- 함께 골라야 하는 작업은 자동으로 선택하고 이유를 붙인다(예: 엔진 삭제 → 그 엔진의 exporter·도구 삭제). 서로 맞지 않는 조합(백업 도구만 삭제 등)은 `완료`를 막고 그 행에 이유를 쓴다.
+- 함께 골라야 하는 작업은 자동으로 선택하고 이유를 붙인다(예: 엔진 삭제 → 그 엔진의 exporter·도구 삭제). 서로 맞지 않는 조합(DB백업 도구만 삭제 등)은 `완료`를 막고 그 행에 이유를 쓴다.
 - 서버가 오프라인이어도 수정할 수 있다. ③에 "agent가 연결되면 시작" 경고를 보여 준다.
 
 ### 2.2 ③ 요약 화면
@@ -92,7 +92,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 |---|---|---|---|
 | 엔진 (mysql·mongodb) | 설치 (`install`: 저장소·버전·초기 설정) | 업그레이드 (`update`), 중지·시작 (`service`), 삭제 (`engine_remove`) | 한 서버에 MySQL과 MongoDB를 함께 둘 수 있다(한 번에 둘 다 설치해도 된다). 삭제는 4.3 |
 | dba-agent | — | 업그레이드 (`agent_update`) | 삭제·중지는 없다. agent가 멈추면 다시 켤 방법이 없다 |
-| 백업 도구 (mysql-shell, mongodb-tools) | 설치 (`tool_install`) | 업그레이드 (`tool_update`) | 엔진 설치가 함께 설치하지 않는다. 엔진이 설치된 뒤에 목록에 나온다. 없으면 백업·복구를 할 수 없다. 엔진이 있으면 삭제할 수 없다. 버전은 D15 최소 버전 이상 |
+| DB백업 도구 (mysql-shell, mongodb-tools) | 설치 (`tool_install`) | 업그레이드 (`tool_update`) | 엔진 설치가 함께 설치하지 않는다. 엔진이 설치된 뒤에 목록에 나온다. 없으면 DB백업·DB복구를 할 수 없다. 엔진이 있으면 삭제할 수 없다. 버전은 D15 최소 버전 이상 |
 | mongosh | 설치 (`tool_install`) | 업그레이드 (`tool_update`), 삭제 (`tool_remove`) | MongoDB가 있는 서버에만 |
 | node_exporter | 설치 (`exporter_install`) | 업그레이드 (`exporter_update`), 중지·시작 (`service`), 삭제 (`exporter_remove`) | 모든 서버 |
 | mysqld_exporter, mongodb_exporter | 설치 (`exporter_install`) | node_exporter와 같음 | 그 엔진이 있는 서버에만. 설치할 때 agent가 exporter용 DB 계정을 만든다(이미 있으면 escrow 비밀번호로 맞춤) |
@@ -164,7 +164,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 
 ```
 정상          03:00 1단계 시작 → 03:01 성공 → 2단계(mysql 업그레이드) → 03:06 성공 → 3단계(agent) → 03:07 성공
-잠금 대기     03:01 2단계가 백업 잠금을 기다림 → 05:30 남은 시간 30분 미만 → 2단계 EXPIRED, 3단계 CANCELED
+잠금 대기     03:01 2단계가 DB백업 잠금을 기다림 → 05:30 남은 시간 30분 미만 → 2단계 EXPIRED, 3단계 CANCELED
               1단계 결과는 남는다(되돌리지 않음)
 마감 직전     05:40 2단계(엔진, 30분 필요) 차례 → 20분 남음 → EXPIRED. exporter 단계였다면 5분 규칙으로 시작
 오프라인      agent가 시간 내내 연결되지 않음 → 06:00 모두 EXPIRED. 다음 날 자동으로 다시 하지 않는다
@@ -172,12 +172,12 @@ dbactl change apply --host db-stg-01 --at maintenance \
 
 ### 4.3 엔진 중지·삭제
 
-- **중지**: binlog·oplog 수집과 백업 정책 실행이 멈춘다. 의도한 중지이므로 "백업 늦음"·"PITR 지연" 문제와 알림을 띄우지 않는다(4.4). 서버 목록 엔진 칸에 `중지됨`(회색)이 나온다.
+- **중지**: binlog·oplog 수집과 백업정책 실행이 멈춘다. 의도한 중지이므로 "DB백업 늦음"·"PITR 지연" 문제와 알림을 띄우지 않는다(4.4). 서버 목록 엔진 칸에 `중지됨`(회색)이 나온다.
 - **삭제**: 패키지만 지운다(`dnf remove`). 데이터 디렉터리, 설정, binlog·oplog 디렉터리는 남기고, 결과에 경로를 알려 준다. 조건:
   - 엔진이 중지되어 있거나 같은 change에서 먼저 중지한다.
-  - 24시간 안에 성공한 전체 백업이 있다. 없으면 ③에 막는 이유를 보여 준다.
+  - 24시간 안에 성공한 전체 DB백업이 있다. 없으면 ③에 막는 이유를 보여 준다.
   - 모든 env에서 **admin**만 할 수 있고, 서버 이름 입력이 필요하다.
-  - 그 엔진의 exporter와 도구도 함께 삭제한다(2.1 자동 선택). 백업 도구는 agent가 엔진이 있는 동안 지우지 않으므로 따로 단계를 만들지 않고 `engine_remove`가 서버 패키지와 함께 지운다. 엔진이 이미 멈춰 있어도(장애) `service stop` 단계를 넣는다: agent는 `service stop`으로 기록된 엔진만 지운다.
+  - 그 엔진의 exporter와 도구도 함께 삭제한다(2.1 자동 선택). DB백업 도구는 agent가 엔진이 있는 동안 지우지 않으므로 따로 단계를 만들지 않고 `engine_remove`가 서버 패키지와 함께 지운다. 엔진이 이미 멈춰 있어도(장애) `service stop` 단계를 넣는다: agent는 `service stop`으로 기록된 엔진만 지운다.
   - rpmbuilder spec 확인(읽기만): `%preun`은 완전 삭제 때 `systemctl disable --now`만 하고, `/data/<엔진>`은 `%files`에 없어 남는다. `my.cnf`·`mongod.conf`는 `%config(noreplace)`라 바뀌었으면 `.rpmsave`, 안 바뀌었으면 지워지므로 agent가 먼저 `.removed`로 복사한다. exporter 설정(`/etc/mysqld-exporter/my.cnf` 등)도 `.rpmsave`로 남고, 다시 설치하면 `exporter_install`이 escrow로 새로 쓴다.
 - 지금 install은 데이터 디렉터리가 비어 있지 않으면 거부한다(`engine/mysql/install.go`, `engine/mongodb/install.go`). 그래서 삭제한 서버에는 남은 디렉터리를 사람이 치우기 전까지 엔진을 다시 설치할 수 없다. ②는 엔진 설치를 막고 그 이유와 경로를 보여 준다. 남은 데이터로 다시 설치하는 기능(adopt)은 이번 범위 밖이다.
 
@@ -186,7 +186,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 - agent는 `service stop`으로 멈춘 unit을 로컬 상태(bbolt)에 기록하고, 인벤토리에 `stopped: true`로 보낸다. `service start`가 성공하면 지운다.
 - controller와 화면은 이 표시가 있으면 다음을 하지 않는다.
   - exporter: "exporter 멈춤" 문제 칩, http_sd 대상 등록(Prometheus 알림이 울리지 않게)
-  - 엔진: "백업 늦음"·"PITR 지연" 문제 칩과 알림
+  - 엔진: "DB백업 늦음"·"PITR 지연" 문제 칩과 알림
 - 칩은 `node_exporter 중지됨`(회색)으로 보인다. 누가 언제 멈췄는지는 툴팁에 change 링크로 보여 준다.
 - 사람이 서버에서 직접 `systemctl stop`한 것은 지금처럼 문제로 본다.
 
@@ -231,11 +231,11 @@ dbactl change apply --host db-stg-01 --at maintenance \
 | Job | params | 동작 |
 |---|---|---|
 | `tool_install` | `{"tool","version"}` | 저장소에서 NEVRA 고정 설치, `--version` 확인 |
-| `tool_remove` | `{"program"}` | `dnf remove`. 백업 도구는 엔진이 있으면 거부 |
+| `tool_remove` | `{"program"}` | `dnf remove`. DB백업 도구는 엔진이 있으면 거부 |
 | `exporter_install` (확장) | 지금과 같음 | mysqld_exporter·mongodb_exporter도 받는다: exporter 계정 생성 또는 비밀번호 맞춤, 설정 파일 작성, 기동 |
 | `exporter_remove` | `{"program"}` | `disable --now` 후 `dnf remove` |
-| `service` | `{"program","action":"stop"\|"start"}` | 4.4 기록, 엔진 중지 때는 수집·백업 정책을 멈추고 인스턴스 잠금을 잡는다 |
-| `engine_remove` | `{"program"}` | `service stop` 기록과 unit 멈춤 확인(인스턴스 잠금 안에서 다시) → 설정 파일을 `<파일>.removed`로 복사 → 서버 패키지와 **백업 도구를 한 번에** `dnf remove` → 결과에 지운 패키지와 남긴 경로(`/data/<엔진>`, keyfile, 비밀 파일, `.removed`) |
+| `service` | `{"program","action":"stop"\|"start"}` | 4.4 기록, 엔진 중지 때는 수집·백업정책을 멈추고 인스턴스 잠금을 잡는다 |
+| `engine_remove` | `{"program"}` | `service stop` 기록과 unit 멈춤 확인(인스턴스 잠금 안에서 다시) → 설정 파일을 `<파일>.removed`로 복사 → 서버 패키지와 **DB백업 도구를 한 번에** `dnf remove` → 결과에 지운 패키지와 남긴 경로(`/data/<엔진>`, keyfile, 비밀 파일, `.removed`) |
 | `pkg_versions` (확장) | `{"repos":[...]}` | 여러 저장소를 한 번에 조회(②의 버전 목록) |
 
 - 모두 rpmbuilder 패키지 이름과 catalog(`internal/catalog`)를 따른다. 패키지를 지우기 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다(DESIGN 11 메이저 업그레이드와 같은 확인).
@@ -263,7 +263,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 2. db-dev-01: mongosh 2.14.0 → 2.14.3 + mongodb_exporter 중지, 즉시. 칩이 `중지됨`(회색)이 되고 문제 목록에 안 나오는지 본다. 다시 시작한다.
 3. db-prod-01: 유지관리 시간을 "지금 + 5분 ~ + 35분"으로 바꾸고 mysql 업그레이드를 **다음 유지관리 시간**으로 건다. 시각 전에는 PENDING이고, 시각이 되면 시작하는지 본다. prod라 서버 이름 입력이 필요한지도 본다.
 4. 실패: 저장소에 없는 버전을 끼운 change(dbactl로 직접 만듦)가 그 단계에서 실패하고 뒤 단계가 취소되는지 본다.
-5. 엔진 삭제(db-dev-01): 백업이 24시간 넘었으면 막히는지, admin만 되는지, 데이터 디렉터리가 남는지 본다.
+5. 엔진 삭제(db-dev-01): DB백업이 24시간 넘었으면 막히는지, admin만 되는지, 데이터 디렉터리가 남는지 본다.
 
 ## 9. 작업 순서
 
@@ -277,7 +277,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 
 | # | 질문 | 결정 |
 |---|---|---|
-| 1 | 엔진 삭제 | 넣는다. 패키지만 지우고 데이터는 남긴다. admin + 서버 이름 입력 + 24시간 안 백업 |
+| 1 | 엔진 삭제 | 넣는다. 패키지만 지우고 데이터는 남긴다. admin + 서버 이름 입력 + 24시간 안 DB백업 |
 | 2 | 중지가 재부팅 뒤에도 유지되는지 | 유지(`disable --now`) |
 | 3 | 유지관리 시간 요일 | 매일만. 기본 03:00~06:00, 서버마다 바꿈 |
 | 4 | 시간 안에 못 끝낸 단계 | 취소하고 change 실패. 다음 날로 넘기지 않는다 |
@@ -300,6 +300,6 @@ dbactl change apply --host db-stg-01 --at maintenance \
 
 - 시험 중에 고친 것
   - `--item`의 버전에 epoch(`2:1.8.2-1.DBA`)가 있으면 `:`로 잘렸다. 저장소 구분자를 `@`로 바꿨다(`program:action[:version][@repo]`). 웹 요약 화면의 명령도 같은 형식.
-  - 엔진 삭제에서 백업 도구 `tool_remove` 단계가 엔진보다 먼저 돌아 agent가 거부했다. 백업 도구는 `engine_remove`가 함께 지운다.
+  - 엔진 삭제에서 DB백업 도구 `tool_remove` 단계가 엔진보다 먼저 돌아 agent가 거부했다. DB백업 도구는 `engine_remove`가 함께 지운다.
   - 엔진이 멈춰 있으면(장애) `service stop` 단계가 빠져서 `engine_remove`가 거부됐다. 의도한 중지 기록이 없으면 항상 중지 단계를 넣는다.
   - dbactl `change` 출력 시각을 KST로(유지관리 시간과 같은 기준).

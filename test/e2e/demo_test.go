@@ -86,7 +86,7 @@ func TestDemo(t *testing.T) {
 		}
 		body := reCSS.ReplaceAllString(w.body, "app.css")
 		body = reJS.ReplaceAllString(body, `<script src="demo-data.js"></script><script src="demo.js"></script><script src="app.js"></script>`)
-		body = reTitle.ReplaceAllLiteralString(body, `</title>`+"\n"+`<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, Job, 백업, 파일(conf 백업), 정책을 관리하는 운영 콘솔을 시안 데이터로 눌러 볼 수 있다. 필터, 여러 대 선택, 새 Job 확인 창이 실제처럼 동작하지만 아무것도 실행하지 않는다.">`+"\n"+`<meta name="demo-path" content="`+html.EscapeString(final)+`">`)
+		body = reTitle.ReplaceAllLiteralString(body, `</title>`+"\n"+`<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, Job, DB백업, 파일백업, 정책을 관리하는 운영 콘솔을 시안 데이터로 눌러 볼 수 있다. 필터, 여러 대 선택, 새 Job 확인 창이 실제처럼 동작하지만 아무것도 실행하지 않는다.">`+"\n"+`<meta name="demo-path" content="`+html.EscapeString(final)+`">`)
 		if err := os.WriteFile(filepath.Join(out, file), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}

@@ -342,11 +342,11 @@ func jobContext(j api.Job) string {
 		}
 		parts = append(parts, "원본 "+src)
 		if b := str("backup_id"); b != "" {
-			parts = append(parts, "백업 "+b)
+			parts = append(parts, "DB백업 "+b)
 		}
 		if u := str("until"); u != "" {
 			if t, err := time.Parse(time.RFC3339, u); err == nil {
-				parts = append(parts, "복구 시점 "+t.In(kstZone).Format("2006-01-02 15:04:05")+" KST")
+				parts = append(parts, "DB복구 시점 "+t.In(kstZone).Format("2006-01-02 15:04:05")+" KST")
 			}
 		}
 		if m := str("mode"); m != "" {

@@ -1,23 +1,23 @@
-# 운영 점검 (restore_test · 장애 시 동작 · 키 복구 연습 · 설정 이력 · 웹 UI)
+# 운영 점검 (restore_test · 장애 시 동작 · 키 DB복구 연습 · 설정 이력 · 웹 UI)
 
 M5·M6에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운영자 계정으로 실행한다(`sudo -iu <운영자> dbactl ...`). 설계 근거는 DESIGN 8(검증), 8.1(RTO), 3.1.2(통신 장애), 3.5.5(보관소)에 있다.
 
 ## 1. restore_test와 RTO 측정
 
-백업이 실제로 복구되는지, 복구에 얼마나 걸리는지를 **주 1회** 시험 서버에서 확인한다.
+DB백업이 실제로 DB복구되는지, DB복구에 얼마나 걸리는지를 **주 1회** 시험 서버에서 확인한다.
 
 ### 시험 서버 준비
 
-- 원본과 같은 엔진·메이저 버전으로 `install`한 전용 서버를 둔다. 디스크는 원본 데이터의 1.2배 이상 비어 있어야 한다. gp3 처리량은 원본 복구 때와 같게 맞춘다. 그래야 측정값이 실제 RTO에 가깝다.
+- 원본과 같은 엔진·메이저 버전으로 `install`한 전용 서버를 둔다. 디스크는 원본 데이터의 1.2배 이상 비어 있어야 한다. gp3 처리량은 원본 DB복구 때와 같게 맞춘다. 그래야 측정값이 실제 RTO에 가깝다.
 - **처음 restore_test는 애플리케이션 데이터가 없는 서버에만 된다**(new-host). 성공하면 agent가 `/var/lib/dba-agent/restore-test-<engine>.json`을 남기고, 다음부터는 restore_test가 넣은 데이터를 확인 없이 교체한다(in-place). 교체되어 옆으로 옮겨진 데이터 디렉터리는 바로 지운다.
 - 그래서 **시험 서버를 다른 용도로 쓰지 않는다.** 원본과 같은 서버를 대상으로 하면 거부한다.
-- 시험 서버의 자체 백업은 끈다. 복구한 복사본을 다시 백업할 이유가 없다.
+- 시험 서버의 자체 DB백업은 끈다. DB복구한 복사본을 다시 DB백업할 이유가 없다.
 
   ```bash
   dbactl backup policy set --env stg --host db-stg-restore --disabled
   ```
 
-- 시험 서버는 **원본과 다른 env에 둘 수 있다**(예: prod 백업을 stg의 시험 서버에서 시험). `--source-env prod`를 주면 agent가 그 Job 동안만 controller를 거쳐 원본 백업을 읽는다(DESIGN 3.4). prod 백업을 비prod 서버에 넣는 것은 **admin**만 할 수 있고 감사 로그(`source.grant`)에 남는다. 비prod 백업을 prod 서버에 넣는 것은 금지다.
+- 시험 서버는 **원본과 다른 env에 둘 수 있다**(예: prod DB백업을 stg의 시험 서버에서 시험). `--source-env prod`를 주면 agent가 그 Job 동안만 controller를 거쳐 원본 DB백업을 읽는다(DESIGN 3.4). prod DB백업을 비prod 서버에 넣는 것은 **admin**만 할 수 있고 감사 로그(`source.grant`)에 남는다. 비prod DB백업을 prod 서버에 넣는 것은 금지다.
 
 ### 한 번 실행
 
@@ -27,9 +27,9 @@ dbactl restore test --host db-stg-restore --source db-stg-01 --engine mysql --wa
 # RTO target 4h0m0s: within
 ```
 
-- 원본의 **가장 최근 성공한 일관 백업**을 controller가 고른다. 특정 백업은 `--backup <id>`로 준다.
+- 원본의 **가장 최근 성공한 일관 DB백업**을 controller가 고른다. 특정 DB백업은 `--backup <id>`로 준다.
 - `--until <RFC 3339>`를 주면 binlog/oplog 적용까지 시험한다(PITR).
-- 걸린 시간은 데이터 받기, 적재, 로그 적용, 복구 뒤 확인(접속·GTID·exporter)까지다. 서비스가 다시 쓸 수 있는 시점까지의 시간이므로 RTO로 본다.
+- 걸린 시간은 데이터 받기, 적재, 로그 적용, DB복구 뒤 확인(접속·GTID·exporter)까지다. 서비스가 다시 쓸 수 있는 시점까지의 시간이므로 RTO로 본다.
 
 ### 주 1회 일정
 
@@ -38,7 +38,7 @@ dbactl schedule create weekly-restore-test-db-stg-01 --type restore_test --env s
   --params '{"engine":"mysql","source_host":"db-stg-01"}' --cron "0 6 * * 0" --window 2h
 ```
 
-- 실행할 때마다 그 시점의 최신 백업을 고른다. 원본에 성공한 백업이 없으면 그 회차는 `skipped`로 기록되고 Slack에 경고가 간다.
+- 실행할 때마다 그 시점의 최신 DB백업을 고른다. 원본에 성공한 DB백업이 없으면 그 회차는 `skipped`로 기록되고 Slack에 경고가 간다.
 - 원본이 여러 대면 원본마다 일정을 하나씩 만든다. 같은 시험 서버를 쓰면 시간대를 겹치지 않게 한다.
 - 다른 env의 원본은 `source_env`를 넣는다. 예: `--params '{"engine":"mysql","source_host":"db-prod-01","source_env":"prod"}'` (일정을 만드는 사람이 admin이어야 한다).
 
@@ -51,7 +51,7 @@ dbactl schedule create weekly-restore-test-db-stg-01 --type restore_test --env s
 | 시험 서버 agent `/metrics` | `dba_restore_duration_seconds{engine,source}`, `dba_restore_rto_target_seconds`, `dba_restore_last_success_timestamp_seconds` |
 | 알림 | `DBARestoreRTOExceeded`(목표 초과, warning), `DBARestoreTestStale`(8일 넘게 성공 없음, warning). 목표 초과는 controller도 Slack으로 보낸다 |
 
-RTO 목표는 DESIGN 8.1 표를 따른다(백업의 원본 데이터 크기 기준). 500GB 이하는 4시간, 1TB 이하는 MySQL 8시간·MongoDB 12시간, 그보다 크면 24시간(best effort)이다.
+RTO 목표는 DESIGN 8.1 표를 따른다(DB백업의 원본 데이터 크기 기준). 500GB 이하는 4시간, 1TB 이하는 MySQL 8시간·MongoDB 12시간, 그보다 크면 24시간(best effort)이다.
 
 **측정값 기록:** 운영 서버의 첫 몇 주 결과(GB/h)로 DESIGN 8.1의 수치를 확정한다. 목표를 계속 넘으면 디스크 처리량, `--threads`, 인덱스 비중을 먼저 보고, 그래도 안 되면 이중화를 검토한다(Q10).
 
@@ -59,24 +59,24 @@ RTO 목표는 DESIGN 8.1 표를 따른다(백업의 원본 데이터 크기 기�
 
 | 상황 | 동작 | 확인 방법 |
 |---|---|---|
-| **controller 중단** (서버·메타DB·네트워크) | agent는 **마지막으로 받은 정책으로 계속 백업**하고(D5) binlog/oplog도 계속 올린다. 백업 기록은 agent의 outbox에 쌓였다가 controller가 돌아오면 1분 안에 전달된다. 1회성 Job, 일정, 보존 주기 삭제는 돌아올 때까지 미뤄진다 | 알림 `DBAAgentControllerDisconnected`, agent `/metrics`의 `dba_agent_controller_connected 0` |
-| **Job 실행 중 agent 재시작** | 그 Job은 `FAILED: agent restarted while the job was in <단계>`로 보고된다(agent_update만 이어서 실행). in-place 복구가 중간에 끊겼다면 기존 데이터는 `*.before-restore-<시각>`에 남아 있다 | `dbactl job get <id>` |
-| **S3 장애** | 백업은 실패로 기록되고 Slack 경고가 간다. binlog/oplog 업로드는 재시도하고, 15분 넘게 밀리면 `DBAPITRLagHigh` | `dbactl backup list --status failed` |
+| **controller 중단** (서버·메타DB·네트워크) | agent는 **마지막으로 받은 정책으로 계속 DB백업**하고(D5) binlog/oplog도 계속 올린다. DB백업 기록은 agent의 outbox에 쌓였다가 controller가 돌아오면 1분 안에 전달된다. 1회성 Job, 일정, 보존 주기 삭제는 돌아올 때까지 미뤄진다 | 알림 `DBAAgentControllerDisconnected`, agent `/metrics`의 `dba_agent_controller_connected 0` |
+| **Job 실행 중 agent 재시작** | 그 Job은 `FAILED: agent restarted while the job was in <단계>`로 보고된다(agent_update만 이어서 실행). in-place DB복구가 중간에 끊겼다면 기존 데이터는 `*.before-restore-<시각>`에 남아 있다 | `dbactl job get <id>` |
+| **S3 장애** | DB백업은 실패로 기록되고 Slack 경고가 간다. binlog/oplog 업로드는 재시도하고, 15분 넘게 밀리면 `DBAPITRLagHigh` | `dbactl backup list --status failed` |
 | **Slack 장애** | 알림은 큐(1000건)에 쌓여 3회 재시도 뒤 버려진다. controller 동작에는 영향이 없다 | controller 로그 |
-| **master key·CA 분실** | controller가 기동을 거부한다. 새 CA를 만들지 않는다. 3절 순서로 키 백업에서 복원한다 | `journalctl -u dba-controller` |
+| **master key·CA 분실** | controller가 기동을 거부한다. 새 CA를 만들지 않는다. 3절 순서로 키 DB백업에서 복원한다 | `journalctl -u dba-controller` |
 | **controller 중단 중 설정 변경** | agent는 설정 사본을 계속 S3에 남긴다. 변경 보고는 outbox(`outbox-config/`)에 쌓였다가 돌아오면 전달되고, 그때 diff와 Slack이 나간다 | `dbactl conf history` |
 
-controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 실제 rpm 환경에서 확인한다. 정책 백업과 binlog 업로드가 이어지는지, controller가 돌아온 뒤 기록이 전달되는지, 실행 중인 Job이 agent 재시작에서 어떻게 보고되는지를 본다.
+controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 실제 rpm 환경에서 확인한다. 정책 DB백업과 binlog 업로드가 이어지는지, controller가 돌아온 뒤 기록이 전달되는지, 실행 중인 Job이 agent 재시작에서 어떻게 보고되는지를 본다.
 
-## 3. master key 복구 연습 (분기 1회)
+## 3. master key DB복구 연습 (분기 1회)
 
-키 백업(`dbactl vault export`)이 없거나 오래되었거나 passphrase를 아무도 모르면, controller를 잃었을 때 **모든 escrow 비밀번호를 풀 수 없다.** 그래서 정기적으로 확인한다.
+키 DB백업(`dbactl vault export`)이 없거나 오래되었거나 passphrase를 아무도 모르면, controller를 잃었을 때 **모든 escrow 비밀번호를 풀 수 없다.** 그래서 정기적으로 확인한다.
 
 ### 운영 영향 없는 점검 (분기 1회)
 
 1. passphrase를 나눠 가진 두 사람이 모인다.
-2. S3의 `controller-keys/`에서 최신 키 백업을 controller 서버의 임시 디렉터리로 받는다.
-3. 다른 디렉터리에 풀어 현재 파일과 같은지 비교한다. 같으면 그 백업으로 지금 controller를 되살릴 수 있다.
+2. S3의 `controller-keys/`에서 최신 키 DB백업을 controller 서버의 임시 디렉터리로 받는다.
+3. 다른 디렉터리에 풀어 현재 파일과 같은지 비교한다. 같으면 그 DB백업으로 지금 controller를 되살릴 수 있다.
 
    ```bash
    d=$(mktemp -d)
@@ -94,7 +94,7 @@ controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 �
 
 실제로 controller를 새로 만드는 절차는 `docs/deploy-controller.md` 10절이다. `test/linux/run.sh ops`(`ops.sh keys`)가 같은 절차를 자동으로 돌린다.
 
-- 키 백업을 만든다.
+- 키 DB백업을 만든다.
 - master key, CA, 메타DB 접속 파일을 모두 없앤다.
 - 복원 전에 기동하면 아무것도 만들지 않고 멈추는지 본다.
 - 틀린 passphrase를 거부하는지 본다.
@@ -104,16 +104,20 @@ controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 �
 
 새 버전을 배포하기 전에 이 시험을 돌린다.
 
-## 4. conf 백업 (웹 메뉴 "파일")
+## 4. 파일백업 (웹 메뉴 "파일백업", `/config`)
 
-**서버별 conf 백업 정책이 켜져 있어야** 자동 사본이 남는다. 새 서버는 기본 꺼짐이고, 0018 마이그레이션 전부터 엔진이 있던 서버는 켜짐으로 옮겨졌다.
+**서버별 파일백업 정책이 켜져 있어야** 자동 사본이 남는다. 새 서버는 기본 꺼짐이고, 0018 마이그레이션 전부터 엔진이 있던 서버는 켜짐으로 옮겨졌다.
 
 ```bash
 dbactl conf policy show                                   # 서버별 정책
 dbactl conf policy set db-prod-01 --on --every 5 --keep-days 400 --keep-min 10
 dbactl conf policy set db-dev-03 --off                    # prod를 끄려면 admin
 dbactl conf policy apply --hosts db-a,db-b --from db-prod-01   # 한 서버 정책을 여러 서버에
-dbactl conf backup run db-prod-01 --note "my.cnf 손보기 전"   # 수동 conf 백업 (Job)
+dbactl conf backup run db-prod-01 --note "my.cnf 손보기 전"   # 수동 파일백업 (Job)
+dbactl conf files --host db-prod-01                            # 파일 목록과 파일별 규칙(RULE)
+dbactl conf policy file db-prod-01 /etc/dba-agent/agent.yaml --off            # 이 파일은 빼기 (prod admin)
+dbactl conf policy file db-prod-01 /etc/mysql/my.cnf --keep-days 1000 --notify warning
+dbactl conf policy file db-prod-01 /etc/mysql/my.cnf --reset                  # 서버 정책으로 돌아감
 dbactl conf backup list | show <id> | delete <id>             # 삭제: prod는 admin
 dbactl conf policy set db-prod-01 --skip datadog-agent        # 이 패키지 파일은 빼기 (prod는 admin)
 dbactl conf policy set db-prod-01 --extra-path /etc/logrotate.d/mysql --extra-key dsn   # 추가 경로·가릴 키 (주면 통째로 바꾼다)
@@ -138,13 +142,13 @@ dbactl conf diff --host db-prod-01 --engine mysql 20261201T031500Z           # �
 dbactl conf diff --host db-prod-01 --engine mysql 20261201T031500Z --unified # 줄 단위
 dbactl conf show --host db-prod-01 --engine mysql                             # 지금 사본
 dbactl conf show --host db-prod-01 --engine mysql 20261205T000000Z            # 그 시각에 유효했던 사본
-dbactl conf show --host db-prod-01 --engine mysql --backup <backup_id>        # 그 백업을 뜰 때의 사본
+dbactl conf show --host db-prod-01 --engine mysql --backup <backup_id>        # 그 DB백업을 뜰 때의 사본
 ```
 
 - **누가 바꿨나:** `BY`가 Job id면 그 Job(install·update·restore·restore_test)이 바꾼 것이다. `hand`는 Job 밖에서 바뀐 것, 즉 **수동 변경**이다. Slack은 **수동 변경만** 알린다(정책 `notify`, 기본 prod warning·그 밖 info). Job 변경을 포함해 모두 감사 로그 `config.changed`에 옵션 diff와 함께 남는다.
-- **복구할 때:** 백업을 다른 서버에 복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 설정을 되돌리는 기능은 없다(2차 `config_apply`). 필요하면 이 사본을 보고 손으로 맞춘다.
+- **DB복구할 때:** DB백업을 다른 서버에 DB복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 설정을 되돌리는 기능은 없다(2차 `config_apply`). 필요하면 이 사본을 보고 손으로 맞춘다.
 - **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 설정 이력을 남기지 않는다.
-- **보존:** 사본은 400일 보관한다. 파일마다 가장 최근 사본과 보존 중인 백업이 가리키는 사본은 지우지 않는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle(400일)이 지우지 않게 한다.
+- **보존:** 사본은 400일 보관한다. 파일마다 가장 최근 사본과 보존 중인 DB백업이 가리키는 사본은 지우지 않는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle(400일)이 지우지 않게 한다.
 - **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, exporter 설정, keyFile. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이도 보지 않는다.
 
 ## 5. 웹 UI
@@ -229,7 +233,7 @@ dbactl change cancel <id>                          # 시작하지 않은 단계�
 
 - 한 서버에 끝나지 않은 변경은 하나만 있을 수 있다.
 - 유지관리 시간에 건 변경은 끝 시각에서 단계별 최소 시간(엔진 30분, 나머지 5분)을 뺀 때까지 시작하지 못하면 취소된다. 다음 날로 넘어가지 않는다.
-- 중지한 exporter·엔진은 재부팅해도 멈춘 채다. 알림·문제 목록·백업 정책 실행에서 빠지므로, 오래 둘 때는 감사 로그(`change.create`)로 누가 왜 멈췄는지 확인한다.
+- 중지한 exporter·엔진은 재부팅해도 멈춘 채다. 알림·문제 목록·백업정책 실행에서 빠지므로, 오래 둘 때는 감사 로그(`change.create`)로 누가 왜 멈췄는지 확인한다.
 - 엔진 삭제는 데이터를 남긴다. 결과의 `kept` 경로를 치우기 전에는 같은 서버에 엔진을 다시 설치할 수 없다.
 
 ### 권장 버전과 자동 마이너 업그레이드
@@ -269,7 +273,7 @@ dbactl rollout cancel <id>                         # 끝나지 않은 서버를 
 - 유지관리 시간에 건 롤아웃은 서버마다 자기 시간에 시작한다. env 순서는 그대로 지켜지므로, dev가 끝나지 않으면 stg는 그날 시간을 놓쳐 만료될 수 있고, 만료도 실패로 보아 나머지를 멈춘다.
 - 끝나지 않은 변경이 있는 서버, 권한이 없는 서버, 할 일이 없거나 막힌 서버는 빠지고 이유가 남는다.
 - 엔진 설치·삭제·중지는 롤아웃으로 하지 않는다. 서버 수정에서 한 대씩 한다.
-- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 웹의 `새 Job`은 backup·restore·restore_test만 만든다. 반복 업데이트는 예약(정책·일정)으로 한다.
+- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 웹의 `새 Job`은 backup·restore·restore_test만 만든다. 반복 업데이트는 예약(백업정책)으로 한다.
 - 감사: `rollout.create`, `rollout.cancel`, `rollout.succeeded`·`rollout.failed`(실패면 알림), 서버마다 `change.create`.
 
 ### datadog-agent

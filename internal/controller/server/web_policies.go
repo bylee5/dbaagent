@@ -237,7 +237,7 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 		for _, row := range v.Policies {
 			if row.Key == edit && row.CanEdit {
 				v.Form = &policyForm{BackupPolicy: row.BackupPolicy, Stored: !row.Builtin,
-					Title:    fmt.Sprintf("백업 설정 · %s %s", row.Hostname, row.Engine),
+					Title:    fmt.Sprintf("백업정책 · %s %s", row.Hostname, row.Engine),
 					AdminOff: row.Env == api.EnvProd && !o.can(row.Env, api.RoleAdmin),
 					Physical: row.Engine == api.EngineMySQL}
 				for _, a := range agents {

@@ -32,7 +32,57 @@ func (s *Server) effectiveConfPolicy(ctx context.Context, env api.Env, host stri
 	return p, err
 }
 
+// maxConfFileRules bounds the per-file rules of a server (a glob may name many files).
+const maxConfFileRules = 500
+
+// normConfFileRules drops the rules that change nothing and sorts the rest by path.
+func normConfFileRules(rs []api.ConfFileRule) []api.ConfFileRule {
+	var out []api.ConfFileRule
+	for _, r := range rs {
+		r.Path = strings.TrimSpace(r.Path)
+		if !r.Empty() {
+			out = append(out, r)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+func validConfNotify(n string) bool {
+	switch n {
+	case api.ConfNotifyDefault, api.ConfNotifyOff, api.ConfNotifyInfo, api.ConfNotifyWarning:
+		return true
+	}
+	return false
+}
+
+func validConfFileRules(rs []api.ConfFileRule) error {
+	if len(rs) > maxConfFileRules {
+		return fmt.Errorf("files: at most %d rules", maxConfFileRules)
+	}
+	seen := map[string]bool{}
+	for _, r := range rs {
+		switch {
+		case !strings.HasPrefix(r.Path, "/") || len(r.Path) > 500 || strings.ContainsAny(r.Path, "\n\t"):
+			return fmt.Errorf("files: %q: an absolute path of at most 500 characters", r.Path)
+		case seen[r.Path]:
+			return fmt.Errorf("files: %s: two rules", r.Path)
+		case !validConfNotify(r.Notify):
+			return fmt.Errorf("files: %s: notify must be empty (the server's), off, info or warning", r.Path)
+		case r.KeepDays < 0 || r.KeepDays > 3650:
+			return fmt.Errorf("files: %s: keep_days must be 0 (the server's) or 1..3650", r.Path)
+		case r.KeepMin < 0 || r.KeepMin > 1000:
+			return fmt.Errorf("files: %s: keep_min must be 0 (the server's) or 1..1000", r.Path)
+		}
+		seen[r.Path] = true
+	}
+	return nil
+}
+
 func validConfPolicy(p api.ConfPolicy) error {
+	if err := validConfFileRules(p.Files); err != nil {
+		return err
+	}
 	switch {
 	case !p.Env.Valid():
 		return fmt.Errorf("invalid env %q", p.Env)
@@ -65,11 +115,10 @@ func validConfPolicy(p api.ConfPolicy) error {
 			return fmt.Errorf("extra_keys: %q: a key fragment of 1..64 characters, no spaces, = or :", k)
 		}
 	}
-	switch p.Notify {
-	case api.ConfNotifyDefault, api.ConfNotifyOff, api.ConfNotifyInfo, api.ConfNotifyWarning:
-		return nil
+	if !validConfNotify(p.Notify) {
+		return errors.New("notify must be empty (default), off, info or warning")
 	}
-	return errors.New("notify must be empty (default), off, info or warning")
+	return nil
 }
 
 // confPolicyRole is the role a policy change needs: operator, admin to turn it off in prod.
@@ -82,6 +131,11 @@ func confPolicyRole(env api.Env, old, p api.ConfPolicy) api.Role {
 	}
 	for _, o := range p.Off { // fewer files watched (docs/conf-backup-redesign.md 5.3)
 		if !slices.Contains(old.Off, o) {
+			return api.RoleAdmin
+		}
+	}
+	for _, r := range p.Files { // a file turned off (5.5)
+		if r.Off && !old.FileOff(r.Path) {
 			return api.RoleAdmin
 		}
 	}
@@ -151,6 +205,7 @@ func (s *Server) putConfPolicy(ctx context.Context, o operator, p api.ConfPolicy
 		return p, http.StatusBadRequest, fmt.Errorf("%s is in %s, not %s", p.Hostname, a.Env, p.Env)
 	}
 	p.Builtin = false
+	p.Files = normConfFileRules(p.Files)
 	if err := validConfPolicy(p); err != nil {
 		return p, http.StatusBadRequest, err
 	}
@@ -159,8 +214,8 @@ func (s *Server) putConfPolicy(ctx context.Context, o operator, p api.ConfPolicy
 		return p, http.StatusInternalServerError, err
 	}
 	if need := confPolicyRole(a.Env, old, p); !o.can(a.Env, need) {
-		return p, http.StatusForbidden, fmt.Errorf("%s role required in %s to change the conf backup of %s%s", need, a.Env, a.Hostname,
-			map[bool]string{true: " (turning it off)", false: ""}[need == api.RoleAdmin])
+		return p, http.StatusForbidden, fmt.Errorf("%s role required in %s to change the file backup of %s%s", need, a.Env, a.Hostname,
+			map[bool]string{true: " (turning it or a file off)", false: ""}[need == api.RoleAdmin])
 	}
 	p.UpdatedBy, p.UpdatedAt = o.User, s.now()
 	if err := s.store.PutConfPolicy(ctx, p); err != nil {
@@ -184,11 +239,11 @@ func (s *Server) handlePutConfPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, got)
 }
 
-// confPolicyFields are the fields an apply sets when it names none; off, extra_paths and
-// extra_keys replace the servers' lists only when named.
+// confPolicyFields are the fields an apply sets when it names none; off, extra_paths,
+// extra_keys and files replace the servers' lists only when named.
 var (
 	confPolicyFields    = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify"}
-	confPolicyAllFields = append(slices.Clone(confPolicyFields), "off", "extra_paths", "extra_keys")
+	confPolicyAllFields = append(slices.Clone(confPolicyFields), "off", "extra_paths", "extra_keys", "files")
 )
 
 // handleApplyConfPolicy: POST /v1/conf-policies/apply sets some fields on several servers. Every
@@ -245,8 +300,11 @@ func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
 				p.ExtraPaths = req.Policy.ExtraPaths
 			case "extra_keys":
 				p.ExtraKeys = req.Policy.ExtraKeys
+			case "files":
+				p.Files = req.Policy.Files
 			}
 		}
+		p.Files = normConfFileRules(p.Files)
 		if err := validConfPolicy(p); err != nil {
 			writeErr(w, http.StatusBadRequest, h+": "+err.Error())
 			return
@@ -270,7 +328,7 @@ func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 // errNoConfNote refuses a manual conf backup without a note.
-var errNoConfNote = errors.New("note is required: say why the conf backup is taken")
+var errNoConfNote = errors.New("note is required: say why the file backup is taken")
 
 // handleCreateConfBackup: POST /v1/conf/backups takes a manual conf backup of a server: a
 // conf_set and the conf_backup job that copies every watched file into it.
@@ -296,7 +354,7 @@ func (s *Server) handleCreateConfBackup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !o.can(a.Env, api.RoleOperator) {
-		writeErr(w, http.StatusForbidden, fmt.Sprintf("operator role required in %s for a conf backup", a.Env))
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("operator role required in %s for a file backup", a.Env))
 		return
 	}
 	now := s.now()
@@ -366,7 +424,7 @@ func (s *Server) handleListConfBackups(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetConfBackup(w http.ResponseWriter, r *http.Request) {
 	cs, err := s.store.GetConfSet(r.Context(), r.PathValue("id"))
 	if err != nil || !opFrom(r).can(cs.Env, api.RoleViewer) {
-		writeErr(w, http.StatusNotFound, "no such conf backup")
+		writeErr(w, http.StatusNotFound, "no such file backup")
 		return
 	}
 	if cs, err = s.withCopies(r.Context(), cs); err != nil {
@@ -391,11 +449,11 @@ func (s *Server) handleDeleteConfBackup(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	cs, err := s.store.GetConfSet(ctx, r.PathValue("id"))
 	if err != nil || !o.can(cs.Env, api.RoleViewer) {
-		writeErr(w, http.StatusNotFound, "no such conf backup")
+		writeErr(w, http.StatusNotFound, "no such file backup")
 		return
 	}
 	if need := confDeleteRole(cs.Env); !o.can(cs.Env, need) {
-		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s to delete a conf backup", need, cs.Env))
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s to delete a file backup", need, cs.Env))
 		return
 	}
 	if cs.DeletedAt != nil {
@@ -468,6 +526,15 @@ func (s *Server) handleListConfFiles(w http.ResponseWriter, r *http.Request) {
 		f.Copies++
 	}
 	if a.Inventory != nil {
+		for _, t := range a.Inventory.ConfFiles { // what the agent can copy (5.5)
+			f := byPath[t.Path]
+			if f == nil {
+				f = &api.ConfFile{Package: t.Package, Path: t.Path, Engine: t.Engine}
+				byPath[t.Path] = f
+				out = append(out, f)
+			}
+			f.Format, f.Reported, f.Missing = t.Format, true, t.Missing
+		}
 		for _, in := range a.Inventory.Instances {
 			found := false
 			for _, f := range out {
@@ -475,6 +542,13 @@ func (s *Server) handleListConfFiles(w http.ResponseWriter, r *http.Request) {
 			}
 			if !found && configfile.Name(in.Engine) != "" {
 				out = append(out, &api.ConfFile{Package: in.Engine, Engine: in.Engine})
+			}
+		}
+	}
+	if pol, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname); err == nil {
+		for _, f := range out {
+			if f.Path != "" {
+				f.Rule = pol.Rule(f.Path)
 			}
 		}
 	}

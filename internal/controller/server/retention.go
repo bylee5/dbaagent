@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/retention"
@@ -286,6 +287,17 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 			}
 		}
 		rule := retention.ConfigRule{Days: pol.KeepDays, Min: pol.KeepMin}
+		// a file with its own retention (docs/conf-backup-redesign.md 5.5), by its prefix
+		fileRule := map[string]retention.ConfigRule{}
+		for _, fr := range pol.Files {
+			if fr.KeepDays == 0 && fr.KeepMin == 0 {
+				continue
+			}
+			days, keepMin := pol.KeepOf(fr.Path)
+			for _, fp := range confPrefixesOf(a, fr.Path) {
+				fileRule[fp] = retention.ConfigRule{Days: days, Min: keepMin}
+			}
+		}
 		// every file of the host: the engines' under their old prefixes, the others under conf/
 		files := map[string][]retention.Object{}
 		for _, prefix := range []string{configfile.Prefix(string(a.Env), a.Hostname, api.EngineMySQL),
@@ -309,6 +321,10 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		}
 		sort.Strings(prefixes)
 		for _, fp := range prefixes {
+			rule := rule
+			if fr, ok := fileRule[fp]; ok {
+				rule = fr
+			}
 			doomed := retention.ConfigHistory(files[fp], rule, s.now(), referenced, special)
 			if len(doomed) == 0 {
 				continue
@@ -329,4 +345,32 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+// confPrefixesOf are the bucket prefixes the copies of the file at path may be under on a host:
+// an engine's server file under its engine's old prefix (the engine known from the agent's
+// report or the catalog), any other file under conf/<package>/ (any package: the path names it).
+func confPrefixesOf(a api.Agent, path string) []string {
+	env, host := string(a.Env), a.Hostname
+	engine := ""
+	if a.Inventory != nil {
+		for _, t := range a.Inventory.ConfFiles {
+			if t.Path == path {
+				engine = t.Engine
+			}
+		}
+	}
+	for _, cf := range catalog.ConfFiles {
+		if engine == "" && cf.Engine != "" && cf.Path == path {
+			engine = cf.Engine
+		}
+	}
+	if engine != "" {
+		return []string{configfile.Prefix(env, host, engine)}
+	}
+	var out []string
+	for _, pkg := range append(catalog.ConfPackages(), catalog.ExtraPackage) {
+		out = append(out, configfile.FilePrefix(env, host, pkg, path, ""))
+	}
+	return out
 }

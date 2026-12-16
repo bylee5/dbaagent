@@ -42,9 +42,9 @@
         <div class="card-links"><a href="{{.ProblemURL}}">문제 보기</a><a href="/audit">감사 로그 →</a></div>
       </section>
       <section class="card-s">
-        <div class="card-top"><svg width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="백업 정상 {{.BackupN}}대 중 {{.BackupOK}}대" class="donut"><circle cx="18" cy="18" r="14" class="donut-bg"/><circle cx="18" cy="18" r="14" class="donut-fg" stroke-dasharray="{{.DonutDash}}" transform="rotate(-90 18 18)"/></svg>
-          <div><div class="b">백업 정상 {{.BackupOK}} / {{.BackupN}}대 · 복구 시험 통과 {{.Verified}}대</div><div class="muted small">{{if .BackupNote}}{{.BackupNote}}{{else}}26시간 안에 모두 성공{{end}}</div></div></div>
-        <div class="card-links"><a href="/backups">백업 보기</a><a href="/policies">백업 정책 →</a></div>
+        <div class="card-top"><svg width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="DB백업 정상 {{.BackupN}}대 중 {{.BackupOK}}대" class="donut"><circle cx="18" cy="18" r="14" class="donut-bg"/><circle cx="18" cy="18" r="14" class="donut-fg" stroke-dasharray="{{.DonutDash}}" transform="rotate(-90 18 18)"/></svg>
+          <div><div class="b">DB백업 정상 {{.BackupOK}} / {{.BackupN}}대 · DB복구 시험 통과 {{.Verified}}대</div><div class="muted small">{{if .BackupNote}}{{.BackupNote}}{{else}}26시간 안에 모두 성공{{end}}</div></div></div>
+        <div class="card-links"><a href="/backups">DB백업 보기</a><a href="/policies">백업정책 →</a></div>
       </section>
     </div>
     <div class="search">
@@ -68,7 +68,7 @@
         {{if .CanOperate}}
         <button type="button" class="btn primary sm" data-bulk="agent_update" disabled>agent 업데이트</button>
         <button type="button" class="btn sm" data-bulk="update" disabled>엔진 업데이트</button>
-        <button type="button" class="btn sm" data-bulk="backup" disabled>백업 실행</button>
+        <button type="button" class="btn sm" data-bulk="backup" disabled>DB백업 실행</button>
         <button type="button" class="linkbtn muted" data-clear-selection>선택 해제</button>
         {{end}}
         <span class="bar-right"><a href="{{.CSVURL}}">CSV 내려받기</a>{{if not .Packages}}<button type="button" class="linkbtn" data-columns>열 고르기</button>{{end}}</span>
@@ -78,7 +78,7 @@
         <label><input type="checkbox" value="agent" checked> agent</label>
         <label><input type="checkbox" value="status" checked> 상태·기능</label>
         <label><input type="checkbox" value="avail" checked> 설치 가능</label>
-        <label><input type="checkbox" value="backup" checked> 마지막 백업</label>
+        <label><input type="checkbox" value="backup" checked> 마지막 DB백업</label>
         <label><input type="checkbox" value="job" checked> Job</label>
       </div>
       <div class="scroll" id="server-table" data-live="10">
@@ -92,7 +92,7 @@
           <th scope="col" data-col="agent">agent</th>
           <th scope="col" data-col="status">상태·기능</th>
           <th scope="col" data-col="avail">설치 가능</th>
-          <th scope="col" data-col="backup">마지막 백업</th>
+          <th scope="col" data-col="backup">마지막 DB백업</th>
           <th scope="col" data-col="job">Job</th>
         </tr></thead>
         {{range .Groups}}

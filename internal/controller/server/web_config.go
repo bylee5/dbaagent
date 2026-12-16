@@ -103,7 +103,7 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		v.Hosts = append(v.Hosts, hostLink{Host: a.Hostname, Env: a.Env, On: a.Hostname == v.Host})
 	}
 	if v.Host == "" {
-		v.Error = "conf 파일을 보관하는 서버가 없습니다."
+		v.Error = "설정 파일을 보관하는 서버가 없습니다."
 		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
 		return
 	}
@@ -133,7 +133,7 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		v.Files = append(v.Files, fl)
 	}
 	if v.Engine == "" && v.Path == "" {
-		v.Error = "이 서버에는 아직 conf 사본이 없습니다."
+		v.Error = "이 서버에는 아직 파일 사본이 없습니다."
 		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
 		return
 	}
@@ -186,15 +186,15 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		row := configRow{ConfigEntry: e}
 		switch {
 		case e.Kind == api.ConfManual:
-			row.Who, row.WhoClass = "수동 conf 백업", "run"
+			row.Who, row.WhoClass = "수동 파일백업", "run"
 		case e.Kind == api.ConfBackup:
-			row.Who = "백업 때 사본"
+			row.Who = "DB백업 때 사본"
 		case e.JobID != "":
 			row.Who, row.JobType = "Job", jobType[e.JobID]
 		case e.Change == api.ConfigInitial:
 			row.Who = "처음 확인"
 		default:
-			row.Who, row.WhoClass = "손 수정", "warn"
+			row.Who, row.WhoClass = "직접 수정", "warn"
 		}
 		switch {
 		case i == len(hist)-1 && v.HiddenEntries == 0:

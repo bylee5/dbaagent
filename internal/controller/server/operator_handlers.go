@@ -231,7 +231,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Type == policy.JobConfBackup {
-		writeErr(w, http.StatusBadRequest, "a conf backup is taken with POST /v1/conf/backups (dbactl conf backup run)")
+		writeErr(w, http.StatusBadRequest, "a file backup is taken with POST /v1/conf/backups (dbactl conf backup run)")
 		return
 	}
 	if req.NotBefore != nil && req.NotAfter != nil && !req.NotAfter.After(*req.NotBefore) {

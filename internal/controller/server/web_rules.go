@@ -32,7 +32,7 @@ func webRules(o operator) string {
 		r := webRule{Role: req.MinRole, Confirm: req.NeedConfirm}
 		switch {
 		case errors.Is(err, policy.ErrForbidden):
-			r.Err = "prod에는 다른 env의 데이터를 복구할 수 없습니다"
+			r.Err = "prod에는 다른 env의 데이터를 DB복구할 수 없습니다"
 		case err != nil:
 			r.Err = err.Error()
 		default:

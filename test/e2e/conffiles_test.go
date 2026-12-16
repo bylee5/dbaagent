@@ -190,4 +190,94 @@ func TestConfFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("per-file rules", func(t *testing.T) {
+		const agentYAML = "/etc/dba-agent/agent.yaml"
+		if err := ag.PutInventory(e.ctx, api.Inventory{Instances: []api.Instance{{Engine: api.EngineMySQL, Managed: true}},
+			ConfFiles: []api.ConfTarget{{Package: "mysqld-exporter", Path: envFile, Format: catalog.FormatEnv},
+				{Package: "dba-agent", Path: agentYAML, Format: catalog.FormatYAML},
+				{Package: catalog.ExtraPackage, Path: textFile, Format: catalog.FormatText}}}); err != nil {
+			t.Fatal(err)
+		}
+		rules := []api.ConfFileRule{{Path: envFile, Notify: api.ConfNotifyOff, KeepDays: 3650, KeepMin: 50}, {Path: textFile, Off: true},
+			{Path: "/etc/nothing"}} // a rule that changes nothing is dropped
+		got, err := e.op.ApplyConfPolicy(e.ctx, api.ConfPolicyApply{Hosts: []string{"db-f"}, Fields: []string{"files"}, Policy: api.ConfPolicy{Files: rules}})
+		if err != nil || len(got[0].Files) != 2 || got[0].Files[1].Path != envFile || !got[0].Enabled {
+			t.Fatalf("%+v %v", got, err)
+		}
+		if p, _ := ag.ConfPolicy(e.ctx); !p.FileOff(textFile) || p.FileOff(envFile) {
+			t.Fatalf("agent view %+v", p)
+		}
+		for _, bad := range [][]api.ConfFileRule{{{Path: "relative", Off: true}}, {{Path: envFile, Notify: "loud"}}, {{Path: envFile, KeepDays: 9999}}} {
+			req := api.ConfPolicyApply{Hosts: []string{"db-f"}, Fields: []string{"files"}, Policy: api.ConfPolicy{Files: bad}}
+			if _, err := e.op.ApplyConfPolicy(e.ctx, req); status(err) != http.StatusBadRequest {
+				t.Fatalf("%+v: %v", bad, err)
+			}
+		}
+
+		// the list: the agent's files, those without copies too, with their rules
+		fs, err := e.op.ListConfFiles(e.ctx, "db-f")
+		if err != nil {
+			t.Fatal(err)
+		}
+		byPath := map[string]api.ConfFile{}
+		for _, f := range fs {
+			byPath[f.Path] = f
+		}
+		if f := byPath[agentYAML]; !f.Reported || f.Copies != 0 || f.Format != catalog.FormatYAML || !f.Rule.Empty() {
+			t.Fatalf("agent.yaml %+v", f)
+		}
+		if f := byPath[envFile]; f.Rule.Notify != api.ConfNotifyOff || f.Rule.KeepMin != 50 || f.Copies == 0 {
+			t.Fatalf("env %+v", f)
+		}
+		if !byPath[textFile].Rule.Off {
+			t.Fatalf("text %+v", byPath[textFile])
+		}
+
+		// the file's notify level: off for the env file, the server's for agent.yaml
+		before := len(e.alerts.all())
+		k := put("mysqld-exporter", envFile, catalog.FormatEnv, "OPTS=--collect.d\n", api.ConfigModified, envKeys[len(envKeys)-1], t0.Add(5*time.Minute))
+		envKeys = append(envKeys, k)
+		put("dba-agent", agentYAML, catalog.FormatYAML, "log_level: debug\n", api.ConfigModified, "", t0.Add(5*time.Minute))
+		e.alerts.wait(t, agentYAML)
+		for _, ev := range e.alerts.all()[before:] {
+			if strings.Contains(ev.Text, envFile) {
+				t.Fatalf("the env file's notify is off: %+v", ev)
+			}
+		}
+
+		// the file's retention: 3650 days, at least 50, so its old copies stay
+		envKeys = append(envKeys, put("mysqld-exporter", envFile, catalog.FormatEnv, "OPTS=--collect.e\n", api.ConfigModified, k, t0.Add(6*time.Minute)))
+		st, err := e.srv.RetentionPass(e.ctx)
+		if err != nil || st.ConfigObjects != 0 {
+			t.Fatalf("%+v %v", st, err)
+		}
+		for _, k := range envKeys[1:] {
+			if _, ok := s3.Get("dba-backups", k); !ok {
+				t.Fatalf("%s: the file's own retention keeps it", k)
+			}
+		}
+		// back to the server's: 1 day, at least 1
+		if _, err := e.op.ApplyConfPolicy(e.ctx, api.ConfPolicyApply{Hosts: []string{"db-f"}, Fields: []string{"files"},
+			Policy: api.ConfPolicy{Files: []api.ConfFileRule{{Path: textFile, Off: true}}}}); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := e.srv.RetentionPass(e.ctx); err != nil || st.ConfigObjects != 2 {
+			t.Fatalf("server's retention %+v %v", st, err)
+		}
+
+		// web: the server's per-file page
+		base := e.startWeb(t)
+		w := e.newWebClient(t, base)
+		u, _ := url.Parse(base)
+		w.c.Jar.SetCookies(u, []*http.Cookie{{Name: "dba_session", Value: webSessionFor(t, e, "tester"), Path: "/"}})
+		w.get("/config?tab=policy&edit=db-f")
+		w.expect(200, "/config", "파일별 정책")
+		if !strings.Contains(w.body, agentYAML) || !strings.Contains(w.body, `data-path="`+textFile+`" data-was="off"`) {
+			t.Fatalf("%.4000s", w.body)
+		}
+		w.get("/config?tab=policy")
+		w.expect(200, "/config", "뺀 파일 1개")
+		w.get("/config?tab=policy&edit=nope")
+		w.expect(200, "/config", "nope")
+	})
 }

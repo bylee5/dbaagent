@@ -558,6 +558,19 @@ type Inventory struct {
 	// OldDirs are the data directories restores moved aside (*.before-restore-*), to delete
 	// with restore_cleanup when no longer needed (docs/backup-redesign.md 10).
 	OldDirs []OldDir `json:"old_dirs,omitempty"`
+	// ConfFiles are the files the agent can file-back up (docs/conf-backup-redesign.md 5.5): the
+	// managed engines' and the installed packages' catalog files and the policy's extra paths,
+	// whatever the policy turns off.
+	ConfFiles []ConfTarget `json:"conf_files,omitempty"`
+}
+
+// ConfTarget is a file an agent can file-back up.
+type ConfTarget struct {
+	Package string `json:"package"`
+	Path    string `json:"path"`
+	Engine  string `json:"engine,omitempty"`
+	Format  string `json:"format"`
+	Missing bool   `json:"missing,omitempty"` // not on the disk now
 }
 
 // OldDir is a directory a restore moved aside.
@@ -1290,6 +1303,13 @@ type ConfFile struct {
 	Last    time.Time `json:"last"`
 	Change  string    `json:"change"` // of the last copy
 	Deleted bool      `json:"deleted,omitempty"`
+	// What the agent reports it can copy (Inventory.ConfFiles): Format, and Missing when the file
+	// is a catalog path not on the disk. Reported is false for a file known from copies only.
+	Format   string `json:"format,omitempty"`
+	Reported bool   `json:"reported,omitempty"`
+	Missing  bool   `json:"missing,omitempty"`
+	// Rule is the server policy's rule of this file (zero: the server's settings).
+	Rule ConfFileRule `json:"rule"`
 }
 
 // ConfigDiff compares two copies.
@@ -1338,11 +1358,62 @@ type ConfPolicy struct {
 	// Off are the packages whose files are not watched (docs/conf-backup-redesign.md 5.1).
 	Off []string `json:"off,omitempty"`
 	// ExtraPaths are more files or globs under /etc/ (3.2); ExtraKeys more key fragments to mask.
-	ExtraPaths []string  `json:"extra_paths,omitempty"`
-	ExtraKeys  []string  `json:"extra_keys,omitempty"`
-	UpdatedBy  string    `json:"updated_by,omitempty"`
-	UpdatedAt  time.Time `json:"updated_at,omitempty"`
-	Builtin    bool      `json:"builtin,omitempty"` // never set: the default
+	ExtraPaths []string `json:"extra_paths,omitempty"`
+	ExtraKeys  []string `json:"extra_keys,omitempty"`
+	// Files are the rules of single files (docs/conf-backup-redesign.md 5.5): a file turned off,
+	// or its own notify level and retention. A file without a rule follows the server's policy.
+	Files     []ConfFileRule `json:"files,omitempty"`
+	UpdatedBy string         `json:"updated_by,omitempty"`
+	UpdatedAt time.Time      `json:"updated_at,omitempty"`
+	Builtin   bool           `json:"builtin,omitempty"` // never set: the default
+}
+
+// ConfFileRule is the policy of one file (by absolute path) where it differs from the server's.
+type ConfFileRule struct {
+	Path     string `json:"path"`
+	Off      bool   `json:"off,omitempty"`       // not copied: no automatic or manual file backups
+	Notify   string `json:"notify,omitempty"`    // ConfNotify*; "" the server's
+	KeepDays int    `json:"keep_days,omitempty"` // 0 the server's
+	KeepMin  int    `json:"keep_min,omitempty"`  // 0 the server's
+}
+
+// Empty says the rule changes nothing.
+func (r ConfFileRule) Empty() bool {
+	return !r.Off && r.Notify == "" && r.KeepDays == 0 && r.KeepMin == 0
+}
+
+// Rule is the rule of the file at path (the zero rule when it has none).
+func (p ConfPolicy) Rule(path string) ConfFileRule {
+	for _, r := range p.Files {
+		if r.Path == path {
+			return r
+		}
+	}
+	return ConfFileRule{Path: path}
+}
+
+// FileOff says the file at path is not copied.
+func (p ConfPolicy) FileOff(path string) bool { return p.Rule(path).Off }
+
+// NotifyOf is the notify level of a change to the file at path.
+func (p ConfPolicy) NotifyOf(path string) string {
+	if r := p.Rule(path); r.Notify != "" {
+		return r.Notify
+	}
+	return p.Notify
+}
+
+// KeepOf is the retention of the automatic copies of the file at path.
+func (p ConfPolicy) KeepOf(path string) (days, keepMin int) {
+	r := p.Rule(path)
+	days, keepMin = p.KeepDays, p.KeepMin
+	if r.KeepDays > 0 {
+		days = r.KeepDays
+	}
+	if r.KeepMin > 0 {
+		keepMin = r.KeepMin
+	}
+	return days, keepMin
 }
 
 // DefaultConfPolicy is the policy of a server nobody has set: off.

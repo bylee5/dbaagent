@@ -14,15 +14,30 @@ import (
 
 // ---------- conf backup (docs/conf-backup-redesign.md) ----------
 
-const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, updated_by, updated_at"
+const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, file_rules, updated_by, updated_at"
 
 func scanConfPolicy(sc scanner) (api.ConfPolicy, error) {
 	var p api.ConfPolicy
-	var off, paths, keys sql.NullString
-	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &off, &paths, &keys, &p.UpdatedBy, &p.UpdatedAt)
+	var off, paths, keys, rules sql.NullString
+	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &off, &paths, &keys, &rules, &p.UpdatedBy, &p.UpdatedAt)
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	p.Off, p.ExtraPaths, p.ExtraKeys = strList(off), strList(paths), strList(keys)
+	if rules.Valid && rules.String != "" {
+		_ = json.Unmarshal([]byte(rules.String), &p.Files)
+	}
+	if len(p.Files) == 0 {
+		p.Files = nil
+	}
 	return p, err
+}
+
+// rulesStr keeps the file rules as a JSON array; none is NULL.
+func rulesStr(rs []api.ConfFileRule) any {
+	if len(rs) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(rs)
+	return string(b)
 }
 
 // strList and listStr keep a string list as a JSON array; an empty list is NULL.
@@ -46,12 +61,13 @@ func listStr(xs []string) any {
 }
 
 func (m *MySQL) PutConfPolicy(ctx context.Context, p api.ConfPolicy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE env=VALUES(env), enabled=VALUES(enabled), interval_min=VALUES(interval_min),
 		keep_days=VALUES(keep_days), keep_min=VALUES(keep_min), notify=VALUES(notify), off_packages=VALUES(off_packages),
-		extra_paths=VALUES(extra_paths), extra_keys=VALUES(extra_keys), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
+		extra_paths=VALUES(extra_paths), extra_keys=VALUES(extra_keys), file_rules=VALUES(file_rules),
+		updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
 		p.Hostname, string(p.Env), p.Enabled, p.IntervalMin, p.KeepDays, p.KeepMin, p.Notify,
-		listStr(p.Off), listStr(p.ExtraPaths), listStr(p.ExtraKeys), p.UpdatedBy, ut(p.UpdatedAt))
+		listStr(p.Off), listStr(p.ExtraPaths), listStr(p.ExtraKeys), rulesStr(p.Files), p.UpdatedBy, ut(p.UpdatedAt))
 	return mapErr(err)
 }
 
@@ -223,7 +239,7 @@ func (m *MySQL) MarkConfSetDeleted(ctx context.Context, id, by string, at time.T
 		if _, err := m.GetConfSet(ctx, id); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: conf backup %s is deleted already", ErrConflict, id)
+		return fmt.Errorf("%w: file backup %s is deleted already", ErrConflict, id)
 	}
 	return nil
 }

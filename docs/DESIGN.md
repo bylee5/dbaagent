@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.31 (2026-12-16)
+- 상태: 초안 v0.5.32 (2026-12-16)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.32 | **파일별 정책, 용어 "파일백업"(메뉴 "파일" → "파일백업")**([conf-backup-redesign.md](conf-backup-redesign.md) 5.5, 14.3, D9·D10). 서버 정책 안에서 파일마다 백업 켜기/끄기·직접 수정 알림·보존(기간·최소 개수)을 정한다(`conf_policies.file_rules`, 마이그레이션 0020). agent가 인벤토리 `conf_files`로 후보 파일(정책이 끈 것·사본 없는 것 포함)을 보고한다. 화면: 정책 탭 `파일별…`(`/config?tab=policy&edit=`), 서버 카드 "백업 N / M개". dbactl `conf policy file`, `conf files`에 RULE 열. prod에서 파일을 빼려면 admin. 기능 이름 "conf 백업" → **"파일백업"**, "손 수정" → **"직접 수정"**, "백업" → **"DB백업"**, "복구" → **"DB복구"**, 메뉴 "정책·일정"(백업 설정·일정) → **"백업정책"**(화면·문서·도움말·점검 메시지; 명령·API·Job 이름·URL은 그대로) |
 | v0.5.31 | **conf 백업 재설계 2단계**([conf-backup-redesign.md](conf-backup-redesign.md) 14.2). **대상 확장**: `catalog.ConfFiles`가 설치된 패키지(exporter 셋, datadog, dba-agent, prometheus, alertmanager, grafana)의 conf 파일을 glob으로 정한다. 파일 식별은 절대 경로, 엔진 파일은 옛 S3 경로 그대로, 그 밖은 `conf/<package>/<path>/`. **형식별 파서·가리기**: ini·yaml·env·text, 항목별 비밀 조각(기본 password·secret·token·api_key), text는 가리지 않고 줄 diff만. **정책 항목**: `off`(패키지 빼기, prod 더하기 admin)·`extra_paths`(`/etc/` 아래, 비밀 파일 거부)·`extra_keys`, 마이그레이션 0019. **Job 귀속**: 모든 Job이 건드리는 패키지를 묶고 끝나면 다시 비교. **Slack**: 손 수정을 서버별 1분 묶음. **DB 백업 `conf_set`**: manifest에 엔진·exporter 파일 사본 키, 보존이 지우지 않는다. 화면: 파일 목록(칩), 정책에 빼기·추가 경로·추가 키, 서버 상세 "파일 N개". API `GET /v1/conf/files`, `path` 인자. CLI `dbactl conf files`, `--path`, `conf policy set --skip --extra-path --extra-key` |
 | v0.5.30 | **새 Job 화면 없앰**([webui.md](webui.md) 6.3): 수동 백업은 백업 화면의 `/backups/new`, 복구·복구 시험은 복구 화면에서만 만든다. Job 메뉴는 목록·상세·취소. 예전 `/jobs/new` 주소는 해당 화면으로 넘긴다. **복구 사전 확인 강제**: `POST /v1/jobs`가 restore·restore_test를 만들 때 `POST /v1/restores/plan`과 같은 확인을 돌려 오류면 400 |
 | v0.5.29 | **conf 백업 재설계 1단계**([conf-backup-redesign.md](conf-backup-redesign.md) 14). 메뉴 "설정 이력" → "conf 백업"(이후 "파일"로 바꿈, 탭: 자동 이력·수동 conf 백업·정책). **서버별 conf 백업 정책**(`conf_policies`: 켬·끔, 주기 1~60분, 보존 `keep_days`·`keep_min`, 알림): 기본 꺼짐, 마이그레이션 0018이 엔진이 있는 기존 서버를 켜짐으로 옮긴다. agent는 1분마다 정책을 받아 꺼져 있으면 감시를 멈춘다. agent.yaml `config_every`는 실험용 덮어쓰기로만 남는다(기본 0 = 정책). **수동 conf 백업**(`POST /v1/conf/backups`, `conf_backup` Job, 메모, 보존 없음, 삭제는 dev·stg operator·prod admin). **정책이 꺼진 서버의 DB 백업**은 그때 엔진 conf 사본(`backup`)을 남겨 manifest `config_key`가 비지 않는다. 사본마다 `conf_copies` 행. 보존은 파일마다 기간 + 최소 개수, 수동·백업 사본은 참조되는 동안만. **Slack은 손 수정만** 보낸다(Job 변경은 감사 로그만). dbactl `conf`(별칭 `config`) `policy`·`backup`. 메타DB 0018 |
@@ -54,23 +55,23 @@
 | D2 | 외부 관리 사이트가 없으므로 **dba-controller + dbactl CLI**를 만든다. 웹 UI는 1차 마지막 단계(M7)에 controller 위에 붙인다 | CLI로 먼저 기능을 완성하고, 웹 UI는 같은 운영자 API·권한 모델을 쓴다 |
 | D3 | 패키지는 **rpmbuilder 규칙과 S3 레이아웃을 그대로** 따른다 | 별도 저장소 규약을 만들지 않음 |
 | D4 | agent가 controller로 **나가는 연결만** 쓴다. REST + long-poll | 인바운드 포트는 exporter용뿐 |
-| D5 | 반복 백업은 **agent가 직접 실행**한다(정책은 controller가 배포). 1회성 작업은 **controller가 예약** | controller 장애와 무관하게 백업 수행 |
-| D6 | **백업과 복구는 논리 방식만 쓴다.** MySQL은 **MySQL Shell**(`util.dumpInstance` / `util.loadDump`), MongoDB는 **mongodump / mongorestore**. xtrabackup, Clone plugin, EBS snapshot 같은 물리 백업은 쓰지 않는다. 예외: MSSQL(D21) | 엔진 제공 도구, 버전 의존성 최소화 |
+| D5 | 반복 DB백업은 **agent가 직접 실행**한다(정책은 controller가 배포). 1회성 작업은 **controller가 예약** | controller 장애와 무관하게 DB백업 수행 |
+| D6 | **DB백업과 DB복구는 논리 방식만 쓴다.** MySQL은 **MySQL Shell**(`util.dumpInstance` / `util.loadDump`), MongoDB는 **mongodump / mongorestore**. xtrabackup, Clone plugin, EBS snapshot 같은 물리 DB백업은 쓰지 않는다. 예외: MSSQL(D21) | 엔진 제공 도구, 버전 의존성 최소화 |
 | D7 | MongoDB는 **단일 멤버 replica set(rs0)**으로 설치 | `--oplog` 일관성, PITR, 이중화 확장 |
 | D8 | **Secrets Manager는 쓰지 않는다.** agent는 **DB 계정과 비밀번호**로 접속하고, 비밀번호는 `/etc/dba-agent/secrets/<엔진>.cnf`(root 0600)에 둔다. auth_socket은 쓰지 않는다. 모든 비밀은 **controller에 암호화해 사본을 보관(escrow)**한다 | 엔진 공통 모델, 외부 비밀 저장소 의존 제거 |
-| D9 | **백업 삭제 권한은 controller만** 갖는다. agent 역할에는 `s3:DeleteObject`가 없음 | agent가 탈취되어도 백업 보존 |
+| D9 | **DB백업 삭제 권한은 controller만** 갖는다. agent 역할에는 `s3:DeleteObject`가 없음 | agent가 탈취되어도 DB백업 보존 |
 | D10 | 메트릭은 **Prometheus 직접 운영(EC2)** + exporter. **exporter 수명주기는 agent가 관리**한다. Datadog은 같은 지표를 별도로 수집 | |
 | D11 | CPU는 x86_64만 | |
 | D12 | MSSQL은 **Windows 전용** | SQL Server for Linux는 AL2023 미지원 |
 | D13 | controller와 메타DB(MySQL 8.4)는 **EC2**에 둔다. 메타DB도 dba-agent가 관리한다(자체 적용) | |
 | D14 | agent ↔ controller 인증은 **mTLS**(내부 CA)로 한다. 공유 keyfile 방식은 쓰지 않는다 | 서버별 차단, 탈취 범위 제한 |
-| D15 | **설치된 백업 도구는 서버 버전을 따라간다.** 백업 도구(mysqlsh, mongodb-tools)가 설치된 서버에서는 호환되는 도구가 저장소에 없으면 update, major_upgrade를 사전 확인 단계에서 거부하고, 낮은 도구는 함께 올린다. 엔진 설치는 도구를 설치하지 않는다(v0.5.27): 도구는 서버 수정에서 따로 설치하고, 도구가 없으면 백업·복구 Job과 자동 백업 켜기를 거부한다. 물리 백업은 XtraBackup 8.4(`percona-xtrabackup-84`)가 있어야 하고 MySQL 8.4 서버에만 쓴다(v0.5.28) | 백업 없는 운영 서버 방지 |
+| D15 | **설치된 DB백업 도구는 서버 버전을 따라간다.** DB백업 도구(mysqlsh, mongodb-tools)가 설치된 서버에서는 호환되는 도구가 저장소에 없으면 update, major_upgrade를 사전 확인 단계에서 거부하고, 낮은 도구는 함께 올린다. 엔진 설치는 도구를 설치하지 않는다(v0.5.27): 도구는 서버 수정에서 따로 설치하고, 도구가 없으면 DB백업·DB복구 Job과 자동 DB백업 켜기를 거부한다. 물리 DB백업은 XtraBackup 8.4(`percona-xtrabackup-84`)가 있어야 하고 MySQL 8.4 서버에만 쓴다(v0.5.28) | DB백업 없는 운영 서버 방지 |
 | D16 | RPO/RTO 기본 목표는 8.1의 표를 따른다 | |
 | D17 | KMS를 쓰지 않는다. vault master key는 controller의 파일로 관리한다(3.5.5) | KMS 사용 불가 |
 | D18 | 환경 이름은 **`prod` / `stg` / `dev`** 세 가지로 고정한다(3.6) | 경로, IAM, 라벨, 안전 규칙의 기준 |
 | D19 | 웹 UI 인증은 **controller 자체 계정(ID·비밀번호 + TOTP)**으로 한다(3.3). 계정 ID는 운영자의 OS 사용자 이름과 같게 둔다 | 외부 인증 시스템 의존 없음. CLI와 웹의 감사 로그가 같은 사람으로 남음 |
 | D20 | 메이저 업그레이드는 **엔진 패키지를 지우고 새 메이저를 설치**한다. rpm `%pre`의 메이저 차단은 건드리지 않는다(11.2) | 실수로 메이저를 넘는 `dnf update`는 계속 막힘 |
-| D21 | **MSSQL만 예외로 `BACKUP DATABASE`(엔진 고유 형식)를 허용**한다(7.9) | MSSQL에는 실용적인 논리 백업 도구가 없음 |
+| D21 | **MSSQL만 예외로 `BACKUP DATABASE`(엔진 고유 형식)를 허용**한다(7.9) | MSSQL에는 실용적인 논리 DB백업 도구가 없음 |
 | D22 | 로그는 **별도 로그 분석 시스템(ClickHouse)**에 모으고 AI로 분석한다. 로그는 **마스킹 없이** 넘긴다. 모델은 **외부 API로 시작**해 이후 **자체 로컬 LLM**으로 바꾼다. 첫 기능은 **알림이 왔을 때 관련 로그 요약**(11.2) | 집계·SQL 조회에 유리, 운영자 결정 |
 
 ---
@@ -79,7 +80,7 @@
 
 ```
 [dbactl] ─unix socket─▶ [dba-controller (EC2)] ◀─mTLS long-poll─ [dba-agent] ─▶ dnf / msiexec (S3 저장소, VPC endpoint)
-                          │  메타DB MySQL 8.4 (EC2)               │        ─▶ S3 백업 버킷 (Instance Role)
+                          │  메타DB MySQL 8.4 (EC2)               │        ─▶ S3 DB백업 버킷 (Instance Role)
                           │  비밀 보관소 (암호화, 메타DB 안)        │        ─▶ 로컬 비밀 파일 (0600)
                           │  Slack 알림                           │
                           └─ /sd (http_sd) ◀── [Prometheus·Alertmanager·Grafana (모니터링 EC2)]
@@ -88,8 +89,8 @@
 
 | 구성 요소 | 역할 |
 |---|---|
-| dba-agent | 서비스(systemd / Windows Service). 인벤토리, Job 실행, 백업 스케줄러, binlog·oplog 수집, exporter 관리, 로컬 비밀 관리, 자체 업데이트 |
-| dba-controller | API, scheduler, Job 큐, 백업 카탈로그, 보존 주기 계산과 삭제, 비밀 보관소, 내부 CA, http_sd, 알림 |
+| dba-agent | 서비스(systemd / Windows Service). 인벤토리, Job 실행, DB백업 스케줄러, binlog·oplog 수집, exporter 관리, 로컬 비밀 관리, 자체 업데이트 |
+| dba-controller | API, scheduler, Job 큐, DB백업 카탈로그, 보존 주기 계산과 삭제, 비밀 보관소, 내부 CA, http_sd, 알림 |
 | dbactl | 운영자 CLI (`dbactl job create ...`, `dbactl backup list ...`, `dbactl secret get ...`) |
 
 **저장소 하나에서 바이너리 셋을 따로 빌드하고 따로 배포한다.**
@@ -108,12 +109,12 @@
 | 항목 | 1차 구성 |
 |---|---|
 | 인스턴스 | AL2023 EC2 1대. `dba-controller` rpm + systemd. 환경마다 하나씩 두지 않고 **controller 1대가 prod/stg/dev를 모두 관리**한다(환경은 라벨로 구분) |
-| 메타DB | 같은 EC2의 MySQL 8.4(`mysql84`). **이 서버에도 dba-agent를 설치**해서 install, update, 백업을 똑같이 적용한다. 규모가 커지면 별도 EC2로 분리 |
+| 메타DB | 같은 EC2의 MySQL 8.4(`mysql84`). **이 서버에도 dba-agent를 설치**해서 install, update, DB백업을 똑같이 적용한다. 규모가 커지면 별도 EC2로 분리 |
 | 접속 주소 | Route 53 private zone 레코드(예: `dba-controller.<내부도메인>`). mTLS는 controller가 직접 처리한다 |
 | 보안 그룹 | 8443: agent 서브넷 대역. 9443(`/sd`): Prometheus EC2만. 22(SSH): 운영자 대역. **운영자 API 포트는 열지 않는다**(3.3) |
-| 고가용성 | 1차에는 단일 인스턴스. controller가 멈춰도 **agent의 반복 백업은 계속 돈다**(D5). 1회성 Job과 보존 주기 삭제만 지연된다 |
-| controller 자체 백업 | ① 메타DB: 일반 서버와 같은 mysqlsh 백업 정책. ② **CA 개인키, vault master key, 메타DB 접속 파일은 메타DB 백업과 따로** 보관한다(3.5.5) |
-| 구축 절차 | `docs/deploy-controller.md` (설치, 메타DB 계정, 운영자 계정, 첫 기동, 키 백업, 재구축) |
+| 고가용성 | 1차에는 단일 인스턴스. controller가 멈춰도 **agent의 반복 DB백업은 계속 돈다**(D5). 1회성 Job과 보존 주기 삭제만 지연된다 |
+| controller 자체 DB백업 | ① 메타DB: 일반 서버와 같은 mysqlsh 백업정책. ② **CA 개인키, vault master key, 메타DB 접속 파일은 메타DB백업과 따로** 보관한다(3.5.5) |
+| 구축 절차 | `docs/deploy-controller.md` (설치, 메타DB 계정, 운영자 계정, 첫 기동, 키 DB백업, 재구축) |
 
 ---
 
@@ -137,9 +138,9 @@
 - 갱신이 계속 실패해 남은 기간이 7일 미만이면 매번 ERROR 로그를 남긴다. **만료되면 새 bootstrap token으로 다시 등록해야 한다.** `dbactl agent list`의 `CERT EXPIRES`로 확인한다.
 
 #### 3.1.2 통신 장애 시 agent 동작
-- controller에 닿지 않으면 agent는 **프로세스 안에서** 재시도한다. 재시도 간격은 지수 증가 + jitter(등록 5초~5분, Job 조회 1초~1분)라서 복구 순간 agent들이 한꺼번에 몰리지 않는다.
+- controller에 닿지 않으면 agent는 **프로세스 안에서** 재시도한다. 재시도 간격은 지수 증가 + jitter(등록 5초~5분, Job 조회 1초~1분)라서 DB복구 순간 agent들이 한꺼번에 몰리지 않는다.
 - TCP 연결과 TLS handshake는 각각 10초 안에 실패로 처리한다.
-- 로그: 장애 시작 1줄, 계속되면 10분마다 요약 1줄, 복구 시 1줄.
+- 로그: 장애 시작 1줄, 계속되면 10분마다 요약 1줄, DB복구 시 1줄.
 - 사람이 고쳐야 하는 실패(설정 오류, 이미 쓴 token, 폐기된 인증서, CA 지문 불일치)는 **종료 코드 78**로 끝낸다. systemd unit은 `RestartPreventExitStatus=78`로 이를 재시작하지 않는다.
 - 측정(2026-12-08, controller 중지·연결 거부·네트워크 차단 각 240초): CPU 합계 10~30ms, RSS 증가 2MB 이내, 스레드·fd 증가 없음.
 
@@ -152,8 +153,8 @@
 | PUT | `/v1/agents/{id}/inventory` | 시작할 때, Job이 끝날 때, `inventory_interval`(기본 5분)마다 수집해서 바뀌었으면 보낸다(바뀌지 않아도 1시간마다). OS, 커널, 추적 패키지의 EVR(`catalog.TrackedPackages`), exporter(포트, 버전, active/enabled), `/metrics` 포트. 엔진·인스턴스는 M3에 추가. `dbactl agent get <host>`로 본다 |
 | GET | `/v1/agents/{id}/jobs/next?wait=30s` | long-poll로 다음 Job 받기 |
 | POST | `/v1/jobs/{job_id}/events` | 상태 전이, 진행률, 로그 조각 |
-| GET | `/v1/agents/{id}/policies` | 백업 정책, exporter 설정 (ETag 캐시) |
-| POST | `/v1/backups` | 백업 완료 보고 (manifest 요약) |
+| GET | `/v1/agents/{id}/policies` | 백업정책, exporter 설정 (ETag 캐시) |
+| POST | `/v1/backups` | DB백업 완료 보고 (manifest 요약) |
 | POST | `/v1/backup-logs` | binlog·oplog 조각 업로드 보고 |
 | POST | `/v1/agents/{id}/config-changes` | 설정 파일 변경 보고 (M6, 8.2). outbox로 보낸다. 같은 사본(new_key)은 한 번만 알린다 |
 | PUT | `/v1/agents/{id}/secrets/{name}` | 로컬에서 만든 비밀의 사본 보관(escrow) |
@@ -175,7 +176,7 @@
   - 권한은 dbactl과 같다: `viewer`·`operator`·`admin`을 환경별로 매핑하고, 위험 작업은 `confirm=<hostname>` 입력과 감사 로그를 똑같이 요구한다(3.6).
   - `secret get`(비밀 조회)은 웹에서 제공하지 않는다. dbactl로만 한다.
   - **스크린샷 테스트**: e2e 테스트(`test/e2e`)가 headless Chrome(Go의 chromedp, D1)으로 화면마다 스크린샷을 찍는다. 참고용이며 픽셀 비교로 테스트를 실패시키지는 않는다.
-    - 대상: 모든 화면을 역할(viewer·operator·admin)별로, 그리고 주요 상태(Job 진행 중·실패, 백업 없음, 오프라인 agent, `confirm` 입력창)까지 찍는다.
+    - 대상: 모든 화면을 역할(viewer·operator·admin)별로, 그리고 주요 상태(Job 진행 중·실패, DB백업 없음, 오프라인 agent, `confirm` 입력창)까지 찍는다.
     - 데이터: controller를 `store.type: memory`로 띄우고 가짜 데이터(예시 hostname, 가짜 비밀번호)를 넣는다. 실제 서버 이름이나 비밀은 쓰지 않는다.
     - 결과: `test/e2e/out/screenshots/<화면>-<역할>.png`와, 이를 화면 이름·역할·찍은 시각과 함께 모아 보여주는 `index.html` 갤러리. 브라우저로 열어 바로 본다. 결과 폴더는 커밋하지 않는다(CI에서는 아티팩트로 남김).
     - 실행: `go test ./test/e2e/ -run Screenshots`. Chrome이 없는 곳에서는 건너뛴다(skip). 화면을 바꾼 PR은 갤러리를 확인하고 바뀐 화면을 PR에 첨부한다.
@@ -184,12 +185,12 @@
 
 ### 3.4 IAM (agent Instance Role)
 - 저장소 버킷: VPC endpoint 조건이 걸린 버킷 정책으로 읽기 허용 (rpmbuilder 방식 a).
-- 백업 버킷: `s3:PutObject`, `s3:GetObject`, `s3:ListBucket`, `s3:AbortMultipartUpload`. **Delete는 없음.**
+- DB백업 버킷: `s3:PutObject`, `s3:GetObject`, `s3:ListBucket`, `s3:AbortMultipartUpload`. **Delete는 없음.**
   - 경로는 `backups/${aws:PrincipalTag/env}/*`로 제한한다. **EC2 태그 `env`**(3.6)를 Instance Role 세션 태그로 쓴다.
-  - 복구는 다른 환경의 백업을 읽어야 할 수 있다(예: prod 백업 → stg 복구). 이때는 controller가 **해당 Job 동안만 쓸 수 있는 presigned URL**을 발급한다. agent 역할 자체에는 다른 환경 경로 권한을 주지 않는다.
+  - DB복구는 다른 환경의 DB백업을 읽어야 할 수 있다(예: prod DB백업 → stg DB복구). 이때는 controller가 **해당 Job 동안만 쓸 수 있는 presigned URL**을 발급한다. agent 역할 자체에는 다른 환경 경로 권한을 주지 않는다.
   - 구현 (v0.5.15): controller가 agent API `GET /v1/agents/{id}/jobs/{job_id}/source/objects?prefix=&after=`(목록, 1000개씩)와 `.../source/url?key=`(GET presigned URL, 1시간)를 준다. **그 agent의 restore·restore_test Job이 ACCEPTED~POSTCHECK일 때만**, 원본 경로 `backups/<원본 env>/<원본 호스트>/<엔진>/` 아래만 허용한다. Job마다 처음 한 번 `source.grant`를 감사 로그에 남긴다.
-  - agent는 127.0.0.1의 임의 포트에 읽기 전용 S3 프록시(GET·HEAD·ListObjects v1/v2)를 띄운다. Job마다 임의 access key를 발급해 그 Job의 요청만 받고, 객체를 열 때마다 새 URL을 받는다. 그래서 하루 걸리는 복구도 만료된 URL을 쥐지 않는다. mysqlsh는 `s3EndpointOverride`와 환경변수 키로, agent의 S3 클라이언트는 같은 키로 프록시를 쓴다.
-- controller EC2 역할: 백업 버킷 `s3:DeleteObject` + `s3:ListBucket`(보존 주기), `s3:GetObject`(manifest 확인, presigned URL 발급).
+  - agent는 127.0.0.1의 임의 포트에 읽기 전용 S3 프록시(GET·HEAD·ListObjects v1/v2)를 띄운다. Job마다 임의 access key를 발급해 그 Job의 요청만 받고, 객체를 열 때마다 새 URL을 받는다. 그래서 하루 걸리는 DB복구도 만료된 URL을 쥐지 않는다. mysqlsh는 `s3EndpointOverride`와 환경변수 키로, agent의 S3 클라이언트는 같은 키로 프록시를 쓴다.
+- controller EC2 역할: DB백업 버킷 `s3:DeleteObject` + `s3:ListBucket`(보존 주기), `s3:GetObject`(manifest 확인, presigned URL 발급).
 - **AWS 자격증명은 Instance Role만 쓴다.** 정적 access key는 어디에도 두지 않는다(7.9 참고).
 - mysqlsh가 S3에 직접 쓰는 방식(7.4)을 쓰려면 mysqlsh가 **Instance Role 자격증명(IMDSv2)**을 읽을 수 있어야 한다. M0 PoC로 확인한다.
 
@@ -241,11 +242,11 @@ socket=/tmp/mysql.sock
    - MongoDB: `security.authorization` 없이 localhost에만 바인딩해 재시작 → 재설정 → 정상 재시작.
    - 그전까지는 runbook으로 수동 처리한다.
 
-#### 3.5.4 복구와 계정
-- **MySQL**: 복구할 때 `util.loadDump`의 `loadUsers: true`와 `excludeUsers`로 **agent가 관리하는 계정**(`root`, `dba_agent`, `exporter`, `datadog`)은 덤프에서 가져오지 않는다. 대상 서버의 계정과 비밀번호를 그대로 유지하므로 **원본 서버의 비밀을 받을 필요가 없다.** 애플리케이션 계정은 덤프에서 그대로 온다.
+#### 3.5.4 DB복구와 계정
+- **MySQL**: DB복구할 때 `util.loadDump`의 `loadUsers: true`와 `excludeUsers`로 **agent가 관리하는 계정**(`root`, `dba_agent`, `exporter`, `datadog`)은 덤프에서 가져오지 않는다. 대상 서버의 계정과 비밀번호를 그대로 유지하므로 **원본 서버의 비밀을 받을 필요가 없다.** 애플리케이션 계정은 덤프에서 그대로 온다.
 - **MongoDB**: 덤프의 `admin.system.users`에 agent 계정이 들어 있다. mongorestore로 이 계정만 빼는 방법이 MySQL처럼 간단하지 않다.
-  - (M4 구현) 원본 비밀을 받지 않는다. 복구 Job이 덤프에 없는 **임시 사용자**(`dba_restore_<6자>`, `root`+`dba_oplog_replay`)를 만들어 mongorestore를 실행한다. `--drop` 없이 적재하므로 덤프의 사용자는 같은 이름만 덮어쓰고 임시 사용자는 남는다. 적재와 oplog 적용이 끝나면 임시 사용자로 agent 계정(`dba_admin`, `dba_backup`, `dba_exporter`)의 비밀번호와 역할을 **대상 서버의 escrow 값**으로 되돌리고, 임시 사용자를 지운다.
-  - 그래서 다른 서버의 백업으로 만든 서버도 원본의 agent 비밀번호를 갖지 않는다. 애플리케이션 계정은 덤프에서 그대로 온다.
+  - (M4 구현) 원본 비밀을 받지 않는다. DB복구 Job이 덤프에 없는 **임시 사용자**(`dba_restore_<6자>`, `root`+`dba_oplog_replay`)를 만들어 mongorestore를 실행한다. `--drop` 없이 적재하므로 덤프의 사용자는 같은 이름만 덮어쓰고 임시 사용자는 남는다. 적재와 oplog 적용이 끝나면 임시 사용자로 agent 계정(`dba_admin`, `dba_backup`, `dba_exporter`)의 비밀번호와 역할을 **대상 서버의 escrow 값**으로 되돌리고, 임시 사용자를 지운다.
+  - 그래서 다른 서버의 DB백업으로 만든 서버도 원본의 agent 비밀번호를 갖지 않는다. 애플리케이션 계정은 덤프에서 그대로 온다.
 
 #### 3.5.5 controller 보관소 (escrow)
 - **저장**: 메타DB `secrets` 테이블에 둔다. 값은 **AES-256-GCM**으로 암호화하고, 비밀마다 data key를 따로 쓴다(envelope 방식). data key는 master key로 감싼다.
@@ -253,33 +254,33 @@ socket=/tmp/mysql.sock
   - controller EC2의 `/etc/dba-controller/keys/master.key` (dba-controller:dba-controller 0400, 256bit 무작위. `keys/`는 0700이며 systemd `ProtectSystem=strict`에서 유일하게 쓰기 가능한 /etc 경로). EBS 암호화 볼륨에 둔다. KMS는 쓰지 않는다(D17).
   - controller는 기동할 때 파일에서 master key를 읽는다(자동 unseal). 사람이 개입하지 않아도 재시작할 수 있게 하기 위해서다.
   - 선택 기능 `sealed` 모드: 파일 대신 운영자가 `dbactl vault unseal`로 passphrase를 넣어야 열린다. 1차 기본값은 꺼둔다.
-  - controller가 멈추거나 sealed 상태여도 **agent의 반복 백업은 영향이 없다.** 비밀번호가 이미 로컬 파일에 있기 때문이다.
+  - controller가 멈추거나 sealed 상태여도 **agent의 반복 DB백업은 영향이 없다.** 비밀번호가 이미 로컬 파일에 있기 때문이다.
   - master key 교체: `dbactl vault rekey`. 모든 data key를 새 master key로 다시 감싼다.
-- **보관 이중화**: 메타DB 백업만으로는 복호화할 수 없다(의도된 동작). master key, CA 개인키, 메타DB 접속 파일은 **별도 보관**한다.
+- **보관 이중화**: 메타DB백업만으로는 복호화할 수 없다(의도된 동작). master key, CA 개인키, 메타DB 접속 파일은 **별도 보관**한다.
   - `dbactl vault export`로 세 파일을 묶고, 오프라인 보관용 passphrase로 암호화한다(age/scrypt).
   - 암호화한 파일은 접근이 제한된 별도 S3 prefix(`s3://<backup-bucket>/controller-keys/`, Object Lock)에 올린다.
   - passphrase는 사람 2명이 나눠 보관한다.
-  - master key를 잃으면 **모든 escrow를 복호화할 수 없다.** M5에서 복구 연습을 필수로 한다.
+  - master key를 잃으면 **모든 escrow를 복호화할 수 없다.** M5에서 DB복구 연습을 필수로 한다.
 - **접근 제어**:
 
   | 누가 | 무엇을 |
   |---|---|
   | agent | 자기 hostname의 비밀만 읽고 쓸 수 있다 |
-  | 복구나 멤버 추가 Job | Job params에 지정한 **원본 서버의 비밀**을 그 Job이 끝날 때까지만 읽을 수 있다 |
+  | DB복구나 멤버 추가 Job | Job params에 지정한 **원본 서버의 비밀**을 그 Job이 끝날 때까지만 읽을 수 있다 |
   | 운영자 | `dbactl secret get`(admin)으로만 읽을 수 있다. 감사 로그와 Slack 알림 |
 
 - **교체**: 2차에 `credential_rotate` Job으로 처리한다. 새 비밀번호 생성 → escrow → DB 반영 → 로컬 파일 갱신 → exporter·Datadog 재시작 순서다.
 
 #### 3.5.6 vault 구현 (M1)
 - **봉인**: 비밀 버전마다 무작위 data key로 값을 AES-256-GCM 암호화하고, data key는 master key로 AES-256-GCM 감싼다. 두 암호문 모두 AAD로 `agent_id, name, version`을 묶어서, 행을 다른 비밀 자리에 옮겨 넣어도 복호화되지 않는다.
-- **key_id**: 비밀마다 어떤 master key로 감쌌는지(`sha256` 앞 8바이트) 기록한다. controller는 기동할 때 저장된 key_id와 master key가 다르면 **시작하지 않는다.** master key 파일이 없고 비밀도 없으면 새로 만들고, 비밀이 있는데 파일이 없으면 시작하지 않는다(키 백업에서 복원해야 함).
+- **key_id**: 비밀마다 어떤 master key로 감쌌는지(`sha256` 앞 8바이트) 기록한다. controller는 기동할 때 저장된 key_id와 master key가 다르면 **시작하지 않는다.** master key 파일이 없고 비밀도 없으면 새로 만들고, 비밀이 있는데 파일이 없으면 시작하지 않는다(키 DB백업에서 복원해야 함).
 - **버전**: 같은 이름으로 다시 쓰면 버전이 1, 2, …로 늘어나고 이전 버전도 남는다. 기본 조회는 최신 버전이다.
 - **이름 규칙**: `<엔진>.<계정>` 형식(예: `mysql.dba_agent`, `mysql.root`, `mongodb.keyfile`). 값은 최대 64KiB.
 - **API**: agent는 `PUT/GET /v1/agents/{id}/secrets/{name}`로 자기 비밀만 쓰고 읽는다. 운영자는 `dbactl secret list`(값 없이 이름과 버전), `dbactl secret get <host> <name>`(해당 env admin, 감사 로그)을 쓴다.
-- **rekey** (`dbactl vault rekey`, 모든 env admin): 새 key를 `master.key.new`로 쓰고 → 모든 data key를 한 트랜잭션으로 다시 감싸고 → 파일을 교체한다. 중간에 죽으면 다음 기동 때 저장된 key_id를 보고 `.new`를 채택하거나 버린다. rekey 후에는 키 백업을 새로 해야 한다.
-- **키 백업** (`dbactl vault export --out <file>`, 모든 env admin): master key, CA 인증서와 개인키, 메타DB 접속 파일을 age(scrypt) passphrase로 암호화한 ASCII 파일을 만든다. passphrase는 16자 이상이다. 복원은 새 controller에서 `dba-controller -restore-keys <file> [-restore-root /] [-force]`.
-- **복원과 기동 순서** (M5): 복원한 파일은 들어간 디렉터리의 소유자를 따른다(rpm이 만든 `keys/`, `secrets/`, state 디렉터리는 dba-controller). controller는 메타DB와 vault를 먼저 열고 CA를 나중에 읽는다. 그래서 키 백업을 복원하기 전에 기동하면 아무것도 만들지 않고 멈춘다. 등록된 agent가 있는데 CA 파일이 없으면 **새 CA를 만들지 않고 거부한다.** 연습 절차는 `docs/operations.md` 3절이다.
-- 2차: `sealed` 모드, 다른 서버의 비밀을 Job에 임시 허가하는 `secret_grants`(복구 작업과 함께 M3).
+- **rekey** (`dbactl vault rekey`, 모든 env admin): 새 key를 `master.key.new`로 쓰고 → 모든 data key를 한 트랜잭션으로 다시 감싸고 → 파일을 교체한다. 중간에 죽으면 다음 기동 때 저장된 key_id를 보고 `.new`를 채택하거나 버린다. rekey 후에는 키 DB백업을 새로 해야 한다.
+- **키 DB백업** (`dbactl vault export --out <file>`, 모든 env admin): master key, CA 인증서와 개인키, 메타DB 접속 파일을 age(scrypt) passphrase로 암호화한 ASCII 파일을 만든다. passphrase는 16자 이상이다. 복원은 새 controller에서 `dba-controller -restore-keys <file> [-restore-root /] [-force]`.
+- **복원과 기동 순서** (M5): 복원한 파일은 들어간 디렉터리의 소유자를 따른다(rpm이 만든 `keys/`, `secrets/`, state 디렉터리는 dba-controller). controller는 메타DB와 vault를 먼저 열고 CA를 나중에 읽는다. 그래서 키 DB백업을 복원하기 전에 기동하면 아무것도 만들지 않고 멈춘다. 등록된 agent가 있는데 CA 파일이 없으면 **새 CA를 만들지 않고 거부한다.** 연습 절차는 `docs/operations.md` 3절이다.
+- 2차: `sealed` 모드, 다른 서버의 비밀을 Job에 임시 허가하는 `secret_grants`(DB복구 작업과 함께 M3).
 
 ### 3.6 환경 이름 규칙 (`prod` / `stg` / `dev`)
 
@@ -299,8 +300,8 @@ socket=/tmp/mysql.sock
 | install / minor update | operator | operator | operator + `confirm` + 유지보수 시간대 |
 | restore `in-place` | operator + `confirm` | operator + `confirm` | **admin** + `confirm` |
 | major_upgrade (2차) | operator + `confirm` | operator + `confirm` | **admin** + `confirm` |
-| 다른 환경으로 복구 | prod → stg/dev 복구는 **admin만**. 감사 로그 + Slack. 2차에 마스킹 훅 검토 | | |
-| 금지 | **dev/stg 백업을 prod로 복구하는 것은 금지** | | |
+| 다른 환경으로 DB복구 | prod → stg/dev DB복구는 **admin만**. 감사 로그 + Slack. 2차에 마스킹 훅 검토 | | |
+| 금지 | **dev/stg DB백업을 prod로 DB복구하는 것은 금지** | | |
 
 - **update 롤아웃 순서**: `schedules`에서 dev → stg → prod 순서를 강제할 수 있다. 예: 같은 NEVRA가 stg에서 N일 동안 문제없이 돌아야 prod 예약을 허용한다.
 
@@ -329,7 +330,7 @@ backups(id, agent_id, hostname, env, engine, status[ok|failed|deleted], message,
 -- backup_logs(binlog·oplog 조각 목록)는 두지 않는다. 버킷의 binlog/<server_uuid>/, oplog/<replicaSetId>/ 목록이 기준이다(7.4, 7.8)
 pkg_compat(engine_repo, engine_version_min, engine_version_max, tool_repo, tool_version_min)  -- D15
 secrets(id, agent_id, name, version, key_id, wrapped_dek, ciphertext, created_by, created_at)  -- nonce는 각 blob 앞에 포함
-secret_grants(job_id, secret_id, expires_at)          -- 복구·멤버 추가 Job에 임시 허가
+secret_grants(job_id, secret_id, expires_at)          -- DB복구·멤버 추가 Job에 임시 허가
 user_roles(user_id /* 관리 서버 OS 사용자 이름 */, env, role[viewer|operator|admin])
 audit_log(ts, actor, action, target, env, params JSON)
 ```
@@ -346,16 +347,16 @@ audit_log(ts, actor, action, target, env, params JSON)
 |---|---|---|
 | `install` | ✅ | 엔진 설치 + 초기화 + 계정 + exporter |
 | `update` | ✅ | 같은 메이저 안의 버전 변경 (NEVRA 고정) |
-| `backup` | ✅ | 즉시 백업 (정책과 같은 절차) |
+| `backup` | ✅ | 즉시 DB백업 (정책과 같은 절차) |
 | `restore` | ✅ | `new-host` / `in-place` / `partial`, 선택적으로 PITR |
-| `restore_test` | ✅ | 테스트 서버에 복구한 뒤 검증하고 RTO 측정 |
+| `restore_test` | ✅ | 테스트 서버에 DB복구한 뒤 검증하고 RTO 측정 |
 | `exporter_install` / `exporter_update` | ✅ | params `{"exporter":"node_exporter", "version", "repo", "allow_downgrade"}`. 저장소(`node-exporter1` 등)에서 NEVRA 고정 설치 → `systemctl enable --now` → `127.0.0.1:<포트>/metrics`가 30초 안에 응답해야 성공. mysqld_exporter, mongodb_exporter는 그 엔진이 설치된 서버에서만 설치하고, exporter 계정 비밀번호를 escrow에서 받아 설정 파일을 쓴 뒤 DB 응답(`mysql_up`·`mongodb_up` 1)까지 확인한다 |
 | `agent_update` | ✅ | 자체 업데이트 |
-| `tool_update` | ✅ | params `{"tool", "version", "allow_downgrade"}`. 엔진과 함께 설치한 도구(`mysql-shell`, `mongodb-tools`, `mongosh`)를 저장소의 다른 빌드로 바꾼다. `tool`을 비우면 설치된 도구를 모두 저장소 최신으로 올린다(내리지는 않음). 백업 도구의 저장소와 최소 버전은 호환표(D15) 규칙을 따르고, 서버에 필요한 버전 아래로는 내리지 않는다. 백업 도구는 인스턴스 잠금을 잡고 바꾼다(실행 중인 백업·복구가 끝날 때까지 기다림). DB는 다시 시작하지 않는다. 바꾼 뒤 설치된 빌드와 `--version` 출력을 확인한다. 권한·확인 규칙은 `agent_update`와 같다(prod는 `confirm`) |
+| `tool_update` | ✅ | params `{"tool", "version", "allow_downgrade"}`. 엔진과 함께 설치한 도구(`mysql-shell`, `mongodb-tools`, `mongosh`)를 저장소의 다른 빌드로 바꾼다. `tool`을 비우면 설치된 도구를 모두 저장소 최신으로 올린다(내리지는 않음). DB백업 도구의 저장소와 최소 버전은 호환표(D15) 규칙을 따르고, 서버에 필요한 버전 아래로는 내리지 않는다. DB백업 도구는 인스턴스 잠금을 잡고 바꾼다(실행 중인 DB백업·DB복구가 끝날 때까지 기다림). DB는 다시 시작하지 않는다. 바꾼 뒤 설치된 빌드와 `--version` 출력을 확인한다. 권한·확인 규칙은 `agent_update`와 같다(prod는 `confirm`) |
 | `tool_install` | ✅ | params `{"tool", "version"}`. 설치되지 않은 도구를 그 엔진이 있는 서버에 설치한다. 규칙은 `tool_update`와 같다 |
-| `tool_remove` / `exporter_remove` | ✅ | params `{"program"}`. `dnf remove`(exporter는 먼저 `disable --now`). 백업 도구는 엔진이 있는 동안 지우지 않는다 |
-| `service` | ✅ | params `{"program", "action":"stop"\|"start"}`. exporter·엔진을 `systemctl disable --now` / `enable --now`. 중지는 agent 상태 디렉터리 `stopped.json`에 먼저 기록하고 인벤토리 `stopped`로 보낸다(백업 정책 실행·문제 칩·알림·http_sd에서 빠짐). 시작은 응답 확인 뒤 기록을 지운다. 엔진은 인스턴스 잠금을 잡는다. 권한은 패키지 변경과 같다 |
-| `engine_remove` | ✅ | params `{"program"}`. `service stop`으로 멈춘 엔진의 서버 패키지와 백업 도구를 지운다. 데이터 디렉터리·keyfile·비밀 파일은 남기고, 설정 파일은 `<파일>.removed`로 복사해 둔다(rpm은 바뀌지 않은 `%config` 파일을 지우므로). 결과에 남긴 경로. 모든 env에서 admin과 `confirm`, 24시간 안의 성공한 전체 백업이 있어야 한다. 예약(5.3)으로는 만들 수 없다 |
+| `tool_remove` / `exporter_remove` | ✅ | params `{"program"}`. `dnf remove`(exporter는 먼저 `disable --now`). DB백업 도구는 엔진이 있는 동안 지우지 않는다 |
+| `service` | ✅ | params `{"program", "action":"stop"\|"start"}`. exporter·엔진을 `systemctl disable --now` / `enable --now`. 중지는 agent 상태 디렉터리 `stopped.json`에 먼저 기록하고 인벤토리 `stopped`로 보낸다(백업정책 실행·문제 칩·알림·http_sd에서 빠짐). 시작은 응답 확인 뒤 기록을 지운다. 엔진은 인스턴스 잠금을 잡는다. 권한은 패키지 변경과 같다 |
+| `engine_remove` | ✅ | params `{"program"}`. `service stop`으로 멈춘 엔진의 서버 패키지와 DB백업 도구를 지운다. 데이터 디렉터리·keyfile·비밀 파일은 남기고, 설정 파일은 `<파일>.removed`로 복사해 둔다(rpm은 바뀌지 않은 `%config` 파일을 지우므로). 결과에 남긴 경로. 모든 env에서 admin과 `confirm`, 24시간 안의 성공한 전체 DB백업이 있어야 한다. 예약(5.3)으로는 만들 수 없다 |
 | `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
 | `credential_rotate` / `credential_reset` | 2차 | 비밀번호 교체 / 분실 시 재설정 |
 | `major_upgrade` | 2차 | 8.4→9.7, 8.3→9.0 |
@@ -374,7 +375,7 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 - **예약**:
   - 1회성 예약은 `jobs.not_before/not_after`로 처리한다.
   - 반복 예약(update 롤아웃 등)은 `schedules`에서 Job을 만든다. `max_parallel`로 동시 실행 대수를 제한한다.
-  - 반복 백업만 agent 로컬 스케줄러가 실행한다(D5).
+  - 반복 DB백업만 agent 로컬 스케줄러가 실행한다(D5).
 
 ### 5.3 controller 예약 (schedules)
 - schedule 하나는 **env 하나**를 대상으로 한다. 호스트를 지정하지 않으면 실행 시점에 그 env에 등록된 모든 agent가 대상이다. 지정한 호스트에 agent가 없으면 run 메시지에 남긴다.
@@ -414,14 +415,14 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 - **버전 조회**: `dbactl pkg versions --host <호스트> --repo <ID>`가 그 서버에서 `pkg_versions` Job을 실행한다(viewer 가능).
   - 받은 `.repo` 하나만 든 임시 디렉터리를 `reposdir`로 써서 `dnf repoquery`를 실행한다.
   - 그래서 서버 설정을 바꾸지 않고, mysql84 서버에서 mysql97 목록도 볼 수 있다.
-  - MySQL·MongoDB는 버전마다 백업 도구 호환(6.3) 결과를 함께 보여 준다.
+  - MySQL·MongoDB는 버전마다 DB백업 도구 호환(6.3) 결과를 함께 보여 준다.
 - 검증: `sh test/linux/run.sh pkgmgr`가 AL2023 컨테이너에 서명된 테스트 저장소를 만들고 실제 dnf로 설치·업그레이드·다운그레이드·계열 충돌·서명 없는 패키지 거부를 확인한다.
 
 ### 6.2 Windows (WindowsProvider, 2차)
 - `windows/<저장소ID>/`의 `LATEST`와 `SHA256SUMS`를 읽어 SHA256을 확인하고, MSI는 Authenticode 서명자까지 검증한다(`install-mongodb-msi.ps1` 로직을 옮김).
 - 대상: MSSQL(설치 미디어, CU), windows_exporter, sql_exporter, `*top`(winzip, 서버 Python 필요), datadog-agent7.
 
-### 6.3 백업 도구 호환 (D15)
+### 6.3 DB백업 도구 호환 (D15)
 - **MySQL**: rpmbuilder는 MySQL Shell을 메이저별로 나누지 않고 저장소 `mysqlsh`(패키지 `mysql-shell`) 하나에 **항상 최신 Shell**을 둔다. 최신 Shell은 8.0 이상 서버를 모두 지원한다. 규칙은 **Shell 버전 ≥ 서버 버전(x.y.z)**이다. 긴급 수정 릴리스(8.4.13.1)는 앞의 세 자리로 비교한다. 새 서버 버전이 Shell보다 먼저 저장소에 올라오면 그 버전의 install과 update를 막는다.
 - **MongoDB**: `mongodb-tools100`이 서버 메이저(8.3, 9.0)를 지원하는지 호환표로 관리한다.
 - **호환표 `pkg_compat`** (controller 메타DB): 행 하나가 (서버 패키지, series) → (도구 저장소, 도구 패키지, 최소 도구 버전)이다.
@@ -496,7 +497,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 | 계정 | MySQL | MongoDB |
 |---|---|---|
 | 관리 (agent) | `dba_agent@localhost` — 비밀번호(`mysql.cnf` + escrow). 관리 전체 권한(`ALL ... WITH GRANT OPTION`). mysqlsh dump와 load에 필요한 `BACKUP_ADMIN`, `RELOAD`, `REPLICATION CLIENT`, `REPLICATION SLAVE`(binlog 수집) 포함 | `dba_admin` — `root` 역할 |
-| 백업 | `dba_agent`가 겸함 | `dba_backup` — `backup`, `restore`, `dba_oplog_replay`(anyAction on anyResource: `mongorestore --oplogReplay`에 필요) |
+| DB백업 | `dba_agent`가 겸함 | `dba_backup` — `backup`, `restore`, `dba_oplog_replay`(anyAction on anyResource: `mongorestore --oplogReplay`에 필요) |
 | 비상 | `root@localhost` — 무작위 비밀번호, **escrow에만 보관** | `dba_admin`이 겸함 |
 | exporter | `exporter@localhost` — `PROCESS, REPLICATION CLIENT, SELECT`, `max_user_connections 3` | `dba_exporter` — `clusterMonitor`, `read@local` |
 | Datadog | `datadog@localhost` — exporter와 같은 권한 | `datadog` — `clusterMonitor`, `read@local` |
@@ -514,7 +515,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
    - `dba_agent`, `exporter`, `datadog` 계정 생성과 권한 부여
    - 이후 agent는 root로 접속하지 않는다.
 7. 로컬 파일을 쓴다(3.5.2). root 비밀번호는 로컬에 쓰지 않는다.
-8. `mysqld-exporter`를 설치하고(백업 도구 `mysql-shell`은 설치하지 않는다: `tool_install`로 따로) 패키지의 `/etc/mysqld-exporter/my.cnf`(소유자·권한 유지)에 exporter 계정을 쓴 뒤 재시작한다. Datadog 설정 파일은 Datadog 연동 때 추가한다.
+8. `mysqld-exporter`를 설치하고(DB백업 도구 `mysql-shell`은 설치하지 않는다: `tool_install`로 따로) 패키지의 `/etc/mysqld-exporter/my.cnf`(소유자·권한 유지)에 exporter 계정을 쓴 뒤 재시작한다. Datadog 설정 파일은 Datadog 연동 때 추가한다.
 9. binlog 수집은 agent가 상주 루프로 하므로 따로 시작하지 않는다(7.4). `no_binlog`면 binlog를 켜지 않고 PITR도 없다.
 
 구현 메모 (M3)
@@ -524,31 +525,31 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 10. 사후 확인: `mysql.cnf`로 접속해 `SELECT VERSION()`, exporter `/metrics` 응답, 인벤토리 보고.
 
 ### 7.3 MySQL update (같은 메이저)
-1. 사전 확인: 목표 NEVRA가 저장소에 있는지, **목표 버전을 지원하는 mysqlsh가 있는지(D15)**, 실행 중인 백업이 없는지(lock), 디스크 여유 공간, 환경별 규칙(3.6).
-2. (기본 on) 업데이트 직전 백업. 정책상 최신 백업이 N시간 이내이고 binlog 수집이 정상이면 생략할 수 있다.
+1. 사전 확인: 목표 NEVRA가 저장소에 있는지, **목표 버전을 지원하는 mysqlsh가 있는지(D15)**, 실행 중인 DB백업이 없는지(lock), 디스크 여유 공간, 환경별 규칙(3.6).
+2. (기본 on) 업데이트 직전 DB백업. 정책상 최신 DB백업이 N시간 이내이고 binlog 수집이 정상이면 생략할 수 있다.
 3. binlog 수집을 잠시 멈추고 `systemctl stop mysqld`.
 4. `dnf update mysql-<NEVRA>` → `systemctl start mysqld`. 8.0.16 이후는 서버가 자동으로 업그레이드한다.
 5. 설치된 `mysql-shell`이 새 서버 버전보다 낮으면 저장소의 최신 Shell로 함께 올린다(6.3).
 6. 사후 확인: 버전, error.log에서 `[ERROR]` 검사, 접속 확인. binlog 수집을 재개한다.
-7. 실패 시 `dnf downgrade mysql-<이전 NEVRA>`를 시도한다. 데이터 딕셔너리가 이미 업그레이드되었으면 자동 롤백은 하지 않고 **백업 복구가 필요**하다고 보고한다.
-- 구현 메모 (M3): 2단계(업데이트 직전 자동 백업)는 넣지 않았다. 필요하면 `dbactl backup run --host <h> --wait`를 먼저 실행한다. 다운그레이드는 `allow_downgrade`가 있어야 한다.
+7. 실패 시 `dnf downgrade mysql-<이전 NEVRA>`를 시도한다. 데이터 딕셔너리가 이미 업그레이드되었으면 자동 롤백은 하지 않고 **DB백업 DB복구가 필요**하다고 보고한다.
+- 구현 메모 (M3): 2단계(업데이트 직전 자동 DB백업)는 넣지 않았다. 필요하면 `dbactl backup run --host <h> --wait`를 먼저 실행한다. 다운그레이드는 `allow_downgrade`가 있어야 한다.
 
-### 7.4 MySQL 백업 (MySQL Shell)
-- **일별 전체 백업**
+### 7.4 MySQL DB백업 (MySQL Shell)
+- **일별 전체 DB백업**
   ```js
   util.dumpInstance("backups/<env>/<hostname>/mysql/full/<backup_id>/data", {
     s3BucketName: "<backup-bucket>", s3Region: "<region>",   // ← PoC: Instance Role 사용 가능 여부
     threads: N, compression: "zstd", bytesPerChunk: "256M",
     consistent: true, checksum: true,
-    excludeUsers: [],            // 사용자 정보는 모두 덤프. 복구 때 걸러냄(3.5.4)
+    excludeUsers: [],            // 사용자 정보는 모두 덤프. DB복구 때 걸러냄(3.5.4)
   })
   ```
   - **출력 방식 (M0 PoC로 결정)**
     - (A) **S3 직접 출력 (우선 검토)**: mysqlsh가 S3에 바로 쓴다. 로컬 디스크가 필요 없다. mysqlsh가 Instance Role(IMDSv2) 자격증명을 쓸 수 있어야 한다.
     - (B) **로컬 staging 후 업로드**: `/data/mysql/backup/<backup_id>`에 덤프하고 agent가 병렬로 업로드한 뒤 지운다. 압축된 덤프 크기만큼 디스크가 필요하다(3TB 데이터 기준 약 0.6~1TB 예상, 데이터 특성에 따라 다름).
   - **일관성**: `consistent: true`는 시작할 때 잠깐 `FLUSH TABLES WITH READ LOCK` / `LOCK INSTANCE FOR BACKUP`을 걸고, 이후에는 일관된 스냅샷 트랜잭션으로 덤프한다. 덤프 시작 시점의 GTID와 binlog 위치는 덤프 메타데이터(`@.json`)에 기록되고, agent가 manifest로 옮긴다.
-  - ⚠️ **긴 스냅샷 트랜잭션**: 3TB 덤프는 수 시간이 걸린다. 그동안 undo(history list)가 쌓여 운영 성능에 영향을 줄 수 있다. `dba_backup_duration_seconds`와 history list length를 함께 감시하고, 백업은 사용량이 적은 시간대(기본 03:00 KST)에 예약한다.
-  - **`consistent: false`는 운영(prod) 백업에 쓰지 않는다.**
+  - ⚠️ **긴 스냅샷 트랜잭션**: 3TB 덤프는 수 시간이 걸린다. 그동안 undo(history list)가 쌓여 운영 성능에 영향을 줄 수 있다. `dba_backup_duration_seconds`와 history list length를 함께 감시하고, DB백업은 사용량이 적은 시간대(기본 03:00 KST)에 예약한다.
+  - **`consistent: false`는 운영(prod) DB백업에 쓰지 않는다.**
     - 테이블마다 덤프된 시점이 달라져 테이블 간 정합성(외래키, 연관 테이블)이 깨진다.
     - 덤프 전체를 대표하는 GTID 위치가 없어서 **binlog로 PITR을 할 수 없다.**
     - dev 환경이나, 덤프하는 동안 쓰기가 없는 인스턴스에서만 정책으로 허용한다.
@@ -557,7 +558,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
     2. 덤프 시간을 줄인다: `threads` 상향, zstd 빠른 압축 수준, gp3 처리량 상향.
     3. 쓰기가 많은 대형 인스턴스는 `innodb_undo_log_truncate=ON`(기본값)을 확인하고, undo 테이블스페이스 크기를 알림 대상에 넣는다.
     4. **이중화 이후(근본 해결)**: replica에서 `STOP REPLICA SQL_THREAD` → `consistent: false`로 덤프 → `START REPLICA SQL_THREAD`. replica는 그동안 데이터가 바뀌지 않으므로 **잠금과 긴 트랜잭션 없이 일관된 덤프**가 된다. 기준 GTID는 replica의 `gtid_executed`이고, primary에는 영향이 없다.
-  - 무결성: `checksum: true`로 덤프 시 체크섬을 만들고, 복구할 때 확인한다.
+  - 무결성: `checksum: true`로 덤프 시 체크섬을 만들고, DB복구할 때 확인한다.
 - **binlog 수집 (PITR, 기본 on)**
   - (v0.5.12 변경) `mysqlbinlog --read-from-remote-server --stop-never`를 상주 실행하지 않고, agent가 **서버가 쓴 binlog 파일을 디스크에서 직접** 읽어 올린다. 별도 접속·프로세스를 감시할 필요가 없고, mysqld가 죽어도 디스크에 남은 파일은 올라간다.
   - 30초마다 `<log_bin>.index`를 읽는다. 닫힌(회전된) 파일은 바로, 진행 중인 파일은 5분마다 올린다(RPO 5분, 8.1). 진행 중인 파일은 **마지막으로 완전히 기록된 이벤트 경계까지만** 올린다(이벤트 헤더의 event_size로 계산). 같은 키에 덮어쓴다.
@@ -566,16 +567,16 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
   - `binlog_encryption=ON`은 지원하지 않는다(파일 형식 확인에서 실패로 보고).
   - `dba_pitr_lag_seconds{engine="mysql"}`: 버킷이 디스크의 모든 이벤트를 마지막으로 갖고 있던 때부터 지난 시간. binlog 수집이 없는 호스트에서는 내보내지 않는다.
 
-#### 7.4.1 백업 정책과 agent 스케줄러 (D5)
+#### 7.4.1 백업정책과 agent 스케줄러 (D5)
 - controller의 `backup_policies`(4)가 정책을 보관한다. env 기본 정책과 호스트별 덮어쓰기가 있고, 둘 다 없으면 **내장 기본값**: 매일 03:00 Asia/Seoul, threads 4, 일 7·주 4·월 12, binlog 7일, 켜짐.
-- agent는 1분마다 자기에게 적용되는 정책(`GET /v1/agents/{id}/backup-policy?engine=mysql`)을 받아 `/var/lib/dba-agent/backup-policy-mysql.json`에 저장하고, **자기 cron으로** 실행한다. controller가 멈춰도 마지막 정책(없으면 내장 기본값)으로 계속 백업한다. 결과는 outbox를 거쳐 controller에 기록된다(`job_id`가 비어 있으면 정책 백업).
-- agent가 꺼져 있어 놓친 시각은 따로 보충하지 않는다. 백업 없음 알림(9.3)이 잡는다.
-- 정책 백업이 실패하면 controller가 Slack으로 알린다(Job 백업 실패는 Job 실패 알림으로 간다).
+- agent는 1분마다 자기에게 적용되는 정책(`GET /v1/agents/{id}/backup-policy?engine=mysql`)을 받아 `/var/lib/dba-agent/backup-policy-mysql.json`에 저장하고, **자기 cron으로** 실행한다. controller가 멈춰도 마지막 정책(없으면 내장 기본값)으로 계속 DB백업한다. 결과는 outbox를 거쳐 controller에 기록된다(`job_id`가 비어 있으면 정책 DB백업).
+- agent가 꺼져 있어 놓친 시각은 따로 보충하지 않는다. DB백업 없음 알림(9.3)이 잡는다.
+- 정책 DB백업이 실패하면 controller가 Slack으로 알린다(Job DB백업 실패는 Job 실패 알림으로 간다).
 - dbactl: `backup policy list|show|set|unset`, `backup run`(즉시 1회, Job).
 
 ### 7.5 MySQL restore (MySQL Shell)
 1. 사전 확인: 대상 서버에 manifest의 **같은 메이저** MySQL과 호환 mysqlsh가 있는지, 디스크 여유 공간(**데이터 크기 × 약 1.2**: 데이터 + 인덱스 + binlog/redo), 환경 규칙(3.6).
-2. 복구 모드별 준비:
+2. DB복구 모드별 준비:
    - `new-host`: 7.2 절차로 빈 인스턴스를 설치한다. 계정과 비밀번호는 대상 서버의 것을 쓴다.
    - `in-place`: 두 방식 중 하나를 고른다.
      - **(기본) 재초기화**: mysqld 중지 → 기존 datadir을 `/data/mysql/data.before-restore-<ts>`로 이름만 바꿈 → 새로 초기화 → agent 계정을 같은 비밀번호로 다시 만듦. **기존 데이터만큼의 여유 공간**이 추가로 필요하다.
@@ -596,12 +597,12 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 5. 사후 확인: 테이블 수와 행 수 샘플 비교, 애플리케이션 계정 존재 확인, `CHECK TABLE` 샘플.
 
 구현 메모 (M3)
-- `dbactl restore run --host <대상> --backup <id> --mode new-host|in-place|partial [--until <RFC 3339>] [--include a,b.t] [--confirm <대상>]`. dbactl이 백업 기록에서 원본 호스트·env를 채운다. agent는 원본 경로의 `manifest.json`을 읽어 확인한다.
+- `dbactl restore run --host <대상> --backup <id> --mode new-host|in-place|partial [--until <RFC 3339>] [--include a,b.t] [--confirm <대상>]`. dbactl이 DB백업 기록에서 원본 호스트·env를 채운다. agent는 원본 경로의 `manifest.json`을 읽어 확인한다.
 - `new-host`와 `in-place`는 모두 **재초기화** 방식이다. `new-host`는 대상에 애플리케이션 스키마가 있으면 거부한다. `--drop-existing`과 redo log 끄기는 아직 없다.
 - 재초기화: mysqld 중지 → datadir과 binlog 디렉터리를 `*.before-restore-<ts>`로 이름 변경 → 빈 디렉터리(mysql 소유)로 기동(unit이 초기화) → escrow의 비밀번호로 agent 계정 재생성(로컬 파일은 그대로 유효) → `RESET BINARY LOGS AND GTIDS` → `loadDump`. 옛 디렉터리는 지우지 않고 결과에 경로를 알려 준다.
 - PITR: 원본의 `binlog/<server_uuid>/`에서 manifest의 binlog 파일부터 연속된 파일을 받고, 마지막 파일의 업로드 시각이 목표 시각 이후인지 **아무것도 바꾸기 전에** 확인한다. `mysqlbinlog --start-position=<pos> --stop-datetime=<UTC>`(TZ=UTC) 출력을 `dba_agent`로 `mysql`에 넣는다. 덤프에 이미 있는 GTID는 서버가 건너뛴다.
 - 사후 확인: `GTID_SUBSET(manifest gtid, @@gtid_executed)`, mysqld_exporter `mysql_up 1`.
-- 다른 env의 백업(prod → stg)은 controller를 거쳐 읽는다(3.4, v0.5.15). 권한: prod 백업을 비prod에 넣으려면 admin, 비prod 백업은 prod에 넣을 수 없다(3.6 환경별 안전 규칙). 같은 env의 다른 호스트 백업은 agent 자신의 역할로 읽는다.
+- 다른 env의 DB백업(prod → stg)은 controller를 거쳐 읽는다(3.4, v0.5.15). 권한: prod DB백업을 비prod에 넣으려면 admin, 비prod DB백업은 prod에 넣을 수 없다(3.6 환경별 안전 규칙). 같은 env의 다른 호스트 DB백업은 agent 자신의 역할로 읽는다.
 
 ### 7.6 MongoDB install (단일 멤버 replica set)
 1. 사전 확인: 데이터 디렉터리·포트. 도구는 확인하지 않는다(D15).
@@ -621,44 +622,44 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 - 멤버 이름은 OS 호스트명(`<hostname>:<port>`)이다. replica set은 자기 자신이 아닌 멤버를 거부하므로, `net.bindIp`를 주지 않으면 호스트명의 주소를 패키지 기본값 `127.0.0.1`에 덧붙인다. 지정한 `net.bindIp`에 그 주소가 없으면 거부한다.
 - agent는 Go 드라이버(`go.mongodb.org/mongo-driver/v2`)로 `127.0.0.1`에 직접 접속한다. localhost exception으로 `replSetInitiate` → `dba_admin` 생성, 그다음 `dba_admin`으로 `dba_oplog_replay` 역할과 나머지 계정을 만든다.
 - mongosh는 agent가 쓰지 않는 운영자용 도구로, 필요하면 서버 수정에서 설치한다. exporter env 파일은 패키지 파일(0640 root:mongodb_exporter)의 `MONGODB_URI` 줄만 바꾼다.
-- 백업 도구 호환 규칙(6.3)이 없으면 거부한다. 관리 중이거나 dbPath가 비어 있지 않아도 거부한다.
+- DB백업 도구 호환 규칙(6.3)이 없으면 거부한다. 관리 중이거나 dbPath가 비어 있지 않아도 거부한다.
 
 ### 7.7 MongoDB update (같은 메이저)
 - oplog 수집을 잠시 멈춤 → stop → `dnf update` → start → 사후 확인(`rs.status()`, 버전) → oplog 수집 재개.
 - FCV는 같은 메이저 안에서는 바뀌지 않는다. 메이저 업그레이드(8.3→9.0)는 2차이며, FCV를 단계적으로 올리는 기간을 둔다.
-- 구현 메모 (M4): MySQL(7.3)과 같다. 업데이트 직전 자동 백업은 없고, 새 빌드가 primary로 돌아오지 않으면 이전 빌드로 되돌린다. 다운그레이드는 `allow_downgrade`가 필요하다. 사후 확인은 `buildInfo` 버전과 `replSetGetStatus`의 PRIMARY다.
+- 구현 메모 (M4): MySQL(7.3)과 같다. 업데이트 직전 자동 DB백업은 없고, 새 빌드가 primary로 돌아오지 않으면 이전 빌드로 되돌린다. 다운그레이드는 `allow_downgrade`가 필요하다. 사후 확인은 `buildInfo` 버전과 `replSetGetStatus`의 PRIMARY다.
 
-### 7.8 MongoDB 백업과 복구
-- **일별 전체 백업**: `mongodump --config=<임시 0600 YAML> --archive --gzip --oplog --numParallelCollections=N`의 출력을 agent chunk uploader로 올린다(stdout 스트리밍, 로컬 staging 없음).
+### 7.8 MongoDB DB백업과 DB복구
+- **일별 전체 DB백업**: `mongodump --config=<임시 0600 YAML> --archive --gzip --oplog --numParallelCollections=N`의 출력을 agent chunk uploader로 올린다(stdout 스트리밍, 로컬 staging 없음).
   - ⚠️ `--oplog`는 덤프하는 동안의 변경을 oplog에서 함께 담는다. **덤프에 걸리는 시간보다 oplog 보관 기간이 짧으면 실패한다.** 3TB는 덤프가 수 시간 걸리므로 oplog 크기를 넉넉히 잡고, agent가 덤프 전에 `rs.printReplicationInfo()`의 oplog 기간을 확인한다.
 - **oplog 수집 (PITR, 기본 on)**: agent가 5분마다 `local.oplog.rs`에서 직전에 올린 ts 이후 구간을 S3에 올린다. 비어 있는 구간이 생기면 알린다. (v0.5.13: `mongodump -d local -c oplog.rs` 대신 드라이버로 직접 읽는다. 아래 구현 메모)
-- **복구**:
+- **DB복구**:
   - `mongorestore --config=<임시 YAML> --archive --gzip --oplogReplay`. `partial`이면 `--nsInclude`와 `--drop`을 쓴다(`in-place`는 재초기화하므로 `--drop`이 필요 없다. 아래 구현 메모).
   - PITR이면 이어서 oplog 조각을 `--oplogReplay --oplogLimit=<목표 ts>`로 적용한다.
   - 계정 처리는 3.5.4를 따른다.
   - `--numInsertionWorkersPerCollection`으로 병렬도를 높인다. 인덱스는 데이터 적재 후 만들어지므로 큰 컬렉션은 인덱스 재생성 시간이 RTO의 대부분을 차지한다.
 
 구현 메모 (M4)
-- **백업**: mongodump의 stdout을 10GiB 단위 객체(`data/part-000000.archive.gz` …)로 나눠 올리고 각 조각의 크기와 sha256을 manifest `parts`에 남긴다. manifest의 `position`은 덤프 직전 마지막 oplog 항목(`oplog_ts`, `t.i`)과 `replica_set_id`(replica set을 만들 때 생기는 `settings.replicaSetId`)다. `data_bytes`는 `listDatabases`의 `totalSize`다. oplog 기간은 진행 메시지로만 보여 주고, 덤프보다 짧으면 mongodump가 실패한다. `inconsistent`는 MongoDB에 없다.
+- **DB백업**: mongodump의 stdout을 10GiB 단위 객체(`data/part-000000.archive.gz` …)로 나눠 올리고 각 조각의 크기와 sha256을 manifest `parts`에 남긴다. manifest의 `position`은 덤프 직전 마지막 oplog 항목(`oplog_ts`, `t.i`)과 `replica_set_id`(replica set을 만들 때 생기는 `settings.replicaSetId`)다. `data_bytes`는 `listDatabases`의 `totalSize`다. oplog 기간은 진행 메시지로만 보여 주고, 덤프보다 짧으면 mongodump가 실패한다. `inconsistent`는 MongoDB에 없다.
 - **oplog 수집 (v0.5.13 변경)**: `mongodump -d local -c oplog.rs`를 반복 실행하지 않고, agent가 **드라이버로 `local.oplog.rs`를 직접 읽어** gzip BSON 조각으로 올린다. 임시 설정 파일이 필요 없고 조각마다 범위가 정확하다.
   - 30초마다 확인하고 `oplog_every`(agent.yaml, 기본 5분)가 지났으면 마지막으로 올린 항목 이후부터 지금까지를 올린다(조각당 BSON 256MiB 이하).
   - 경로: `backups/<env>/<host>/mongodb/oplog/<replicaSetId>/<after>-<last>.bson.gz`. 조각은 `after < ts <= last`를 담고, 다음 조각의 `after`는 앞 조각의 `last`다. 타임스탬프는 `%010d.%010d`(초.순번)라서 이름 순서가 시간 순서다.
   - 올린 위치는 `/var/lib/dba-agent/oplog-shipped.json`에 남긴다. 마지막으로 올린 항목보다 oplog의 가장 오래된 항목이 새로우면 **구간이 빠진 것**으로 보고 오류 로그를 남긴 뒤 가장 오래된 항목부터 새로 잇는다. 그 구간을 지나는 PITR은 거부된다.
   - replicaSetId가 바뀌면(restore, 재설치) 새 경로로 처음부터 올린다. update와 restore 중에는 멈추고, restore는 먼저 남은 oplog를 올린다.
-- **복구**: `dbactl restore run`(7.5와 같은 플래그).
+- **DB복구**: `dbactl restore run`(7.5와 같은 플래그).
   - `new-host`·`in-place`는 MySQL처럼 **재초기화**한다: mongod 중지 → dbPath를 `*.before-restore-<ts>`로 이름 변경 → 빈 디렉터리로 기동 → 같은 멤버 이름으로 `replSetInitiate` → escrow 비밀번호로 agent 계정 생성. 그다음 임시 사용자(3.5.4)로 `mongorestore --archive --gzip --oplogReplay`에 조각을 순서대로 흘려 넣고, 조각마다 sha256을 확인한다.
   - `partial`은 실행 중인 서버에 `--nsInclude <db>.*` 또는 `<db>.<collection>`과 **`--drop`**으로 적재한다(같은 이름의 컬렉션을 교체). oplog는 적용하지 않는다.
-  - PITR: 백업의 `oplog_ts`를 포함하는 조각부터 목표 시각에 닿는 조각까지 **끊김 없이** 이어지는지 아무것도 바꾸기 전에 확인한다. 조각을 풀어 하나의 `oplog.bson`으로 만들고 `mongorestore --oplogReplay --oplogLimit=<목표 초>:0`으로 적용한다. 덤프에 담긴 oplog는 끝까지 적용되므로 **목표 시각은 백업이 끝난 뒤**여야 한다. 덤프와 겹치는 항목은 oplog의 멱등성으로 다시 적용해도 된다.
+  - PITR: DB백업의 `oplog_ts`를 포함하는 조각부터 목표 시각에 닿는 조각까지 **끊김 없이** 이어지는지 아무것도 바꾸기 전에 확인한다. 조각을 풀어 하나의 `oplog.bson`으로 만들고 `mongorestore --oplogReplay --oplogLimit=<목표 초>:0`으로 적용한다. 덤프에 담긴 oplog는 끝까지 적용되므로 **목표 시각은 DB백업이 끝난 뒤**여야 한다. 덤프와 겹치는 항목은 oplog의 멱등성으로 다시 적용해도 된다.
   - 사후 확인: primary, `dba_admin` 접속, mongodb_exporter `mongodb_up 1`.
 
 ### 7.9 MSSQL (2차, 메모)
 - SQL Server 2022의 `BACKUP TO URL`(S3)은 **정적 access key를 `CREDENTIAL`에 저장해야** 한다. 3.4 원칙에 어긋나므로 쓰지 않는다.
 - 대신 `BACKUP DATABASE ... TO DISK`(로컬 또는 staging 볼륨)로 받고, agent가 Instance Role로 S3에 올린다.
-- MSSQL의 `BACKUP DATABASE`는 엔진 고유 형식의 전체 백업이다. MSSQL에는 실용적인 논리 백업 도구가 사실상 없으므로 **MSSQL만 예외로 `BACKUP DATABASE`를 허용한다**(D21). "논리 백업만" 원칙(D6)의 다른 엔진 적용은 그대로다. 대신 restore_test로 실제 복구를 검증하는 것을 조건으로 둔다.
+- MSSQL의 `BACKUP DATABASE`는 엔진 고유 형식의 전체 DB백업이다. MSSQL에는 실용적인 논리 DB백업 도구가 사실상 없으므로 **MSSQL만 예외로 `BACKUP DATABASE`를 허용한다**(D21). "논리 DB백업만" 원칙(D6)의 다른 엔진 적용은 그대로다. 대신 restore_test로 실제 DB복구를 검증하는 것을 조건으로 둔다.
 
 ---
 
-## 8. 백업 저장 레이아웃, 보존 주기, 목표
+## 8. DB백업 저장 레이아웃, 보존 주기, 목표
 
 ```
 s3://<backup-bucket>/backups/<env>/<hostname>/<engine>/
@@ -677,17 +678,17 @@ backup_id = 20261208T030000Z-<short_uuid>
 - `started_at`/`finished_at`, `position`(GTID·binlog 또는 oplog ts)
 - `objects[]{key, size, sha256}`(MongoDB) 또는 mysqlsh 덤프 메타데이터 요약과 checksum 사용 여부(MySQL), `total_bytes`, `compression`, `encryption`(SSE-S3)
 
-**manifest는 모든 조각이 올라간 뒤 마지막에 올린다.** manifest가 없는 백업은 불완전한 것으로 본다. 백업 데이터에는 비밀이 들어가지 않는다. 단, 애플리케이션 계정의 해시는 덤프에 포함된다.
+**manifest는 모든 조각이 올라간 뒤 마지막에 올린다.** manifest가 없는 DB백업은 불완전한 것으로 본다. DB백업 데이터에는 비밀이 들어가지 않는다. 단, 애플리케이션 계정의 해시는 덤프에 포함된다.
 
 **보존 주기**
 - controller가 매일 GFS 정책(기본: 일 7, 주 4, 월 12)으로 삭제 대상을 계산해 삭제한다(D9). 환경별 기본값을 다르게 둘 수 있다(예: dev는 일 3개만).
-- binlog와 oplog는 **7일** 보관한다. 가장 오래된 일별 백업보다 먼저 지우지 않는다.
+- binlog와 oplog는 **7일** 보관한다. 가장 오래된 일별 DB백업보다 먼저 지우지 않는다.
 - 구현 (M3)
   - controller 설정 `backup`(버킷)이 있으면 `retention_interval`(기본 24h)마다 돈다. `dbactl backup retention`으로 바로 실행할 수 있다(모든 env admin).
-  - 호스트·엔진별로 정책(7.4.1)의 GFS를 적용한다. 정책 tz 기준 달력으로 각 일·ISO 주·월의 가장 최근 백업을 남기고, **가장 최근 백업은 항상** 남긴다. 실패한 백업의 조각은 24시간 뒤 지운다.
-  - 삭제 순서: `manifest.json`을 먼저 지워 반쯤 지워진 백업이 복구 대상이 되지 않게 하고, 나머지 조각을 지운 뒤 기록을 `deleted`로 바꾼다. 감사 로그를 남긴다.
-  - binlog: 업로드 시각이 `binlog_days`보다 오래되었고 **남은 가장 오래된 백업의 시작보다 앞선** 파일만 지운다. 그 백업의 server_uuid 경로에서 그 백업의 binlog 파일 이후는 지우지 않는다.
-  - oplog(M4): 같은 규칙이다. 그 백업의 replicaSetId 경로에서 `oplog_ts` 이후 항목을 담은 조각은 지우지 않는다.
+  - 호스트·엔진별로 정책(7.4.1)의 GFS를 적용한다. 정책 tz 기준 달력으로 각 일·ISO 주·월의 가장 최근 DB백업을 남기고, **가장 최근 DB백업은 항상** 남긴다. 실패한 DB백업의 조각은 24시간 뒤 지운다.
+  - 삭제 순서: `manifest.json`을 먼저 지워 반쯤 지워진 DB백업이 DB복구 대상이 되지 않게 하고, 나머지 조각을 지운 뒤 기록을 `deleted`로 바꾼다. 감사 로그를 남긴다.
+  - binlog: 업로드 시각이 `binlog_days`보다 오래되었고 **남은 가장 오래된 DB백업의 시작보다 앞선** 파일만 지운다. 그 DB백업의 server_uuid 경로에서 그 DB백업의 binlog 파일 이후는 지우지 않는다.
+  - oplog(M4): 같은 규칙이다. 그 DB백업의 replicaSetId 경로에서 `oplog_ts` 이후 항목을 담은 조각은 지우지 않는다.
   - 지표: `dba_controller_retention_last_run_timestamp_seconds`, `dba_controller_retention_last_run_success`, `dba_controller_retention_deleted_total{kind}`.
 - 안전장치로 S3 Lifecycle을 둔다: 최대 400일, 미완료 multipart는 7일 뒤 정리. 필요하면 Object Lock(Governance)을 쓴다.
 
@@ -695,34 +696,34 @@ backup_id = 20261208T030000Z-<short_uuid>
 - MySQL은 mysqlsh `checksum`, MongoDB는 업로드할 때 sha256을 계산한다.
 - `restore_test` Job을 주 1회 예약한다. 성공하면 `backups.verified_at`을 갱신하고, 걸린 시간을 `dba_restore_duration_seconds`로 내보낸다. **실제 RTO가 목표를 넘으면 알림**을 보낸다.
 - 구현 (M5, 절차는 `docs/operations.md`)
-  - params `{"engine", "source_host", "source_env", "backup_id", "until", "threads"}`. `backup_id`가 비어 있으면 **controller가 Job을 만들 때**(운영자·일정 모두) 원본의 가장 최근 성공한 일관 백업으로 채운다. 일정 실행 때 백업이 없으면 그 회차는 `skipped`로 남긴다.
-  - 대상(시험 서버)은 원본과 달라야 한다. **처음에는 new-host**(애플리케이션 데이터가 있으면 거부)로 복구하고, 성공하면 agent가 `restore-test-<engine>.json`을 남긴다. 그다음부터는 in-place로 restore_test가 넣은 데이터만 교체하고, 옆으로 옮긴 이전 디렉터리는 바로 지운다. 확인 없이 데이터를 바꾸는 Job이므로 시험 서버 외에는 쓰지 않는다.
-  - 검증은 복구 자체의 확인(MySQL `checksum`·GTID 포함, MongoDB 조각 sha256)과 복구 뒤 확인(접속, exporter)이다. 측정 시간은 데이터 받기부터 복구 뒤 확인까지이며, 결과에 `seconds`, `gb_per_hour`, `rto_target_seconds`(8.1 표, 원본 데이터 크기 기준), `rto_exceeded`를 담는다.
-  - 성공하면 controller가 그 백업의 `verified_at`을 기록하고(감사 로그 `backup.verified`), 목표를 넘었으면 Slack 경고를 보낸다.
+  - params `{"engine", "source_host", "source_env", "backup_id", "until", "threads"}`. `backup_id`가 비어 있으면 **controller가 Job을 만들 때**(운영자·일정 모두) 원본의 가장 최근 성공한 일관 DB백업으로 채운다. 일정 실행 때 DB백업이 없으면 그 회차는 `skipped`로 남긴다.
+  - 대상(시험 서버)은 원본과 달라야 한다. **처음에는 new-host**(애플리케이션 데이터가 있으면 거부)로 DB복구하고, 성공하면 agent가 `restore-test-<engine>.json`을 남긴다. 그다음부터는 in-place로 restore_test가 넣은 데이터만 교체하고, 옆으로 옮긴 이전 디렉터리는 바로 지운다. 확인 없이 데이터를 바꾸는 Job이므로 시험 서버 외에는 쓰지 않는다.
+  - 검증은 DB복구 자체의 확인(MySQL `checksum`·GTID 포함, MongoDB 조각 sha256)과 DB복구 뒤 확인(접속, exporter)이다. 측정 시간은 데이터 받기부터 DB복구 뒤 확인까지이며, 결과에 `seconds`, `gb_per_hour`, `rto_target_seconds`(8.1 표, 원본 데이터 크기 기준), `rto_exceeded`를 담는다.
+  - 성공하면 controller가 그 DB백업의 `verified_at`을 기록하고(감사 로그 `backup.verified`), 목표를 넘었으면 Slack 경고를 보낸다.
 
-### 8.1 RPO/RTO 기본 목표 (논리 백업 기준)
+### 8.1 RPO/RTO 기본 목표 (논리 DB백업 기준)
 
 | 항목 | MySQL (mysqlsh) | MongoDB (mongodump) |
 |---|---|---|
-| 전체 백업 | 매일 1회 (03:00 KST 기본) | 매일 1회 |
+| 전체 DB백업 | 매일 1회 (03:00 KST 기본) | 매일 1회 |
 | **RPO** | **5분 이하** (binlog 수집) | **5분 이하** (oplog 수집) |
 | PITR 가능 기간 | 최근 7일 | 최근 7일 |
 | **RTO, 500GB 이하** | **4시간 이하** | **4시간 이하** |
 | **RTO, 500GB~1TB** | **8시간 이하** | **12시간 이하** |
 | **RTO, 1~3TB** | **24시간 이하 (best effort)** | **24시간 이상 걸릴 수 있음 (best effort)** |
 | 장기 보관 | 주 4개, 월 12개 | 주 4개, 월 12개 |
-| 복구 검증 | 주 1회 restore_test | 주 1회 restore_test |
+| DB복구 검증 | 주 1회 restore_test | 주 1회 restore_test |
 
-- **논리 복구는 데이터를 다시 적재하고 인덱스를 다시 만들기 때문에 물리 복구보다 수 배 느리다.** 위 수치는 출발점이다. M3와 M4의 restore_test에서 실제 처리량(GB/시간)을 측정해 확정한다.
+- **논리 DB복구는 데이터를 다시 적재하고 인덱스를 다시 만들기 때문에 물리 DB복구보다 수 배 느리다.** 위 수치는 출발점이다. M3와 M4의 restore_test에서 실제 처리량(GB/시간)을 측정해 확정한다.
 - **1TB를 넘는 DB의 RTO를 줄이는 현실적인 방법은 이중화 계획**이다. replica를 승격하면 RTO가 분 단위가 된다. 이중화 전까지 큰 DB는 best effort라는 점을 서비스 담당자와 합의해야 한다.
 - **결정(Q10)**: restore_test로 실제 처리량(GB/시간)을 측정한 뒤, 1TB를 넘는 DB는 그 실측 RTO와 "best effort"를 서비스 담당자와 문서로 합의한다. 그런 DB가 있는 서비스는 이중화(11.2) 일정을 서비스별로 따로 잡는다.
 - 전제 조건: 데이터 볼륨 gp3 처리량은 load 속도에 직접 영향을 준다(권장 500MB/s 이상). install의 사전 확인에서 경고한다.
 
 ### 8.2 엔진 설정 파일 이력 (M6)
 
-> 웹 메뉴 이름은 "파일"로 바뀌었다(기능 이름은 conf 백업). 모든 패키지의 conf 파일·서버별 정책·저장 위치·복원으로 넓히는 재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(v0.2). **1단계 구현됨(v0.5.29)**: 서버별 정책(기본 꺼짐, 주기·보존·알림), 수동 conf 백업, 정책이 꺼진 서버의 DB 백업 때 사본, Slack은 손 수정만. 아래 내용 중 "5분", "400일", Job 변경 Slack, `config_every`는 정책으로 바뀌었다. **2단계 구현됨(v0.5.31)**: 아래 "대상 파일은 두 개뿐"은 더 이상 맞지 않는다. 설치된 패키지의 conf 파일(카탈로그)과 서버별 추가 경로를 경로 단위로 보관하고, 형식(ini·yaml·env·text)별로 가린다. 엔진 파일의 S3 경로·가리기는 아래 그대로다. 명령은 `dbactl conf …`(`--engine` 또는 `--path`), DB 백업 manifest에는 `conf_set`이 더해졌다.
+> 웹 메뉴와 기능 이름은 "conf 백업"에서 **파일백업**으로 바꿨다(v0.5.32, 메뉴는 잠시 "파일"이었다). 모든 패키지의 conf 파일·서버별 정책·저장 위치·복원으로 넓히는 재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(v0.2). **1단계 구현됨(v0.5.29)**: 서버별 정책(기본 꺼짐, 주기·보존·알림), 수동 파일백업, 정책이 꺼진 서버의 DB백업 때 사본, Slack은 직접 수정만. 아래 내용 중 "5분", "400일", Job 변경 Slack, `config_every`는 정책으로 바뀌었다. **2단계 구현됨(v0.5.31)**: 아래 "대상 파일은 두 개뿐"은 더 이상 맞지 않는다. 설치된 패키지의 conf 파일(카탈로그)과 서버별 추가 경로를 경로 단위로 보관하고, 형식(ini·yaml·env·text)별로 가린다. 엔진 파일의 S3 경로·가리기는 아래 그대로다. 명령은 `dbactl conf …`(`--engine` 또는 `--path`), DB백업 manifest에는 `conf_set`이 더해졌다.
 
-엔진 설정 파일을 매일 보관하고, 언제 무엇이 바뀌었는지 추적한다. 복구할 때 "그 백업을 뜰 때의 설정"을 찾을 수 있게 한다.
+엔진 설정 파일을 매일 보관하고, 언제 무엇이 바뀌었는지 추적한다. DB복구할 때 "그 DB백업을 뜰 때의 설정"을 찾을 수 있게 한다.
 
 - **대상 파일은 두 개뿐이다**: MySQL `my.cnf`(rpmbuilder `/etc/mysql/my.cnf`), MongoDB `mongod.conf`(`/etc/mongodb/mongod.conf`). 엔진이 설치되어 관리 중인 호스트에서만 본다.
   - `!include`·`!includedir`가 가리키는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, `/etc/dba-agent/secrets/*`, exporter 설정, keyFile은 **대상이 아니다**. 이 파일들의 변경은 추적되지 않는다.
@@ -742,7 +743,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 - **변경 추적 (controller)**
   - `POST /v1/agents/{id}/config-changes`로 `{engine, path, change, old_key, new_key, sha256, job_id, detected_at}`를 받으면 두 사본을 S3에서 읽어 **옵션 단위 diff**(추가·삭제·값 변경)를 만든다. my.cnf는 `[섹션] 키`, mongod.conf는 점 경로 키 기준이다. 파서는 agent와 같은 공용 `internal/configfile`을 쓴다(아래 구현 메모).
   - 감사 로그 `config.changed`(target=host, params에 diff 요약)를 남기고 Slack으로 알린다(9.6). `job_id`가 있으면 "Job 변경", 없으면 "**수동 변경**"으로 표시한다. 2차 `config_apply`가 생기면 Job과 실행자가 함께 남는다.
-- **백업과 연결**: 정책·Job 백업의 manifest에 그 시점 설정의 `config_sha256`과 `history/` 키를 기록한다. `dbactl config show --backup <backup_id>`로 백업 당시 설정을 본다.
+- **DB백업과 연결**: 정책·Job DB백업의 manifest에 그 시점 설정의 `config_sha256`과 `history/` 키를 기록한다. `dbactl config show --backup <backup_id>`로 DB백업 당시 설정을 본다.
 - **dbactl** (viewer 이상)
   - `config history --host <h> --engine mysql|mongodb [--since]`: 변경 목록(시각, change, job_id, sha8).
   - `config show --host <h> --engine <e> [<ts>|--backup <id>]`: 사본 원문(가린 상태). 생략하면 `current.json`.
@@ -750,13 +751,13 @@ backup_id = 20261208T030000Z-<short_uuid>
 - 범위 밖: 파일 값과 실행 중인 값(`SHOW GLOBAL VARIABLES`, `getParameter`)의 차이 비교, 설정 되돌리기(2차 `config_apply`).
 
 구현 메모 (M6)
-- 비교 주기는 서버별 conf 백업 정책의 주기다(v0.5.29, 기본 5분). agent.yaml `config_every`는 0이 아니면 그것을 덮어쓴다(실험·시험용). 버킷(`backup.bucket`)이 없는 agent는 설정 이력을 남기지 않는다(사본을 둘 곳이 없다).
+- 비교 주기는 서버별 파일백업 정책의 주기다(v0.5.29, 기본 5분). agent.yaml `config_every`는 0이 아니면 그것을 덮어쓴다(실험·시험용). 버킷(`backup.bucket`)이 없는 agent는 설정 이력을 남기지 않는다(사본을 둘 곳이 없다).
 - Job 귀속: install·update·restore·restore_test가 도는 동안 그 엔진을 "쥔 Job"으로 표시하고, **Job이 끝날 때 한 번 더 비교**한다. 그래서 Job이 바꾼 파일은 5분 주기를 기다리지 않고 그 Job id로 남는다. backup은 설정을 바꾸지 않으므로 표시하지 않는다.
 - 비밀 가리기: my.cnf는 줄 단위로 값만 `***`로 바꾼다. mongod.conf는 block 형식 줄은 그대로 두고 값만 `"***"`로 바꾸며, flow 형식(`{queryPassword: x}`)이 남으면 YAML 트리에서 가린 뒤 다시 쓴다(이때 주석과 배치가 바뀐다). 파서와 diff는 agent와 controller가 같은 `internal/configfile`을 쓴다(엔진 패키지의 `cnf.go`도 이것을 쓴다).
-- 변경 보고는 백업 기록과 별도 outbox(`/var/lib/dba-agent/outbox-config/`)로 보낸다. controller는 같은 `new_key`를 한 번만 알린다(재시작 전까지 메모리). 처음 사본(`initial`)은 감사 로그만 남기고 Slack은 보내지 않는다.
+- 변경 보고는 DB백업 기록과 별도 outbox(`/var/lib/dba-agent/outbox-config/`)로 보낸다. controller는 같은 `new_key`를 한 번만 알린다(재시작 전까지 메모리). 처음 사본(`initial`)은 감사 로그만 남기고 Slack은 보내지 않는다.
 - history 사본이 버킷에서 없어졌으면(수동 삭제 등) 하루 1회 확인 때 `initial`로 다시 시작한다.
-- controller operator API(viewer): `GET /v1/config/history?host=&engine=&since=`, `GET /v1/config/show?host=&engine=[&at= 또는 &backup=]`, `GET /v1/config/diff?host=&engine=&from=&to=[&unified=1]`. 시각(`20261210T031500Z` 또는 RFC 3339)은 **그 시각에 유효했던 사본**을 뜻한다. `--backup`은 manifest의 `config_key`, 그것이 없는 옛 백업은 백업 시작 시각에 유효했던 사본을 보여 준다.
-- 보존은 일일 보존 주기(8)에서 함께 돈다. 보존 중인 백업의 manifest가 가리키는 사본도 지우지 않는다. 감사 로그 `retention.config`, 지표 `dba_controller_retention_deleted_total{kind="config"}`.
+- controller operator API(viewer): `GET /v1/config/history?host=&engine=&since=`, `GET /v1/config/show?host=&engine=[&at= 또는 &backup=]`, `GET /v1/config/diff?host=&engine=&from=&to=[&unified=1]`. 시각(`20261210T031500Z` 또는 RFC 3339)은 **그 시각에 유효했던 사본**을 뜻한다. `--backup`은 manifest의 `config_key`, 그것이 없는 옛 DB백업은 DB백업 시작 시각에 유효했던 사본을 보여 준다.
+- 보존은 일일 보존 주기(8)에서 함께 돈다. 보존 중인 DB백업의 manifest가 가리키는 사본도 지우지 않는다. 감사 로그 `retention.config`, 지표 `dba_controller_retention_deleted_total{kind="config"}`.
 
 ---
 
@@ -774,8 +775,8 @@ backup_id = 20261208T030000Z-<short_uuid>
 - **exporter**: node_exporter(9100), mysqld_exporter(9104), mongodb_exporter(9216). 2차에 windows_exporter(9182), sql_exporter(9399).
 - **agent `/metrics`** (`metrics_listen`, 기본 `:9900`):
   - M2에 구현: `dba_agent_info{version}`(env·hostname은 http_sd 대상 라벨로 붙음), `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
-  - M3에 구현: `dba_backup_last_success_timestamp_seconds{engine}`, `dba_backup_duration_seconds{engine}`, `dba_backup_bytes{engine}`(마지막 성공 백업 기준, agent 재시작 후에도 유지), `dba_pitr_lag_seconds{engine}`(7.4, 7.8. M4에서 `engine` 라벨 추가).
-  - M5에 구현: `dba_restore_duration_seconds{engine,source}`, `dba_restore_rto_target_seconds{engine,source}`, `dba_restore_last_success_timestamp_seconds{engine,source}`(시험 서버 agent, `source`는 복구한 백업의 원본 호스트, agent 재시작 후에도 유지).
+  - M3에 구현: `dba_backup_last_success_timestamp_seconds{engine}`, `dba_backup_duration_seconds{engine}`, `dba_backup_bytes{engine}`(마지막 성공 DB백업 기준, agent 재시작 후에도 유지), `dba_pitr_lag_seconds{engine}`(7.4, 7.8. M4에서 `engine` 라벨 추가).
+  - M5에 구현: `dba_restore_duration_seconds{engine,source}`, `dba_restore_rto_target_seconds{engine,source}`, `dba_restore_last_success_timestamp_seconds{engine,source}`(시험 서버 agent, `source`는 DB복구한 DB백업의 원본 호스트, agent 재시작 후에도 유지).
   - M6: `dba_config_last_check_timestamp_seconds{engine}`(5분 비교가 성공한 시각), `dba_config_last_change_timestamp_seconds{engine}`(8.2).
   - 남은 것: `dba_s3_upload_bytes_total`.
   - 포트를 열지 못해도 agent는 멈추지 않는다(로그만 남김). Prometheus에서 대상이 down으로 보인다.
@@ -790,11 +791,11 @@ backup_id = 20261208T030000Z-<short_uuid>
 
 ### 9.3 기본 알림 (Alertmanager → Slack)
 
-`deploy/monitoring/rules/dba.yml`에 M2 규칙(controller down·메타데이터 DB, http_sd 실패, agent `/metrics` down, agent↔controller 끊김, agent 인증서 14일, exporter down, 디스크 85%)이 있다. 등급은 `env="prod"`이면 critical, 그 외 warning이다. Alertmanager는 prod critical과 controller 알림을 prod 채널로, 나머지를 기본 채널로 보내고, agent down일 때 같은 호스트의 exporter down은 억제한다. M3에 백업 규칙(`DBABackupMissing` 26시간, `DBABackupNever` binlog는 도는데 성공 기록 없음 26시간, `DBAPITRLagHigh` 15분)을 켰다. M4부터 두 PITR 규칙은 `engine` 라벨로 나뉜다(`unless on(instance, engine)`). M5에 `DBARestoreRTOExceeded`(`dba_restore_duration_seconds > dba_restore_rto_target_seconds`)와 `DBARestoreTestStale`(8일 넘게 restore_test 성공 없음)를 켰다. 둘 다 warning이다.
+`deploy/monitoring/rules/dba.yml`에 M2 규칙(controller down·메타데이터 DB, http_sd 실패, agent `/metrics` down, agent↔controller 끊김, agent 인증서 14일, exporter down, 디스크 85%)이 있다. 등급은 `env="prod"`이면 critical, 그 외 warning이다. Alertmanager는 prod critical과 controller 알림을 prod 채널로, 나머지를 기본 채널로 보내고, agent down일 때 같은 호스트의 exporter down은 억제한다. M3에 DB백업 규칙(`DBABackupMissing` 26시간, `DBABackupNever` binlog는 도는데 성공 기록 없음 26시간, `DBAPITRLagHigh` 15분)을 켰다. M4부터 두 PITR 규칙은 `engine` 라벨로 나뉜다(`unless on(instance, engine)`). M5에 `DBARestoreRTOExceeded`(`dba_restore_duration_seconds > dba_restore_rto_target_seconds`)와 `DBARestoreTestStale`(8일 넘게 restore_test 성공 없음)를 켰다. 둘 다 warning이다.
 
 | 알림 | 조건 | 등급 |
 |---|---|---|
-| 백업 없음 | 26시간 동안 백업 성공 없음 | prod critical, 그 외 warning |
+| DB백업 없음 | 26시간 동안 DB백업 성공 없음 | prod critical, 그 외 warning |
 | **PITR 지연** | `dba_pitr_lag_seconds > 900` (RPO 5분의 3배) | prod critical |
 | 덤프 중 영향 | history list length 급증 (MySQL), oplog 기간 < 덤프 예상 시간 (MongoDB) | warning |
 | agent 끊김 | 5분 동안 연결 없음 | |
@@ -812,16 +813,16 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 | Job FAILED | warning |
 | Job EXPIRED (not_after까지 시작 못 함, agent 오프라인 등) | warning |
 | 예약 run halted / skipped / denied | warning |
-| agent 오프라인 (`offline_after`, 기본 5분 heartbeat 없음) / 복구 | warning / info |
+| agent 오프라인 (`offline_after`, 기본 5분 heartbeat 없음) / DB복구 | warning / info |
 | agent 인증서가 14일 안에 만료되는데 갱신 안 됨 (하루 1회) | warning |
 | 운영자의 `secret get` | warning |
-| prod 데이터를 stg/dev로 복구하는 Job 생성 | warning |
-| vault rekey / 키 백업 | warning / info |
+| prod 데이터를 stg/dev로 DB복구하는 Job 생성 | warning |
+| vault rekey / 키 DB백업 | warning / info |
 | 엔진 설정 파일 변경 (M6, 8.2). 수동 변경은 prod에서 warning, Job 변경은 info | info / warning |
 
 - 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
-- 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 복구 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
+- 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 DB복구 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
 - 감시 주기는 `monitor_interval`(기본 30초). 같은 주기로 not_after가 지난 PENDING Job을 EXPIRED로 바꾼다(전에는 agent가 Job을 가져갈 때만 처리해서 오프라인 agent의 Job이 PENDING으로 남았다).
 - Prometheus의 "agent 끊김"(9.3, `DBAAgentDown`·`DBAAgentControllerDisconnected`)은 이 알림과 일부 겹치는 중복 경로다. controller 자체가 죽은 경우는 Prometheus가 알린다(`DBAControllerDown`).
 
@@ -860,7 +861,7 @@ dbaagent/
 │  ├─ agent/
 │  │  ├─ client/                controller 통신 (mTLS, long-poll, 재시도)
 │  │  ├─ jobrunner/             상태 머신, lock, bbolt 상태
-│  │  ├─ scheduler/             로컬 백업 cron
+│  │  ├─ scheduler/             로컬 DB백업 cron
 │  │  ├─ inventory/
 │  │  ├─ pkgmgr/                Provider 인터페이스, Dnf, NEVRA·rpmvercmp, 호환 판정(6.3)
 │  │  ├─ pkgjobs/               pkg_versions, agent_update, exporter_install/update
@@ -902,7 +903,7 @@ type Engine interface {
     Check(ctx context.Context, in Instance) error
 }
 
-// 백업 대상: mongodump처럼 stdout 스트림을 쓰는 도구와
+// DB백업 대상: mongodump처럼 stdout 스트림을 쓰는 도구와
 // mysqlsh처럼 S3 prefix(또는 staging 디렉터리)에 직접 쓰는 도구를 함께 지원한다.
 type BackupDest interface {
     Stream() (io.WriteCloser, error)      // 10GiB 객체 단위 분할 + multipart + sha256
@@ -943,9 +944,9 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | M2 패키지·메트릭 | 2주 | DnfProvider, 호환표(D15), agent_update, node_exporter, 모니터링 EC2(Prometheus, Alertmanager, Grafana), http_sd, agent `/metrics` |
 | M3 MySQL | 4주 | install(계정·escrow), update, mysqlsh dump, binlog 수집, restore(new-host / in-place / partial / PITR), 보존 주기 |
 | M4 MongoDB | 4주 | rs0 install(keyFile, escrow), update, mongodump, oplog 5분 수집, restore와 PITR |
-| M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 백업 계속 도는지 등), master key 복구 연습, 문서화 |
+| M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 DB백업 계속 도는지 등), master key DB복구 연습, 문서화 |
 | M6 설정 추적 | 1주 | `my.cnf`·`mongod.conf` 이력(8.2): agent configwatch(5분 비교, 하루 1회 `current.json`, 비밀 가리기), S3 `config/` 레이아웃, controller 변경 보고·옵션 diff·Slack·감사 로그, history 400일 보존, manifest `config_sha256`, dbactl `config history|show|diff`, 지표·알림, e2e(MinIO) |
-| M7 웹 UI | 3주 | controller HTTPS 리스너, 자체 계정(ID·비밀번호 + TOTP, D19)과 `dbactl web user`, 역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, 백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업 정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외. **화면 스크린샷 테스트**(3.3): 모든 화면을 찍어 갤러리 페이지로 모아 본다 |
+| M7 웹 UI | 3주 | controller HTTPS 리스너, 자체 계정(ID·비밀번호 + TOTP, D19)과 `dbactl web user`, 역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, DB백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외. **화면 스크린샷 테스트**(3.3): 모든 화면을 찍어 갤러리 페이지로 모아 본다 |
 
 ### 11.2 2차
 
@@ -956,10 +957,10 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 이 시스템의 몫은 수집기 배포를 agent가 관리하는 것(exporter와 같은 방식)과 Job·감사·설정 변경 이벤트를 보내는 것이다. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호 교체·재설정 | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단) | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 변경을 Job으로 적용하고 이력(8.2)에 실행자를 남긴다. 이력에서 이전 설정으로 되돌리기 | M6 |
-| 4 | 메이저 업그레이드 | `major_upgrade`(D20): 운영자가 대상 버전을 고르고, controller가 허용 경로(MySQL은 LTS→다음 LTS, MongoDB는 바로 다음 메이저만, FCV 선행)와 백업 도구 호환(D15)을 확인한다. 절차: 업그레이드 직전 전체 백업 → 엔진 중지 → 엔진 패키지만 제거(데이터 디렉터리 유지, `.rpmsave`가 된 설정 복원) → 저장소 교체 → 새 메이저 설치·기동 → 사후 확인. 되돌리기는 다운그레이드가 아니라 직전 백업으로 복구한다. 시작 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다 | D20 |
+| 4 | 메이저 업그레이드 | `major_upgrade`(D20): 운영자가 대상 버전을 고르고, controller가 허용 경로(MySQL은 LTS→다음 LTS, MongoDB는 바로 다음 메이저만, FCV 선행)와 DB백업 도구 호환(D15)을 확인한다. 절차: 업그레이드 직전 전체 DB백업 → 엔진 중지 → 엔진 패키지만 제거(데이터 디렉터리 유지, `.rpmsave`가 된 설정 복원) → 저장소 교체 → 새 메이저 설치·기동 → 사후 확인. 되돌리기는 다운그레이드가 아니라 직전 DB백업으로 DB복구한다. 시작 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다 | D20 |
 | 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
-| 6 | 다른 환경 복구 마스킹 | prod → stg/dev 복구 때 개인정보 마스킹 훅 | 3.6 |
-| 7 | PostgreSQL | 설치·업데이트·논리 백업·PITR(WAL)·복구, postgres_exporter | D6 |
+| 6 | 다른 환경 DB복구 마스킹 | prod → stg/dev DB복구 때 개인정보 마스킹 훅 | 3.6 |
+| 7 | PostgreSQL | 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter | D6 |
 | 8 | Windows(MSSQL) | WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter | D21 |
 | 9 | 지표 장기 보관 | Thanos 또는 Mimir (9.1) | |
 
@@ -976,8 +977,8 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | # | 결정 | 반영 |
 |---|---|---|
 | Q1 | Datadog은 Prometheus와 같은 지표를 중복 수집 | 9.5 |
-| Q2 | RPO 5분, RTO는 8.1 표 (논리 백업 기준으로 재조정) | 8.1 |
-| Q3, Q9 | 물리 백업(pxb, Clone) 미사용. MySQL 9.7도 `mysqlsh` 저장소의 최신 Shell로 백업 | D6, 6.3 |
+| Q2 | RPO 5분, RTO는 8.1 표 (논리 DB백업 기준으로 재조정) | 8.1 |
+| Q3, Q9 | 물리 DB백업(pxb, Clone) 미사용. MySQL 9.7도 `mysqlsh` 저장소의 최신 Shell로 DB백업 | D6, 6.3 |
 | Q4 | rpmbuilder `mongod.conf`에 replica set과 keyFile 기본 포함 | 7.6 |
 | Q6 | 환경 이름 `prod` / `stg` / `dev` | D18, 3.6 |
 | Q8 | KMS 사용 불가 → 파일 기반 master key | D17, 3.5.5 |

@@ -39,6 +39,8 @@ type confPolicyRow struct {
 	CanEdit  bool
 	AdminOff bool // prod and the caller is not admin: cannot turn it off
 	Sel      bool
+	// FilesOff are the files turned off, FileRules the files with their own settings (5.5)
+	FilesOff, FileRules int
 }
 
 type confPolicyView struct {
@@ -46,6 +48,23 @@ type confPolicyView struct {
 	CanEdit  bool
 	On, All  int
 	Packages []string // the packages with conf files (catalog), for "off"
+	Edit     *confFilesEdit
+}
+
+// confFilesEdit is one server's per-file policy (docs/conf-backup-redesign.md 5.5).
+type confFilesEdit struct {
+	Policy   api.ConfPolicy
+	Rows     []confFileRow
+	CanEdit  bool
+	AdminOff bool // prod and the caller is not admin: cannot turn a file off
+	On, All  int
+}
+
+type confFileRow struct {
+	api.ConfFile
+	Name   string // the path, or the engine's file name
+	PkgOff bool   // the policy leaves the whole package out
+	Off    bool   // the file is not copied (its rule or its package)
 }
 
 type confCard struct {
@@ -53,8 +72,11 @@ type confCard struct {
 	Custom  bool
 	Policy  string // "5분마다 · 400일, 파일마다 최소 10개 · 알림 기본"
 	Manual  int
-	Files   int // files with copies
+	Files   int // files the agent can copy, or with copies
+	FilesOn int // of those, copied
+	Rules   int // files with their own rule
 	Edit    string
+	Per     string // the per-file policy
 }
 
 func confNotifyKo(n string) string {
@@ -70,7 +92,7 @@ func confNotifyKo(n string) string {
 }
 
 func confPolicyText(p api.ConfPolicy) string {
-	return fmt.Sprintf("%d분마다 · %d일, 파일마다 최소 %d개 · 손 수정 알림 %s", p.IntervalMin, p.KeepDays, p.KeepMin, confNotifyKo(p.Notify))
+	return fmt.Sprintf("%d분마다 · %d일, 파일마다 최소 %d개 · 직접 수정 알림 %s", p.IntervalMin, p.KeepDays, p.KeepMin, confNotifyKo(p.Notify))
 }
 
 // confAge is how old t is, in words.
@@ -128,6 +150,11 @@ func (s *Server) confManualTab(r *http.Request, v *configView) {
 func (s *Server) confPolicyTab(r *http.Request, v *configView) {
 	o := opFrom(r)
 	pv := &confPolicyView{Packages: catalog.ConfPackages()}
+	if host := r.URL.Query().Get("edit"); host != "" {
+		pv.Edit = s.confFilesEditOf(r, host, &v.Errors)
+		v.Policies = pv
+		return
+	}
 	var ps []api.ConfPolicy
 	if err := s.apiGet(r, "/v1/conf-policies", &ps); err != nil {
 		v.Errors = append(v.Errors, err.Error())
@@ -136,6 +163,13 @@ func (s *Server) confPolicyTab(r *http.Request, v *configView) {
 	for _, p := range ps {
 		row := confPolicyRow{ConfPolicy: p, CanEdit: o.can(p.Env, api.RoleOperator), Sel: contains(sel, p.Hostname)}
 		row.AdminOff = row.CanEdit && p.Env == api.EnvProd && !o.can(p.Env, api.RoleAdmin)
+		for _, fr := range p.Files {
+			if fr.Off {
+				row.FilesOff++
+			} else {
+				row.FileRules++
+			}
+		}
 		if row.CanEdit {
 			pv.CanEdit = true
 		}
@@ -146,6 +180,43 @@ func (s *Server) confPolicyTab(r *http.Request, v *configView) {
 		pv.Rows = append(pv.Rows, row)
 	}
 	v.Policies = pv
+}
+
+// confFilesEditOf is the per-file policy of host: every file the agent can copy or has copies of.
+func (s *Server) confFilesEditOf(r *http.Request, host string, errs *[]string) *confFilesEdit {
+	o := opFrom(r)
+	var ps []api.ConfPolicy
+	if err := s.apiGet(r, "/v1/conf-policies?host="+url.QueryEscape(host), &ps); err != nil || len(ps) != 1 {
+		if err != nil {
+			*errs = append(*errs, err.Error())
+		} else {
+			*errs = append(*errs, "서버 "+host+"이(가) 없습니다.")
+		}
+		return nil
+	}
+	p := ps[0]
+	e := &confFilesEdit{Policy: p, CanEdit: o.can(p.Env, api.RoleOperator)}
+	e.AdminOff = e.CanEdit && p.Env == api.EnvProd && !o.can(p.Env, api.RoleAdmin)
+	var files []api.ConfFile
+	if err := s.apiGet(r, "/v1/conf/files?host="+url.QueryEscape(host), &files); err != nil {
+		*errs = append(*errs, err.Error())
+	}
+	for _, f := range files {
+		if f.Path == "" { // an engine the agent has not reported a file of yet
+			continue
+		}
+		row := confFileRow{ConfFile: f, Name: f.Path, PkgOff: contains(p.Off, f.Package)}
+		row.Off = row.PkgOff || f.Rule.Off
+		if f.Deleted && !f.Reported {
+			continue // gone, and the agent no longer offers it
+		}
+		e.All++
+		if !row.Off {
+			e.On++
+		}
+		e.Rows = append(e.Rows, row)
+	}
+	return e
 }
 
 // confCardOf summarizes a server's conf backup for its page.
@@ -159,7 +230,12 @@ func (s *Server) confCardOf(r *http.Request, a api.Agent, errs *[]string) *confC
 	}
 	p := ps[0]
 	c := &confCard{Enabled: p.Enabled, Custom: !p.Builtin, Policy: confPolicyText(p),
-		Edit: "/config?tab=policy&host=" + url.QueryEscape(a.Hostname)}
+		Edit: "/config?tab=policy&host=" + url.QueryEscape(a.Hostname), Per: "/config?tab=policy&edit=" + url.QueryEscape(a.Hostname)}
+	for _, r := range p.Files {
+		if !r.Off {
+			c.Rules++
+		}
+	}
 	var sets []api.ConfSet
 	if err := s.apiGet(r, "/v1/conf/backups?host="+url.QueryEscape(a.Hostname), &sets); err == nil {
 		c.Manual = len(sets)
@@ -167,8 +243,11 @@ func (s *Server) confCardOf(r *http.Request, a api.Agent, errs *[]string) *confC
 	var files []api.ConfFile
 	if err := s.apiGet(r, "/v1/conf/files?host="+url.QueryEscape(a.Hostname), &files); err == nil {
 		for _, f := range files {
-			if !f.Deleted {
+			if !f.Deleted && f.Path != "" {
 				c.Files++
+				if !f.Rule.Off && !contains(p.Off, f.Package) {
+					c.FilesOn++
+				}
 			}
 		}
 	}

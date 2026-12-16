@@ -1,8 +1,8 @@
-{{define "title"}}수동 백업{{end}}
+{{define "title"}}수동 DB백업{{end}}
 {{define "content"}}{{with .Data}}
 <main class="main" data-backupnew-page data-rules="{{.Rules}}" data-user="{{.User}}">
-  <div class="head-row"><h1>수동 백업</h1><a href="/backups" class="small">← 백업 목록</a></div>
-  {{if not .CanAny}}<p class="err">백업을 받을 수 있는 env가 없습니다. operator 역할이 필요합니다.</p>{{end}}
+  <div class="head-row"><h1>수동 DB백업</h1><a href="/backups" class="small">← DB백업 목록</a></div>
+  {{if not .CanAny}}<p class="err">DB백업을 받을 수 있는 env가 없습니다. operator 역할이 필요합니다.</p>{{end}}
   {{if not .Hosts}}<p class="err">엔진이 설치된 서버가 없습니다. 엔진은 서버의 수정 화면에서 설치합니다.</p>{{end}}
   <section class="card pad-card newjob">
     <form class="stack" data-backupnew novalidate>
@@ -15,10 +15,10 @@
 
       <div class="stack">
         <div class="row2">
-          <label class="field"><span>백업 도구</span>
+          <label class="field"><span>DB백업 도구</span>
             <select class="input" name="method">
-              <option value="logical">논리 백업 · mysqlsh / mongodump</option>
-              <option value="physical" data-mysql-only>물리 백업 · XtraBackup (MySQL)</option>
+              <option value="logical">논리 DB백업 · mysqlsh / mongodump</option>
+              <option value="physical" data-mysql-only>물리 DB백업 · XtraBackup (MySQL)</option>
             </select>
           </label>
           <label class="field"><span>종류</span><input class="input" value="수동 · 전체" readonly></label>
@@ -32,8 +32,8 @@
           </label>
           <label class="field"><span>로컬 경로</span><input class="input mono" name="local_path" value="/backup" autocomplete="off"></label>
         </div>
-        <label class="field"><span>메모 (필수: 왜 백업하는지)</span><input class="input" name="note" maxlength="500" placeholder="예: 스키마 변경 전" autocomplete="off"></label>
-        <p class="muted small">수동 백업은 보존 기간 없이 직접 지울 때까지 남고, 자동 백업 설정과 상관없이 실행됩니다. 복구와 복구 시험은 <a href="/restore">복구</a> 화면에서 합니다.</p>
+        <label class="field"><span>메모 (필수: 왜 DB백업하는지)</span><input class="input" name="note" maxlength="500" placeholder="예: 스키마 변경 전" autocomplete="off"></label>
+        <p class="muted small">수동 DB백업은 보존 기간 없이 직접 지울 때까지 남고, 백업정책과 상관없이 실행됩니다. DB복구와 DB복구 시험은 <a href="/restore">DB복구</a> 화면에서 합니다.</p>
       </div>
 
       <div class="row2">

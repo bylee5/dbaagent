@@ -3,10 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/opclient"
 )
 
@@ -14,11 +16,11 @@ func configCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:     "conf",
 		Aliases: []string{"config"},
-		Short:   "conf backup: copies of the installed packages' conf files (docs/conf-backup-redesign.md)",
-		Long: `While a server's conf policy is on (off by default: conf policy set), its agent compares
+		Short:   "file backup: copies of the installed packages' conf files (docs/conf-backup-redesign.md)",
+		Long: `While a server's file backup policy is on (off by default: conf policy set), its agent compares
 the conf files of every installed package (my.cnf, mongod.conf, the exporters', datadog,
 agent.yaml, ...; conf files lists them) and the policy's extra paths every few minutes and
-keeps a copy of every change in the backup bucket, with secrets masked. A manual conf backup
+keeps a copy of every change in the backup bucket, with secrets masked. A manual file backup
 (conf backup run) copies the files now and stays until it is deleted. Name a file with
 --engine (the engine's server file) or --path. Times are UTC, written 20261210T031500Z (or
 RFC 3339); a time means the copy in effect then. "config" is the old name of this command.`,
@@ -161,7 +163,7 @@ RFC 3339); a time means the copy in effect then. "config" is the old name of thi
 				return printJSON(fs)
 			}
 			w := table()
-			fmt.Fprintln(w, "PACKAGE\tPATH\tCOPIES\tLAST\tCHANGE")
+			fmt.Fprintln(w, "PACKAGE\tPATH\tCOPIES\tLAST\tCHANGE\tRULE")
 			for _, f := range fs {
 				p, last := f.Path, "-"
 				if p == "" {
@@ -170,7 +172,11 @@ RFC 3339); a time means the copy in effect then. "config" is the old name of thi
 				if !f.Last.IsZero() {
 					last = f.Last.UTC().Format("20060102T150405Z")
 				}
-				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", f.Package, p, f.Copies, last, f.Change)
+				change := f.Change
+				if f.Missing {
+					change = "missing"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n", f.Package, p, f.Copies, last, orDash(change), fileRuleText(f.Rule))
 			}
 			return w.Flush()
 		},
@@ -191,4 +197,25 @@ func parseConfigTime(s string) (time.Time, error) {
 		return t, fmt.Errorf("%q: want 20261210T031500Z or RFC 3339", s)
 	}
 	return t, nil
+}
+
+// fileRuleText sums up a file's own rule ("-": the server's policy).
+func fileRuleText(r api.ConfFileRule) string {
+	if r.Off {
+		return "off"
+	}
+	var parts []string
+	if r.KeepDays > 0 {
+		parts = append(parts, fmt.Sprintf("keep %dd", r.KeepDays))
+	}
+	if r.KeepMin > 0 {
+		parts = append(parts, fmt.Sprintf("min %d", r.KeepMin))
+	}
+	if r.Notify != "" {
+		parts = append(parts, "notify "+r.Notify)
+	}
+	if len(parts) == 0 {
+		return "-"
+	}
+	return strings.Join(parts, ", ")
 }

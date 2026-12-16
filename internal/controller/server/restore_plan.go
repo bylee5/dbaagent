@@ -107,13 +107,13 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	b, err := s.store.GetBackup(ctx, p.BackupID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		add("backup", checkError, "백업 %s 이(가) 없습니다", p.BackupID)
+		add("backup", checkError, "DB백업 %s 이(가) 없습니다", p.BackupID)
 		return pl
 	case err != nil:
 		add("backup", checkError, "%v", err)
 		return pl
 	case !o.can(b.Manifest.Env, api.RoleViewer):
-		add("backup", checkError, "백업 %s 을(를) 볼 권한이 없습니다", p.BackupID)
+		add("backup", checkError, "DB백업 %s 을(를) 볼 권한이 없습니다", p.BackupID)
 		return pl
 	}
 	pl.Backup = &b
@@ -121,12 +121,12 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	p.Engine, p.SourceHost, p.SourceEnv = m.Engine, m.Hostname, m.Env
 	switch {
 	case b.Status != api.BackupOK:
-		add("backup", checkError, "백업 상태가 %s 입니다", b.Status)
+		add("backup", checkError, "DB백업 상태가 %s 입니다", b.Status)
 		return pl
 	case !m.Consistent:
 		add("backup", checkWarn, "일관성 없는 덤프입니다 (테이블마다 시점이 다르고 PITR 불가)")
 	default:
-		add("backup", checkOK, "%s %s %s 백업 (%s, %s)", m.Hostname, m.Engine, m.KindOf(), m.MethodOf(), m.LevelOf())
+		add("backup", checkOK, "%s %s %s DB백업 (%s, %s)", m.Hostname, m.Engine, m.KindOf(), m.MethodOf(), m.LevelOf())
 	}
 
 	// the copy
@@ -137,9 +137,9 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	}
 	pl.Copy = c.Name()
 	if c.Location == api.LocationLocal && a.ID != b.AgentID {
-		add("copy", checkError, "로컬 사본(%s)은 %s 에서만 복구할 수 있습니다: S3 사본을 만들거나(사본 → S3) 원본 서버로 복구하세요", c.Path, m.Hostname)
+		add("copy", checkError, "로컬 사본(%s)은 %s 에서만 DB복구할 수 있습니다: S3 사본을 만들거나(사본 → S3) 원본 서버로 DB복구하세요", c.Path, m.Hostname)
 	} else if c.Location != api.LocationLocal && c.Storage != "" && m.Env != a.Env {
-		add("copy", checkError, "다른 환경(%s)의 백업은 기본 버킷 사본으로만 복구할 수 있습니다", m.Env)
+		add("copy", checkError, "다른 환경(%s)의 DB백업은 기본 버킷 사본으로만 DB복구할 수 있습니다", m.Env)
 	} else {
 		add("copy", checkOK, "%s 에서 읽습니다", c.Name())
 	}
@@ -151,14 +151,14 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	pl.Bytes = m.StoredBytes
 	if m.MethodOf() == api.MethodPhysical {
 		if p.Mode == api.RestorePartial {
-			add("mode", checkError, "물리 백업은 서버 전체만 복구합니다: 일부 복구는 논리 백업으로 하세요")
+			add("mode", checkError, "물리 DB백업은 서버 전체만 DB복구합니다: 일부 DB복구는 논리 DB백업으로 하세요")
 		}
 		chain, bytes, err := s.chainOf(ctx, b, c)
 		if err != nil {
 			add("chain", checkError, "%v", err)
 		} else {
 			pl.Chain, pl.Bytes = chain, bytes
-			add("chain", checkOK, "전체 백업부터 %d개를 차례로 적용합니다", len(chain))
+			add("chain", checkOK, "전체 DB백업부터 %d개를 차례로 적용합니다", len(chain))
 		}
 	}
 
@@ -177,9 +177,9 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	case !inst.Managed:
 		add("target", checkError, "%s 의 %s 는 agent가 관리하지 않습니다", a.Hostname, m.Engine)
 	case m.ServerVersion == "":
-		add("target", checkWarn, "%s %s (%s): 백업의 서버 버전이 기록되지 않아 agent가 확인합니다", a.Hostname, inst.Version, a.Env)
+		add("target", checkWarn, "%s %s (%s): DB백업의 서버 버전이 기록되지 않아 agent가 확인합니다", a.Hostname, inst.Version, a.Env)
 	case !sameSeriesEVR(inst.Version, m.ServerVersion):
-		add("target", checkError, "백업은 %s %s, 대상은 %s 입니다 (같은 메이저로만 복구)", m.Engine, m.ServerVersion, inst.Version)
+		add("target", checkError, "DB백업은 %s %s, 대상은 %s 입니다 (같은 메이저로만 DB복구)", m.Engine, m.ServerVersion, inst.Version)
 	default:
 		add("target", checkOK, "%s %s (%s)", a.Hostname, inst.Version, a.Env)
 	}
@@ -203,7 +203,7 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 		until := p.Until.UTC()
 		switch {
 		case !until.After(m.FinishedAt):
-			add("pitr", checkError, "복구 시점 %s 은(는) 백업이 끝난 %s 이후여야 합니다", until.Format(time.RFC3339), m.FinishedAt.Format(time.RFC3339))
+			add("pitr", checkError, "DB복구 시점 %s 은(는) DB백업이 끝난 %s 이후여야 합니다", until.Format(time.RFC3339), m.FinishedAt.Format(time.RFC3339))
 		default:
 			bucket, err := s.backupBucket(ctx)
 			if err != nil || bucket == nil {
@@ -233,9 +233,9 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 				}
 			}
 			if covered {
-				add("pitr", checkOK, "백업 시점부터 %s 까지 로그가 이어집니다", until.In(kstZone).Format("2006-01-02 15:04:05"))
+				add("pitr", checkOK, "DB백업 시점부터 %s 까지 로그가 이어집니다", until.In(kstZone).Format("2006-01-02 15:04:05"))
 			} else {
-				add("pitr", checkError, "백업 시점부터 %s 까지 로그가 끊김 없이 있지 않습니다", until.In(kstZone).Format("2006-01-02 15:04:05"))
+				add("pitr", checkError, "DB백업 시점부터 %s 까지 로그가 끊김 없이 있지 않습니다", until.In(kstZone).Format("2006-01-02 15:04:05"))
 			}
 		}
 	}
@@ -271,21 +271,21 @@ func (s *Server) chainOf(ctx context.Context, b api.Backup, c api.ManifestCopy) 
 	for cur.Manifest.LevelOf() == api.LevelIncremental {
 		pid := cur.Manifest.ParentID
 		if pid == "" {
-			return nil, 0, fmt.Errorf("증분 백업 %s 에 부모가 없습니다", cur.ID)
+			return nil, 0, fmt.Errorf("증분 DB백업 %s 에 부모가 없습니다", cur.ID)
 		}
 		par, err := s.store.GetBackup(ctx, pid)
 		if err != nil {
-			return nil, 0, fmt.Errorf("부모 백업 %s 이(가) 없습니다", pid)
+			return nil, 0, fmt.Errorf("부모 DB백업 %s 이(가) 없습니다", pid)
 		}
 		if par.Status != api.BackupOK {
-			return nil, 0, fmt.Errorf("부모 백업 %s 의 상태가 %s 입니다", pid, par.Status)
+			return nil, 0, fmt.Errorf("부모 DB백업 %s 의 상태가 %s 입니다", pid, par.Status)
 		}
 		found := false
 		for _, pc := range par.Manifest.LiveCopies() {
 			found = found || pc.Name() == c.Name()
 		}
 		if !found {
-			return nil, 0, fmt.Errorf("부모 백업 %s 에 %s 사본이 없습니다", pid, c.Name())
+			return nil, 0, fmt.Errorf("부모 DB백업 %s 에 %s 사본이 없습니다", pid, c.Name())
 		}
 		if par.Manifest.ToLSN != cur.Manifest.FromLSN {
 			return nil, 0, fmt.Errorf("%s(LSN ~%s)와 %s(LSN %s~)가 이어지지 않습니다", pid, par.Manifest.ToLSN, cur.ID, cur.Manifest.FromLSN)

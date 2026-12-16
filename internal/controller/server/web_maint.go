@@ -78,7 +78,7 @@ func versionLabel(o api.VersionOption) string {
 		parts = append(parts, u)
 	}
 	if o.Backup != nil && !o.Backup.OK {
-		parts = append(parts, "백업 도구 없음")
+		parts = append(parts, "DB백업 도구 없음")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -225,7 +225,7 @@ func (s *Server) backupCardOf(r *http.Request, a api.Agent, engine string, mi ap
 			c.Next = kstShort(ts[0])
 			// a backup in the next window holds the instance lock the engine upgrade needs
 			if !ts[0].Before(mi.NextStart) && ts[0].Before(mi.NextEnd) || ts[0].Before(mi.NextStart) && ts[0].Add(time.Hour).After(mi.NextStart) {
-				c.Overlap = "백업 시간(" + ts[0].In(kstZone).Format("15:04") + ")이 유지관리 시간과 겹치거나 가깝습니다. 엔진 업그레이드는 백업이 끝날 때까지 기다리다 시간이 모자라면 만료됩니다."
+				c.Overlap = "DB백업 시간(" + ts[0].In(kstZone).Format("15:04") + ")이 유지관리 시간과 겹치거나 가깝습니다. 엔진 업그레이드는 DB백업이 끝날 때까지 기다리다 시간이 모자라면 만료됩니다."
 			}
 		}
 	}

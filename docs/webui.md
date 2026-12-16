@@ -12,9 +12,9 @@ dbactl로 하던 조회와 Job 생성을 브라우저에서도 할 수 있게 �
 
 | 하는 것 | 하지 않는 것 (dbactl로만) |
 |---|---|
-| agent·인벤토리, Job, 백업·PITR 범위, 설정 이력·diff, 백업 정책·예약, 감사 로그 조회 | 비밀 조회(`secret get`), vault `rekey`·`export` |
+| agent·인벤토리, Job, DB백업·PITR 범위, 설정 이력·diff, 백업정책·예약, 감사 로그 조회 | 비밀 조회(`secret get`), vault `rekey`·`export` |
 | Job 생성: install·update·backup·restore·restore_test·agent_update, Job 취소, 여러 서버 업데이트 예약 | 역할 부여(`role set`), 웹 계정 관리(`web user`) |
-| 백업 정책 추가·수정·삭제, 예약 만들기·켜기·끄기 | agent 등록 토큰 발급, 호환표(`pkg compat`) 수정, 보존 주기 수동 실행 |
+| 백업정책 추가·수정·삭제, 예약 만들기·켜기·끄기 | agent 등록 토큰 발급, 호환표(`pkg compat`) 수정, 보존 주기 수동 실행 |
 | 로그인(ID·비밀번호 + TOTP), 내 비밀번호 변경, OTP 등록 | |
 
 dbactl만 할 수 있는 동작은 사고가 났을 때 피해가 크거나 자주 쓰지 않는 것이다. 필요해지면 하나씩 웹에 연다.
@@ -187,7 +187,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup과 조회 전용 `pkg_versions`(버전 목록)만 허용. 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장) |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
 | `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`는 새 API(7) |
-| `DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `POST /v1/restores/plan` | ✅ | 백업 삭제, S3로 복사, 복구 사전 확인([backup-redesign.md](backup-redesign.md) 8·10) |
+| `DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `POST /v1/restores/plan` | ✅ | DB백업 삭제, S3로 복사, DB복구 사전 확인([backup-redesign.md](backup-redesign.md) 8·10) |
 | `GET/PUT /v1/storages`, `DELETE /v1/storages/{name}`, `GET /v1/storages/usage` | ✅ | 스토리지 화면. 쓰기는 모든 env admin |
 | `GET/PUT/DELETE /v1/backup-policies`, `GET .../effective` | ✅ | |
 | `GET/POST /v1/schedules`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용 |
@@ -209,16 +209,16 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | | viewer | operator | admin |
 |---|---|---|---|
 | 모든 조회 화면 | ✅ | ✅ | ✅ |
-| 수동 백업, 복구, Job 취소 | — | ✅ (3.6 규칙) | ✅ |
-| prod `restore in-place`, prod → 비prod 복구 | — | — | ✅ |
+| 수동 DB백업, DB복구, Job 취소 | — | ✅ (3.6 규칙) | ✅ |
+| prod `restore in-place`, prod → 비prod DB복구 | — | — | ✅ |
 | 정책·예약 변경 | — | ✅ | ✅ |
 
-- 역할은 env별로 다르다(DESIGN 3.3). 화면은 **그 행의 env에서 가진 역할**로 버튼을 보이거나 숨긴다. 예를 들어 dev operator·prod viewer인 사용자에게는 dev 서버에만 `백업 실행`이 보인다.
+- 역할은 env별로 다르다(DESIGN 3.3). 화면은 **그 행의 env에서 가진 역할**로 버튼을 보이거나 숨긴다. 예를 들어 dev operator·prod viewer인 사용자에게는 dev 서버에만 `DB백업 실행`이 보인다.
 - 권한이 없는 env의 행은 목록에 나오지 않는다. 기존 API가 이미 그렇게 거른다.
 
 ### 5.3 위험 작업 확인
 
-![수동 백업과 확인 창](webui/screens/job-new.png)
+![수동 DB백업과 확인 창](webui/screens/job-new.png)
 
 - DESIGN 3.6에서 `confirm`이 필요한 Job은 **서버 이름을 직접 입력**해야 실행 버튼이 켜진다. 입력값은 그대로 API의 `confirm` 필드로 간다. 서버도 같은 규칙으로 다시 검사한다.
 - 확인 창에는 다음을 보여 준다.
@@ -232,11 +232,11 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 공통 레이아웃
 
-- **상단**: 탭(서버, 패키지, 변경, Job, 백업, 파일, 정책·일정, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
-- **목록 화면**(서버, Job, 백업, 파일, 감사 로그): 왼쪽에 필터를 두고, 항목마다 개수를 보여 준다. 필터 값은 URL 쿼리에 담는다. 그래서 링크로 공유할 수 있고, 서버가 걸러서 렌더링한다.
+- **상단**: 탭(서버, 패키지, 변경, Job, DB백업, 파일, 백업정책, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
+- **목록 화면**(서버, Job, DB백업, 파일, 감사 로그): 왼쪽에 필터를 두고, 항목마다 개수를 보여 준다. 필터 값은 URL 쿼리에 담는다. 그래서 링크로 공유할 수 있고, 서버가 걸러서 렌더링한다.
 - **시각**: Asia/Seoul로 보여 준다. 마우스를 올리면 UTC를 함께 보여 준다.
 - **버전**: 버전은 어디서나 고정폭 글꼴의 칩으로 보여 준다(`8.4.13`, 바뀌는 버전은 칩 하나에 `0.17.2 → 0.21.0`). 글 속의 버전(필터, 묶기 제목, 안내 카드, Job 설명)도 칩으로 바꾼다. 선택 상자(`<select>`) 안의 버전만 글자다.
-- **상태 값**: 모두 한글로 보여 준다. Job은 대기·수락됨·사전 점검·실행 중·사후 점검·성공·실패·롤백됨·만료·취소됨, 백업은 성공·실패, 일정 실행은 건너뜀·권한 없음·중단됨. API·dbactl·감사 로그는 영어 값(`SUCCEEDED` 등) 그대로다.
+- **상태 값**: 모두 한글로 보여 준다. Job은 대기·수락됨·사전 점검·실행 중·사후 점검·성공·실패·롤백됨·만료·취소됨, DB백업은 성공·실패, 일정 실행은 건너뜀·권한 없음·중단됨. API·dbactl·감사 로그는 영어 값(`SUCCEEDED` 등) 그대로다.
 
 어두운 테마의 같은 화면은 `webui/screens/dark/`에 있다.
 
@@ -247,14 +247,14 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | 영역 | 내용 |
 |---|---|
 | 저장된 보기 | "전체 서버", "prod mysql", "문제 있는 서버"처럼 필터 조합에 이름을 붙여 둔다. 1차는 브라우저에 저장 |
-| 왼쪽 필터 | 상태, env, 엔진·버전, agent 버전, 백업(24시간 안 성공·넘음·정책 끔), 문제(PITR 지연 1분 이상, 인증서 30일 이내, exporter 멈춤, 설정 확인 멈춤). 항목마다 서버 수 |
-| 안내 카드 3개 | ① 업데이트 대상: agent 최신 버전과 다른 서버, 저장소에 더 새 마이너가 있는 엔진. `업데이트 예약 →` ② 문제 있는 서버: 오프라인, PITR 지연, 인증서 만료 임박, 백업 늦음. `문제 보기`는 해당 필터를 건다 ③ 백업 정상 비율과 복구 시험 통과 수 |
+| 왼쪽 필터 | 상태, env, 엔진·버전, agent 버전, DB백업(24시간 안 성공·넘음·정책 끔), 문제(PITR 지연 1분 이상, 인증서 30일 이내, exporter 멈춤, 설정 확인 멈춤). 항목마다 서버 수 |
+| 안내 카드 3개 | ① 업데이트 대상: agent 최신 버전과 다른 서버, 저장소에 더 새 마이너가 있는 엔진. `업데이트 예약 →` ② 문제 있는 서버: 오프라인, PITR 지연, 인증서 만료 임박, DB백업 늦음. `문제 보기`는 해당 필터를 건다 ③ DB백업 정상 비율과 DB복구 시험 통과 수 |
 | 검색·묶기 | `env:prod engine:mysql version:8.4.*` 같은 `키:값` 검색식. env·엔진 버전·agent 버전으로 묶어 보기 |
-| 여러 대 선택 | 선택한 서버에 agent 업데이트, 엔진 업데이트, 백업 실행. 업데이트는 롤아웃 확인 화면(6.9)으로 간다. 엔진이 섞여 있으면 엔진마다 확인 화면 링크를 보여 준다. 도구는 패키지 화면에서 패키지마다 올린다 |
-| 표 | 서버 한 대가 한 줄이다. 서버·env, 마지막 연락·주소·OS, 엔진·버전, agent 버전(최신 초록·낡음 노랑), 상태·기능 칩, 설치 가능한 도구·exporter, 마지막 백업(시작·걸린 시간, 크기와 실패 메시지는 툴팁), 진행 중이거나 실패한 Job |
+| 여러 대 선택 | 선택한 서버에 agent 업데이트, 엔진 업데이트, DB백업 실행. 업데이트는 롤아웃 확인 화면(6.9)으로 간다. 엔진이 섞여 있으면 엔진마다 확인 화면 링크를 보여 준다. 도구는 패키지 화면에서 패키지마다 올린다 |
+| 표 | 서버 한 대가 한 줄이다. 서버·env, 마지막 연락·주소·OS, 엔진·버전, agent 버전(최신 초록·낡음 노랑), 상태·기능 칩, 설치 가능한 도구·exporter, 마지막 DB백업(시작·걸린 시간, 크기와 실패 메시지는 툴팁), 진행 중이거나 실패한 Job |
 | 기타 | CSV 내려받기(서버가 만든다), 열 고르기, 페이지당 개수 |
 
-- **상태·기능 칩**: 한 줄에 문제 칩(빨강·노랑)이 먼저 오고 기능 칩이 뒤따른다. 문제 칩은 오프라인, PITR 지연, 인증서 만료 임박, 백업 늦음, 업데이트(`mysql 8.4.4 → 8.4.5`, `node_exporter 1.8.2 → 1.9.1`처럼 지금 버전과 올릴 수 있는 버전. 엔진, 도구, agent, exporter에 붙는다)다. 기능 칩은 binlog·oplog 수집, exporter(`node_exporter`처럼. 업데이트 칩이 있는 exporter는 그 칩만 보인다), 백업 끔이다. 칸 폭은 화면 폭에 맞춰 줄고, 넘치는 칩은 잘려 `…`로 끝난다. 마우스를 올리면 전체 목록이 툴팁으로 보인다.
+- **상태·기능 칩**: 한 줄에 문제 칩(빨강·노랑)이 먼저 오고 기능 칩이 뒤따른다. 문제 칩은 오프라인, PITR 지연, 인증서 만료 임박, DB백업 늦음, 업데이트(`mysql 8.4.4 → 8.4.5`, `node_exporter 1.8.2 → 1.9.1`처럼 지금 버전과 올릴 수 있는 버전. 엔진, 도구, agent, exporter에 붙는다)다. 기능 칩은 binlog·oplog 수집, exporter(`node_exporter`처럼. 업데이트 칩이 있는 exporter는 그 칩만 보인다), DB백업 끔이다. 칸 폭은 화면 폭에 맞춰 줄고, 넘치는 칩은 잘려 `…`로 끝난다. 마우스를 올리면 전체 목록이 툴팁으로 보인다.
 - **설치 가능 열**: 점선 테두리 칩(`node_exporter`, 버전은 툴팁)이다. 설치 가능 칩은 그 서버에 맞는 도구·exporter 가운데 설치되지 않았지만 저장소에 있는 것이다. node_exporter는 모든 서버, 엔진의 exporter와 도구는 그 엔진이 있는 서버가 대상이다. agent가 인벤토리 `available`로 보낸다(조회 주기는 업데이트 칩과 같은 6시간). 열 고르기로 숨길 수 있다.
 - **밀도**: 본문 12.5px, 줄 간격 1.35, 표 칸 여백 4px 8px. 서버 수십 대를 한 화면에서 본다.
 - **데이터**: 모두 `GET /v1/agents`(heartbeat·인벤토리)와 `/v1/backups`, `/v1/jobs?state=RUNNING`에서 온다. 필터 개수는 controller 메모리에서 센다. 서버 수백 대 규모에서는 새 테이블이 필요 없다.
@@ -269,72 +269,73 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 - 상세:
   - 상태 머신(DESIGN 5.2)의 단계와 현재 단계, 진행률, 로그(`job_events`)
   - 실패하면 실패 단계와 메시지를 맨 위에 보여 준다
-  - `restore`·`restore_test`는 원본 백업과 복구 시점도 보여 준다
+  - `restore`·`restore_test`는 원본 DB백업과 DB복구 시점도 보여 준다
 - **실행 중인 Job은 2초마다** `GET /v1/jobs/{id}?after=<seq>`로 새 로그만 받아 붙인다.
 - 취소 버튼은 대기(PENDING)·수락됨(ACCEPTED)일 때만 켜진다(DESIGN 5.2).
 
-### 6.3 수동 백업 (`/backups/new`, 옛 새 Job 화면)
+### 6.3 수동 DB백업 (`/backups/new`, 옛 새 Job 화면)
 
 새 Job 화면은 없앴다(v0.5.30). Job은 기능 화면에서 만들어지고, Job 메뉴는 목록·상세·취소만 한다.
 
 | 하던 일 | 지금 |
 |---|---|
-| backup | **수동 백업** `/backups/new`: 서버(엔진마다 한 줄), 백업 도구, 저장 위치, 메모(필수), 시작(`not_before`)·만료(`not_after`), prod는 확인 창에서 서버 이름 입력. 백업 화면의 `수동 백업…`과 서버 상세 백업 카드에서 온다 |
-| restore, restore_test | **복구** 화면 `/restore`(6.10). 사전 확인을 거친다 |
+| backup | **수동 DB백업** `/backups/new`: 서버(엔진마다 한 줄), DB백업 도구, 저장 위치, 메모(필수), 시작(`not_before`)·만료(`not_after`), prod는 확인 창에서 서버 이름 입력. DB백업 화면의 `수동 DB백업…`과 서버 상세 DB백업 카드에서 온다 |
+| restore, restore_test | **DB복구** 화면 `/restore`(6.10). 사전 확인을 거친다 |
 | 패키지 작업 | 패키지 화면(6.9)과 서버 수정(6.8) |
 
-- 예전 주소 `/jobs/new?type=…`는 위 화면으로 넘긴다(원본·백업·시점·대상 파라미터는 그대로).
-- controller는 `POST /v1/jobs`로 restore·restore_test를 만들 때도 복구 사전 확인(`POST /v1/restores/plan`)을 돌려 오류가 있으면 400으로 거부한다. 웹, `dbactl restore run`, `dbactl job create` 어디서 만들어도 같은 규칙이다.
-- 복구는 화면에서 예약하지 않는다. 예약이 필요하면 `dbactl job create --type restore --not-before …`.
+- 예전 주소 `/jobs/new?type=…`는 위 화면으로 넘긴다(원본·DB백업·시점·대상 파라미터는 그대로).
+- controller는 `POST /v1/jobs`로 restore·restore_test를 만들 때도 DB복구 사전 확인(`POST /v1/restores/plan`)을 돌려 오류가 있으면 400으로 거부한다. 웹, `dbactl restore run`, `dbactl job create` 어디서 만들어도 같은 규칙이다.
+- DB복구는 화면에서 예약하지 않는다. 예약이 필요하면 `dbactl job create --type restore --not-before …`.
 
-### 6.4 백업
+### 6.4 DB백업
 
-![백업](webui/screens/backups.png)
+![DB백업](webui/screens/backups.png)
 
 - **PITR 가능 범위 막대**(서버별, 기본 7일)
-  - 파란 구간은 그 시점으로 복구할 수 있는 구간이다.
-  - 검은 눈금은 전체 백업 위치다.
+  - 파란 구간은 그 시점으로 DB복구할 수 있는 구간이다.
+  - 검은 눈금은 전체 DB백업 위치다.
   - binlog·oplog가 끊긴 구간은 빈 칸으로 두고, 오른쪽에 빨간 글씨로 알린다.
-- 복구 시점을 고르고 `이 시점으로 복구 시험…`을 누르면 복구 화면(6.10, 복구 시험)으로 간다. 서버와 시점은 채워진 상태다.
-- 백업 표에는 다음 열을 둔다([backup-redesign.md](backup-redesign.md) 3).
-  - 백업 ID, 서버, 종류(자동·수동, 논리·물리, 수동이면 누가·메모), 상태, 걸린 시간, 크기
-  - 복구 시험 결과(`verified_at`)
-  - 그 백업 때의 설정 sha. 누르면 설정 이력으로 간다(manifest `config_key`).
-  - 삭제: 수동 백업은 operator(prod는 admin), 자동 백업은 admin만. 확인 창을 거친다.
-- 왼쪽 필터에 종류(자동·수동)를 둔다. 오른쪽 위 `수동 백업…`은 수동 백업 화면(6.3)으로 간다. 수동 백업은 메모가 필수다.
+- DB복구 시점을 고르고 `이 시점으로 DB복구 시험…`을 누르면 DB복구 화면(6.10, DB복구 시험)으로 간다. 서버와 시점은 채워진 상태다.
+- DB백업 표에는 다음 열을 둔다([backup-redesign.md](backup-redesign.md) 3).
+  - DB백업 ID, 서버, 종류(자동·수동, 논리·물리, 수동이면 누가·메모), 상태, 걸린 시간, 크기
+  - DB복구 시험 결과(`verified_at`)
+  - 그 DB백업 때의 설정 sha. 누르면 설정 이력으로 간다(manifest `config_key`).
+  - 삭제: 수동 DB백업은 operator(prod는 admin), 자동 DB백업은 admin만. 확인 창을 거친다.
+- 왼쪽 필터에 종류(자동·수동)를 둔다. 오른쪽 위 `수동 DB백업…`은 수동 DB백업 화면(6.3)으로 간다. 수동 DB백업은 메모가 필수다.
 
-- 위치 열에 사본(`로컬`·`S3`·`S3 <이름>`)을 칩으로 보이고, 지운 사본은 줄을 긋는다. 로컬에만 있는 백업에는 `S3로 복사`(operator). 왼쪽 필터에 위치를 둔다.
-- `복구…`·`복구 시험…`·PITR 막대의 버튼은 복구 화면(6.10)으로 간다.
+- 위치 열에 사본(`로컬`·`S3`·`S3 <이름>`)을 칩으로 보이고, 지운 사본은 줄을 긋는다. 로컬에만 있는 DB백업에는 `S3로 복사`(operator). 왼쪽 필터에 위치를 둔다.
+- `DB복구…`·`DB복구 시험…`·PITR 막대의 버튼은 DB복구 화면(6.10)으로 간다.
 
-### 6.5 파일 (conf 백업, 옛 설정 이력)
+### 6.5 파일백업 (옛 conf 백업·설정 이력)
 
 재설계는 [conf-backup-redesign.md](conf-backup-redesign.md)(1·2단계 구현됨). 탭은 셋이다(`/config?tab=`).
 
-- **자동 이력**(기본): 서버를 고르면 그 서버의 **파일 목록**(칩: 엔진 파일 먼저, 그다음 패키지 순서, 추가 경로는 끝)이 나오고, 파일을 고르면(`?host=&path=`, 엔진 파일은 `&engine=`도 된다) 아래 이력 표와 비교를 보인다. 데이터는 `GET /v1/conf/files`. 정책이 꺼진 서버면 위에 안내를 보인다. `지금 conf 백업…` 버튼, 사본 종류 칩(자동·수동·백업).
+- **자동 이력**(기본): 서버를 고르면 그 서버의 **파일 목록**(칩: 엔진 파일 먼저, 그다음 패키지 순서, 추가 경로는 끝)이 나오고, 파일을 고르면(`?host=&path=`, 엔진 파일은 `&engine=`도 된다) 아래 이력 표와 비교를 보인다. 데이터는 `GET /v1/conf/files`. 정책이 꺼진 서버면 위에 안내를 보인다. `지금 파일백업…` 버튼, 사본 종류 칩(자동·수동·DB백업).
   - text 형식 파일(logrotate 등)은 옵션 비교 없이 줄 diff만 보이고, 값을 가리지 않는다는 안내를 단다. 요약은 "줄 diff +N -M"이다.
-- **수동 conf 백업**(`tab=manual`): 서버와 메모를 넣어 만든다(`conf_backup` Job으로 간다). 목록에 서버, 시각, 메모, 만든 사람, 파일 수. 삭제는 dev·stg operator, prod admin.
+- **수동 파일백업**(`tab=manual`): 서버와 메모를 넣어 만든다(`conf_backup` Job으로 간다). 목록에 서버, 시각, 메모, 만든 사람, 파일 수. 삭제는 dev·stg operator, prod admin.
 - **정책**(`tab=policy`): 서버마다 켬·끔, 주기, 보존(일·최소 개수), 알림, 대상(빼는 패키지·추가 경로 수). 설정한 적 없는 서버는 꺼짐(기본값)으로 보인다. 여러 서버를 골라 바꿀 항목만 한 번에 적용한다(`-`는 그대로). 빼는 패키지·추가 경로(`/etc/` 아래, 한 줄에 하나)·추가로 가릴 키도 같은 폼에서 바꾼다. text 파일을 추가하면 가리지 않는다고 경고한다. prod를 끄거나 패키지를 빼는 것은 admin만.
-- 서버 상세에도 conf 백업 카드(정책 상태, 마지막 사본, 파일 N개)가 있다.
+- **파일별 정책**(`tab=policy&edit=<host>`, 정책 탭의 서버 행 `파일별…`): 그 서버에서 agent가 보고한 파일(사본이 없는 것도)을 패키지 순서로 보인다. 파일마다 **DB백업 체크**, 직접 수정 알림(서버 설정·끔·info·warning), 보존 일수, 파일마다 최소 개수를 정한다. 비워 두면 서버 정책을 따른다. 패키지를 통째로 뺀 파일은 체크를 바꿀 수 없다. prod에서 파일을 빼려면 admin이다(conf-backup-redesign 5.5).
+- 서버 상세에도 파일백업 카드(정책 상태, "DB백업 N / M개", `파일별 설정`, 사본과 diff 보기)가 있다.
 
-![conf 백업](webui/screens/config.png)
+![파일백업](webui/screens/config.png)
 
 - 왼쪽 이력 표: 감지 시각, 누가 바꿨는지, 변경 요약, sha.
-  - 누가 바꿨는지는 "손 수정" 또는 Job으로 나뉜다. Job이면 Job으로 가는 링크를 단다.
+  - 누가 바꿨는지는 "직접 수정" 또는 Job으로 나뉜다. Job이면 Job으로 가는 링크를 단다.
   - 변경 요약은 `~ / + / -` 개수로 보여 준다.
 - 오른쪽 비교는 두 가지 보기로 볼 수 있다. 데이터는 `GET /v1/config/diff`다.
   - **옵션별**: 바뀐 옵션만 보여 준다.
   - **파일 diff**: unified diff로 보여 준다.
 - 비밀 값은 agent가 이미 `***`로 가려서 올렸다(DESIGN 8.2). 웹은 받은 그대로 보여 준다.
 
-### 6.6 백업 설정·일정
+### 6.6 백업정책
 
-![백업 설정·일정](webui/screens/policies.png)
+![백업정책](webui/screens/policies.png)
 
-- 서버별 백업 설정 표([backup-redesign.md](backup-redesign.md) 7): 엔진이 있는 서버마다(한 서버에 엔진이 둘이면 두 행) 자동 백업(켬·끔, 도구, 실행, 보존)과 PITR(켬·끔, 보관 일수)을 보여 준다. 설정한 적 없는 서버는 둘 다 꺼짐이다. env 기본 행은 없다.
+- 서버별 백업정책 표([backup-redesign.md](backup-redesign.md) 7): 엔진이 있는 서버마다(한 서버에 엔진이 둘이면 두 행) 자동 DB백업(켬·끔, 도구, 실행, 보존)과 PITR(켬·끔, 보관 일수)을 보여 준다. 설정한 적 없는 서버는 둘 다 꺼짐이다. env 기본 행은 없다.
   - 설정 폼에서 **cron 식 아래에 다음 실행 시각 3개**를 미리 보여 준다.
-  - 물리 백업과 전체+증분은 XtraBackup 패키지가 준비될 때까지 고를 수 없다.
-  - prod에서 자동 백업이나 PITR을 끄는 것(설정 지우기 포함)은 admin만 할 수 있다.
-  - 서버 상세의 백업 카드(엔진마다)에서도 설정으로 갈 수 있다.
+  - 물리 DB백업과 전체+증분은 XtraBackup 패키지가 준비될 때까지 고를 수 없다.
+  - prod에서 자동 DB백업이나 PITR을 끄는 것(설정 지우기 포함)은 admin만 할 수 있다.
+  - 서버 상세의 DB백업 카드(엔진마다)에서도 설정으로 갈 수 있다.
 - 예약 표(DESIGN 5.3): 이름, env, Job, 실행, 동시 실행 수·실패 시 동작, 다음 실행, 마지막 결과, 켜기·끄기.
   - 예약 이름을 누르면 run 목록과 각 run의 Job을 볼 수 있다.
   - restore는 예약할 수 없다(DESIGN 5.3). 그래서 종류 목록에 넣지 않는다.
@@ -357,12 +358,12 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 | 화면 | 경로 | 내용 |
 |---|---|---|
-| ① 상세 | `/servers/{host}` | operator면 `수정` 버튼. 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼. 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간 바꾸기, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용`, `다음 유지관리 시간에 적용`, `예약 취소`, `이번 건 건너뛰기`), 백업 카드(읽기 전용). [server-maintenance.md](server-maintenance.md) |
-| ② 수정 | `/servers/{host}/edit` | 프로그램마다 작업(유지·설치·업그레이드·삭제·중지·시작)을 고른다. 버전 목록은 agent 인벤토리의 목록을 쓰고(최신·권장·사용 중 서버 수 표시), 인벤토리에 없는 저장소만 `pkg_versions` Job으로 묻는다. `지금 다시 조회`. 백업 도구가 없는 버전(D15)은 고를 수 없다. 엔진 설치는 저장소도 고른다 |
+| ① 상세 | `/servers/{host}` | operator면 `수정` 버튼. 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼. 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간 바꾸기, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용`, `다음 유지관리 시간에 적용`, `예약 취소`, `이번 건 건너뛰기`), DB백업 카드(읽기 전용). [server-maintenance.md](server-maintenance.md) |
+| ② 수정 | `/servers/{host}/edit` | 프로그램마다 작업(유지·설치·업그레이드·삭제·중지·시작)을 고른다. 버전 목록은 agent 인벤토리의 목록을 쓰고(최신·권장·사용 중 서버 수 표시), 인벤토리에 없는 저장소만 `pkg_versions` Job으로 묻는다. `지금 다시 조회`. DB백업 도구가 없는 버전(D15)은 고를 수 없다. 엔진 설치는 저장소도 고른다 |
 | ③ 요약 | `/servers/{host}/review` | 단계(순서·영향·필요한 남은 시간), 시작 시점(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, 확인 입력, 같은 dbactl 명령 |
 | ④ 진행 | `/changes/{id}` | 단계별 Job 상태와 진행률. 끝날 때까지 3초마다 갱신. `남은 단계 취소` |
 
-- 의도한 중지는 서버 목록에서 회색 `중지됨` 칩이고 문제 필터(`exporter 멈춤`, 백업 늦음)에 잡히지 않는다.
+- 의도한 중지는 서버 목록에서 회색 `중지됨` 칩이고 문제 필터(`exporter 멈춤`, DB백업 늦음)에 잡히지 않는다.
 
 ### 6.9 패키지·롤아웃·변경 ([package-view.md](package-view.md))
 
@@ -375,19 +376,19 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | 롤아웃 진행 | `/rollouts/{id}` | 서버별 변경 상태·진행률. 끝날 때까지 3초마다 갱신. `남은 서버 취소` |
 | 변경 | `/changes` | 롤아웃 목록과, 롤아웃에 속하지 않은 서버 변경 목록 |
 
-### 6.10 복구 (`/restore`, [backup-redesign.md](backup-redesign.md) 10)
+### 6.10 DB복구 (`/restore`, [backup-redesign.md](backup-redesign.md) 10)
 
-- 3단계: ① 원본 서버와 백업 하나 또는 시점(PITR), ② 대상 서버와 방식(new-host·in-place·partial, 복구 시험), ③ `사전 확인` → controller의 확인 목록(오류가 있으면 실행 불가), 필요한 역할, in-place·prod는 서버 이름 입력 → `복구 시작`은 Job 상세로 간다.
-- 물리 백업이면 partial을 끄고 사슬(전체 + 증분)을 보인다. 로컬 사본은 그 서버로만 복구한다.
-- 복구 이력: 최근 restore·restore_test Job(시작, 종류, 원본 → 대상, 백업, 결과, 요청자).
+- 3단계: ① 원본 서버와 DB백업 하나 또는 시점(PITR), ② 대상 서버와 방식(new-host·in-place·partial, DB복구 시험), ③ `사전 확인` → controller의 확인 목록(오류가 있으면 실행 불가), 필요한 역할, in-place·prod는 서버 이름 입력 → `DB복구 시작`은 Job 상세로 간다.
+- 물리 DB백업이면 partial을 끄고 사슬(전체 + 증분)을 보인다. 로컬 사본은 그 서버로만 DB복구한다.
+- DB복구 이력: 최근 restore·restore_test Job(시작, 종류, 원본 → 대상, DB백업, 결과, 요청자).
 - 옛 데이터 디렉터리: 인벤토리의 `old_dirs`(서버, 경로, 크기, 옮긴 시각)와 `지우기…`(restore_cleanup, operator, prod는 confirm).
 
 ### 6.11 스토리지 (`/storage`, [backup-redesign.md](backup-redesign.md) 11)
 
-- 요약 카드: 백업이 쓰는 공간(S3·로컬), 남은 백업 수, 로컬에만 있는 백업 수, 옛 데이터 디렉터리 크기.
-- 저장소 표: 기본 버킷, 이름 붙인 S3 저장소, 로컬. 백업 수, 크기, 30일 추세(`storage_usage`), `접근 확인…`(서버를 골라 storage_check Job). admin은 `S3 저장소 추가`·수정·삭제.
-- 서버별 표: 자동 백업 설정의 저장 위치, 남은 백업, S3·로컬 크기, 마지막 백업.
-- 정리할 만한 것: 90일 넘은 수동 백업, 실패한 백업, 옛 데이터 디렉터리(큰 것부터).
+- 요약 카드: DB백업이 쓰는 공간(S3·로컬), 남은 DB백업 수, 로컬에만 있는 DB백업 수, 옛 데이터 디렉터리 크기.
+- 저장소 표: 기본 버킷, 이름 붙인 S3 저장소, 로컬. DB백업 수, 크기, 30일 추세(`storage_usage`), `접근 확인…`(서버를 골라 storage_check Job). admin은 `S3 저장소 추가`·수정·삭제.
+- 서버별 표: 백업정책의 저장 위치, 남은 DB백업, S3·로컬 크기, 마지막 DB백업.
+- 정리할 만한 것: 90일 넘은 수동 DB백업, 실패한 DB백업, 옛 데이터 디렉터리(큰 것부터).
 
 ## 7. 새로 필요한 API
 
@@ -399,7 +400,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 **PITR 구간 계산.** 보존 주기(retention)와 같은 버킷 목록을 쓴다.
 
-- **시작**: 일관된(`consistent`) 전체 백업의 `started_at`이다. 백업마다 구간이 하나씩 시작된다.
+- **시작**: 일관된(`consistent`) 전체 DB백업의 `started_at`이다. DB백업마다 구간이 하나씩 시작된다.
 - **MySQL**: `binlog/<server_uuid>/`의 파일 이름 번호가 이어지는 동안 구간이 계속된다. 번호가 빠지면 거기서 구간이 끊긴다. 끝은 마지막 파일의 업로드 시각이다. 업로드 시각은 근사값이므로, 화면에는 heartbeat의 `pitr_lag`도 같이 보여 준다.
 - **MongoDB**: 조각 이름(`<after>-<last>`)에 시작·끝 시각이 들어 있다. 앞 조각의 `last`와 다음 조각의 `after`가 이어지지 않으면 거기서 구간이 끊긴다.
 
@@ -452,7 +453,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 | 단위 | TOTP(RFC 6238 시험 벡터, ±1스텝, 재사용 거부), argon2id 해시·검증, 실패해도 잠그지 않음, 세션 유휴(설정했을 때)·최대 만료, CSRF·Origin 거부, allowlist 밖 경로는 404 |
 | 권한 | 역할(viewer·operator·admin) × env × Job 타입 조합을 표로 만들어, 웹 경로와 unix socket 경로가 **같은 결과**를 내는지 비교한다 |
 | e2e | `test/e2e`에서 controller(memory store) + 가짜 agent를 띄워 시험한다. 흐름: 로그인 → OTP 등록 → Job 생성(`confirm` 포함) → 진행 polling → 감사 로그에 `via=web`이 남는지 확인 |
-| 스크린샷 | DESIGN 3.3의 방식(chromedp, `go test ./test/e2e/ -run Screenshots`)이다. 이 문서 6장의 화면을 역할별로 찍고, 주요 상태도 찍는다: Job 실행 중·실패, 백업 없음, 오프라인 agent, 확인 창. 결과는 `test/e2e/out/screenshots/index.html` 갤러리로 본다. 픽셀 비교는 하지 않는다 |
+| 스크린샷 | DESIGN 3.3의 방식(chromedp, `go test ./test/e2e/ -run Screenshots`)이다. 이 문서 6장의 화면을 역할별로 찍고, 주요 상태도 찍는다: Job 실행 중·실패, DB백업 없음, 오프라인 agent, 확인 창. 결과는 `test/e2e/out/screenshots/index.html` 갤러리로 본다. 픽셀 비교는 하지 않는다 |
 | 폐쇄망 | 스크린샷 테스트에서 브라우저 네트워크 요청을 기록해, controller 밖으로 나간 요청이 하나라도 있으면 실패시킨다 |
 | 데모 | `DBA_DEMO_OUT=<폴더> go test ./test/e2e/ -run '^TestDemo$'`가 스크린샷 테스트의 시안 데이터로 화면을 떠서, 링크·필터·확인 창이 동작하는 정적 사본을 만든다. 아무것도 실행하지 않는다 |
 | 실습 환경 | `sh test/linux/lab.sh up`이 docker에 실제 rpm 환경을 만든다(아래). 웹 UI로 업그레이드를 직접 해 본다 |
@@ -463,7 +464,7 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 
 | 컨테이너 | 내용 |
 |---|---|
-| `dbaagent-lab-ctl` | controller(메타DB는 `dbaagent-lab-metadb`, 백업은 `dbaagent-lab-s3`), 웹 UI `https://localhost:8444`, 저장소 `http://repo:8080` |
+| `dbaagent-lab-ctl` | controller(메타DB는 `dbaagent-lab-metadb`, DB백업은 `dbaagent-lab-s3`), 웹 UI `https://localhost:8444`, 저장소 `http://repo:8080` |
 | `dbaagent-lab-db1` | `db-prod-01` (prod) MySQL |
 | `dbaagent-lab-db2` | `db-stg-01` (stg) MySQL |
 | `dbaagent-lab-db3` | `db-dev-01` (dev) MongoDB |
@@ -490,7 +491,7 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 | 주 | 작업 |
 |---|---|
 | 1주 | `requireOperator` 분리(3.3), `web_users`·`web_sessions` 마이그레이션, argon2id·TOTP·세션, `dbactl web user`, 로그인·OTP 등록·비밀번호 변경 화면, web 리스너·TLS·보안 헤더 |
-| 2주 | 공통 레이아웃과 `app.js`, 서버·Job(polling)·백업·설정 이력 화면, `GET /v1/jobs/{id}?after`, `GET /v1/pitr` |
+| 2주 | 공통 레이아웃과 `app.js`, 서버·Job(polling)·DB백업·설정 이력 화면, `GET /v1/jobs/{id}?after`, `GET /v1/pitr` |
 | 3주 | 서버 화면의 필터·검색식·묶기·저장된 보기·여러 대 선택(예약 생성), CSV, 테마 두 가지, agent 인벤토리에 저장소 최신 EVR 추가 |
 | 4주 | 새 Job·확인 창, 정책·예약 화면, `GET /v1/audit`·감사 로그 화면, 권한 표 테스트, e2e, 스크린샷 갤러리(테마별), `docs/operations.md`(계정 관리·인증서)와 DESIGN 갱신 |
 

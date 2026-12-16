@@ -140,16 +140,16 @@
   // ---------- demo badge and tour ----------
   var tour = [
     ['/servers', '서버 목록', '문제 칩, 업데이트 있음 표시, 열 고르기'],
-    ['/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job', '문제 있는 서버만', '오프라인, 백업 늦음, 인증서 만료 임박'],
+    ['/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job', '문제 있는 서버만', '오프라인, DB백업 늦음, 인증서 만료 임박'],
     ['/servers?group=env', 'env로 묶기', 'prod · stg · dev 카드 요약'],
     ['/jobs/new?type=tool_update&host=db-prod-02', '도구 업데이트', 'mongodb-tools · mongosh, prod는 호스트 이름 확인'],
-    ['/jobs/new?type=update&host=db-prod-01', '엔진 업데이트', '버전 목록과 D15 백업 도구 호환'],
-    ['/jobs/new?type=restore_test&backup=20261210T180000Z-a1&source=db-prod-01', '복구 시험', '원본 백업 고르기, 시험 서버'],
+    ['/jobs/new?type=update&host=db-prod-01', '엔진 업데이트', '버전 목록과 D15 DB백업 도구 호환'],
+    ['/jobs/new?type=restore_test&backup=20261210T180000Z-a1&source=db-prod-01', 'DB복구 시험', '원본 DB백업 고르기, 시험 서버'],
     ['/jobs/j-running', '실행 중 Job', '진행률과 이벤트 로그'],
     ['/jobs/j-failed', '실패한 Job', '사전 점검에서 멈춘 update'],
-    ['/backups', '백업 · PITR', '복구 가능 구간 막대, 시점 고르기'],
-    ['/config?engine=mysql&host=db-prod-01&view=diff', '파일', 'my.cnf 파일 diff'],
-    ['/policies', '정책 · 일정', '백업 정책, 예약과 실행 기록'],
+    ['/backups', 'DB백업 · PITR', 'DB복구 가능 구간 막대, 시점 고르기'],
+    ['/config?engine=mysql&host=db-prod-01&view=diff', '파일백업', 'my.cnf 파일 diff'],
+    ['/policies', '백업정책', '백업정책, 예약과 실행 기록'],
     ['/audit', '감사 로그', '누가 무엇을 했는지']
   ];
   document.addEventListener('DOMContentLoaded', function () {

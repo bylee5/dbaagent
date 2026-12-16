@@ -1,9 +1,9 @@
-{{define "title"}}복구{{end}}
+{{define "title"}}DB복구{{end}}
 {{define "content"}}{{with .Data}}
 <main class="main">
   <div class="head-row">
-    <h1>복구</h1>
-    <span class="muted small">백업을 고르고 → 대상과 방식을 정하면 → controller가 계획을 확인한 뒤 Job을 만듭니다 · <a href="/backups">백업 목록</a></span>
+    <h1>DB복구</h1>
+    <span class="muted small">DB백업을 고르고 → 대상과 방식을 정하면 → controller가 계획을 확인한 뒤 Job을 만듭니다 · <a href="/backups">DB백업 목록</a></span>
   </div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
 
@@ -16,20 +16,20 @@
             {{range .Sources}}<option value="{{.Host}}|{{.Engine}}" data-env="{{.Env}}"{{if eq .Host $.Data.Source}} selected{{end}}>{{.Host}} · {{.Engine}} ({{.Env}})</option>{{end}}
           </select>
         </label>
-        <label class="field"><span>백업</span>
+        <label class="field"><span>DB백업</span>
           <select class="input" name="backup" data-want="{{.Backup}}">
             {{range .Backups}}<option value="{{.ID}}" data-key="{{.Host}}|{{.Engine}}">{{.Label}}</option>{{end}}
           </select>
         </label>
       </div>
-      <label class="field"><span>복구 시점 (PITR, KST · 비우면 백업 시점)</span><input class="input" type="datetime-local" step="1" name="until" value="{{.Until}}"></label>
-      {{if not .Sources}}<p class="muted small">복구할 수 있는 백업이 없습니다.</p>{{end}}
+      <label class="field"><span>DB복구 시점 (PITR, KST · 비우면 DB백업 시점)</span><input class="input" type="datetime-local" step="1" name="until" value="{{.Until}}"></label>
+      {{if not .Sources}}<p class="muted small">DB복구할 수 있는 DB백업이 없습니다.</p>{{end}}
     </section>
 
     <section class="card pad-card stack" aria-labelledby="st2">
       <h2 id="st2"><span class="step-n">2</span> 어디로</h2>
-      <label class="check"><input type="checkbox" name="test"{{if .Test}} checked{{end}}> 복구 시험 (시험 서버를 지우고 복구한 뒤 검사·시간 측정)</label>
-      <label class="field"><span data-target-label>복구할 서버</span>
+      <label class="check"><input type="checkbox" name="test"{{if .Test}} checked{{end}}> DB복구 시험 (시험 서버를 지우고 DB복구한 뒤 검사·시간 측정)</label>
+      <label class="field"><span data-target-label>DB복구할 서버</span>
         <select class="input" name="target">
           {{range .Targets}}<option value="{{.Host}}" data-env="{{.Env}}" data-engines="{{.Engines}}"{{if eq .Host $.Data.Target}} selected{{end}}>{{.Host}} ({{.Env}}){{if .Offline}} · 오프라인{{end}}</option>{{end}}
         </select>
@@ -38,7 +38,7 @@
         <legend class="small muted">방식</legend>
         <label class="check"><input type="radio" name="mode" value="new-host" checked> new-host · 애플리케이션 데이터가 없는 서버에</label>
         <label class="check"><input type="radio" name="mode" value="in-place"> in-place · 지금 데이터를 옆으로 옮기고 교체 (서비스 중단)</label>
-        <label class="check"><input type="radio" name="mode" value="partial"> partial · 일부 스키마·테이블만 (논리 백업만)</label>
+        <label class="check"><input type="radio" name="mode" value="partial"> partial · 일부 스키마·테이블만 (논리 DB백업만)</label>
         <label class="field" data-partial hidden><span>대상 (쉼표로: app, app.users)</span><input class="input mono" name="include" autocomplete="off"></label>
       </fieldset>
     </section>
@@ -57,30 +57,30 @@
   </form>
 
   <section class="table-card scroll" aria-labelledby="hist-h">
-    <div class="table-bar"><h2 id="hist-h">복구 이력</h2><span class="muted small">최근 restore·restore_test Job 50개</span></div>
+    <div class="table-bar"><h2 id="hist-h">DB복구 이력</h2><span class="muted small">최근 restore·restore_test Job 50개</span></div>
     <table class="t">
-      <thead><tr><th scope="col">Job</th><th scope="col">종류</th><th scope="col">원본 → 대상</th><th scope="col">백업</th><th scope="col">시점</th><th scope="col">상태</th><th scope="col">걸린 시간</th><th scope="col">만든 사람</th></tr></thead>
+      <thead><tr><th scope="col">Job</th><th scope="col">종류</th><th scope="col">원본 → 대상</th><th scope="col">DB백업</th><th scope="col">시점</th><th scope="col">상태</th><th scope="col">걸린 시간</th><th scope="col">만든 사람</th></tr></thead>
       <tbody>
       {{range .History}}
         <tr>
           <th scope="row"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
-          <td>{{if eq .Type "restore_test"}}복구 시험{{else}}복구 <span class="muted small">{{.Mode}}</span>{{end}}</td>
+          <td>{{if eq .Type "restore_test"}}DB복구 시험{{else}}DB복구 <span class="muted small">{{.Mode}}</span>{{end}}</td>
           <td class="mono small">{{.Source}} → {{.Hostname}}</td>
           <td class="mono small">{{if .Backup}}{{.Backup}}{{else}}<span class="muted">최신</span>{{end}}</td>
-          <td class="small">{{if .Until}}{{kst (ptime .Until)}}{{else}}<span class="muted">백업 시점</span>{{end}}</td>
+          <td class="small">{{if .Until}}{{kst (ptime .Until)}}{{else}}<span class="muted">DB백업 시점</span>{{end}}</td>
           <td><span class="chip {{stateClass .State}}">{{jobKo .State}}</span></td>
           <td>{{if .Took}}{{.Took}}{{else}}—{{end}}</td>
           <td>{{.CreatedBy}} · <span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
         </tr>
       {{else}}
-        <tr><td colspan="8" class="empty">아직 복구한 적이 없습니다.</td></tr>
+        <tr><td colspan="8" class="empty">아직 DB복구한 적이 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>
   </section>
 
   <section class="table-card scroll" aria-labelledby="old-h">
-    <div class="table-bar"><h2 id="old-h">옛 데이터 디렉터리</h2><span class="muted small">전체 복구가 옆으로 옮겨 둔 디렉터리 · 합계 {{bytes .OldBytes}} · 확인이 끝나면 정리하세요</span></div>
+    <div class="table-bar"><h2 id="old-h">옛 데이터 디렉터리</h2><span class="muted small">전체 DB복구가 옆으로 옮겨 둔 디렉터리 · 합계 {{bytes .OldBytes}} · 확인이 끝나면 정리하세요</span></div>
     <table class="t">
       <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">경로</th><th scope="col">크기</th><th scope="col">옮긴 때</th><th scope="col"><span class="hidden">정리</span></th></tr></thead>
       <tbody>

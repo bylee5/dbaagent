@@ -75,7 +75,7 @@ pre{margin:0;background:#12151B;border:1px solid #262B33;color:#D5DAE3;border-ra
       <label class="facet"><input type="checkbox"> <span>db-stg-01</span><span>2</span></label>
       <label class="facet"><input type="checkbox"> <span>db-dev-01</span><span>1</span></label>
       <div class="fh">누가</div>
-      <label class="facet"><input type="checkbox" checked> <span style="color: var(--warn)">손 수정</span><span>1</span></label>
+      <label class="facet"><input type="checkbox" checked> <span style="color: var(--warn)">직접 수정</span><span>1</span></label>
       <label class="facet"><input type="checkbox" checked> <span>Job</span><span>2</span></label>
       <div class="fh">기간</div>
       <label class="facet"><input type="checkbox" checked> <span>최근 400일</span><span>3</span></label>
@@ -90,7 +90,7 @@ pre{margin:0;background:#12151B;border:1px solid #262B33;color:#D5DAE3;border-ra
           <table class="t" style="width: 100%; min-width: 420px; font-size: 13.5px">
             <thead><tr><th scope="col" style="width: 10%; white-space: nowrap"><span class="muted">비교</span></th><th scope="col" style="width: 26%">감지</th><th scope="col" style="width: 30%">누가</th><th scope="col" style="width: 16%">변경</th><th scope="col" style="width: 18%">sha</th></tr></thead>
             <tbody>
-              <tr class="sel"><td><input type="checkbox" checked aria-label="c9e1a0f4 비교"></td><th scope="row">12-10 01:22</th><td><span class="chip warn">손 수정</span></td><td>~1 +1</td><td class="mono">c9e1a0f4</td></tr>
+              <tr class="sel"><td><input type="checkbox" checked aria-label="c9e1a0f4 비교"></td><th scope="row">12-10 01:22</th><td><span class="chip warn">직접 수정</span></td><td>~1 +1</td><td class="mono">c9e1a0f4</td></tr>
               <tr class="sel"><td><input type="checkbox" checked aria-label="5b20d7e3 비교"></td><th scope="row">11-28 14:05</th><td>update <a href="jobs.html" class="mono">j-…a91c</a></td><td>~2</td><td class="mono">5b20d7e3</td></tr>
               <tr><td><input type="checkbox" aria-label="1f88c2b0 비교"></td><th scope="row">10-02 10:41</th><td>install <a href="jobs.html" class="mono">j-…03fe</a></td><td>처음</td><td class="mono">1f88c2b0</td></tr>
             </tbody>
@@ -106,13 +106,13 @@ pre{margin:0;background:#12151B;border:1px solid #262B33;color:#D5DAE3;border-ra
             <li style="background: var(--ok-bg); border-left: 3px solid var(--ok); padding: 7px 12px"><b style="color: var(--ok)">+</b> [mysqld] slow_query_log_file = /data/mysql/log/slow.log</li>
           </ul>
           <pre aria-label="파일 diff">--- my.cnf  5b20d7e3  (11-28 14:05 update)
-+++ my.cnf  c9e1a0f4  (12-10 01:22 손 수정)
++++ my.cnf  c9e1a0f4  (12-10 01:22 직접 수정)
 @@ [mysqld]
 <span style="color: #FF9A90">-max_connections = 300</span>
 <span style="color: #7FE0A8">+max_connections = 321</span>
 <span style="color: #7FE0A8">+slow_query_log_file = /data/mysql/log/slow.log</span>
  password = ***</pre>
-          <div class="muted" style="font-size: 12.5px">비밀 값은 agent가 올리기 전에 <span class="mono">***</span>로 가립니다. prod 손 수정은 Slack Warning으로 알렸습니다 (12-10 01:22).</div>
+          <div class="muted" style="font-size: 12.5px">비밀 값은 agent가 올리기 전에 <span class="mono">***</span>로 가립니다. prod 직접 수정은 Slack Warning으로 알렸습니다 (12-10 01:22).</div>
         </section>
       </div>
     </main>

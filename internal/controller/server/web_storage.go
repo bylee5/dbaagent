@@ -119,7 +119,7 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 		m := b.Manifest
 		if b.Status == api.BackupFailed {
 			failed++
-			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "실패한 백업", What: m.Hostname + " " + b.ID, Detail: short(b.Message, 80),
+			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "실패한 DB백업", What: m.Hostname + " " + b.ID, Detail: short(b.Message, 80),
 				Href: "/backups?status=failed&host=" + m.Hostname, Class: "t-bad"})
 			continue
 		}
@@ -159,7 +159,7 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if m.KindOf() == api.BackupManual && now.Sub(m.StartedAt) > 90*24*time.Hour {
-			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "90일 넘은 수동 백업", What: m.Hostname + " " + b.ID,
+			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "90일 넘은 수동 DB백업", What: m.Hostname + " " + b.ID,
 				Detail: b.CreatedBy + ": " + short(m.Note, 60), Bytes: m.StoredBytes, Href: "/backups?kind=manual&host=" + m.Hostname})
 		}
 	}
@@ -173,7 +173,7 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 			oldN++
 			oldBytes += d.Bytes
 			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "옛 데이터 디렉터리", What: a.Hostname + " " + d.Path,
-				Detail: "복구가 " + d.MovedAt.In(kstZone).Format("2006-01-02 15:04") + "에 옮겨 둠", Bytes: d.Bytes, Href: "/restore#old-h"})
+				Detail: "DB복구가 " + d.MovedAt.In(kstZone).Format("2006-01-02 15:04") + "에 옮겨 둠", Bytes: d.Bytes, Href: "/restore#old-h"})
 		}
 		eng := ""
 		for _, in := range a.Inventory.Instances {
@@ -185,10 +185,10 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(v.Hosts, func(i, j int) bool { return v.Hosts[i].Host < v.Hosts[j].Host })
 	v.Cards = []storageCard{
-		{Label: "백업이 쓰는 공간", Value: humanBytes(total), Note: fmt.Sprintf("S3 %s · 로컬 %s", humanBytes(s3), humanBytes(local))},
-		{Label: "남아 있는 백업", Value: strconv.Itoa(ok), Note: fmt.Sprintf("실패 %d", failed)},
-		{Label: "로컬에만 있는 백업", Value: strconv.Itoa(localOnly), Note: "서버를 잃으면 함께 잃습니다", Class: map[bool]string{true: "t-warn"}[localOnly > 0]},
-		{Label: "옛 데이터 디렉터리", Value: humanBytes(oldBytes), Note: fmt.Sprintf("%d개 · 복구 화면에서 정리", oldN)},
+		{Label: "DB백업이 쓰는 공간", Value: humanBytes(total), Note: fmt.Sprintf("S3 %s · 로컬 %s", humanBytes(s3), humanBytes(local))},
+		{Label: "남아 있는 DB백업", Value: strconv.Itoa(ok), Note: fmt.Sprintf("실패 %d", failed)},
+		{Label: "로컬에만 있는 DB백업", Value: strconv.Itoa(localOnly), Note: "서버를 잃으면 함께 잃습니다", Class: map[bool]string{true: "t-warn"}[localOnly > 0]},
+		{Label: "옛 데이터 디렉터리", Value: humanBytes(oldBytes), Note: fmt.Sprintf("%d개 · DB복구 화면에서 정리", oldN)},
 	}
 
 	// storages: default, named, then local
@@ -255,7 +255,7 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case !p.Enabled:
-			su.Setting = "자동 백업 끔"
+			su.Setting = "자동 DB백업 끔"
 		case p.Location == api.LocationLocal:
 			su.Setting = fmt.Sprintf("로컬 %s (%d개)", p.LocalPath, p.LocalKeep)
 		case p.Location == api.LocationBoth:

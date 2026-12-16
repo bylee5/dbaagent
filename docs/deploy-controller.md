@@ -9,7 +9,7 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 | dba-controller (agent API, scheduler, CA, vault, Slack 알림) | `dba-controller` (저장소 `dba-controller0`) | systemd `dba-controller.service` |
 | dbactl (운영자 CLI) | 같은 rpm | 이 서버에서만 쓴다. 로컬 unix socket으로만 controller에 붙는다 |
 | 메타DB MySQL 8.4 | `mysql84` | 같은 EC2 |
-| dba-agent | `dba-agent` (저장소 `dba-agent0`) | 메타DB의 install·update·백업도 다른 서버와 똑같이 관리한다 |
+| dba-agent | `dba-agent` (저장소 `dba-agent0`) | 메타DB의 install·update·DB백업도 다른 서버와 똑같이 관리한다 |
 
 ## 1. EC2와 네트워크
 
@@ -129,9 +129,9 @@ sudo -iu alice dbactl whoami          # prod/stg/dev admin
 sudo -iu alice dbactl agent list      # 아직 비어 있다
 ```
 
-## 8. 키 백업 (첫 기동 직후 필수)
+## 8. 키 DB백업 (첫 기동 직후 필수)
 
-**CA 개인키, master key, mysql.cnf는 메타DB 백업에 들어 있지 않다.** 이것을 잃으면 메타DB 백업이 있어도 보관된 DB 비밀번호를 풀 수 없고, 모든 agent를 다시 등록해야 한다.
+**CA 개인키, master key, mysql.cnf는 메타DB백업에 들어 있지 않다.** 이것을 잃으면 메타DB백업이 있어도 보관된 DB 비밀번호를 풀 수 없고, 모든 agent를 다시 등록해야 한다.
 
 ```bash
 sudo -iu alice dbactl vault export --out /tmp/dba-controller-keys-$(date +%Y%m%d).age
@@ -139,7 +139,7 @@ sudo -iu alice dbactl vault export --out /tmp/dba-controller-keys-$(date +%Y%m%d
 
 - passphrase는 16자 이상이며 두 번 입력한다. **두 사람이 나눠서 보관한다.**
 - 결과 파일을 Object Lock이 걸린 제한 S3 prefix에 올리고, 로컬 파일은 지운다.
-- `dbactl vault rekey`로 master key를 바꾼 뒤에는 **다시 export한다.** 이전 백업으로는 새 비밀을 풀 수 없다.
+- `dbactl vault rekey`로 master key를 바꾼 뒤에는 **다시 export한다.** 이전 DB백업으로는 새 비밀을 풀 수 없다.
 - 실행하려면 prod·stg·dev 모두에서 admin이어야 한다. 실행하면 Slack에 기록된다.
 
 ## 9. 이 서버에 dba-agent 설치
@@ -167,10 +167,10 @@ sudo -iu alice dbactl agent list     # STATUS online
 sudo -iu alice dbactl job create --host $(hostname) --type noop --wait   # SUCCEEDED
 ```
 
-## 10. controller를 다시 만들 때 (복구)
+## 10. controller를 다시 만들 때 (DB복구)
 
-1. 새 EC2에 1~3을 진행한다. 메타DB는 최신 mysqlsh 백업에서 복원한다.
-2. 키 백업을 내려받아 복원한다. passphrase를 입력한다.
+1. 새 EC2에 1~3을 진행한다. 메타DB는 최신 mysqlsh DB백업에서 복원한다.
+2. 키 DB백업을 내려받아 복원한다. passphrase를 입력한다.
 
    ```bash
    dba-controller -restore-keys dba-controller-keys-YYYYMMDD.age
@@ -183,7 +183,7 @@ sudo -iu alice dbactl job create --host $(hostname) --type noop --wait   # SUCCE
    stat -c '%a %U %n' /etc/dba-controller/keys/master.key /etc/dba-controller/secrets/mysql.cnf /var/lib/dba-controller/ca.*
    ```
 
-   키 백업을 복원하기 전에 controller를 기동해도 아무것도 만들지 않고 멈춘다. mysql.cnf나 master key가 없으면 기동을 거부하고, 등록된 agent가 있는데 CA가 없으면 새 CA를 만들지 않는다(새 CA를 만들면 모든 agent가 끊긴다).
+   키 DB백업을 복원하기 전에 controller를 기동해도 아무것도 만들지 않고 멈춘다. mysql.cnf나 master key가 없으면 기동을 거부하고, 등록된 agent가 있는데 CA가 없으면 새 CA를 만들지 않는다(새 CA를 만들면 모든 agent가 끊긴다).
 4. 4~7을 진행한다. 같은 CA이므로 **agent는 다시 등록할 필요가 없다.** Route 53 레코드를 새 IP로 돌리면 agent가 재시도 끝에 스스로 다시 붙는다.
 
 ## 11. 업데이트
@@ -192,7 +192,7 @@ sudo -iu alice dbactl job create --host $(hostname) --type noop --wait   # SUCCE
 dnf update dba-controller
 ```
 
-controller가 돌고 있으면 rpm이 재시작한다. 메타DB 마이그레이션은 기동 시 자동으로 적용된다. 재시작하는 동안 agent는 재시도하고, agent의 반복 백업은 계속 돈다. `controller.yaml`은 업데이트해도 보존된다(`%config(noreplace)`).
+controller가 돌고 있으면 rpm이 재시작한다. 메타DB 마이그레이션은 기동 시 자동으로 적용된다. 재시작하는 동안 agent는 재시도하고, agent의 반복 DB백업은 계속 돈다. `controller.yaml`은 업데이트해도 보존된다(`%config(noreplace)`).
 
 dba-agent는 서버에 접속하지 않고 controller에서 올린다(DESIGN 6.6). agent_update 기능이 없는 이전 빌드는 처음 한 번만 그 서버에서 `dnf install dba-agent-<버전>`으로 올린다.
 

@@ -1,4 +1,4 @@
-{{define "title"}}파일{{end}}
+{{define "title"}}파일백업{{end}}
 {{define "content"}}{{with .Data}}
 {{if eq .Tab "manual"}}{{template "conf-manual" .}}{{else if eq .Tab "policy"}}{{template "conf-policy" .}}{{else}}
 <div class="split">
@@ -10,12 +10,12 @@
   </aside>
   <main class="main">
     <div class="head-row">
-      <h1>파일{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Package}} · {{.File}}</span>{{end}}{{end}}</h1>
+      <h1>파일백업{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Package}} · {{.File}}</span>{{end}}{{end}}</h1>
       {{template "conf-tabs" .}}
       {{if .LastChecked}}<span class="muted small">마지막 변경 감지 {{.LastChecked}}</span>{{end}}
-      {{if .CanBackup}}<span class="bar-right"><a href="/config?tab=manual&host={{.Host}}#new" class="btn">지금 conf 백업…</a></span>{{end}}
+      {{if .CanBackup}}<span class="bar-right"><a href="/config?tab=manual&host={{.Host}}#new" class="btn">지금 파일백업…</a></span>{{end}}
     </div>
-    {{with .Policy}}{{if not .Enabled}}<p class="warn-note small">이 서버는 conf 백업이 꺼져 있습니다. 파일이 바뀌어도 사본을 남기지 않습니다(수동 conf 백업과 백업 때 사본만 남음).{{if $.Data.CanPolicy}} <a href="/config?tab=policy&host={{.Hostname}}">켜기…</a>{{end}}</p>{{else}}<p class="muted small">자동 conf 백업 켬 · {{.IntervalMin}}분마다 비교 · {{.KeepDays}}일 보존, 파일마다 최소 {{.KeepMin}}개</p>{{end}}{{end}}
+    {{with .Policy}}{{if not .Enabled}}<p class="warn-note small">이 서버는 파일백업이 꺼져 있습니다. 파일이 바뀌어도 사본을 남기지 않습니다(수동 파일백업과 DB백업 때 사본만 남음).{{if $.Data.CanPolicy}} <a href="/config?tab=policy&host={{.Hostname}}">켜기…</a>{{end}}</p>{{else}}<p class="muted small">자동 파일백업 켬 · {{.IntervalMin}}분마다 비교 · {{.KeepDays}}일 보존, 파일마다 최소 {{.KeepMin}}개</p>{{end}}{{end}}
     {{if .Files}}<nav class="file-list" aria-label="파일">{{range .Files}}<a href="{{.URL}}" class="chip{{if .On}} run{{end}}"{{if .On}} aria-current="page"{{end}} title="{{.Package}} · 사본 {{.Copies}}개"><span class="muted">{{.Package}}</span> <span class="mono">{{.Name}}</span>{{if .Deleted}} <span class="t-bad">삭제됨</span>{{end}}</a>{{end}}</nav>{{end}}
     {{if .Error}}<p class="err">{{.Error}}</p>{{else}}
     <div class="config-split">
@@ -27,7 +27,7 @@
             <tr{{if .Sel}} class="sel"{{end}}>
               <td><input type="checkbox" value="{{.Key}}" aria-label="{{short .SHA256 8}} 비교"{{if .Sel}} checked{{end}}></td>
               <th scope="row" class="nowrap"><span title="{{utc .DetectedAt}}">{{when .DetectedAt}}</span></th>
-              <td>{{if eq .Kind "manual"}}<a href="/config?tab=manual&host={{$.Data.Host}}" class="chip run" title="{{.SetID}}">수동 conf 백업</a>{{else if eq .Kind "backup"}}<span class="chip">백업 때 사본</span>{{else if .JobID}}{{if .JobType}}{{.JobType}} {{end}}<a href="/jobs/{{.JobID}}" class="mono">{{short .JobID 14}}…</a>{{else}}<span class="chip {{.WhoClass}}">{{.Who}}</span>{{end}}</td>
+              <td>{{if eq .Kind "manual"}}<a href="/config?tab=manual&host={{$.Data.Host}}" class="chip run" title="{{.SetID}}">수동 파일백업</a>{{else if eq .Kind "backup"}}<span class="chip">DB백업 때 사본</span>{{else if .JobID}}{{if .JobType}}{{.JobType}} {{end}}<a href="/jobs/{{.JobID}}" class="mono">{{short .JobID 14}}…</a>{{else}}<span class="chip {{.WhoClass}}">{{.Who}}</span>{{end}}</td>
               <td class="nowrap">{{if eq .Change "deleted"}}<span class="t-bad">파일 삭제</span>{{else if eq .Change "copied"}}<span class="muted">사본</span>{{if .Sum}} · {{.Sum}}{{end}}{{else}}{{.Sum}}{{end}}</td>
               <td class="mono">{{if .SHA256}}{{short .SHA256 8}}{{else}}—{{end}}</td>
             </tr>
@@ -72,34 +72,34 @@
 {{end}}
 {{end}}{{end}}
 
-{{define "conf-tabs"}}<nav class="seg" aria-label="파일 보기"><a href="/config{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "auto"}} primary{{end}}"{{if eq .Tab "auto"}} aria-current="page"{{end}}>자동</a><a href="/config?tab=manual" class="btn sm{{if eq .Tab "manual"}} primary{{end}}"{{if eq .Tab "manual"}} aria-current="page"{{end}}>수동</a><a href="/config?tab=policy" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>{{end}}
+{{define "conf-tabs"}}<nav class="seg" aria-label="파일백업 보기"><a href="/config{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "auto"}} primary{{end}}"{{if eq .Tab "auto"}} aria-current="page"{{end}}>자동</a><a href="/config?tab=manual" class="btn sm{{if eq .Tab "manual"}} primary{{end}}"{{if eq .Tab "manual"}} aria-current="page"{{end}}>수동</a><a href="/config?tab=policy" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>{{end}}
 
 {{define "conf-manual"}}{{$m := .Manual}}
 <main class="main">
   <div class="head-row">
-    <h1>파일</h1>
+    <h1>파일백업</h1>
     {{template "conf-tabs" .}}
-    <span class="muted small">수동 conf 백업은 서버의 설정 파일을 한 번에 복사해 직접 지울 때까지 남깁니다</span>
+    <span class="muted small">수동 파일백업은 서버의 설정 파일을 한 번에 복사해 직접 지울 때까지 남깁니다</span>
   </div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
   {{if $m.CanBackup}}
   <section class="card pad-card" id="new" aria-labelledby="cb-new-h">
     <form class="row-form" data-conf-backup-form>
-      <h2 id="cb-new-h" class="card-h">지금 conf 백업</h2>
+      <h2 id="cb-new-h" class="card-h">지금 파일백업</h2>
       <label class="inline-field"><span class="muted small">서버</span>
         <select class="input sm-input" name="host" required>
           {{range $m.Hosts}}<option value="{{.Host}}"{{if eq .Host $m.Host}} selected{{end}}>{{.Host}} ({{.Env}})</option>{{end}}
         </select>
       </label>
       <label class="inline-field grow"><span class="muted small">메모 (필수)</span><input class="input" name="note" maxlength="500" required placeholder="왜 남기는지: 예) innodb 설정 바꾸기 전"></label>
-      <button class="btn primary">conf 백업</button>
+      <button class="btn primary">파일백업</button>
       <p class="err" data-form-error hidden></p>
     </form>
   </section>
   {{end}}
   <section class="table-card scroll" aria-labelledby="cb-list-h">
     <div class="table-bar">
-      <h2 id="cb-list-h">수동 conf 백업{{if $m.Host}} · <span class="mono">{{$m.Host}}</span> <a href="/config?tab=manual" class="small">모든 서버</a>{{end}}</h2>
+      <h2 id="cb-list-h">수동 파일백업{{if $m.Host}} · <span class="mono">{{$m.Host}}</span> <a href="/config?tab=manual" class="small">모든 서버</a>{{end}}</h2>
       <span class="bar-right small">{{if $m.ShowAll}}<a href="/config?tab=manual{{if $m.Host}}&host={{$m.Host}}{{end}}">남아 있는 것만</a>{{else}}<a href="/config?tab=manual&deleted=1{{if $m.Host}}&host={{$m.Host}}{{end}}">지운 것도 보기</a>{{end}}</span>
     </div>
     <table class="t">
@@ -117,7 +117,7 @@
           <td class="nowrap">{{if .DeletedAt}}<span class="muted small">{{.DeletedBy}} 삭제</span>{{else if .CanDelete}}<button type="button" class="btn sm" data-conf-delete="{{.ID}}" data-host="{{.Hostname}}" data-note="{{.Note}}">삭제…</button>{{end}}</td>
         </tr>
       {{else}}
-        <tr><td colspan="8" class="empty">수동 conf 백업이 없습니다.</td></tr>
+        <tr><td colspan="8" class="empty">수동 파일백업이 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>
@@ -126,19 +126,69 @@
 </main>
 {{end}}
 
-{{define "conf-policy"}}{{$p := .Policies}}
+{{define "conf-policy"}}{{$p := .Policies}}{{if $p.Edit}}{{template "conf-files-edit" .}}{{else if $p.Rows}}{{template "conf-policy-list" .}}{{else if .Errors}}<main class="main"><div class="head-row"><h1>파일백업</h1>{{template "conf-tabs" .}} <a href="/config?tab=policy" class="small">← 서버별 정책</a></div>{{range .Errors}}<p class="err">{{.}}</p>{{end}}</main>{{else}}{{template "conf-policy-list" .}}{{end}}{{end}}
+
+{{define "conf-files-edit"}}{{$e := .Policies.Edit}}
 <main class="main">
   <div class="head-row">
-    <h1>파일</h1>
+    <h1>파일백업</h1>
+    {{template "conf-tabs" .}}
+    <a href="/config?tab=policy&host={{$e.Policy.Hostname}}" class="small">← 서버별 정책</a>
+  </div>
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <form data-conf-files-form data-host="{{$e.Policy.Hostname}}" class="stack">
+    <section class="table-card scroll" aria-labelledby="cf-h">
+      <div class="table-bar">
+        <h2 id="cf-h">파일별 정책 · <span class="mono">{{$e.Policy.Hostname}}</span> <span class="chip env-{{$e.Policy.Env}}">{{$e.Policy.Env}}</span></h2>
+        <span class="bar-right muted small">백업 {{$e.On}} / {{$e.All}}개 · 서버 정책: 파일백업 {{if $e.Policy.Enabled}}켬{{else}}끔{{end}}, {{$e.Policy.KeepDays}}일 · 파일마다 최소 {{$e.Policy.KeepMin}}개 · 직접 수정 알림 {{if eq $e.Policy.Notify ""}}기본{{else if eq $e.Policy.Notify "off"}}끔{{else}}{{$e.Policy.Notify}}{{end}}</span>
+      </div>
+      {{if not $e.Policy.Enabled}}<p class="warn-note small">이 서버는 자동 파일백업이 꺼져 있습니다. 체크한 파일은 수동 파일백업과 DB백업 때 사본에만 들어갑니다. <a href="/config?tab=policy&host={{$e.Policy.Hostname}}">켜기…</a></p>{{end}}
+      <table class="t">
+        <thead><tr><th scope="col" class="nowrap">{{if $e.CanEdit}}<input type="checkbox" data-cf-all aria-label="모든 파일백업"> {{end}}DB백업</th><th scope="col">패키지</th><th scope="col">파일</th><th scope="col">형식</th><th scope="col">사본</th><th scope="col">직접 수정 알림</th><th scope="col">보존 일수</th><th scope="col">파일마다 최소</th></tr></thead>
+        <tbody>
+        {{range $e.Rows}}
+          <tr data-cf-row data-path="{{.Path}}" data-was="{{if .Rule.Off}}off{{else}}on{{end}}"{{if .PkgOff}} data-pkg-off{{end}}{{if .Off}} class="off"{{end}}>
+            <td><input type="checkbox" name="on"{{if not .Off}} checked{{end}}{{if or .PkgOff (not $e.CanEdit)}} disabled{{end}} aria-label="{{.Path}} 백업"></td>
+            <td class="mono small">{{.Package}}{{if .PkgOff}} <span class="muted">패키지 제외</span>{{end}}</td>
+            <th scope="row"><a href="/config?host={{$e.Policy.Hostname}}{{if .Engine}}&engine={{.Engine}}{{else}}&path={{.Path}}{{end}}" class="mono">{{.Path}}</a>{{if .Missing}} <span class="muted small">파일 없음</span>{{else if and .Deleted (not .Missing)}} <span class="t-bad small">삭제됨</span>{{end}}</th>
+            <td class="small">{{or .Format "—"}}</td>
+            <td>{{.Copies}}</td>
+            <td><select class="input sm" name="notify"{{if not $e.CanEdit}} disabled{{end}} aria-label="{{.Path}} 알림">
+              <option value="">서버 설정</option>
+              <option value="off"{{if eq .Rule.Notify "off"}} selected{{end}}>끔</option>
+              <option value="info"{{if eq .Rule.Notify "info"}} selected{{end}}>info</option>
+              <option value="warning"{{if eq .Rule.Notify "warning"}} selected{{end}}>warning</option></select></td>
+            <td><input class="input sm-input" type="number" min="1" max="3650" name="keep_days" value="{{if .Rule.KeepDays}}{{.Rule.KeepDays}}{{end}}" placeholder="{{$e.Policy.KeepDays}}"{{if not $e.CanEdit}} disabled{{end}} aria-label="{{.Path}} 보존 일수"></td>
+            <td><input class="input sm-input" type="number" min="1" max="1000" name="keep_min" value="{{if .Rule.KeepMin}}{{.Rule.KeepMin}}{{end}}" placeholder="{{$e.Policy.KeepMin}}"{{if not $e.CanEdit}} disabled{{end}} aria-label="{{.Path}} 최소 개수"></td>
+          </tr>
+        {{else}}
+          <tr><td colspan="8" class="empty">agent가 아직 파일 목록을 보내지 않았습니다. 엔진이나 패키지가 설치된 서버만 파일이 있습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </section>
+    <p class="muted small">체크를 끈 파일은 자동·수동 파일백업에서 모두 빠집니다. 알림·보존을 비워 두면 서버 정책을 따릅니다. 패키지를 통째로 뺀 파일은 서버 정책의 "제외할 패키지"에서 바꿉니다.</p>
+    {{if $e.CanEdit}}
+    <p class="warn-note small" data-cf-admin-off hidden{{if $e.AdminOff}} data-admin-only{{end}}>prod 서버의 파일을 빼려면 admin 역할이 필요합니다.</p>
+    <div><button class="btn primary">저장</button> <a href="/config?tab=policy&edit={{$e.Policy.Hostname}}" class="btn">되돌리기</a> <p class="err" data-form-error hidden></p></div>
+    {{end}}
+  </form>
+</main>
+{{end}}
+
+{{define "conf-policy-list"}}{{$p := .Policies}}
+<main class="main">
+  <div class="head-row">
+    <h1>파일백업</h1>
     {{template "conf-tabs" .}}
     <span class="muted small">서버마다 하나 · 새 서버는 꺼짐 · prod에서 끄려면 admin · 켬 {{$p.On}} / {{$p.All}}대</span>
   </div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
   <form data-conf-policy-form class="stack">
     <section class="table-card scroll" aria-labelledby="cp-h">
-      <div class="table-bar"><h2 id="cp-h">서버별 conf 백업 정책</h2></div>
+      <div class="table-bar"><h2 id="cp-h">서버별 파일백업 정책</h2></div>
       <table class="t">
-        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">conf 백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">손 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
+        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">파일백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">직접 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
         <tbody>
         {{range $p.Rows}}
           <tr{{if .Sel}} class="sel"{{end}}>
@@ -146,7 +196,7 @@
             <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <th scope="row"><a href="/config?host={{.Hostname}}" class="mono">{{.Hostname}}</a></th>
             <td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}</td>
-            <td class="small">설치된 패키지 전부{{if .Off}}<br><span class="muted">제외: {{join .Off ", "}}</span>{{end}}{{if .ExtraPaths}}<br><span class="muted" title="{{join .ExtraPaths ", "}}">추가 경로 {{len .ExtraPaths}}개</span>{{end}}{{if .ExtraKeys}}<br><span class="muted">가릴 키 +{{join .ExtraKeys ", "}}</span>{{end}}</td>
+            <td class="small">설치된 패키지 전부{{if .FilesOff}}<br><span class="muted">뺀 파일 {{.FilesOff}}개</span>{{end}}{{if .FileRules}}<br><span class="muted">따로 정한 파일 {{.FileRules}}개</span>{{end}} <a href="/config?tab=policy&edit={{.Hostname}}" class="small">파일별…</a>{{if .Off}}<br><span class="muted">제외: {{join .Off ", "}}</span>{{end}}{{if .ExtraPaths}}<br><span class="muted" title="{{join .ExtraPaths ", "}}">추가 경로 {{len .ExtraPaths}}개</span>{{end}}{{if .ExtraKeys}}<br><span class="muted">가릴 키 +{{join .ExtraKeys ", "}}</span>{{end}}</td>
             <td>{{.IntervalMin}}분</td>
             <td>{{.KeepDays}}일 · 최소 {{.KeepMin}}개</td>
             <td>{{if eq .Notify "off"}}끔{{else if eq .Notify ""}}기본 <span class="muted small">{{if eq .Env "prod"}}warning{{else}}info{{end}}</span>{{else}}{{.Notify}}{{end}}</td>
@@ -163,10 +213,10 @@
       <h2 id="cp-apply-h" class="card-h">선택한 서버에 적용 <span class="muted small" data-conf-count>0대 선택</span></h2>
       <p class="muted small">고른 항목만 바꿉니다. 비워 둔 항목은 서버마다 지금 값을 그대로 둡니다.</p>
       <div class="row3">
-        <label class="field"><span>conf 백업</span>
+        <label class="field"><span>파일백업</span>
           <select class="input" name="enabled"><option value="">바꾸지 않음</option><option value="on">켬</option><option value="off">끔</option></select></label>
         <label class="field"><span>비교 주기 (분, 1~60)</span><input class="input" type="number" min="1" max="60" name="interval_min" placeholder="바꾸지 않음"></label>
-        <label class="field"><span>손 수정 알림</span>
+        <label class="field"><span>직접 수정 알림</span>
           <select class="input" name="notify"><option value="-">바꾸지 않음</option><option value="">기본 (prod warning, 그 밖 info)</option><option value="off">끔 (감사 로그만)</option><option value="info">info</option><option value="warning">warning</option></select></label>
       </div>
       <div class="row3">

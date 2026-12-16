@@ -36,7 +36,7 @@ const (
 )
 
 var problemLabels = map[string]string{
-	probOffline: "오프라인", probCert: "인증서 30일 이내", probBackup: "백업 늦음",
+	probOffline: "오프라인", probCert: "인증서 30일 이내", probBackup: "DB백업 늦음",
 	probUpdate: "업데이트 있음", probExporter: "exporter 멈춤", probJob: "최근 Job 실패",
 }
 
@@ -197,7 +197,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				switch {
 				case in.Stopped:
 					row.EngineStopped = true
-					row.Features = append(row.Features, chip{Text: in.Engine + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: 백업·알림 없음"})
+					row.Features = append(row.Features, chip{Text: in.Engine + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: DB백업·알림 없음"})
 				case !in.Active:
 					row.Features = append(row.Features, chip{Text: in.Engine + " 멈춤", Class: "warn", Title: "서비스가 멈춰 있음"})
 				}
@@ -256,7 +256,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			switch {
 			case err == nil && !pol.Enabled:
 				row.BackupFacet = "off"
-				row.Features = append(row.Features, chip{Text: "백업 끔"})
+				row.Features = append(row.Features, chip{Text: "DB백업 끔"})
 			case row.EngineStopped: // no backups while stopped on purpose
 				row.BackupFacet = "off"
 			default:
@@ -264,10 +264,10 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				switch {
 				case b == nil:
 					row.BackupFacet = "late"
-					add(probBackup, chip{Text: "백업 없음", Class: "warn"})
+					add(probBackup, chip{Text: "DB백업 없음", Class: "warn"})
 				case now.Sub(b.Manifest.StartedAt) > backupLateAfter:
 					row.BackupFacet = "late"
-					add(probBackup, chip{Text: "백업 " + shortDur(now.Sub(b.Manifest.StartedAt)) + " 전", Class: "warn"})
+					add(probBackup, chip{Text: "DB백업 " + shortDur(now.Sub(b.Manifest.StartedAt)) + " 전", Class: "warn"})
 				default:
 					row.BackupFacet = "ok"
 				}
@@ -581,7 +581,7 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 			}
 			return v + " (최신)", ""
 		})},
-		{"backup", "백업", fixed(facetValue{Value: "ok", Label: "26시간 안 성공"}, facetValue{Value: "late", Label: "늦음·없음", Class: "t-warn"},
+		{"backup", "DB백업", fixed(facetValue{Value: "ok", Label: "26시간 안 성공"}, facetValue{Value: "late", Label: "늦음·없음", Class: "t-warn"},
 			facetValue{Value: "off", Label: "정책 끔"}, facetValue{Value: "none", Label: "엔진 없음"})},
 	}
 	var probVals []facetValue
@@ -657,9 +657,9 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 	for _, row := range rows {
 		if row.BackupFacet == "late" && v.BackupNote == "" {
 			if row.LastBackup == nil {
-				v.BackupNote = row.Host + " 백업 없음"
+				v.BackupNote = row.Host + " DB백업 없음"
 			} else {
-				v.BackupNote = row.Host + " 백업이 " + shortDur(v.Now.Sub(row.LastBackup.Manifest.StartedAt)) + " 전"
+				v.BackupNote = row.Host + " DB백업이 " + shortDur(v.Now.Sub(row.LastBackup.Manifest.StartedAt)) + " 전"
 			}
 		}
 		if row.Verified {
