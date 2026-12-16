@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -64,6 +65,16 @@ func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequ
 		return p, err
 	}
 	p.Steps, p.Blocks = change.Plan(change.Host{Agent: a, LastBackup: backups, Now: now}, req.Items)
+	if req.ConfBackup && len(p.Steps) > 0 {
+		// the files as they are before the change, kept until deleted (docs/conf-backup-redesign.md 4.2)
+		steps := []api.PlanStep{{Step: 1, Program: "파일백업", Action: api.ActionConfBackup, Type: policy.JobConfBackup,
+			Impact: "설정 파일을 수동 파일백업으로 남김"}}
+		for _, st := range p.Steps {
+			st.Step++
+			steps = append(steps, st)
+		}
+		p.Steps = steps
+	}
 	p.Blocks = append(p.Blocks, s.datadogBlocks(ctx, req.Items)...)
 	for _, st := range p.Steps {
 		if !p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute).After(p.NotBefore) {
@@ -78,6 +89,9 @@ func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequ
 		}
 	}
 	p.Command = change.Command(a.Hostname, req.When, req.Items)
+	if !req.ConfBackup {
+		p.Command += " --no-conf-backup"
+	}
 	return p, nil
 }
 
@@ -137,14 +151,31 @@ func (s *Server) createChange(ctx context.Context, a api.Agent, req api.ChangeRe
 		CreatedAt: now, When: req.When, NotBefore: p.NotBefore, NotAfter: p.NotAfter, State: api.ChangePending,
 		Items: req.Items, Steps: p.Steps}
 	var jobs []api.Job
-	for _, st := range p.Steps {
+	var set *api.ConfSet
+	for i, st := range p.Steps {
 		nb := p.NotBefore
 		na := p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute)
-		jobs = append(jobs, api.Job{ID: newID("j-", now), Type: st.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
+		j := api.Job{ID: newID("j-", now), Type: st.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
 			Params: st.Params, State: api.JobPending, CreatedBy: user, CreatedAt: now, NotBefore: &nb, NotAfter: &na,
-			ChangeID: c.ID, Step: st.Step})
+			ChangeID: c.ID, Step: st.Step}
+		if st.Type == policy.JobConfBackup && set == nil {
+			// the step's manual file backup: "<change id>: what the change does"
+			set = &api.ConfSet{ID: newID("cb-", now), Env: a.Env, Hostname: a.Hostname, Note: c.ID + ": " + confNoteOf(p.Steps),
+				JobID: j.ID, CreatedBy: user, CreatedAt: now}
+			j.Params, _ = json.Marshal(api.ConfBackupParams{SetID: set.ID, Note: set.Note, Change: c.ID})
+			c.Steps[i].Params = j.Params
+		}
+		jobs = append(jobs, j)
+	}
+	if set != nil {
+		if err := s.store.CreateConfSet(ctx, *set); err != nil {
+			return c, err
+		}
 	}
 	if err := s.store.CreateChange(ctx, c, jobs); err != nil {
+		if set != nil {
+			_ = s.store.MarkConfSetDeleted(ctx, set.ID, user, now) // no job: no copies will come
+		}
 		return c, err
 	}
 	s.notify.notify(a.ID)
@@ -341,4 +372,24 @@ func (s *Server) denyChangeStep(ctx context.Context, j api.Job, reason string) {
 	if c.RolloutID != "" {
 		s.settleRollout(ctx, c.RolloutID)
 	}
+}
+
+// confNoteOf says what a change does, for the note of its file backup: "mysql 업그레이드 8.4.4, node_exporter 설치".
+func confNoteOf(steps []api.PlanStep) string {
+	var parts []string
+	for _, st := range steps {
+		if st.Type == policy.JobConfBackup {
+			continue
+		}
+		p := st.Program + " " + change.ActionKo(st.Action)
+		if st.To != "" {
+			p += " " + st.To
+		}
+		parts = append(parts, p)
+	}
+	out := strings.Join(parts, ", ")
+	if r := []rune(out); len(r) > 400 {
+		out = string(r[:400]) + "…"
+	}
+	return out
 }

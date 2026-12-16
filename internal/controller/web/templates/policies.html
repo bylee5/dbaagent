@@ -257,7 +257,7 @@
     <section class="table-card scroll" aria-labelledby="cp-h">
       <div class="table-bar"><h2 id="cp-h">서버별 파일백업 정책</h2></div>
       <table class="t">
-        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">파일백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">직접 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
+        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">파일백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">위치</th><th scope="col">직접 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
         <tbody>
         {{range $p.Rows}}
           <tr{{if .Sel}} class="sel"{{end}}>
@@ -268,11 +268,12 @@
             <td class="small">설치된 패키지 전부{{if .FilesOff}}<br><span class="muted">뺀 파일 {{.FilesOff}}개</span>{{end}}{{if .FileRules}}<br><span class="muted">따로 정한 파일 {{.FileRules}}개</span>{{end}} <a href="/policies?tab=file&edit={{.Hostname}}" class="small">파일별…</a>{{if .Off}}<br><span class="muted">제외: {{join .Off ", "}}</span>{{end}}{{if .ExtraPaths}}<br><span class="muted" title="{{join .ExtraPaths ", "}}">추가 경로 {{len .ExtraPaths}}개</span>{{end}}{{if .ExtraKeys}}<br><span class="muted">가릴 키 +{{join .ExtraKeys ", "}}</span>{{end}}</td>
             <td>{{.IntervalMin}}분</td>
             <td>{{.KeepDays}}일 · 최소 {{.KeepMin}}개</td>
+            <td class="small">{{.Where}}</td>
             <td>{{if eq .Notify "off"}}끔{{else if eq .Notify ""}}기본 <span class="muted small">{{if eq .Env "prod"}}warning{{else}}info{{end}}</span>{{else}}{{.Notify}}{{end}}</td>
             <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
           </tr>
         {{else}}
-          <tr><td colspan="9" class="empty">서버가 없습니다.</td></tr>
+          <tr><td colspan="10" class="empty">서버가 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -292,6 +293,15 @@
         <label class="field"><span>보존 일수 (1~3650)</span><input class="input" type="number" min="1" max="3650" name="keep_days" placeholder="바꾸지 않음"></label>
         <label class="field"><span>파일마다 최소 개수</span><input class="input" type="number" min="1" max="1000" name="keep_min" placeholder="바꾸지 않음"></label>
       </div>
+      <div class="row3">
+        <label class="field"><span>저장 위치</span>
+          <select class="input" name="location"><option value="">바꾸지 않음</option><option value="s3">S3</option><option value="local">로컬 (서버 디스크)</option><option value="both">로컬 + S3</option></select></label>
+        <label class="field" data-loc-s3 hidden><span>S3 저장소</span>
+          <select class="input" name="storage"><option value="">기본 버킷</option>{{range $p.Storages}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+        <label class="field" data-loc-local hidden><span>로컬 경로</span><input class="input mono" name="local_path" placeholder="/backup/conf"></label>
+        <label class="field" data-loc-local hidden><span>로컬 보존 (파일마다 개수, 1~1000)</span><input class="input" type="number" min="1" max="1000" name="local_keep" placeholder="10"></label>
+      </div>
+      <p class="muted small" data-loc-note hidden>위치를 바꾸면 파일마다 새 위치에 첫 사본을 남기고 이력을 거기서 다시 시작합니다. 예전 사본은 예전 위치에 남습니다. 로컬만 두면 서버를 잃을 때 사본도 함께 잃습니다.</p>
       <fieldset class="field"><legend>제외할 패키지 <select class="input sm" name="off_mode"><option value="">바꾸지 않음</option><option value="set">아래 것으로 바꿈</option></select></legend>
         <div class="checks">{{range $p.Packages}}<label><input type="checkbox" name="off" value="{{.}}"> <span class="mono">{{.}}</span></label> {{end}}</div></fieldset>
       <div class="row3">

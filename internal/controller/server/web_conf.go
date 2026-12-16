@@ -41,6 +41,7 @@ type confPolicyRow struct {
 	Sel      bool
 	// FilesOff are the files turned off, FileRules the files with their own settings (5.5)
 	FilesOff, FileRules int
+	Where               string // where copies go: "S3 기본 버킷", "로컬 /backup/conf (10개) + S3 arch"
 }
 
 type confPolicyView struct {
@@ -48,6 +49,7 @@ type confPolicyView struct {
 	CanEdit  bool
 	On, All  int
 	Packages []string // the packages with conf files (catalog), for "off"
+	Storages []string // named S3 storages, for the location
 	Edit     *confFilesEdit
 }
 
@@ -75,6 +77,7 @@ type confCard struct {
 	Files   int // files the agent can copy, or with copies
 	FilesOn int // of those, copied
 	Rules   int // files with their own rule
+	Where   string
 	Edit    string
 	Per     string // the per-file policy
 }
@@ -89,6 +92,22 @@ func confNotifyKo(n string) string {
 		return "warning"
 	}
 	return "기본"
+}
+
+// confWhereText says where a policy's copies go (docs/conf-backup-redesign.md 14.4).
+func confWhereText(p api.ConfPolicy) string {
+	s3 := "S3 기본 버킷"
+	if p.Storage != "" {
+		s3 = "S3 " + p.Storage
+	}
+	local := fmt.Sprintf("로컬 %s (%d개)", p.LocalPathOf(), p.LocalKeepOf())
+	switch p.LocationOf() {
+	case api.LocationLocal:
+		return local
+	case api.LocationBoth:
+		return local + " + " + s3
+	}
+	return s3
 }
 
 func confPolicyText(p api.ConfPolicy) string {
@@ -162,7 +181,7 @@ func (s *Server) confPolicies(r *http.Request, errs *[]string) *confPolicyView {
 	}
 	sel := r.URL.Query()["host"]
 	for _, p := range ps {
-		row := confPolicyRow{ConfPolicy: p, CanEdit: o.can(p.Env, api.RoleOperator), Sel: contains(sel, p.Hostname)}
+		row := confPolicyRow{ConfPolicy: p, CanEdit: o.can(p.Env, api.RoleOperator), Sel: contains(sel, p.Hostname), Where: confWhereText(p)}
 		row.AdminOff = row.CanEdit && p.Env == api.EnvProd && !o.can(p.Env, api.RoleAdmin)
 		for _, fr := range p.Files {
 			if fr.Off {
@@ -179,6 +198,15 @@ func (s *Server) confPolicies(r *http.Request, errs *[]string) *confPolicyView {
 		}
 		pv.All++
 		pv.Rows = append(pv.Rows, row)
+	}
+	if pv.CanEdit {
+		var sts []api.Storage
+		_ = s.apiGet(r, "/v1/storages", &sts)
+		for _, st := range sts {
+			if !st.Builtin {
+				pv.Storages = append(pv.Storages, st.Name)
+			}
+		}
 	}
 	return pv
 }
@@ -230,7 +258,7 @@ func (s *Server) confCardOf(r *http.Request, a api.Agent, errs *[]string) *confC
 		return nil
 	}
 	p := ps[0]
-	c := &confCard{Enabled: p.Enabled, Custom: !p.Builtin, Policy: confPolicyText(p),
+	c := &confCard{Enabled: p.Enabled, Custom: !p.Builtin, Policy: confPolicyText(p), Where: confWhereText(p),
 		Edit: "/policies?tab=file&host=" + url.QueryEscape(a.Hostname), Per: "/policies?tab=file&edit=" + url.QueryEscape(a.Hostname)}
 	for _, r := range p.Files {
 		if !r.Off {

@@ -45,9 +45,6 @@ func TestConfBackupJob(t *testing.T) {
 	if len(reports) != 1 || reports[0].Kind != api.ConfManual || reports[0].SetID != "cb-1" {
 		t.Fatalf("reports %+v", reports)
 	}
-	if _, err := (confBackupJob{}).Run(context.Background(), job, prog); err == nil || !strings.Contains(err.Error(), "no backup bucket") {
-		t.Fatalf("no bucket: %v", err)
-	}
 	managed = false
 	if _, err := (confBackupJob{w: w}).Run(context.Background(), job, prog); err == nil || !strings.Contains(err.Error(), "no configuration file") {
 		t.Fatalf("nothing to copy: %v", err)

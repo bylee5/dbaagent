@@ -69,6 +69,13 @@ func (m *Mem) PutConfCopy(_ context.Context, c api.ConfCopy) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c.DetectedAt = c.DetectedAt.UTC()
+	if c.Location == "" {
+		c.Location = api.LocationS3
+	}
+	if c.Snapshot != nil {
+		s := *c.Snapshot
+		c.Snapshot = &s
+	}
 	m.conf().copies[c.Key] = c
 	return nil
 }
@@ -79,7 +86,7 @@ func (m *Mem) ListConfCopies(_ context.Context, f ConfCopyFilter) ([]api.ConfCop
 	var out []api.ConfCopy
 	for _, c := range m.conf().copies {
 		if (f.Hostname != "" && c.Hostname != f.Hostname) || (f.SetID != "" && c.SetID != f.SetID) ||
-			(f.Kind != "" && c.Kind != f.Kind) || (f.Live && c.DeletedAt != nil) || (f.Path != "" && c.Path != f.Path) {
+			(f.Kind != "" && c.Kind != f.Kind) || (f.Live && c.DeletedAt != nil) || (f.Path != "" && c.Path != f.Path) || (f.Local && !c.HasLocal()) {
 			continue
 		}
 		out = append(out, c)
@@ -94,6 +101,41 @@ func (m *Mem) ListConfCopies(_ context.Context, f ConfCopyFilter) ([]api.ConfCop
 		out = out[:n]
 	}
 	return out, nil
+}
+
+func (m *Mem) GetConfCopy(_ context.Context, key string) (api.ConfCopy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.conf().copies[key]
+	if !ok {
+		return c, ErrNotFound
+	}
+	return c, nil
+}
+
+func (m *Mem) MarkConfCopiesGone(_ context.Context, keys []string, location string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at = at.UTC()
+	for _, k := range keys {
+		c, ok := m.conf().copies[k]
+		if !ok || c.DeletedAt != nil {
+			continue
+		}
+		switch {
+		case c.Location == api.LocationBoth && location == api.LocationLocal:
+			c.Location = api.LocationS3
+		case c.Location == api.LocationBoth:
+			c.Location = api.LocationLocal
+		case c.Location == location:
+			c.DeletedAt = &at
+		}
+		if location == api.LocationLocal {
+			c.Snapshot = nil
+		}
+		m.conf().copies[k] = c
+	}
+	return nil
 }
 
 func (m *Mem) MarkConfCopiesDeleted(_ context.Context, keys []string, at time.Time) error {

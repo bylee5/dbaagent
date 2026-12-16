@@ -121,7 +121,14 @@ dbactl conf policy file db-prod-01 /etc/mysql/my.cnf --reset                  # 
 dbactl conf backup list | show <id> | delete <id>             # 삭제: prod는 admin
 dbactl conf policy set db-prod-01 --skip datadog-agent        # 이 패키지 파일은 빼기 (prod는 admin)
 dbactl conf policy set db-prod-01 --extra-path /etc/logrotate.d/mysql --extra-key dsn   # 추가 경로·가릴 키 (주면 통째로 바꾼다)
+dbactl conf policy set db-dev-03 --location both --storage archive --local-path /backup/conf --local-keep 20   # 저장 위치
+dbactl conf restore db-dev-03 --key <사본 키> --wait                       # 파일 복원 (파일만 쓰기)
+dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01 --wait   # 쓰고 서비스 재시작 (prod admin)
 ```
+
+**저장 위치**(conf-backup-redesign 14.4): 기본은 S3(agent 버킷)다. `--storage`로 이름 붙은 S3 저장소, `--location local`이면 서버 디스크(`/backup/conf` 아래)에만, `both`면 둘 다 남긴다. 로컬에는 파일마다 `--local-keep`개(기본 10)만 두고 나머지는 controller가 `conf_delete` 실행으로 지운다. 로컬만 두면 서버를 잃을 때 사본도 잃으니 prod는 `both`를 권한다. 위치를 바꾸면 그 파일의 이력이 새 위치에서 다시 시작한다.
+
+**파일 복원**(14.5): `dbactl conf history`의 키나 파일백업 화면의 `사본으로 복원…`으로 한다. 가린 값(`***`)은 지금 파일의 같은 키 값으로 채우므로, 그 사이 비밀 옵션을 지운 파일에는 복원할 수 없다(거부 메시지에 키가 나온다. 그때는 손으로 맞춘다). 쓰기 전에 검사하고 지금 파일을 "복원 전: <키>" 수동 파일백업으로 남기므로, 되돌릴 때는 그 사본으로 다시 복원한다. `--restart`가 서비스를 띄우지 못하면 agent가 이전 파일로 되돌리고 다시 시작한다. 엔진 재시작은 즉시이므로 유지관리 시간에 하거나 파일만 쓰고 server-edit로 재시작한다.
 
 대상은 엔진 파일(my.cnf·mongod.conf)과 **설치된 패키지의 conf 파일**(exporter, datadog, dba-agent, prometheus, alertmanager, grafana; conf-backup-redesign 3.1), 서버별 추가 경로다. 추가 경로는 `/etc/` 아래만 받고 비밀 파일(키·인증서·secrets 디렉터리 등)은 거부한다. 형식은 경로로 정해지며(ini·yaml·env·text), text 파일은 값을 가리지 않으니 비밀이 있는 파일은 넣지 않는다.
 
@@ -146,7 +153,7 @@ dbactl conf show --host db-prod-01 --engine mysql --backup <backup_id>        # 
 ```
 
 - **누가 바꿨나:** `BY`가 Job id면 그 Job(install·update·restore·restore_test)이 바꾼 것이다. `hand`는 Job 밖에서 바뀐 것, 즉 **수동 변경**이다. Slack은 **수동 변경만** 알린다(정책 `notify`, 기본 prod warning·그 밖 info). Job 변경을 포함해 모두 감사 로그 `config.changed`에 옵션 diff와 함께 남는다.
-- **DB복구할 때:** DB백업을 다른 서버에 DB복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 설정을 되돌리는 기능은 없다(2차 `config_apply`). 필요하면 이 사본을 보고 손으로 맞춘다.
+- **DB복구할 때:** DB백업을 다른 서버에 DB복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 같은 서버의 파일은 `conf restore`로 되돌릴 수 있다. 다른 서버에 옮기는 복원은 없으니 이 사본을 보고 손으로 맞춘다.
 - **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 설정 이력을 남기지 않는다.
 - **보존:** 사본은 400일 보관한다. 파일마다 가장 최근 사본과 보존 중인 DB백업이 가리키는 사본은 지우지 않는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle(400일)이 지우지 않게 한다.
 - **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, exporter 설정, keyFile. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이도 보지 않는다.
@@ -235,6 +242,7 @@ dbactl change cancel <id>                          # 시작하지 않은 단계�
 - 유지관리 시간에 건 변경은 끝 시각에서 단계별 최소 시간(엔진 30분, 나머지 5분)을 뺀 때까지 시작하지 못하면 취소된다. 다음 날로 넘어가지 않는다.
 - 중지한 exporter·엔진은 재부팅해도 멈춘 채다. 알림·문제 목록·백업정책 실행에서 빠지므로, 오래 둘 때는 감사 로그(`change.create`)로 누가 왜 멈췄는지 확인한다.
 - 엔진 삭제는 데이터를 남긴다. 결과의 `kept` 경로를 치우기 전에는 같은 서버에 엔진을 다시 설치할 수 없다.
+- **변경 전 파일백업**: 확인 화면의 체크박스(기본 켬)와 dbactl 기본값으로, change의 1단계가 그 서버 설정 파일의 수동 파일백업(메모 "<change id>: 요약")이 된다. 필요 없으면 체크를 끄거나 `--no-conf-backup`. 파일을 저장소에 쓰지 못하면 그 단계에서 change가 멈춘다.
 
 ### 권장 버전과 자동 마이너 업그레이드
 

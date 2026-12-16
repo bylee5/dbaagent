@@ -90,6 +90,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("POST /v1/conf/backups", s.handleCreateConfBackup)
 	mux.HandleFunc("GET /v1/conf/backups/{id}", s.handleGetConfBackup)
 	mux.HandleFunc("DELETE /v1/conf/backups/{id}", s.handleDeleteConfBackup)
+	mux.HandleFunc("POST /v1/conf/restores", s.handleConfRestore)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
 	mux.HandleFunc("GET /v1/web/users", s.handleListWebUsers)
 	mux.HandleFunc("POST /v1/web/users", s.handleCreateWebUser)
@@ -230,8 +231,15 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("%s on %s (%s) requires --confirm %s", req.Type, a.Hostname, a.Env, a.Hostname))
 		return
 	}
-	if req.Type == policy.JobConfBackup {
+	switch req.Type {
+	case policy.JobConfBackup:
 		writeErr(w, http.StatusBadRequest, "a file backup is taken with POST /v1/conf/backups (dbactl conf backup run)")
+		return
+	case policy.JobConfRestore:
+		writeErr(w, http.StatusBadRequest, "a file is restored with POST /v1/conf/restores (dbactl conf restore)")
+		return
+	case policy.JobConfDelete:
+		writeErr(w, http.StatusBadRequest, "file copies are deleted by retention and DELETE /v1/conf/backups/{id}")
 		return
 	}
 	if req.NotBefore != nil && req.NotAfter != nil && !req.NotAfter.After(*req.NotBefore) {

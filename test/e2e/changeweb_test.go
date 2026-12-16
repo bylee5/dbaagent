@@ -143,12 +143,18 @@ func TestServerChangeWeb(t *testing.T) {
 	// ③ review: both start times, the steps, the command
 	until("review", `location.pathname === '/servers/db-web/review'`)
 	b := body()
-	for _, want := range []string{"node_exporter", "설치", "1.8.2", "즉시 적용", "다음 유지관리 시간", "dbactl change apply --host db-web"} {
+	for _, want := range []string{"node_exporter", "설치", "1.8.2", "즉시 적용", "다음 유지관리 시간", "dbactl change apply --host db-web", "변경 전 파일백업"} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("review lacks %q: %.1200s", want, b)
 		}
 	}
 	shoot("3-review")
+	// the file backup step goes with the checkbox (docs/conf-backup-redesign.md 4.2)
+	do(chromedp.Click(chromedp.CSS(`input[name=conf_backup]`)))
+	if got := eval(`document.querySelector('[data-conf-step]').hidden + ' ' + [...document.querySelectorAll('[data-cmd-for]')].every(c => c.textContent.includes('--no-conf-backup'))`); got != "true true" {
+		t.Fatalf("unchecked: %s", got)
+	}
+	do(chromedp.Click(chromedp.CSS(`input[name=conf_backup]`)))
 	do(chromedp.Click(chromedp.CSS(`input[name=when][value=now]`)), chromedp.Click(chromedp.CSS(`[data-apply-btn]`)))
 
 	// ④ progress: refreshed live until the change is done

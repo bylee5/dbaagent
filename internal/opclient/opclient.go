@@ -385,6 +385,12 @@ func (c *Client) CreateConfBackup(ctx context.Context, host, note string) (api.C
 	return out, c.do(ctx, http.MethodPost, "/v1/conf/backups", api.ConfBackupRequest{Hostname: host, Note: note}, &out)
 }
 
+// RestoreConf writes a file back from one of its copies (a conf_restore job).
+func (c *Client) RestoreConf(ctx context.Context, req api.ConfRestoreRequest) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/conf/restores", req, &out)
+}
+
 // ListConfBackups lists manual conf backups ("" host for all); deleted ones too when asked.
 func (c *Client) ListConfBackups(ctx context.Context, host string, deleted bool) ([]api.ConfSet, error) {
 	v := url.Values{"host": {host}}

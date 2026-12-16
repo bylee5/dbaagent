@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -93,9 +94,28 @@ func TestServerChange(t *testing.T) {
 	})
 
 	t.Run("install then stop: one step at a time, stop reported", func(t *testing.T) {
-		c := waitChange(t, e, apply(api.ChangeNow, api.ChangeItem{Program: "node_exporter", Action: "install", Version: "1.8.2"}).ID)
-		if c.State != api.ChangeSucceeded {
+		// with the file backup first (docs/conf-backup-redesign.md 4.2): no conf file on this
+		// server yet, so the step succeeds with no copies
+		c0, err := e.op.CreateChange(e.ctx, api.ChangeRequest{Hostname: "db-chg", When: api.ChangeNow, ConfBackup: true,
+			Items: []api.ChangeItem{{Program: "node_exporter", Action: "install", Version: "1.8.2"}}})
+		if err != nil || len(c0.Steps) != 2 || c0.Steps[0].Type != "conf_backup" || c0.Steps[1].Step != 2 {
+			t.Fatalf("%+v %v", c0.Steps, err)
+		}
+		c := waitChange(t, e, c0.ID)
+		if c.State != api.ChangeSucceeded || stepStates(c) != "conf_backup=SUCCEEDED exporter_install=SUCCEEDED" {
 			t.Fatalf("install: %s %s %s", c.State, c.Message, stepStates(c))
+		}
+		var bp api.ConfBackupParams
+		if err := json.Unmarshal(c.Jobs[0].Params, &bp); err != nil || bp.Change != c.ID || bp.SetID == "" {
+			t.Fatalf("params %s %v", c.Jobs[0].Params, err)
+		}
+		cs, err := e.op.GetConfBackup(e.ctx, bp.SetID)
+		if err != nil || cs.JobID != c.Jobs[0].ID || !strings.HasPrefix(cs.Note, c.ID+": node_exporter 설치 1.8.2") {
+			t.Fatalf("set %+v %v", cs, err)
+		}
+		if p, _ := e.op.PlanChange(e.ctx, api.ChangeRequest{Hostname: "db-chg", When: api.ChangeNow,
+			Items: []api.ChangeItem{{Program: "node_exporter", Action: "stop"}}}); !strings.HasSuffix(p.Command, " --no-conf-backup") {
+			t.Fatalf("command without the file backup: %s", p.Command)
 		}
 		waitInventory(t, e, "db-chg", func(i *api.Inventory) bool { return len(i.Exporters) == 1 })
 

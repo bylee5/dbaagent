@@ -90,6 +90,7 @@
     <h2 id="conf-h" class="card-h">파일백업</h2>
     <dl class="kv">
       <dt>자동 파일백업</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> {{.Policy}}{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
+      <dt>저장 위치</dt><dd>{{.Where}}</dd>
       <dt>수동 파일백업</dt><dd>{{if .Manual}}<a href="/config?tab=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/config?tab=manual&host={{$.Data.Agent.Hostname}}#new" class="small">지금 파일백업…</a></dd>
       <dt>파일</dt><dd>{{if .Files}}백업 {{.FilesOn}} / {{.Files}}개{{if .Rules}} <span class="muted small">따로 정한 파일 {{.Rules}}개</span>{{end}}{{else}}<span class="muted">없음</span>{{end}} · <a href="{{.Per}}">파일별 설정</a> · <a href="/config?host={{$.Data.Agent.Hostname}}">사본과 diff 보기</a></dd>
     </dl>

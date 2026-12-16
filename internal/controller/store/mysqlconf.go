@@ -14,12 +14,13 @@ import (
 
 // ---------- conf backup (docs/conf-backup-redesign.md) ----------
 
-const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, file_rules, updated_by, updated_at"
+const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, file_rules, location, storage, local_path, local_keep, updated_by, updated_at"
 
 func scanConfPolicy(sc scanner) (api.ConfPolicy, error) {
 	var p api.ConfPolicy
 	var off, paths, keys, rules sql.NullString
-	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &off, &paths, &keys, &rules, &p.UpdatedBy, &p.UpdatedAt)
+	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &off, &paths, &keys, &rules,
+		&p.Location, &p.Storage, &p.LocalPath, &p.LocalKeep, &p.UpdatedBy, &p.UpdatedAt)
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	p.Off, p.ExtraPaths, p.ExtraKeys = strList(off), strList(paths), strList(keys)
 	if rules.Valid && rules.String != "" {
@@ -61,13 +62,15 @@ func listStr(xs []string) any {
 }
 
 func (m *MySQL) PutConfPolicy(ctx context.Context, p api.ConfPolicy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE env=VALUES(env), enabled=VALUES(enabled), interval_min=VALUES(interval_min),
 		keep_days=VALUES(keep_days), keep_min=VALUES(keep_min), notify=VALUES(notify), off_packages=VALUES(off_packages),
 		extra_paths=VALUES(extra_paths), extra_keys=VALUES(extra_keys), file_rules=VALUES(file_rules),
+		location=VALUES(location), storage=VALUES(storage), local_path=VALUES(local_path), local_keep=VALUES(local_keep),
 		updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
 		p.Hostname, string(p.Env), p.Enabled, p.IntervalMin, p.KeepDays, p.KeepMin, p.Notify,
-		listStr(p.Off), listStr(p.ExtraPaths), listStr(p.ExtraKeys), rulesStr(p.Files), p.UpdatedBy, ut(p.UpdatedAt))
+		listStr(p.Off), listStr(p.ExtraPaths), listStr(p.ExtraKeys), rulesStr(p.Files),
+		p.LocationOf(), p.Storage, p.LocalPath, p.LocalKeep, p.UpdatedBy, ut(p.UpdatedAt))
 	return mapErr(err)
 }
 
@@ -96,22 +99,48 @@ func (m *MySQL) ListConfPolicies(ctx context.Context) ([]api.ConfPolicy, error) 
 	return out, rows.Err()
 }
 
-const confCopyCols = "object_key, env, hostname, engine, package, path, kind, set_id, change_kind, job_id, sha256, detected_at, deleted_at"
+const confCopyCols = "object_key, env, hostname, engine, package, path, kind, set_id, change_kind, job_id, sha256, detected_at, deleted_at, location, storage, local_path, local_copy"
 
 func scanConfCopy(sc scanner) (api.ConfCopy, error) {
 	var c api.ConfCopy
 	var del sql.NullTime
-	err := sc.Scan(&c.Key, &c.Env, &c.Hostname, &c.Engine, &c.Package, &c.Path, &c.Kind, &c.SetID, &c.Change, &c.JobID, &c.SHA256, &c.DetectedAt, &del)
+	var snap sql.NullString
+	err := sc.Scan(&c.Key, &c.Env, &c.Hostname, &c.Engine, &c.Package, &c.Path, &c.Kind, &c.SetID, &c.Change, &c.JobID, &c.SHA256, &c.DetectedAt, &del,
+		&c.Location, &c.Storage, &c.LocalPath, &snap)
 	c.DetectedAt, c.DeletedAt = c.DetectedAt.UTC(), ptrTime(del)
+	if snap.Valid && snap.String != "" {
+		var s api.ConfigSnapshot
+		if json.Unmarshal([]byte(snap.String), &s) == nil {
+			c.Snapshot = &s
+		}
+	}
 	return c, err
 }
 
+// snapStr keeps a local copy's own content as JSON; none is NULL.
+func snapStr(s *api.ConfigSnapshot) any {
+	if s == nil {
+		return nil
+	}
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func locationOr(l string) string {
+	if l == "" {
+		return api.LocationS3
+	}
+	return l
+}
+
 func (m *MySQL) PutConfCopy(ctx context.Context, c api.ConfCopy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_copies ("+confCopyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_copies ("+confCopyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE env=VALUES(env), hostname=VALUES(hostname), engine=VALUES(engine), package=VALUES(package), path=VALUES(path),
 		kind=VALUES(kind), set_id=VALUES(set_id), change_kind=VALUES(change_kind), job_id=VALUES(job_id),
-		sha256=VALUES(sha256), detected_at=VALUES(detected_at), deleted_at=VALUES(deleted_at)`,
-		c.Key, string(c.Env), c.Hostname, c.Engine, c.Package, c.Path, c.Kind, c.SetID, c.Change, c.JobID, c.SHA256, ut(c.DetectedAt), nullTime(c.DeletedAt))
+		sha256=VALUES(sha256), detected_at=VALUES(detected_at), deleted_at=VALUES(deleted_at),
+		location=VALUES(location), storage=VALUES(storage), local_path=VALUES(local_path), local_copy=VALUES(local_copy)`,
+		c.Key, string(c.Env), c.Hostname, c.Engine, c.Package, c.Path, c.Kind, c.SetID, c.Change, c.JobID, c.SHA256, ut(c.DetectedAt), nullTime(c.DeletedAt),
+		locationOr(c.Location), c.Storage, c.LocalPath, snapStr(c.Snapshot))
 	return mapErr(err)
 }
 
@@ -129,6 +158,9 @@ func (m *MySQL) ListConfCopies(ctx context.Context, f ConfCopyFilter) ([]api.Con
 	}
 	if f.Kind != "" {
 		where, args = append(where, "kind=?"), append(args, f.Kind)
+	}
+	if f.Local {
+		where = append(where, "location IN ('local','both')")
 	}
 	if f.Live {
 		where = append(where, "deleted_at IS NULL")
@@ -155,6 +187,37 @@ func (m *MySQL) ListConfCopies(ctx context.Context, f ConfCopyFilter) ([]api.Con
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+func (m *MySQL) GetConfCopy(ctx context.Context, key string) (api.ConfCopy, error) {
+	c, err := scanConfCopy(m.db.QueryRowContext(ctx, "SELECT "+confCopyCols+" FROM conf_copies WHERE object_key=?", key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	return c, err
+}
+
+func (m *MySQL) MarkConfCopiesGone(ctx context.Context, keys []string, location string, at time.Time) error {
+	other := api.LocationLocal
+	if location == api.LocationLocal {
+		other = api.LocationS3
+	}
+	for len(keys) > 0 {
+		n := min(len(keys), 500)
+		// MySQL assigns left to right: deleted_at and local_copy see the location before it changes
+		args := []any{location, ut(at), location, other}
+		for _, k := range keys[:n] {
+			args = append(args, k)
+		}
+		q := `UPDATE conf_copies SET deleted_at=IF(location=?, ?, deleted_at),
+			local_copy=IF(?='local', NULL, local_copy), location=IF(location='both', ?, location)
+			WHERE deleted_at IS NULL AND object_key IN (?` + strings.Repeat(",?", n-1) + ")"
+		if _, err := m.db.ExecContext(ctx, q, args...); err != nil {
+			return mapErr(err)
+		}
+		keys = keys[n:]
+	}
+	return nil
 }
 
 func (m *MySQL) MarkConfCopiesDeleted(ctx context.Context, keys []string, at time.Time) error {

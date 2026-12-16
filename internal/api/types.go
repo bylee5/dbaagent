@@ -1271,6 +1271,14 @@ type ConfigChange struct {
 	DetectedAt time.Time `json:"detected_at"`
 	Kind       string    `json:"kind,omitempty"`   // "" or ConfAuto: a change; ConfManual, ConfBackup: change is copied
 	SetID      string    `json:"set_id,omitempty"` // ConfManual: the manual conf backup
+	// Where the copy was written (docs/conf-backup-redesign.md 8): Location s3 ("" from older
+	// agents), local or both; Storage the named S3 storage ("" the agent's bucket); LocalPath
+	// the local directory. Copy is the copy itself when it has no S3 copy (local): the
+	// controller keeps it to show it without asking the agent.
+	Location  string          `json:"location,omitempty"`
+	Storage   string          `json:"storage,omitempty"`
+	LocalPath string          `json:"local_path,omitempty"`
+	Copy      *ConfigSnapshot `json:"copy,omitempty"`
 }
 
 // ConfigEntry is one row of a host's config history.
@@ -1284,6 +1292,7 @@ type ConfigEntry struct {
 	SetID      string    `json:"set_id,omitempty"`
 	Package    string    `json:"package,omitempty"`
 	Path       string    `json:"path,omitempty"`
+	Location   string    `json:"location,omitempty"` // where it is kept: s3:default, local:/backup/conf, ...
 }
 
 // ConfRef is one file's copy in a DB backup's conf set.
@@ -1362,10 +1371,19 @@ type ConfPolicy struct {
 	ExtraKeys  []string `json:"extra_keys,omitempty"`
 	// Files are the rules of single files (docs/conf-backup-redesign.md 5.5): a file turned off,
 	// or its own notify level and retention. A file without a rule follows the server's policy.
-	Files     []ConfFileRule `json:"files,omitempty"`
-	UpdatedBy string         `json:"updated_by,omitempty"`
-	UpdatedAt time.Time      `json:"updated_at,omitempty"`
-	Builtin   bool           `json:"builtin,omitempty"` // never set: the default
+	Files []ConfFileRule `json:"files,omitempty"`
+	// Location is where the copies go (docs/conf-backup-redesign.md 8): s3 (default), local or
+	// both. Storage names the S3 storage ("" the agent's bucket), Resolved is that storage
+	// (filled in for the agent); LocalPath is the local directory (default /backup/conf) and
+	// LocalKeep how many automatic copies of each file stay there (default 10).
+	Location  string    `json:"location,omitempty"`
+	Storage   string    `json:"storage,omitempty"`
+	LocalPath string    `json:"local_path,omitempty"`
+	LocalKeep int       `json:"local_keep,omitempty"`
+	Resolved  *Storage  `json:"resolved,omitempty"`
+	UpdatedBy string    `json:"updated_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	Builtin   bool      `json:"builtin,omitempty"` // never set: the default
 }
 
 // ConfFileRule is the policy of one file (by absolute path) where it differs from the server's.
@@ -1418,7 +1436,58 @@ func (p ConfPolicy) KeepOf(path string) (days, keepMin int) {
 
 // DefaultConfPolicy is the policy of a server nobody has set: off.
 func DefaultConfPolicy(env Env, host string) ConfPolicy {
-	return ConfPolicy{Env: env, Hostname: host, IntervalMin: 5, KeepDays: 400, KeepMin: 10, Builtin: true}
+	return ConfPolicy{Env: env, Hostname: host, IntervalMin: 5, KeepDays: 400, KeepMin: 10, Builtin: true,
+		Location: LocationS3, LocalPath: DefaultConfLocalPath, LocalKeep: DefaultConfLocalKeep}
+}
+
+// Local file backups (docs/conf-backup-redesign.md 8, 9).
+const (
+	DefaultConfLocalPath = "/backup/conf"
+	DefaultConfLocalKeep = 10
+)
+
+// LocationOf is the policy's location, s3 by default.
+func (p ConfPolicy) LocationOf() string {
+	if p.Location == "" {
+		return LocationS3
+	}
+	return p.Location
+}
+
+// LocalPathOf is the policy's local directory, /backup/conf by default.
+func (p ConfPolicy) LocalPathOf() string {
+	if p.LocalPath == "" {
+		return DefaultConfLocalPath
+	}
+	return p.LocalPath
+}
+
+// LocalKeepOf is how many automatic copies of each file stay in the local directory.
+func (p ConfPolicy) LocalKeepOf() int {
+	if p.LocalKeep <= 0 {
+		return DefaultConfLocalKeep
+	}
+	return p.LocalKeep
+}
+
+// CheckLocation checks the location fields.
+func (p ConfPolicy) CheckLocation() error {
+	switch p.LocationOf() {
+	case LocationS3, LocationLocal, LocationBoth:
+	default:
+		return fmt.Errorf("location must be %s, %s or %s", LocationS3, LocationLocal, LocationBoth)
+	}
+	if p.LocalPath != "" && (!strings.HasPrefix(p.LocalPath, "/") || strings.Contains(p.LocalPath, "..") || p.LocalPath == "/" ||
+		len(p.LocalPath) > 200 || strings.ContainsAny(p.LocalPath, " \t\n")) {
+		return fmt.Errorf("local_path %q must be an absolute directory other than /", p.LocalPath)
+	}
+	if p.LocalKeep < 0 || p.LocalKeep > 1000 {
+		return errors.New("local_keep must be 0 (default 10) or 1..1000")
+	}
+	if p.Storage != "" && p.LocationOf() == LocationLocal {
+		return errors.New("storage names an S3 storage: location local has none")
+	}
+	return nil
 }
 
 // Interval is how often the agent compares the files.
@@ -1444,7 +1513,36 @@ type ConfCopy struct {
 	SHA256     string     `json:"sha256"`
 	DetectedAt time.Time  `json:"detected_at"`
 	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
+	// Location is where the copy is kept now: s3 (also for copies recorded before locations),
+	// local or both; Storage the named S3 storage ("" the default bucket), LocalPath the local
+	// directory on the host.
+	Location  string `json:"location"`
+	Storage   string `json:"storage,omitempty"`
+	LocalPath string `json:"local_path,omitempty"`
+	// Snapshot is the copy itself, kept for a copy with no S3 copy (local only).
+	Snapshot *ConfigSnapshot `json:"-"`
 }
+
+// LocationName is how the copy's location is shown: s3:default, s3:archive, local, local + s3.
+func (c ConfCopy) LocationName() string {
+	s3 := "s3:default"
+	if c.Storage != "" {
+		s3 = "s3:" + c.Storage
+	}
+	switch c.Location {
+	case LocationLocal:
+		return "local:" + c.LocalPath
+	case LocationBoth:
+		return "local:" + c.LocalPath + " + " + s3
+	}
+	return s3
+}
+
+// HasS3 says whether the copy has an S3 copy.
+func (c ConfCopy) HasS3() bool { return c.Location != LocationLocal }
+
+// HasLocal says whether the copy has a local copy on its host.
+func (c ConfCopy) HasLocal() bool { return c.Location == LocationLocal || c.Location == LocationBoth }
 
 // ConfSet is a manual conf backup: every watched file of a server copied at once, with a note.
 type ConfSet struct {
@@ -1470,6 +1568,59 @@ type ConfBackupRequest struct {
 type ConfBackupParams struct {
 	SetID string `json:"set_id"`
 	Note  string `json:"note"`
+	// Change is set for a change's first step: a server with no conf file yet (an install)
+	// succeeds with no copies.
+	Change string `json:"change,omitempty"`
+}
+
+// ConfDeleteParams are the params of a conf_delete job: the local copies the agent deletes
+// (retention past local_keep, a deleted manual file backup).
+type ConfDeleteParams struct {
+	Copies []ConfDeleteRef `json:"copies"`
+}
+
+// ConfDeleteRef is one local copy: its key under the local directory Dir.
+type ConfDeleteRef struct {
+	Key string `json:"key"`
+	Dir string `json:"dir"`
+}
+
+// ConfDeleteResult lists the keys a conf_delete job deleted (or found gone).
+type ConfDeleteResult struct {
+	Deleted []string `json:"deleted"`
+}
+
+// ConfRestoreRequest writes a file back from one of its copies (POST /v1/conf/restores,
+// docs/conf-backup-redesign.md 13).
+type ConfRestoreRequest struct {
+	Hostname string `json:"hostname"`
+	Key      string `json:"key"`               // the copy
+	Restart  bool   `json:"restart,omitempty"` // and restart the package's service
+	Confirm  string `json:"confirm,omitempty"` // prod: the host name
+}
+
+// ConfRestoreParams are the params of a conf_restore job: the copy as the controller read it
+// (masked), checked against its sha256 by the agent.
+type ConfRestoreParams struct {
+	Key     string `json:"key"`
+	Path    string `json:"path"`             // "" in older engine copies: the engine's file
+	Engine  string `json:"engine,omitempty"` // an engine's server file
+	Package string `json:"package,omitempty"`
+	SHA256  string `json:"sha256"`
+	Content string `json:"content"`
+	Restart bool   `json:"restart,omitempty"`
+	// SetID is the manual file backup the agent copies the file as it is now into first
+	// (note "복원 전: <key>")
+	SetID string `json:"set_id"`
+}
+
+// ConfRestoreResult is the result of a conf_restore job.
+type ConfRestoreResult struct {
+	Path      string `json:"path"`
+	Changed   bool   `json:"changed"`          // false: the file was already the copy
+	Before    string `json:"before,omitempty"` // the copy of the file as it was, in the set
+	Unit      string `json:"unit,omitempty"`   // restarted
+	Restarted bool   `json:"restarted,omitempty"`
 }
 
 // ConfBackupResult is the result of a conf_backup job.
@@ -1689,7 +1840,13 @@ type ChangeRequest struct {
 	Items    []ChangeItem `json:"items"`
 	When     string       `json:"when"` // now | maintenance
 	Confirm  string       `json:"confirm,omitempty"`
+	// ConfBackup takes a manual file backup as the change's first step (the web review's
+	// "변경 전 파일백업", on by default there and in dbactl; docs/conf-backup-redesign.md 4.2)
+	ConfBackup bool `json:"conf_backup,omitempty"`
 }
+
+// ActionConfBackup is the action of a change's file backup step.
+const ActionConfBackup = "conf_backup"
 
 // PlanStep is one job of a planned change.
 type PlanStep struct {

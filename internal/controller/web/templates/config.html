@@ -15,7 +15,7 @@
       {{if .LastChecked}}<span class="muted small">마지막 변경 감지 {{.LastChecked}}</span>{{end}}
       {{if .CanBackup}}<span class="bar-right"><a href="/config?tab=manual&host={{.Host}}#new" class="btn">지금 파일백업…</a></span>{{end}}
     </div>
-    {{with .Policy}}{{if not .Enabled}}<p class="warn-note small">이 서버는 파일백업이 꺼져 있습니다. 파일이 바뀌어도 사본을 남기지 않습니다(수동 파일백업과 DB백업 때 사본만 남음).{{if $.Data.CanPolicy}} <a href="/policies?tab=file&host={{.Hostname}}">켜기…</a>{{end}}</p>{{else}}<p class="muted small">자동 파일백업 켬 · {{.IntervalMin}}분마다 비교 · {{.KeepDays}}일 보존, 파일마다 최소 {{.KeepMin}}개</p>{{end}}{{end}}
+    {{with .Policy}}{{if not .Enabled}}<p class="warn-note small">이 서버는 파일백업이 꺼져 있습니다. 파일이 바뀌어도 사본을 남기지 않습니다(수동 파일백업과 DB백업 때 사본만 남음).{{if $.Data.CanPolicy}} <a href="/policies?tab=file&host={{.Hostname}}">켜기…</a>{{end}}</p>{{else}}<p class="muted small">자동 파일백업 켬 · {{.IntervalMin}}분마다 비교 · {{.KeepDays}}일 보존, 파일마다 최소 {{.KeepMin}}개 · {{$.Data.Where}}</p>{{end}}{{end}}
     {{if .Files}}<nav class="file-list" aria-label="파일">{{range .Files}}<a href="{{.URL}}" class="chip{{if .On}} run{{end}}"{{if .On}} aria-current="page"{{end}} title="{{.Package}} · 사본 {{.Copies}}개"><span class="muted">{{.Package}}</span> <span class="mono">{{.Name}}</span>{{if .Deleted}} <span class="t-bad">삭제됨</span>{{end}}</a>{{end}}</nav>{{end}}
     {{if .Error}}<p class="err">{{.Error}}</p>{{else}}
     <div class="config-split">
@@ -63,6 +63,25 @@
           <pre class="log" aria-label="파일 전체">{{$.Data.Content}}</pre>
         {{end}}
         <div class="muted small">비밀 값은 agent가 올리기 전에 <span class="mono">***</span>로 가립니다.</div>
+        {{with $.Data.Restore}}
+        <details class="restore-box">
+          <summary class="btn sm">사본으로 복원…</summary>
+          <form data-conf-restore data-host="{{$.Data.Host}}" class="stack">
+            <p class="small">고른 사본을 <span class="mono">{{$.Data.File}}</span>에 다시 씁니다. 가린 값(<span class="mono">***</span>)은 지금 파일의 같은 키 값으로 채우고, 지금 파일에 그 키가 없으면 거부합니다. 쓰기 전에 형식을 검사하고 지금 파일을 수동 파일백업(메모 "복원 전: …")으로 남깁니다.{{if .NowURL}} <a href="{{.NowURL}}">고른 사본과 최신 사본 비교</a>{{end}}</p>
+            <fieldset class="field plain"><legend class="b small">사본</legend>
+              {{range .Copies}}<label class="check"><input type="radio" name="key" value="{{.Key}}"{{if .Default}} checked{{end}}> <span class="small">{{.Label}}</span></label>{{end}}
+            </fieldset>
+            <div role="radiogroup" aria-label="적용 방식" class="seg">
+              <label><input type="radio" name="mode" value="write" checked> 파일만 쓰기</label>
+              {{if .Unit}}<label><input type="radio" name="mode" value="restart"> 쓰고 <span class="mono">{{.Unit}}</span> 재시작</label>{{end}}
+            </div>
+            {{if .Unit}}<p class="muted small">재시작한 서비스가 뜨지 않으면 이전 파일로 되돌리고 다시 시작합니다. 엔진 재시작은 서비스가 잠시 멈춥니다.</p>{{else}}<p class="muted small">이 파일의 패키지는 재시작할 서비스가 없습니다. 파일만 씁니다.</p>{{end}}
+            {{if .Confirm}}<label class="field"><span class="t-bad">prod: 서버 이름을 그대로 입력해야 복원합니다</span><input class="input mono" name="confirm" autocomplete="off" placeholder="{{$.Data.Host}}"></label>{{end}}
+            <p class="err" data-form-error hidden></p>
+            <div class="dialog-actions"><button class="btn primary">복원</button></div>
+          </form>
+        </details>
+        {{end}}
       </section>
       {{end}}
     </div>

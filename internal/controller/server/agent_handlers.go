@@ -277,6 +277,9 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 		if j.State == api.JobSucceeded && j.Type == policy.JobRestoreTest {
 			s.restoreTested(ctx, j)
 		}
+		if j.State == api.JobSucceeded && j.Type == policy.JobConfDelete {
+			s.confDeleted(ctx, j)
+		}
 		if j.State == api.JobFailed {
 			s.alert(j.Env, notify.Warning, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
 			if j.RunID != "" {

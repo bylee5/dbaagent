@@ -443,6 +443,8 @@ func actionKo(a string) string {
 		return "중지"
 	case api.ActionStart:
 		return "시작"
+	case api.ActionConfBackup:
+		return "변경 전 파일백업"
 	}
 	return a
 }

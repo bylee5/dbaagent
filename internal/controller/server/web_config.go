@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/configfile"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
 )
 
 // The conf backup page (docs/webui.md 6.5, docs/conf-backup-redesign.md 10). Its automatic tab
@@ -66,9 +68,24 @@ type configView struct {
 	TabQ      string // "&tab=auto" on the history's links while the auto button is pressed
 	Errors    []string
 	Policy    *api.ConfPolicy // the selected server's (history)
+	Where     string          // where its copies go
 	CanPolicy bool
 	CanBackup bool
 	Manual    *confManualView
+	Restore   *confRestoreForm // the selected copies can be written back (docs/conf-backup-redesign.md 13)
+}
+
+// confRestoreForm writes one of the selected copies back to the file.
+type confRestoreForm struct {
+	Copies  []confRestoreCopy
+	Unit    string // the service a restore may restart; "" = write only
+	Confirm bool   // prod: the host name must be typed
+	NowURL  string // the older selected copy against the newest one, when that is not the pair shown
+}
+
+type confRestoreCopy struct {
+	Key, Label string
+	Default    bool
 }
 
 func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +170,7 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	var pols []api.ConfPolicy
 	if err := s.apiGet(r, "/v1/conf-policies?host="+url.QueryEscape(v.Host), &pols); err == nil && len(pols) == 1 {
 		v.Policy = &pols[0]
+		v.Where = confWhereText(pols[0])
 		v.CanPolicy = opFrom(r).can(pols[0].Env, api.RoleOperator)
 		v.CanBackup = v.CanPolicy
 	}
@@ -254,18 +272,13 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		pair += "&to=" + url.QueryEscape(v.To.Key)
 	}
 	v.OptionsURL, v.DiffURL, v.FileURL = "/config"+pair, "/config"+pair+"&view=diff", "/config"+pair+"&view=file"
+	v.Restore = s.confRestoreFormOf(r, &v, base)
 	switch {
 	case v.To == nil:
 	case v.View == "file" || v.From == nil:
 		v.View = "file"
-		b, err := s.requireBucket(ctx)
-		if err == nil {
-			snap, err := readSnapshot(ctx, b, v.To.Key)
-			if err == nil {
-				v.Content = snap.Content
-			} else {
-				v.DiffError = err.Error()
-			}
+		if snap, err := s.readConfCopy(ctx, v.To.Key); err == nil {
+			v.Content = snap.Content
 		} else {
 			v.DiffError = err.Error()
 		}
@@ -313,4 +326,57 @@ func changeCounts(d api.ConfigDiff) string {
 		return "옵션 같음"
 	}
 	return strings.Join(parts, " ")
+}
+
+// confRestoreFormOf offers the selected copies (the older first when the newer is the newest
+// entry: going back) to a caller who may restore a file on the server.
+func (s *Server) confRestoreFormOf(r *http.Request, v *configView, base string) *confRestoreForm {
+	if v.To == nil || v.Env == "" {
+		return nil
+	}
+	need, err := policy.ForJob(policy.JobConfRestore, v.Env, nil)
+	if err != nil || !opFrom(r).can(v.Env, need.MinRole) {
+		return nil
+	}
+	f := &confRestoreForm{Confirm: need.NeedConfirm}
+	pkg := v.To.Package
+	if pkg == "" {
+		pkg = v.Package
+	}
+	if pkg == "" {
+		pkg = v.Engine
+	}
+	f.Unit = catalog.RestartUnit(pkg)
+	newest := &v.Rows[0] == v.To
+	add := func(c *configRow, label string) {
+		if c == nil || c.SHA256 == "" || c.Change == api.ConfigDeleted {
+			return
+		}
+		f.Copies = append(f.Copies, confRestoreCopy{Key: c.Key, Label: label + " " + kst(c.DetectedAt) + " · " + shortSHA(c.SHA256)})
+	}
+	if v.From != nil {
+		add(v.From, "이전")
+	}
+	add(v.To, "이후")
+	if len(f.Copies) == 0 {
+		return nil
+	}
+	def := 0
+	if !newest && v.From != nil && len(f.Copies) == 2 {
+		def = 1 // comparing two old copies: the newer of them
+	}
+	f.Copies[def].Default = true
+	if v.From != nil && !newest && len(v.Rows) > 0 {
+		f.NowURL = "/config" + base + v.TabQ + "&from=" + url.QueryEscape(v.From.Key) + "&to=" + url.QueryEscape(v.Rows[0].Key)
+	} else if v.From == nil && !newest {
+		f.NowURL = "/config" + base + v.TabQ + "&from=" + url.QueryEscape(v.To.Key) + "&to=" + url.QueryEscape(v.Rows[0].Key)
+	}
+	return f
+}
+
+func shortSHA(s string) string {
+	if len(s) > 8 {
+		return s[:8]
+	}
+	return s
 }

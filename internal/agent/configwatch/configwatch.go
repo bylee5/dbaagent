@@ -1,8 +1,9 @@
 // Package configwatch keeps the conf backups of a server's configuration files (DESIGN 8.2,
 // docs/conf-backup-redesign.md): while the server's conf policy is on, every few minutes it
 // compares each file of the installed packages (and the policy's extra paths), with its secrets
-// masked, to the last copy; a change is copied to the bucket (<prefix>history/) and reported to
-// the controller through the outbox. Once a day current.json is rewritten so the bucket shows the
+// masked, to the last copy; a change is copied (<prefix>history/) to where the policy keeps the
+// copies (the bucket, a named S3 storage, a local directory or local and S3, section 8) and
+// reported to the controller through the outbox. Once a day current.json is rewritten so the bucket shows the
 // file is still watched and its lifecycle rule never removes the only copy. Snapshot copies files
 // on request (a manual conf backup, or a backup taken while the policy is off) without touching
 // that history.
@@ -71,7 +72,10 @@ type Watcher struct {
 	Files []File
 	// Targets lists the other files to watch now: the installed packages' and the policy's extra
 	// paths, globs expanded (nil: none).
-	Targets   func(ctx context.Context) []File
+	Targets func(ctx context.Context) []File
+	// Stores opens where the copies go under the policy, local first (docs/conf-backup-redesign.md
+	// 8); nil means the bucket only.
+	Stores    func(ctx context.Context, p api.ConfPolicy) ([]Store, error)
 	Bucket    func(ctx context.Context) (*s3store.Store, error)
 	Env       api.Env
 	Host      string
@@ -108,6 +112,34 @@ type fileState struct {
 	Package string    `json:"package,omitempty"`
 	Format  string    `json:"format,omitempty"`
 	Engine  string    `json:"engine,omitempty"`
+}
+
+// Store is a place copies are written to: S3 (the agent's bucket or a named storage) or a
+// local directory.
+type Store struct {
+	S        *s3store.Store
+	Location string // api.LocationS3 or api.LocationLocal
+	Storage  string // the named S3 storage; "" the agent's bucket
+	Dir      string // the local directory
+}
+
+// where sums up stores for a report: s3, local or both, the S3 storage and the local directory.
+func where(sts []Store) (location, storage, dir string) {
+	s3, local := false, false
+	for _, st := range sts {
+		if st.Location == api.LocationLocal {
+			local, dir = true, st.Dir
+		} else {
+			s3, storage = true, st.Storage
+		}
+	}
+	switch {
+	case s3 && local:
+		return api.LocationBoth, storage, dir
+	case local:
+		return api.LocationLocal, "", dir
+	}
+	return api.LocationS3, storage, ""
 }
 
 // Ref is the copy that describes a file now.
@@ -173,6 +205,82 @@ func (w *Watcher) metrics(engine string, st *fileState) {
 	if w.Changed != nil && !st.Changed.IsZero() {
 		w.Changed(engine, st.Changed)
 	}
+}
+
+func (w *Watcher) policy() api.ConfPolicy {
+	if w.Policy == nil {
+		return api.ConfPolicy{}
+	}
+	return w.Policy()
+}
+
+// stores opens where the copies go now.
+func (w *Watcher) stores(ctx context.Context) ([]Store, error) {
+	if w.Stores != nil {
+		sts, err := w.Stores(ctx, w.policy())
+		if err == nil && len(sts) == 0 {
+			err = errors.New("no place for the file copies")
+		}
+		return sts, err
+	}
+	if w.Bucket == nil {
+		return nil, errors.New("no backup bucket in agent.yaml (backup.bucket)")
+	}
+	b, err := w.Bucket(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []Store{{S: b, Location: api.LocationS3}}, nil
+}
+
+// report fills in where the copy went and sends ch; a copy with no S3 copy goes along.
+func (w *Watcher) report(ch api.ConfigChange, sts []Store, snap api.ConfigSnapshot) {
+	if w.Report == nil {
+		return
+	}
+	ch.Location, ch.Storage, ch.LocalPath = where(sts)
+	if ch.Location == api.LocationLocal {
+		ch.Copy = &snap
+	}
+	w.Report(ch)
+}
+
+// putAll writes the copy to every store.
+func putAll(ctx context.Context, sts []Store, key string, s api.ConfigSnapshot) error {
+	for _, st := range sts {
+		if err := put(ctx, st.S, key, s); err != nil {
+			return fmt.Errorf("%s: %w", st.Location, err)
+		}
+	}
+	return nil
+}
+
+// readAny reads a copy from the first store that has it (s3store.ErrNotFound when none does).
+func (w *Watcher) readAny(ctx context.Context, sts []Store, key string) (api.ConfigSnapshot, error) {
+	err := s3store.ErrNotFound
+	for _, st := range sts {
+		var s api.ConfigSnapshot
+		if s, err = w.read(ctx, st.S, key); err == nil {
+			return s, nil
+		}
+		if !errors.Is(err, s3store.ErrNotFound) {
+			return s, err
+		}
+	}
+	return api.ConfigSnapshot{}, err
+}
+
+// InUse says whether key is the copy that describes a file now (it must not be deleted).
+func (w *Watcher) InUse(key string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.load()
+	for _, st := range w.state {
+		if st.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 // Enabled says whether the server's conf policy is on.
@@ -457,7 +565,7 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 		}
 	}
 
-	bucket, err := w.Bucket(ctx)
+	sts, err := w.stores(ctx)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -470,9 +578,9 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 		snap.Key = prev.Key
 		if now.Sub(prev.Current) >= daily {
 			// the copy of the last change, with today's check time
-			old, err := w.read(ctx, bucket, prev.Key)
+			old, err := w.readAny(ctx, sts, prev.Key)
 			if errors.Is(err, s3store.ErrNotFound) {
-				// the copy is gone from the bucket: start the history again
+				// the copy is gone (or the policy moved the copies elsewhere): start the history again
 				delete(w.state, f.Path)
 				return w.check(ctx, f)
 			}
@@ -480,7 +588,7 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 				return Ref{}, err
 			}
 			old.CheckedAt = now
-			if err := put(ctx, bucket, configfile.CurrentKey(prefix), old); err != nil {
+			if err := putAll(ctx, sts, configfile.CurrentKey(prefix), old); err != nil {
 				return Ref{}, err
 			}
 			prev.Current = now
@@ -495,11 +603,11 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 		t = t.Add(time.Second)
 		snap.Key = configfile.HistoryKey(prefix, t, snap.SHA256)
 	}
-	if err := put(ctx, bucket, snap.Key, snap); err != nil {
+	if err := putAll(ctx, sts, snap.Key, snap); err != nil {
 		return Ref{}, err
 	}
 	w.last = snap.Key
-	if err := put(ctx, bucket, configfile.CurrentKey(prefix), snap); err != nil {
+	if err := putAll(ctx, sts, configfile.CurrentKey(prefix), snap); err != nil {
 		return Ref{}, err
 	}
 	ch := api.ConfigChange{Engine: f.Engine, Path: f.Path, Package: f.pkg(), Format: f.format(), Change: snap.Change, NewKey: snap.Key,
@@ -507,9 +615,7 @@ func (w *Watcher) check(ctx context.Context, f File) (Ref, error) {
 	if prev != nil {
 		ch.OldKey = prev.Key
 	}
-	if w.Report != nil {
-		w.Report(ch)
-	}
+	w.report(ch, sts, snap)
 	st := &fileState{Exists: snap.Change != api.ConfigDeleted, SHA256: snap.SHA256, Key: snap.Key,
 		Current: now, Changed: now, Checked: now, Package: f.pkg(), Format: f.format(), Engine: f.Engine}
 	w.state[f.Path] = st
@@ -580,7 +686,7 @@ func (w *Watcher) snapshot(ctx context.Context, f File, kind, setID string) (Ref
 	if prev := w.state[bkey]; kind == api.ConfBackup && prev != nil && prev.SHA256 == snap.SHA256 {
 		return Ref{SHA256: prev.SHA256, Key: prev.Key}, true, nil
 	}
-	bucket, err := w.Bucket(ctx)
+	sts, err := w.stores(ctx)
 	if err != nil {
 		return Ref{}, false, err
 	}
@@ -590,14 +696,12 @@ func (w *Watcher) snapshot(ctx context.Context, f File, kind, setID string) (Ref
 		t = t.Add(time.Second)
 		snap.Key = configfile.HistoryKey(prefix, t, snap.SHA256)
 	}
-	if err := put(ctx, bucket, snap.Key, snap); err != nil {
+	if err := putAll(ctx, sts, snap.Key, snap); err != nil {
 		return Ref{}, false, err
 	}
 	w.last = snap.Key
-	if w.Report != nil {
-		w.Report(api.ConfigChange{Engine: f.Engine, Path: f.Path, Package: f.pkg(), Format: f.format(), Change: api.ConfigCopied,
-			NewKey: snap.Key, SHA256: snap.SHA256, JobID: snap.JobID, DetectedAt: now, Kind: kind, SetID: setID})
-	}
+	w.report(api.ConfigChange{Engine: f.Engine, Path: f.Path, Package: f.pkg(), Format: f.format(), Change: api.ConfigCopied,
+		NewKey: snap.Key, SHA256: snap.SHA256, JobID: snap.JobID, DetectedAt: now, Kind: kind, SetID: setID}, sts, snap)
 	if kind == api.ConfBackup {
 		w.state[bkey] = &fileState{Exists: true, SHA256: snap.SHA256, Key: snap.Key, Changed: now, Checked: now,
 			Package: f.pkg(), Format: f.format(), Engine: f.Engine}
@@ -638,3 +742,32 @@ func put(ctx context.Context, b *s3store.Store, key string, s api.ConfigSnapshot
 
 // DefaultStateFile is the state file in the agent's state directory.
 func DefaultStateFile(stateDir string) string { return filepath.Join(stateDir, "config-watch.json") }
+
+// Candidate is the file at path that the agent can copy (engine: an engine's file when path is
+// "", for older copies), whatever the policy turns off: a conf restore writes only such a file.
+func (w *Watcher) Candidate(ctx context.Context, path, engine string) (File, bool) {
+	for _, f := range w.candidates(ctx) {
+		if (path != "" && f.Path == path) || (path == "" && engine != "" && f.Engine == engine) {
+			return f, true
+		}
+	}
+	return File{}, false
+}
+
+// SnapshotFile copies one file now (a manual copy into setID), whatever the policy turns off.
+// ok is false when the file does not exist.
+func (w *Watcher) SnapshotFile(ctx context.Context, f File, kind, setID string) (Ref, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.load()
+	return w.snapshot(ctx, f, kind, setID)
+}
+
+// FileFormat is the file's format (ini, yaml, env, text).
+func (f File) FileFormat() string { return f.format() }
+
+// MaskKeys are the key fragments whose values the copies mask.
+func (f File) MaskKeys() []string { return f.secrets() }
+
+// PackageName is the file's package (an engine's name for its server file).
+func (f File) PackageName() string { return f.pkg() }

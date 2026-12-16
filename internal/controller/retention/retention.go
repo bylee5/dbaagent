@@ -192,6 +192,47 @@ func ConfigHistory(objs []Object, rule ConfigRule, now time.Time, referenced, sp
 	return out
 }
 
+// ConfigLocalGrace is how long a new manual or backup copy stays local before anything must name
+// it: its backup's record may arrive after the copy's.
+const ConfigLocalGrace = 24 * time.Hour
+
+// ConfigLocal returns the local copies of one file to delete (docs/conf-backup-redesign.md 9):
+// the automatic copies past the newest keep (the newest always stays), and the manual or backup
+// copies nothing names any more (after ConfigLocalGrace). Referenced copies stay.
+func ConfigLocal(objs []Object, keep int, now time.Time, referenced, special map[string]bool) []string {
+	if keep < 1 {
+		keep = 1
+	}
+	var autos []string
+	for _, o := range objs {
+		if !special[o.Key] {
+			autos = append(autos, o.Key)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(autos)))
+	newest := map[string]bool{}
+	for _, k := range autos[:min(keep, len(autos))] {
+		newest[k] = true
+	}
+	var out []string
+	for _, o := range objs {
+		switch {
+		case referenced[o.Key], newest[o.Key]:
+			continue
+		case special[o.Key]:
+			at, ok := configfile.HistoryTime(o.Key)
+			if !ok {
+				at = o.LastModified
+			}
+			if now.Sub(at) < ConfigLocalGrace {
+				continue
+			}
+		}
+		out = append(out, o.Key)
+	}
+	return out
+}
+
 // WithChains adds to keep the backups the kept incremental ones apply on (their parents up to
 // the full backup, docs/backup-redesign.md 5): an incremental backup cannot be restored without
 // them.

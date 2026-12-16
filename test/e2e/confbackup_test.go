@@ -61,7 +61,7 @@ func TestConfBackup(t *testing.T) {
 		if _, err := e.op.ApplyConfPolicy(e.ctx, bad); status(err) != http.StatusBadRequest {
 			t.Fatalf("interval 99: %v", err)
 		}
-		bad.Fields = []string{"location"}
+		bad.Fields = []string{"bogus"}
 		if _, err := e.op.ApplyConfPolicy(e.ctx, bad); status(err) != http.StatusBadRequest {
 			t.Fatalf("unknown field: %v", err)
 		}

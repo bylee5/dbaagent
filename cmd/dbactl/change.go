@@ -62,9 +62,9 @@ Examples:
 
 	var host, at, confirm string
 	var items []string
-	var down bool
+	var down, noConfBackup bool
 	request := func() (api.ChangeRequest, error) {
-		req := api.ChangeRequest{Hostname: host, When: at, Confirm: confirm}
+		req := api.ChangeRequest{Hostname: host, When: at, Confirm: confirm, ConfBackup: !noConfBackup}
 		for _, s := range items {
 			it, err := parseItem(s, down)
 			if err != nil {
@@ -80,6 +80,7 @@ Examples:
 		f.StringVar(&at, "at", api.ChangeMaintenance, "now | maintenance (the server's next maintenance window)")
 		f.StringSliceVar(&items, "item", nil, "program:action[:version][@repo] (repeatable, required); the version may have an epoch: mysql:update:2:8.4.13.1-1.DBA")
 		f.BoolVar(&down, "allow-downgrade", false, "allow versions lower than the installed ones")
+		f.BoolVar(&noConfBackup, "no-conf-backup", false, "skip the manual file backup the change takes first")
 		if withConfirm {
 			f.StringVar(&confirm, "confirm", "", "repeat the host name when the change needs it (prod, engine remove)")
 		}

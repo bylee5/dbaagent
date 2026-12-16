@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/controller/notify"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/retention"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/oplog"
@@ -117,12 +119,15 @@ func (s *Server) RetentionPass(ctx context.Context) (RetentionStats, error) {
 
 func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 	bucket, err := s.backupBucket(ctx)
-	if err != nil || bucket == nil {
+	if err != nil {
 		return err
 	}
 	all, err := s.store.ListBackups(ctx, store.BackupFilter{})
 	if err != nil {
 		return err
+	}
+	if bucket == nil { // no bucket: only the file copies kept elsewhere (named storages, local)
+		return s.configRetention(ctx, nil, all, st)
 	}
 	if err := s.usageSnapshot(ctx, all); err != nil {
 		s.log.Warn("storage usage snapshot", "err", err)
@@ -233,8 +238,9 @@ const retentionUser = "dba-controller"
 
 // configRetention deletes copies of the configuration files (DESIGN 8.2, docs/conf-backup-redesign.md
 // 9): automatic copies past the server's keep_days except its newest keep_min of each file, and
-// manual or backup copies nothing names any more. The copies kept backups were taken with and
-// those of live manual conf backups stay.
+// manual or backup copies nothing names any more, in the default bucket and the named storages
+// the server's copies are in; local copies past the server's local_keep go by a conf_delete job.
+// The copies kept backups were taken with and those of live manual conf backups stay.
 func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, backups []api.Backup, st *RetentionStats) error {
 	referenced := map[string]bool{}
 	for _, b := range backups {
@@ -261,18 +267,21 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		}
 		// what the controller knows of the host's copies: older copies are not recorded and
 		// are all automatic
-		var cps []api.ConfCopy
-		for _, kind := range []string{api.ConfManual, api.ConfBackup} {
-			k, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Kind: kind, Live: true, All: true})
-			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", a.Hostname, err))
-				continue
-			}
-			cps = append(cps, k...)
+		rows, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Live: true, All: true})
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", a.Hostname, err))
+			continue
 		}
 		special := map[string]bool{}
 		liveSet := map[string]bool{}
-		for _, c := range cps {
+		names := map[string]bool{}
+		if pol.Storage != "" {
+			names[pol.Storage] = true
+		}
+		for _, c := range rows {
+			if c.HasS3() && c.Storage != "" {
+				names[c.Storage] = true
+			}
 			if c.Kind == api.ConfManual || c.Kind == api.ConfBackup {
 				special[c.Key] = true
 			}
@@ -298,53 +307,172 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 				fileRule[fp] = retention.ConfigRule{Days: days, Min: keepMin}
 			}
 		}
-		// every file of the host: the engines' under their old prefixes, the others under conf/
-		files := map[string][]retention.Object{}
-		for _, prefix := range []string{configfile.Prefix(string(a.Env), a.Hostname, api.EngineMySQL),
-			configfile.Prefix(string(a.Env), a.Hostname, api.EngineMongoDB), configfile.HostConfPrefix(string(a.Env), a.Hostname)} {
-			objs, err := bucket.List(ctx, prefix)
+		// S3: the default bucket and every named storage the host's copies are in
+		stores := []namedStore{}
+		if bucket != nil {
+			stores = append(stores, namedStore{"", bucket})
+		}
+		for _, n := range sortedKeys(names) {
+			x, err := s.storeOf(ctx, api.ManifestCopy{Location: api.LocationS3, Storage: n})
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+				errs = append(errs, fmt.Sprintf("%s: storage %s: %v", a.Hostname, n, err))
 				continue
 			}
-			for _, o := range objs {
-				if !strings.Contains(o.Key, "/history/") {
-					continue // current.json stays
-				}
-				fp := configfile.PrefixOf(o.Key)
-				files[fp] = append(files[fp], retention.Object{Key: o.Key, LastModified: o.LastModified})
-			}
+			stores = append(stores, namedStore{n, x})
 		}
-		prefixes := make([]string, 0, len(files))
-		for fp := range files {
-			prefixes = append(prefixes, fp)
+		for _, ns := range stores {
+			errs = append(errs, s.confS3Retention(ctx, a, ns, rule, fileRule, referenced, special, st)...)
 		}
-		sort.Strings(prefixes)
-		for _, fp := range prefixes {
-			rule := rule
-			if fr, ok := fileRule[fp]; ok {
-				rule = fr
-			}
-			doomed := retention.ConfigHistory(files[fp], rule, s.now(), referenced, special)
-			if len(doomed) == 0 {
-				continue
-			}
-			if err := bucket.Delete(ctx, doomed); err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", fp, err))
-				continue
-			}
-			if err := s.store.MarkConfCopiesDeleted(ctx, doomed, s.now()); err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", fp, err))
-			}
-			st.ConfigObjects += len(doomed)
-			s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, map[string]any{"prefix": fp, "deleted": len(doomed),
-				"keep_days": rule.Days, "keep_min": rule.Min, "first": doomed[0], "last": doomed[len(doomed)-1]})
-		}
+		errs = append(errs, s.confLocalRetention(ctx, a, pol, rows, referenced, special)...)
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+// namedStore is an S3 store and its storage name ("" the default bucket).
+type namedStore struct {
+	name string
+	b    *s3store.Store
+}
+
+// confS3Retention applies the S3 rules to a host's copies in one S3 store.
+func (s *Server) confS3Retention(ctx context.Context, a api.Agent, ns namedStore, rule retention.ConfigRule, fileRule map[string]retention.ConfigRule,
+	referenced, special map[string]bool, st *RetentionStats) []string {
+	var errs []string
+	// every file of the host: the engines' under their old prefixes, the others under conf/
+	files := map[string][]retention.Object{}
+	for _, prefix := range []string{configfile.Prefix(string(a.Env), a.Hostname, api.EngineMySQL),
+		configfile.Prefix(string(a.Env), a.Hostname, api.EngineMongoDB), configfile.HostConfPrefix(string(a.Env), a.Hostname)} {
+		objs, err := ns.b.List(ctx, prefix)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+			continue
+		}
+		for _, o := range objs {
+			if !strings.Contains(o.Key, "/history/") {
+				continue // current.json stays
+			}
+			fp := configfile.PrefixOf(o.Key)
+			files[fp] = append(files[fp], retention.Object{Key: o.Key, LastModified: o.LastModified})
+		}
+	}
+	prefixes := make([]string, 0, len(files))
+	for fp := range files {
+		prefixes = append(prefixes, fp)
+	}
+	sort.Strings(prefixes)
+	for _, fp := range prefixes {
+		rule := rule
+		if fr, ok := fileRule[fp]; ok {
+			rule = fr
+		}
+		doomed := retention.ConfigHistory(files[fp], rule, s.now(), referenced, special)
+		if len(doomed) == 0 {
+			continue
+		}
+		s.keepLocalContent(ctx, ns.b, doomed)
+		if err := ns.b.Delete(ctx, doomed); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", fp, err))
+			continue
+		}
+		if err := s.store.MarkConfCopiesGone(ctx, doomed, api.LocationS3, s.now()); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", fp, err))
+		}
+		st.ConfigObjects += len(doomed)
+		params := map[string]any{"prefix": fp, "deleted": len(doomed), "keep_days": rule.Days, "keep_min": rule.Min, "first": doomed[0], "last": doomed[len(doomed)-1]}
+		if ns.name != "" {
+			params["storage"] = ns.name
+		}
+		s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, params)
+	}
+	return errs
+}
+
+// keepLocalContent saves the content of the copies kept locally as well before their S3 copies
+// go: the controller then shows them without asking the agent.
+func (s *Server) keepLocalContent(ctx context.Context, b *s3store.Store, keys []string) {
+	for _, k := range keys {
+		c, err := s.store.GetConfCopy(ctx, k)
+		if err != nil || c.Location != api.LocationBoth || c.Snapshot != nil {
+			continue
+		}
+		snap, err := readSnapshot(ctx, b, k)
+		if err != nil {
+			s.log.Warn("file copy kept locally: content not saved", "key", k, "err", err)
+			continue
+		}
+		c.Snapshot = &snap
+		if err := s.store.PutConfCopy(ctx, c); err != nil {
+			s.log.Warn("file copy kept locally: content not saved", "key", k, "err", err)
+		}
+	}
+}
+
+// confLocalRetention asks the host to delete its local copies past local_keep (each file's
+// newest automatic copies stay) and the manual or backup ones nothing names any more, by one
+// conf_delete job unless one has not finished yet. The job's result marks them deleted.
+func (s *Server) confLocalRetention(ctx context.Context, a api.Agent, pol api.ConfPolicy, rows []api.ConfCopy, referenced, special map[string]bool) []string {
+	byPath := map[string][]retention.Object{}
+	dir := map[string]string{}
+	for _, c := range rows {
+		if c.HasLocal() {
+			byPath[c.Path] = append(byPath[c.Path], retention.Object{Key: c.Key, LastModified: c.DetectedAt})
+			dir[c.Key] = c.LocalPath
+		}
+	}
+	var refs []api.ConfDeleteRef
+	for _, p := range sortedKeys(byPath) {
+		doomed := retention.ConfigLocal(byPath[p], pol.LocalKeepOf(), s.now(), referenced, special)
+		sort.Strings(doomed) // oldest first
+		for _, k := range doomed {
+			refs = append(refs, api.ConfDeleteRef{Key: k, Dir: dir[k]})
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	if recent, err := s.store.ListJobs(ctx, store.JobFilter{AgentID: a.ID, Limit: 200}); err == nil {
+		for _, j := range recent {
+			if j.Type == policy.JobConfDelete && !j.State.Terminal() {
+				return nil // the last one has not finished yet
+			}
+		}
+	}
+	if _, err := s.confDeleteJob(ctx, a, refs, retentionUser); err != nil {
+		return []string{fmt.Sprintf("%s: local file copies: %v", a.Hostname, err)}
+	}
+	s.audit(ctx, retentionUser, "retention.config", a.Hostname, a.Env, map[string]any{"location": api.LocationLocal, "deleting": len(refs),
+		"local_keep": pol.LocalKeepOf(), "first": refs[0].Key, "last": refs[len(refs)-1].Key})
+	return nil
+}
+
+// confDeleteJob asks a host to delete local copies (at most 1000 per job).
+func (s *Server) confDeleteJob(ctx context.Context, a api.Agent, refs []api.ConfDeleteRef, by string) (api.Job, error) {
+	if len(refs) > 1000 {
+		refs = refs[:1000] // the rest next time
+	}
+	params, _ := json.Marshal(api.ConfDeleteParams{Copies: refs})
+	return s.createInternalJob(ctx, a, policy.JobConfDelete, params, by)
+}
+
+// confDeleted marks the local copies a conf_delete job deleted.
+func (s *Server) confDeleted(ctx context.Context, j api.Job) {
+	var res api.ConfDeleteResult
+	if err := json.Unmarshal(j.Result, &res); err != nil || len(res.Deleted) == 0 {
+		return
+	}
+	own := fmt.Sprintf("backups/%s/%s/", j.Env, j.Hostname)
+	var keys []string
+	for _, k := range res.Deleted {
+		if strings.HasPrefix(k, own) {
+			keys = append(keys, k)
+		}
+	}
+	if err := s.store.MarkConfCopiesGone(ctx, keys, api.LocationLocal, s.now()); err != nil {
+		s.log.Warn("conf_delete: copies not marked deleted", "job", j.ID, "err", err)
+	}
 }
 
 // confPrefixesOf are the bucket prefixes the copies of the file at path may be under on a host:
@@ -372,5 +500,15 @@ func confPrefixesOf(a api.Agent, path string) []string {
 	for _, pkg := range append(catalog.ConfPackages(), catalog.ExtraPackage) {
 		out = append(out, configfile.FilePrefix(env, host, pkg, path, ""))
 	}
+	return out
+}
+
+// sortedKeys are the keys of m in order.
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
 	return out
 }

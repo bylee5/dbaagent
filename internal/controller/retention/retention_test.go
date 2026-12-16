@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/oplog"
 )
 
@@ -164,5 +165,24 @@ func TestWithChains(t *testing.T) {
 	}
 	if got := ChildrenFirst(bs); got[0].ID != "i3" || got[4].ID != "f1" {
 		t.Fatalf("order %v", got)
+	}
+}
+
+func TestConfigLocal(t *testing.T) {
+	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	p := "backups/dev/h/conf/_extra/etc%2Fa/history/"
+	key := func(d time.Duration) string { return configfile.HistoryKey(p, now.Add(-d), "abcdef12") }
+	objs := []Object{{Key: key(5 * time.Hour)}, {Key: key(4 * time.Hour)}, {Key: key(3 * time.Hour)}, {Key: key(2 * time.Hour)},
+		{Key: key(time.Hour)}, {Key: key(48 * time.Hour)}, {Key: key(30 * time.Minute)}}
+	special := map[string]bool{key(48 * time.Hour): true, key(30 * time.Minute): true}
+	referenced := map[string]bool{key(5 * time.Hour): true}
+	got := ConfigLocal(objs, 2, now, referenced, special)
+	// keep: the 2 newest automatic copies, the referenced one, the new special one
+	want := []string{key(4 * time.Hour), key(3 * time.Hour), key(48 * time.Hour)}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	if got := ConfigLocal(objs[:1], 0, now, nil, nil); len(got) != 0 {
+		t.Fatalf("the newest stays: %v", got)
 	}
 }

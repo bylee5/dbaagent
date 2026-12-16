@@ -269,8 +269,8 @@ DESIGN의 2차 `config_apply`를 파일 복원으로 당긴다. DB백업에 DB�
 0. **선행**: DB백업 재설계 2단계(`storages`)가 3단계 전에 있어야 한다. 패키지별 conf 경로는 확인했다(D2).
 1. **1단계: 이름·정책·수동 파일백업** — 메뉴 이름(완료), 문서 용어 변경, `conf_policies`(기본 꺼짐), 정책 탭·서버 카드·일괄 적용, `conf_copies` 기록, 수동 파일백업과 삭제, 보존 규칙(기간 + 최소 개수), 정책이 꺼진 서버의 DB백업 때 엔진 파일 사본(4.3, 지금 manifest `config_key`가 비지 않게). 대상은 엔진 파일 두 개 그대로, 위치는 S3.
 2. **2단계: 대상 확장** — `catalog.ConfFiles`, 패키지별 파일·glob, env·text 파서, 형식별 가리기, 추가 경로, Job 귀속 넓히기, Slack 묶기, DB백업 `conf_set`.
-3. **3단계: 저장 위치** — 로컬 / 로컬 + S3, 로컬 보존, 로컬 사본 읽기 중계.
-4. **4단계: 파일 복원**.
+3. **3단계: 저장 위치** — 로컬 / 로컬 + S3, 로컬 보존, 로컬 사본 읽기 중계. (구현됨, 14.4)
+4. **4단계: 파일 복원**. (구현됨, 14.5)
 
 이전(1단계 배포 때)
 
@@ -310,6 +310,36 @@ DESIGN의 2차 `config_apply`를 파일 복원으로 당긴다. DB백업에 DB�
 - 보존은 파일의 규칙이 있으면 그 파일의 버킷 경로(엔진 파일은 옛 경로, 그 밖은 `conf/<package>/<file id>/`)에 그 기간·개수를 쓴다.
 - 알림은 Slack을 보낼지 고를 때 파일의 수준을 먼저 본다. 감사 로그 `config.changed`는 알림을 꺼도 남는다.
 - 화면의 파일 칩(`전체`·`자동`)에는 agent가 보고한 파일도 나온다(사본이 아직 없으면 기록 없음).
+
+### 14.4 3단계 구현 메모: 저장 위치 (2026-12-16, DESIGN v0.5.35)
+
+- 정책 항목 넷을 더했다: `location`(`s3` 기본·`local`·`both`), `storage`(S3 이름 붙은 저장소, 비우면 기본 버킷; `local`이면 둘 수 없음), `local_path`(기본 `/backup/conf`), `local_keep`(파일마다 로컬에 남길 개수, 기본 10, 1~1000). 마이그레이션 0021(`conf_policies`·`conf_copies`에 위치 열, `conf_copies.local_copy`).
+- **로컬 사본의 키는 S3 사본과 같다.** `<local_path>/backups/<env>/<host>/...` 아래에 같은 이름으로 남는다. `both`면 로컬에 먼저 쓰고 S3에도 쓴다.
+- **로컬 사본 읽기 중계(`conf_read` Job)는 만들지 않았다.** agent는 한 번에 Job 하나만 돌기 때문에 읽기 Job이 긴 Job 뒤에 밀린다. 대신 **로컬에만 있는 사본은 agent가 변경 보고에 사본 내용(가린 것)을 함께 보내고**, controller가 `conf_copies.local_copy`에 두고 거기서 읽는다(화면·`conf show`·`diff`). S3 보존이 `both` 사본의 S3 쪽을 지울 때도 먼저 내용을 옮겨 둔다.
+- **로컬 보존은 controller가 정하고 agent가 지운다.** 파일마다 `local_keep`개를 넘는 오래된 로컬 사본을 `conf_delete` Job(admin 권한 Job, controller만 만듦)으로 지운다. 수동·DB백업 사본은 24시간 유예, 살아 있는 DB백업이 가리키는 사본은 지우지 않는다. 끝나지 않은 `conf_delete`가 있으면 새로 만들지 않는다. agent는 자기 서버의 `/history/` 아래 `.json`만 지우고, 지금 파일을 설명하는 사본은 건너뛴다. 결과가 오면 controller가 `conf_copies`에 로컬 삭제를 기록한다.
+- 수동 파일백업을 지울 때 S3 사본은 저장소별로 바로 지우고, 로컬 사본은 `conf_delete` Job을 만든다(응답 헤더 `X-Job-ID`, 감사 로그 `job_id`).
+- **위치를 바꾸면 그 파일의 이력이 새 위치에서 다시 시작한다**(첫 사본). 예전 사본은 예전 위치에 남고 이력 표에 함께 보인다. `current.json`은 더 쓰지 않는다. "지금 사본"은 가장 최근 자동 사본이다.
+- 버킷이 없는 agent도 정책이 `local`이면 사본을 남긴다.
+- 화면: 정책 표의 `위치` 열("S3 기본 버킷", "로컬 /backup/conf (10개) + S3 archive"), 일괄 적용 폼의 저장 위치·S3 저장소·로컬 경로·로컬 보존(로컬만 고르면 서버를 잃으면 사본도 잃는다고 확인), 서버 카드와 이력 화면의 저장 위치. dbactl `conf policy set|apply --location --storage --local-path --local-keep`, `conf policy show`의 WHERE 열.
+
+### 14.5 4단계 구현 메모: 파일 복원 (2026-12-16, DESIGN v0.5.35)
+
+- API `POST /v1/conf/restores` `{hostname, key, restart, confirm}`. 권한은 13장대로 operator, prod는 admin + 서버 이름. 감사 로그 `conf.restore`(대상: 사본 키). `POST /v1/jobs`로 `conf_restore`를 만들 수 없고, 예약할 수 없다. dbactl `conf restore <host> --key <사본> [--restart] [--confirm] [--wait]`.
+- controller는 사본을 읽어 **가린 내용 그대로 Job params에 싣는다**(sha256과 함께). agent는 sha를 다시 확인하고, 자기 서버의 감시 후보 파일(정책이 끈 파일 포함)만 쓴다. 다른 서버·다른 env의 사본, 삭제된 사본, "파일이 사라짐" 기록은 거부한다.
+- **가린 값 채우기**(`configfile.Unmask`): ini는 섹션과 키, env는 변수(URI 비밀번호는 같은 변수의 n번째 URI), yaml은 경로로 지금 파일의 값을 찾는다. 같은 키가 여러 번이면 n번째, 모자라면 마지막 값. 지금 파일에 없으면 그 키 목록을 보여 주고 거부한다. 채운 결과를 지금 비밀 조각으로 다시 가려 사본과 같아야 쓴다(비밀 조각이 그사이 바뀌었으면 거부).
+- **검사**: my.cnf는 `mysqld --defaults-file=<임시> --validate-config --user=mysql`(mysqld가 없으면 파싱만), mongod.conf는 YAML 파싱과 최상위 섹션(systemLog, storage, net, security 등 12개), 그 밖은 형식 파싱. 실패하면 쓰지 않는다.
+- 쓰기 전에 지금 파일을 수동 파일백업 "복원 전: <사본 키>"로 남긴다(controller가 만든 세트에 agent가 사본을 넣음, 결과 `before`). 이미 사본과 같으면 아무것도 하지 않는다(`changed: false`).
+- 쓰기는 같은 디렉터리의 임시 파일 → fsync → rename. 모드와 소유자를 지킨다(새 파일은 0640). 엔진 파일이 링크면 링크가 가리키는 파일을 쓴다.
+- **재시작**: `restart`면 패키지의 unit(`mysqld.service`, `mongod.service`, exporter·datadog-agent의 unit)을 재시작하고 5초 동안 active인지 본다. 엔진은 인스턴스 잠금을 잡고 재시작한다. 뜨지 않으면 이전 파일로 되돌리고 다시 재시작한다(롤백). 결과 메시지에 롤백 여부를 남긴다. 재시작할 unit이 없는 패키지(dba-agent, 도구, prometheus 등)는 파일만 쓴다.
+- **설계와 다른 점**: 13장은 엔진 재시작을 server-edit change(유지관리 시간 예약)로 돌리자고 했으나, 이번에는 복원 Job이 바로 재시작한다(즉시). 유지관리 시간에 하려면 "파일만 쓰기"로 복원하고 server-edit로 재시작하거나 그 시간에 복원한다. 복원 뒤 생긴 자동 사본은 그 Job id로 남는다(Job 귀속에 `conf_restore`를 더함).
+- 화면: 파일백업 이력의 비교 영역 아래 `사본으로 복원…`(operator 이상, prod admin). 고른 두 사본 중 하나(최신과 비교 중이면 이전 사본이 기본), `파일만 쓰기` / `쓰고 <unit> 재시작`, prod는 서버 이름 입력. 고른 사본과 최신 사본을 비교하는 링크를 함께 보인다. 만들면 실행 화면으로 간다.
+
+### 14.6 변경 전 파일백업 (2026-12-16, DESIGN v0.5.35)
+
+- 서버 수정 확인 화면에 **`변경 전 파일백업`** 체크박스(기본 켬). 켜면 change의 1단계가 `conf_backup`이 되고 나머지 단계 번호가 하나씩 밀린다. 수동 파일백업의 메모는 "<change id>: <단계 요약>"(예: `c-…: node_exporter 설치 1.8.2`), 세트의 Job은 그 단계 Job이다.
+- API `ChangeRequest.conf_backup`(기본 꺼짐: 롤아웃·옛 클라이언트는 그대로). dbactl `change plan|apply`는 기본으로 켜고 `--no-conf-backup`으로 끈다. 계획의 같은 dbactl 명령에는 꺼졌을 때 `--no-conf-backup`이 붙는다.
+- 아직 conf 파일이 없는 서버(엔진 설치 전)는 사본 없이 성공한다. 파일이 있는데 저장소에 쓰지 못하면 단계가 실패하고 change가 멈춘다(체크를 끄고 다시 하면 된다).
+- 1단계 때 미룬 "설치·업데이트 Job과 엮기"는 이것으로 대신한다. 롤아웃이 만드는 change에는 붙지 않는다.
 
 ## 15. 결정
 

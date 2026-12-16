@@ -118,6 +118,33 @@ func validConfPolicy(p api.ConfPolicy) error {
 	if !validConfNotify(p.Notify) {
 		return errors.New("notify must be empty (default), off, info or warning")
 	}
+	return p.CheckLocation()
+}
+
+// normConfLocation spells the location fields the one way they are stored: the agents' bucket
+// is no storage name, and the defaults are written out.
+func normConfLocation(p api.ConfPolicy) api.ConfPolicy {
+	p.Storage = strings.TrimSpace(p.Storage)
+	if p.Storage == api.DefaultStorage {
+		p.Storage = ""
+	}
+	p.Location = p.LocationOf()
+	p.LocalPath = strings.TrimRight(strings.TrimSpace(p.LocalPath), "/")
+	if p.Location == api.LocationS3 {
+		p.LocalPath, p.LocalKeep = "", 0
+	}
+	p.Resolved = nil
+	return p
+}
+
+// checkConfStorage says whether the policy's S3 storage exists.
+func (s *Server) checkConfStorage(ctx context.Context, p api.ConfPolicy) error {
+	if p.Storage == "" {
+		return nil
+	}
+	if _, err := s.resolveStorage(ctx, p.Storage); err != nil {
+		return fmt.Errorf("storage: %w", err)
+	}
 	return nil
 }
 
@@ -148,6 +175,13 @@ func (s *Server) handleAgentConfPolicy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.storeErr(w, err)
 		return
+	}
+	// the named storage, for the agent to reach it (docs/conf-backup-redesign.md 8)
+	if p.Storage != "" && p.LocationOf() != api.LocationLocal {
+		if p.Resolved, err = s.resolveStorage(r.Context(), p.Storage); err != nil {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, p)
 }
@@ -206,7 +240,11 @@ func (s *Server) putConfPolicy(ctx context.Context, o operator, p api.ConfPolicy
 	}
 	p.Builtin = false
 	p.Files = normConfFileRules(p.Files)
+	p = normConfLocation(p)
 	if err := validConfPolicy(p); err != nil {
+		return p, http.StatusBadRequest, err
+	}
+	if err := s.checkConfStorage(ctx, p); err != nil {
 		return p, http.StatusBadRequest, err
 	}
 	old, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname)
@@ -243,7 +281,8 @@ func (s *Server) handlePutConfPolicy(w http.ResponseWriter, r *http.Request) {
 // extra_keys and files replace the servers' lists only when named.
 var (
 	confPolicyFields    = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify"}
-	confPolicyAllFields = append(slices.Clone(confPolicyFields), "off", "extra_paths", "extra_keys", "files")
+	confPolicyAllFields = append(slices.Clone(confPolicyFields), "off", "extra_paths", "extra_keys", "files",
+		"location", "storage", "local_path", "local_keep")
 )
 
 // handleApplyConfPolicy: POST /v1/conf-policies/apply sets some fields on several servers. Every
@@ -302,10 +341,23 @@ func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
 				p.ExtraKeys = req.Policy.ExtraKeys
 			case "files":
 				p.Files = req.Policy.Files
+			case "location":
+				p.Location = req.Policy.Location
+			case "storage":
+				p.Storage = req.Policy.Storage
+			case "local_path":
+				p.LocalPath = req.Policy.LocalPath
+			case "local_keep":
+				p.LocalKeep = req.Policy.LocalKeep
 			}
 		}
 		p.Files = normConfFileRules(p.Files)
+		p = normConfLocation(p)
 		if err := validConfPolicy(p); err != nil {
+			writeErr(w, http.StatusBadRequest, h+": "+err.Error())
+			return
+		}
+		if err := s.checkConfStorage(ctx, p); err != nil {
 			writeErr(w, http.StatusBadRequest, h+": "+err.Error())
 			return
 		}
@@ -443,7 +495,7 @@ func confDeleteRole(env api.Env) api.Role {
 }
 
 // handleDeleteConfBackup: DELETE /v1/conf/backups/{id} removes a manual conf backup and its
-// copies from the bucket.
+// copies: the S3 ones now, the local ones by a conf_delete job on the host.
 func (s *Server) handleDeleteConfBackup(w http.ResponseWriter, r *http.Request) {
 	o := opFrom(r)
 	ctx := r.Context()
@@ -465,32 +517,58 @@ func (s *Server) handleDeleteConfBackup(w http.ResponseWriter, r *http.Request) 
 		s.storeErr(w, err)
 		return
 	}
-	var keys []string
+	byStorage := map[string][]string{}
+	var local []api.ConfDeleteRef
+	n := 0
 	for _, c := range cps {
-		if c.Kind == api.ConfManual {
-			keys = append(keys, c.Key)
+		if c.Kind != api.ConfManual {
+			continue
+		}
+		n++
+		if c.HasS3() {
+			byStorage[c.Storage] = append(byStorage[c.Storage], c.Key)
+		}
+		if c.HasLocal() {
+			local = append(local, api.ConfDeleteRef{Key: c.Key, Dir: c.LocalPath})
 		}
 	}
-	if len(keys) > 0 {
-		bucket, err := s.requireBucket(ctx)
+	for _, name := range sortedKeys(byStorage) {
+		keys := byStorage[name]
+		b, err := s.storeOf(ctx, api.ManifestCopy{Location: api.LocationS3, Storage: name})
 		if err != nil {
 			writeErr(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
-		if err := bucket.Delete(ctx, keys); err != nil {
+		if err := b.Delete(ctx, keys); err != nil {
 			writeErr(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		if err := s.store.MarkConfCopiesDeleted(ctx, keys, s.now()); err != nil {
+		if err := s.store.MarkConfCopiesGone(ctx, keys, api.LocationS3, s.now()); err != nil {
 			s.storeErr(w, err)
 			return
 		}
+	}
+	jobID := ""
+	if len(local) > 0 {
+		a, err := s.store.GetAgentByHostname(ctx, cs.Hostname)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		j, err := s.confDeleteJob(ctx, a, local, o.User)
+		if err != nil {
+			s.storeErr(w, err)
+			return
+		}
+		jobID = j.ID
+		w.Header().Set("X-Job-ID", j.ID)
 	}
 	if err := s.store.MarkConfSetDeleted(ctx, cs.ID, o.User, s.now()); err != nil {
 		s.storeErr(w, err)
 		return
 	}
-	s.audit(ctx, o.User, "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note, "objects": len(keys)})
+	s.audit(ctx, o.User, "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note, "objects": n,
+		"local": len(local), "job_id": jobID})
 	got, _ := s.store.GetConfSet(ctx, cs.ID)
 	writeJSON(w, http.StatusOK, got)
 }

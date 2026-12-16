@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,14 +41,14 @@ func confPolicyCmd() *cobra.Command {
 				return printJSON(ps)
 			}
 			w := table()
-			fmt.Fprintln(w, "ENV\tHOST\tENABLED\tFILES\tEVERY\tKEEP\tNOTIFY\tUPDATED")
+			fmt.Fprintln(w, "ENV\tHOST\tENABLED\tFILES\tEVERY\tKEEP\tWHERE\tNOTIFY\tUPDATED")
 			for _, p := range ps {
 				upd := "-"
 				if !p.Builtin {
 					upd = p.UpdatedBy + " " + p.UpdatedAt.UTC().Format(time.RFC3339)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%dm\t%dd, min %d\t%s\t%s\n", p.Env, p.Hostname, yesNo(p.Enabled), targetsText(p), p.IntervalMin,
-					p.KeepDays, p.KeepMin, notifyText(p.Notify), upd)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%dm\t%dd, min %d\t%s\t%s\t%s\n", p.Env, p.Hostname, yesNo(p.Enabled), targetsText(p), p.IntervalMin,
+					p.KeepDays, p.KeepMin, whereText(p), notifyText(p.Notify), upd)
 			}
 			return w.Flush()
 		},
@@ -60,6 +61,9 @@ func confPolicyCmd() *cobra.Command {
 		hostsCSV          string
 		skip, paths, keys []string
 		withPaths         bool
+		location, storage string
+		localPath         string
+		localKeep         int
 	)
 	fields := func(cmd *cobra.Command) (api.ConfPolicy, []string, error) {
 		var p api.ConfPolicy
@@ -95,6 +99,18 @@ func confPolicyCmd() *cobra.Command {
 		if cmd.Flags().Changed("extra-key") {
 			p.ExtraKeys, fs = nonEmpty(keys), append(fs, "extra_keys")
 		}
+		if cmd.Flags().Changed("location") {
+			p.Location, fs = location, append(fs, "location")
+		}
+		if cmd.Flags().Changed("storage") {
+			p.Storage, fs = storage, append(fs, "storage")
+		}
+		if cmd.Flags().Changed("local-path") {
+			p.LocalPath, fs = localPath, append(fs, "local_path")
+		}
+		if cmd.Flags().Changed("local-keep") {
+			p.LocalKeep, fs = localKeep, append(fs, "local_keep")
+		}
 		return p, fs, nil
 	}
 	setFlags := func(cmd *cobra.Command) {
@@ -107,6 +123,10 @@ func confPolicyCmd() *cobra.Command {
 		cmd.Flags().StringSliceVar(&skip, "skip", nil, `packages whose files are not watched (replaces the list; --skip "" clears it; admin in prod to add)`)
 		cmd.Flags().StringSliceVar(&paths, "extra-path", nil, `more files or globs under /etc/ (replaces the list; text files are not masked)`)
 		cmd.Flags().StringSliceVar(&keys, "extra-key", nil, "more key fragments whose values are masked (replaces the list)")
+		cmd.Flags().StringVar(&location, "location", "s3", "where the copies go: s3, local (no bucket needed; lost with the server's disk) or both")
+		cmd.Flags().StringVar(&storage, "storage", "", `the named S3 storage ("" or default: the agents' bucket)`)
+		cmd.Flags().StringVar(&localPath, "local-path", api.DefaultConfLocalPath, "the local directory of the copies")
+		cmd.Flags().IntVar(&localKeep, "local-keep", api.DefaultConfLocalKeep, "automatic copies of each file kept locally")
 	}
 
 	set := &cobra.Command{
@@ -119,7 +139,7 @@ func confPolicyCmd() *cobra.Command {
 				return err
 			}
 			if len(fs) == 0 {
-				return errors.New("nothing to change: give --on, --off, --every, --keep-days, --keep-min, --notify, --skip, --extra-path or --extra-key")
+				return errors.New("nothing to change: give --on, --off, --every, --keep-days, --keep-min, --notify, --skip, --extra-path, --extra-key, --location, --storage, --local-path or --local-keep")
 			}
 			got, err := cl().ApplyConfPolicy(cmd.Context(), api.ConfPolicyApply{Hosts: args, Policy: p, Fields: fs})
 			if err != nil {
@@ -128,8 +148,8 @@ func confPolicyCmd() *cobra.Command {
 			if asJSON {
 				return printJSON(got)
 			}
-			fmt.Printf("%s: file backup %s, every %dm, keep %dd (min %d), notify %s\n", got[0].Hostname,
-				map[bool]string{true: "on", false: "off"}[got[0].Enabled], got[0].IntervalMin, got[0].KeepDays, got[0].KeepMin, notifyText(got[0].Notify))
+			fmt.Printf("%s: file backup %s, every %dm, keep %dd (min %d), %s, notify %s\n", got[0].Hostname,
+				map[bool]string{true: "on", false: "off"}[got[0].Enabled], got[0].IntervalMin, got[0].KeepDays, got[0].KeepMin, whereText(got[0]), notifyText(got[0].Notify))
 			return nil
 		},
 	}
@@ -164,7 +184,8 @@ func confPolicyCmd() *cobra.Command {
 					return fmt.Errorf("no server %s", copyFrom)
 				}
 				p = ps[0]
-				fs = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify", "off", "extra_keys", "files"}
+				fs = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify", "off", "extra_keys", "files",
+					"location", "storage", "local_path", "local_keep"}
 				if withPaths {
 					fs = append(fs, "extra_paths")
 				}
@@ -267,6 +288,22 @@ and manual file backups; admin in prod), --on copies it again. --notify, --keep-
 }
 
 // ruleText says how the policy treats the file at path.
+// whereText is where a policy keeps the copies: s3:default, s3:archive, local:/backup/conf (keep 10), both.
+func whereText(p api.ConfPolicy) string {
+	s3 := "s3:default"
+	if p.Storage != "" {
+		s3 = "s3:" + p.Storage
+	}
+	local := fmt.Sprintf("local:%s (keep %d)", p.LocalPathOf(), p.LocalKeepOf())
+	switch p.LocationOf() {
+	case api.LocationLocal:
+		return local
+	case api.LocationBoth:
+		return local + " + " + s3
+	}
+	return s3
+}
+
 func ruleText(p api.ConfPolicy, path string) string {
 	r := p.Rule(path)
 	if r.Off {
@@ -375,6 +412,66 @@ func confBackupCmd() *cobra.Command {
 	}
 
 	c.AddCommand(run, list, show, del)
+	return c
+}
+
+func confRestoreCmd() *cobra.Command {
+	var key, confirm string
+	var restart, wait bool
+	c := &cobra.Command{
+		Use:   "restore <host> --key <copy> [--restart] [--confirm <host>] [--wait]",
+		Short: "Write a file back from one of its copies (a conf_restore job)",
+		Long: `Write a file back from one of its copies (dbactl conf history shows the keys).
+
+The masked values (***) are filled in from the file as it is now; a copy with a masked value
+the file no longer has is refused. The file is checked first (mysqld --validate-config, the
+sections of mongod.conf, parsing), then copied into a manual file backup "복원 전: <key>",
+then written with its owner and mode kept. --restart also restarts the package's service
+(mysqld, mongod, an exporter) and puts the old file back if it does not come up.
+Operator; admin and --confirm <host> in prod.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			j, err := cl().RestoreConf(ctx, api.ConfRestoreRequest{Hostname: args[0], Key: key, Restart: restart, Confirm: confirm})
+			if err != nil {
+				return err
+			}
+			if !wait {
+				if asJSON {
+					return printJSON(j)
+				}
+				fmt.Printf("restore of %s on %s: job %s (dbactl job wait %s)\n", key, args[0], j.ID, j.ID)
+				return nil
+			}
+			d, err := cl().WaitJob(ctx, j.ID, 2*time.Second)
+			if err != nil {
+				return err
+			}
+			if d.Job.State != api.JobSucceeded {
+				return fmt.Errorf("job %s ended %s: %s", d.Job.ID, d.Job.State, d.Job.Message)
+			}
+			var r api.ConfRestoreResult
+			_ = json.Unmarshal(d.Job.Result, &r)
+			if asJSON {
+				return printJSON(r)
+			}
+			switch {
+			case !r.Changed:
+				fmt.Printf("%s on %s is already the copy: nothing written\n", r.Path, args[0])
+			case r.Restarted:
+				fmt.Printf("wrote %s on %s and restarted %s (the file as it was: %s)\n", r.Path, args[0], r.Unit, r.Before)
+			default:
+				fmt.Printf("wrote %s on %s (the file as it was: %s); restart its service to use it\n", r.Path, args[0], r.Before)
+			}
+			return nil
+		},
+	}
+	f := c.Flags()
+	f.StringVar(&key, "key", "", "the copy to write back (dbactl conf history)")
+	f.BoolVar(&restart, "restart", false, "restart the package's service after writing")
+	f.StringVar(&confirm, "confirm", "", "the host name, required in prod")
+	f.BoolVar(&wait, "wait", false, "wait for the job and print the result")
+	_ = c.MarkFlagRequired("key")
 	return c
 }
 

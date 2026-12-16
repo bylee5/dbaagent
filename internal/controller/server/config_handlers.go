@@ -40,6 +40,10 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 		ch.Kind = api.ConfAuto
 	}
 	auto := ch.Kind == api.ConfAuto
+	if ch.Location == "" { // agents before file backup step 3 write to the bucket only
+		ch.Location = api.LocationS3
+	}
+	local := ch.Location == api.LocationLocal || ch.Location == api.LocationBoth
 	switch {
 	case ch.Engine != "" && configfile.Name(ch.Engine) == "":
 		writeErr(w, http.StatusBadRequest, "unknown engine")
@@ -65,6 +69,22 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 	case (ch.Kind == api.ConfManual) != (ch.SetID != ""):
 		writeErr(w, http.StatusBadRequest, "set_id names the manual file backup of a manual copy, and only of one")
 		return
+	case ch.Location != api.LocationS3 && ch.Location != api.LocationLocal && ch.Location != api.LocationBoth:
+		writeErr(w, http.StatusBadRequest, "location must be s3, local or both")
+		return
+	case local && (!strings.HasPrefix(ch.LocalPath, "/") || strings.Contains(ch.LocalPath, "..") || len(ch.LocalPath) > 255),
+		!local && ch.LocalPath != "":
+		writeErr(w, http.StatusBadRequest, "local_path is the absolute directory of a local copy")
+		return
+	case ch.Storage != "" && (ch.Location == api.LocationLocal || !storageNameRe.MatchString(ch.Storage)):
+		writeErr(w, http.StatusBadRequest, "storage names the S3 storage of the copy")
+		return
+	case ch.Location == api.LocationLocal && ch.Copy == nil:
+		writeErr(w, http.StatusBadRequest, "a local copy comes with the copy itself")
+		return
+	case ch.Copy != nil && (ch.Copy.Key != ch.NewKey || ch.Copy.Path != ch.Path || len(ch.Copy.Content) > 2*catalog.ConfMaxSize):
+		writeErr(w, http.StatusBadRequest, "copy: not the reported copy, or too large")
+		return
 	case !strings.HasPrefix(ch.NewKey, prefix+"history/") || strings.Contains(ch.NewKey, ".."),
 		ch.OldKey != "" && (!strings.HasPrefix(ch.OldKey, prefix+"history/") || strings.Contains(ch.OldKey, "..")):
 		writeErr(w, http.StatusBadRequest, "keys outside "+prefix+"history/")
@@ -80,7 +100,7 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 	// the record first: a repeated report replaces it with the same values
 	if err := s.store.PutConfCopy(ctx, api.ConfCopy{Key: ch.NewKey, Env: a.Env, Hostname: a.Hostname, Engine: ch.Engine,
 		Package: ch.Package, Path: ch.Path, Kind: ch.Kind, SetID: ch.SetID, Change: ch.Change, JobID: ch.JobID, SHA256: ch.SHA256,
-		DetectedAt: ch.DetectedAt}); err != nil {
+		DetectedAt: ch.DetectedAt, Location: ch.Location, Storage: ch.Storage, LocalPath: ch.LocalPath, Snapshot: localCopy(ch)}); err != nil {
 		s.storeErr(w, err)
 		return
 	}
@@ -122,6 +142,14 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 		s.confNotifyLater(a, sev, fmt.Sprintf("%s %s %s (%s): %s", ch.Path, ch.Change, by, ch.DetectedAt.UTC().Format(time.RFC3339), summary))
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// localCopy is the copy the controller keeps itself: one with no S3 copy.
+func localCopy(ch api.ConfigChange) *api.ConfigSnapshot {
+	if ch.Location != api.LocationLocal {
+		return nil
+	}
+	return ch.Copy
 }
 
 // confNotify is the Slack severity of a change, if it is reported: by hand, not the first copy,
@@ -201,19 +229,15 @@ func confPackage(p string) bool {
 // diffKeys compares two copies; errors go into the result.
 func (s *Server) diffKeys(ctx context.Context, from, to string, unified bool) api.ConfigDiff {
 	var d api.ConfigDiff
-	bucket, err := s.requireBucket(ctx)
-	if err != nil {
-		d.Error = err.Error()
-		return d
-	}
 	var a, b api.ConfigSnapshot
+	var err error
 	if from != "" {
-		if a, err = readSnapshot(ctx, bucket, from); err != nil {
+		if a, err = s.readConfCopy(ctx, from); err != nil {
 			d.Error = err.Error()
 			return d
 		}
 	}
-	if b, err = readSnapshot(ctx, bucket, to); err != nil {
+	if b, err = s.readConfCopy(ctx, to); err != nil {
 		d.Error = err.Error()
 		return d
 	}
@@ -356,27 +380,22 @@ func globMatch(pattern, name string) bool {
 
 // configHost resolves ?host= and ?engine= or ?path= of an operator request (viewer of the host's
 // env).
-func (s *Server) configHost(w http.ResponseWriter, r *http.Request) (api.Agent, confTarget, *s3store.Store, bool) {
+func (s *Server) configHost(w http.ResponseWriter, r *http.Request) (api.Agent, confTarget, bool) {
 	q := r.URL.Query()
 	a, err := s.store.GetAgentByHostname(r.Context(), q.Get("host"))
 	if err != nil || !opFrom(r).can(a.Env, api.RoleViewer) {
 		writeErr(w, http.StatusNotFound, "no agent registered for host "+q.Get("host"))
-		return a, confTarget{}, nil, false
+		return a, confTarget{}, false
 	}
 	t, err := s.confTargetOf(r.Context(), a, q.Get("engine"), q.Get("path"))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
-		return a, t, nil, false
+		return a, t, false
 	}
-	bucket, err := s.requireBucket(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err.Error())
-		return a, t, nil, false
-	}
-	return a, t, bucket, true
+	return a, t, true
 }
 
-// history lists the copies of a file, oldest first.
+// history lists the copies of a file in a store, oldest first.
 func history(ctx context.Context, b *s3store.Store, prefix string) ([]s3store.Object, error) {
 	objs, err := b.List(ctx, prefix+"history/")
 	if err != nil {
@@ -386,9 +405,101 @@ func history(ctx context.Context, b *s3store.Store, prefix string) ([]s3store.Ob
 	return objs, nil
 }
 
+// entryOfCopy is the history entry of a recorded copy.
+func entryOfCopy(c api.ConfCopy) api.ConfigEntry {
+	return api.ConfigEntry{Key: c.Key, DetectedAt: c.DetectedAt, Change: c.Change, SHA256: c.SHA256, JobID: c.JobID, Kind: c.Kind,
+		SetID: c.SetID, Package: c.Package, Path: c.Path, Location: c.LocationName()}
+}
+
+// confHistory lists the copies of a host's file, oldest first: those the controller recorded,
+// wherever they are kept (docs/conf-backup-redesign.md 6.3, 8), and the older ones only the
+// default bucket has (read from there).
+func (s *Server) confHistory(ctx context.Context, a api.Agent, t confTarget) ([]api.ConfigEntry, error) {
+	byKey := map[string]api.ConfigEntry{}
+	f := store.ConfCopyFilter{Hostname: a.Hostname, Path: t.Path, Live: true, All: true}
+	rows, err := s.store.ListConfCopies(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range rows {
+		if strings.HasPrefix(c.Key, t.Prefix+"history/") {
+			byKey[c.Key] = entryOfCopy(c)
+		}
+	}
+	b, err := s.backupBucket(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if b != nil {
+		objs, err := history(ctx, b, t.Prefix)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range objs {
+			if _, ok := byKey[o.Key]; ok {
+				continue
+			}
+			if c, err := s.store.GetConfCopy(ctx, o.Key); err == nil && c.DeletedAt != nil {
+				continue // recorded as deleted: left over in the bucket
+			}
+			snap, err := readSnapshot(ctx, b, o.Key)
+			if err != nil {
+				return nil, err
+			}
+			e := entryOf(snap)
+			e.Location = "s3:default"
+			byKey[o.Key] = e
+		}
+	}
+	out := make([]api.ConfigEntry, 0, len(byKey))
+	for _, e := range byKey {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ti, _ := configfile.HistoryTime(out[i].Key)
+		tj, _ := configfile.HistoryTime(out[j].Key)
+		if !ti.Equal(tj) {
+			return ti.Before(tj)
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out, nil
+}
+
+// readConfCopy reads one copy wherever it is kept: the controller's own record of a copy with no
+// S3 copy (local only), the copy's S3 storage, else the default bucket (copies recorded before
+// locations, or never recorded).
+func (s *Server) readConfCopy(ctx context.Context, key string) (api.ConfigSnapshot, error) {
+	c, err := s.store.GetConfCopy(ctx, key)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return api.ConfigSnapshot{}, err
+	}
+	known := err == nil
+	if known && c.Snapshot != nil && !c.HasS3() {
+		snap := *c.Snapshot
+		if snap.Key == "" {
+			snap.Key = key
+		}
+		return snap, nil
+	}
+	if known && !c.HasS3() {
+		return api.ConfigSnapshot{}, fmt.Errorf("%s is kept on %s only (local:%s)", key, c.Hostname, c.LocalPath)
+	}
+	var b *s3store.Store
+	if known && c.Storage != "" {
+		b, err = s.storeOf(ctx, api.ManifestCopy{Location: api.LocationS3, Storage: c.Storage})
+	} else {
+		b, err = s.requireBucket(ctx)
+	}
+	if err != nil {
+		return api.ConfigSnapshot{}, err
+	}
+	return readSnapshot(ctx, b, key)
+}
+
 // handleConfigHistory: GET /v1/config/history?host=&engine=&since=<RFC 3339>
 func (s *Server) handleConfigHistory(w http.ResponseWriter, r *http.Request) {
-	_, t, bucket, ok := s.configHost(w, r)
+	a, t, ok := s.configHost(w, r)
 	if !ok {
 		return
 	}
@@ -401,31 +512,25 @@ func (s *Server) handleConfigHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		since = t
 	}
-	ctx := r.Context()
-	objs, err := history(ctx, bucket, t.Prefix)
+	all, err := s.confHistory(r.Context(), a, t)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	out := []api.ConfigEntry{}
-	for _, o := range objs {
-		if t, ok := configfile.HistoryTime(o.Key); ok && t.Before(since) {
+	for _, e := range all {
+		if t, ok := configfile.HistoryTime(e.Key); ok && t.Before(since) {
 			continue
 		}
-		snap, err := readSnapshot(ctx, bucket, o.Key)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		out = append(out, entryOf(snap))
+		out = append(out, e)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// resolve finds the copy an operator means: "" is the current copy, a backup id is the copy
-// the backup was taken with, a time (20261210T031500Z or RFC 3339) is the copy in effect then.
-func (s *Server) resolveCopy(ctx context.Context, a api.Agent, t confTarget, at, backupID string, b *s3store.Store) (string, error) {
-	prefix := t.Prefix
+// resolve finds the copy an operator means: "" is the current copy (the newest automatic one),
+// a backup id is the copy the backup was taken with, a time (20261210T031500Z or RFC 3339) is
+// the copy in effect then.
+func (s *Server) resolveCopy(ctx context.Context, a api.Agent, t confTarget, at, backupID string) (string, error) {
 	var when time.Time
 	switch {
 	case backupID != "":
@@ -446,14 +551,6 @@ func (s *Server) resolveCopy(ctx context.Context, a api.Agent, t confTarget, at,
 		}
 		when = bk.Manifest.StartedAt // taken before the history: the copy in effect then, if any
 	case at == "":
-		snap, err := readSnapshot(ctx, b, configfile.CurrentKey(prefix))
-		if errors.Is(err, s3store.ErrNotFound) {
-			return "", fmt.Errorf("no copy of %s on %s yet", t.name(), a.Hostname)
-		}
-		if err != nil {
-			return "", err
-		}
-		return snap.Key, nil
 	default:
 		t, err := time.Parse(configfile.TimeFormat, at)
 		if err != nil {
@@ -463,35 +560,45 @@ func (s *Server) resolveCopy(ctx context.Context, a api.Agent, t confTarget, at,
 		}
 		when = t
 	}
-	objs, err := history(ctx, b, prefix)
+	hist, err := s.confHistory(ctx, a, t)
 	if err != nil {
 		return "", err
 	}
 	key := ""
-	for _, o := range objs {
-		if t, ok := configfile.HistoryTime(o.Key); ok && !t.After(when) {
-			key = o.Key
+	for _, e := range hist {
+		switch {
+		case at == "" && backupID == "":
+			if e.Kind == api.ConfAuto || e.Kind == "" {
+				key = e.Key
+			}
+		default:
+			if ht, ok := configfile.HistoryTime(e.Key); ok && !ht.After(when) {
+				key = e.Key
+			}
 		}
 	}
-	if key == "" {
-		return "", fmt.Errorf("no copy of %s on %s at %s", t.name(), a.Hostname, when.UTC().Format(time.RFC3339))
+	switch {
+	case key != "":
+		return key, nil
+	case at == "" && backupID == "":
+		return "", fmt.Errorf("no copy of %s on %s yet", t.name(), a.Hostname)
 	}
-	return key, nil
+	return "", fmt.Errorf("no copy of %s on %s at %s", t.name(), a.Hostname, when.UTC().Format(time.RFC3339))
 }
 
 // handleConfigShow: GET /v1/config/show?host=&engine=[&at=|&backup=]
 func (s *Server) handleConfigShow(w http.ResponseWriter, r *http.Request) {
-	a, t, bucket, ok := s.configHost(w, r)
+	a, t, ok := s.configHost(w, r)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	key, err := s.resolveCopy(r.Context(), a, t, q.Get("at"), q.Get("backup"), bucket)
+	key, err := s.resolveCopy(r.Context(), a, t, q.Get("at"), q.Get("backup"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	snap, err := readSnapshot(r.Context(), bucket, key)
+	snap, err := s.readConfCopy(r.Context(), key)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -502,7 +609,7 @@ func (s *Server) handleConfigShow(w http.ResponseWriter, r *http.Request) {
 // handleConfigDiff: GET /v1/config/diff?host=&engine=&from=&to=[&unified=1]; to "" is the
 // current copy.
 func (s *Server) handleConfigDiff(w http.ResponseWriter, r *http.Request) {
-	a, t, bucket, ok := s.configHost(w, r)
+	a, t, ok := s.configHost(w, r)
 	if !ok {
 		return
 	}
@@ -512,12 +619,12 @@ func (s *Server) handleConfigDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	from, err := s.resolveCopy(ctx, a, t, q.Get("from"), "", bucket)
+	from, err := s.resolveCopy(ctx, a, t, q.Get("from"), "")
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	to, err := s.resolveCopy(ctx, a, t, q.Get("to"), "", bucket)
+	to, err := s.resolveCopy(ctx, a, t, q.Get("to"), "")
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return

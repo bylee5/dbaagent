@@ -62,6 +62,24 @@ type Exporter struct {
 	Monitor bool
 }
 
+// RestartUnit is the systemd unit a conf restore may restart for a package's file
+// (docs/conf-backup-redesign.md 13): the engines' servers and the exporters. "" for the rest
+// (dba-agent, tools): their files are only written.
+func RestartUnit(pkg string) string {
+	switch pkg {
+	case "mysql":
+		return "mysqld.service"
+	case "mongodb":
+		return "mongod.service"
+	}
+	for _, e := range Exporters {
+		if e.Package == pkg {
+			return e.Unit
+		}
+	}
+	return ""
+}
+
 // DatadogConfig is where datadog-agent reads its configuration.
 const DatadogConfig = "/etc/datadog-agent/datadog.yaml"
 

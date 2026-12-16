@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.34 (2026-12-16)
+- 상태: 초안 v0.5.35 (2026-12-16)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.35 | **파일백업 3·4단계와 변경 전 파일백업**([conf-backup-redesign.md](conf-backup-redesign.md) 14.4~14.6). **저장 위치**: 정책 `location`(s3·local·both)·`storage`·`local_path`·`local_keep`, 마이그레이션 0021. 로컬에만 있는 사본은 agent가 보고에 내용을 실어 보내고 controller가 보관해 읽는다(읽기 중계 Job 없음). 로컬 보존은 controller가 정해 `conf_delete` Job으로 지운다. **파일 복원**: `POST /v1/conf/restores`·`conf_restore` Job·`dbactl conf restore`. 가린 값은 지금 파일 값으로 채우고 없으면 거부, 검사(`mysqld --validate-config`·mongod 섹션·파싱), "복원 전" 수동 파일백업, 소유자·모드 유지, 재시작과 실패 시 롤백. operator, prod admin + 서버 이름, 감사 `conf.restore`. **변경 전 파일백업**: 서버 수정 확인 화면 체크박스(기본 켬) → change 1단계 `conf_backup`, API `conf_backup`, dbactl `--no-conf-backup` |
 | v0.5.34 | **패키지 메뉴에 배포·실행이력**([webui.md](webui.md) 6.2, 6.9). `변경`·`Job` 메뉴를 없애고 패키지 화면 위 버튼 `목록` · `배포`(`/changes`) · `실행이력`(`/jobs`)으로. 화면 글의 change는 **배포**, Job은 **실행**(실행 ID, "실행 중 N"). 주소·API·dbactl·ID는 그대로 |
 | v0.5.33 | **화면 구성 통일**([webui.md](webui.md) 6.4~6.6). 정책은 **백업정책** 메뉴 한 곳: 위 버튼 `DB백업` · `파일백업` · `예약`(`/policies`, `?tab=file`, `?tab=schedules`). 파일백업 정책·파일별 정책은 파일백업 화면에서 옮겼다(`/config?tab=policy`는 `/policies?tab=file`로 넘어감). DB백업·파일백업 화면은 같은 모양의 `전체` · `자동` · `수동` 버튼(DB백업은 왼쪽 "종류" 필터를 버튼으로, `?kind=`; 파일백업은 `?tab=auto`로 자동 사본만). API·dbactl은 그대로 |
 | v0.5.32 | **파일별 정책, 용어 "파일백업"(메뉴 "파일" → "파일백업")**([conf-backup-redesign.md](conf-backup-redesign.md) 5.5, 14.3, D9·D10). 서버 정책 안에서 파일마다 백업 켜기/끄기·직접 수정 알림·보존(기간·최소 개수)을 정한다(`conf_policies.file_rules`, 마이그레이션 0020). agent가 인벤토리 `conf_files`로 후보 파일(정책이 끈 것·사본 없는 것 포함)을 보고한다. 화면: 정책 탭 `파일별…`(`/config?tab=policy&edit=`), 서버 카드 "백업 N / M개". dbactl `conf policy file`, `conf files`에 RULE 열. prod에서 파일을 빼려면 admin. 기능 이름 "conf 백업" → **"파일백업"**, "손 수정" → **"직접 수정"**, "백업" → **"DB백업"**, "복구" → **"DB복구"**, 메뉴 "정책·일정"(백업 설정·일정) → **"백업정책"**(화면·문서·도움말·점검 메시지; 명령·API·Job 이름·URL은 그대로) |

@@ -530,6 +530,27 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
+  // write a file back from a copy (docs/conf-backup-redesign.md 13)
+  var rf = $('[data-conf-restore]');
+  if (rf) rf.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var err = $('[data-form-error]', rf), el = rf.elements, host = rf.dataset.host;
+    var key = $('input[name=key]:checked', rf);
+    if (!key) { showErr(err, '사본을 고르세요'); return; }
+    var mode = $('input[name=mode]:checked', rf), restart = !!mode && mode.value === 'restart';
+    var body = { hostname: host, key: key.value, restart: restart };
+    if (el.confirm) {
+      if (el.confirm.value.trim() !== host) { showErr(err, '서버 이름 ' + host + '을(를) 그대로 입력하세요'); return; }
+      body.confirm = el.confirm.value.trim();
+    }
+    if (!confirm(host + '의 파일을 이 사본으로 다시 쓸까요?' + (restart ? ' 쓰고 나서 서비스를 재시작합니다.' : ''))) return;
+    var btn = $('button', rf);
+    btn.disabled = true;
+    api('POST', '/v1/conf/restores', body).then(function (j) {
+      location.href = '/jobs/' + encodeURIComponent(j.id);
+    }).catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+  });
+
   // one server's per-file policy (docs/conf-backup-redesign.md 5.5)
   var ff = $('[data-conf-files-form]');
   if (ff) {
@@ -584,6 +605,12 @@ document.addEventListener('DOMContentLoaded', function () {
   function picked() { return $$('input[name=hosts]:checked', pf); }
   function sync() {
     var n = picked().length, cnt = $('[data-conf-count]', pf), warn = $('[data-conf-admin-off]', pf);
+    if (pe.location) {
+      var lv = pe.location.value;
+      $$('[data-loc-s3]', pf).forEach(function (el) { el.hidden = !(lv === 's3' || lv === 'both'); });
+      $$('[data-loc-local]', pf).forEach(function (el) { el.hidden = !(lv === 'local' || lv === 'both'); });
+      var note = $('[data-loc-note]', pf); if (note) note.hidden = !lv;
+    }
     if (cnt) cnt.textContent = n + '대 선택';
     var less = (pe.enabled && pe.enabled.value === 'off') || (pe.off_mode && pe.off_mode.value === 'set' && $$('input[name=off]:checked', pf).length > 0);
     if (warn) warn.hidden = !(less && picked().some(function (c) { return c.hasAttribute('data-admin-off'); }));
@@ -605,6 +632,17 @@ document.addEventListener('DOMContentLoaded', function () {
       if (pe[n].value !== '') { pol[n] = parseInt(pe[n].value, 10) || 0; fields.push(n); }
     });
     if (pe.notify.value !== '-') { pol.notify = pe.notify.value; fields.push('notify'); }
+    if (pe.location && pe.location.value) {
+      var loc = pe.location.value;
+      pol.location = loc; fields.push('location');
+      if (loc !== 'local') { pol.storage = pe.storage.value; fields.push('storage'); }
+      if (loc !== 's3') {
+        pol.local_path = pe.local_path.value.trim();
+        pol.local_keep = parseInt(pe.local_keep.value, 10) || 0;
+        fields.push('local_path', 'local_keep');
+      }
+      if (loc === 'local' && !confirm(hosts.length + '대의 파일 사본을 서버 디스크에만 둡니다. 서버를 잃으면 사본도 잃습니다. 계속할까요?')) return;
+    }
     if (pe.off_mode && pe.off_mode.value === 'set') {
       pol.off = $$('input[name=off]:checked', pf).map(function (c) { return c.value; }); fields.push('off');
     }
@@ -855,8 +893,22 @@ document.addEventListener('DOMContentLoaded', function () {
   if (!page) return;
   var f = $('[data-apply]', page), err = $('[data-apply-err]', f);
   function cmds() {
-    var w = $('input[name=when]:checked', f);
-    $$('[data-cmd-for]', f).forEach(function (c) { c.hidden = !w || c.dataset.cmdFor !== w.value; });
+    var w = $('input[name=when]:checked', f), cb = f.elements.conf_backup;
+    var on = !cb || cb.checked;
+    $$('[data-cmd-for]', f).forEach(function (c) {
+      c.hidden = !w || c.dataset.cmdFor !== w.value;
+      // the commands are planned with the file backup; dbactl takes it unless told not to
+      if (c.dataset.base === undefined) c.dataset.base = c.textContent;
+      c.textContent = on ? c.dataset.base : c.dataset.base.replace(/^(dbactl change apply \S+ \S+ \S+ \S+)/, '$1 --no-conf-backup');
+    });
+    // the file backup step's row, and the step numbers after it
+    var n = 0;
+    $$('tbody tr', page).forEach(function (tr) {
+      var skip = tr.hasAttribute('data-conf-step') && !on;
+      tr.hidden = skip;
+      var no = $('[data-step-no]', tr);
+      if (!skip && no) no.textContent = String(++n);
+    });
   }
   f.addEventListener('change', cmds);
   cmds();
@@ -864,7 +916,8 @@ document.addEventListener('DOMContentLoaded', function () {
     ev.preventDefault();
     var w = $('input[name=when]:checked', f), btn = $('[data-apply-btn]', f);
     if (!w) { showErr(err, '시작 시점을 고르세요'); return; }
-    var body = { hostname: page.dataset.host, items: JSON.parse(page.dataset.items || '[]'), when: w.value };
+    var body = { hostname: page.dataset.host, items: JSON.parse(page.dataset.items || '[]'), when: w.value,
+      conf_backup: !f.elements.conf_backup || f.elements.conf_backup.checked };
     if (f.elements.confirm) body.confirm = f.elements.confirm.value.trim();
     btn.disabled = true;
     showErr(err, '');

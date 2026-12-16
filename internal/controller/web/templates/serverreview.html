@@ -11,7 +11,7 @@
       <thead><tr><th scope="col">단계</th><th scope="col">프로그램</th><th scope="col">작업</th><th scope="col">버전</th><th scope="col">영향</th><th scope="col">시작에 필요한 남은 시간</th></tr></thead>
       <tbody>
       {{range .Steps}}
-        <tr><th scope="row">{{.Step}}</th><td class="mono">{{.Program}}</td><td>{{actionKo .Action}}</td>
+        <tr{{if eq .Action "conf_backup"}} data-conf-step{{end}}><th scope="row" data-step-no>{{.Step}}</th><td class="mono">{{.Program}}</td><td>{{actionKo .Action}}</td>
           <td>{{if .ToLabel}}{{if .FromShort}}{{.FromShort}} → {{end}}{{.ToLabel}}{{else if .FromShort}}{{.FromShort}}{{end}}</td>
           <td>{{.Impact}}{{if .Auto}} <span class="chip off">{{.Auto}}</span>{{end}}</td><td>{{.MinLeftMinutes}}분</td></tr>
       {{end}}
@@ -27,6 +27,7 @@
           {{range .Blocks}}<br><span class="t-bad small">{{.}}</span>{{end}}</label>
         {{end}}
       </fieldset>
+      <label class="check"><input type="checkbox" name="conf_backup" checked> <b>변경 전 파일백업</b> <span class="muted small">첫 단계로 이 서버의 설정 파일을 수동 파일백업으로 남깁니다(메모: 배포 id와 내용). 지울 때까지 보관합니다.</span></label>
       {{if .NeedConfirm}}<label class="field"><span>확인: 서버 이름 <span class="mono">{{.Agent.Hostname}}</span>을 입력하세요</span>
         <input class="input mono" name="confirm" autocomplete="off" data-confirm="{{.Agent.Hostname}}"></label>{{end}}
       <p class="small">필요한 권한: {{.Agent.Env}} {{.MinRole}}{{if not .CanApply}}{{if not .Blocks}} <span class="t-bad">· 권한이 없습니다</span>{{end}}{{end}}</p>

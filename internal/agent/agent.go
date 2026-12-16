@@ -158,25 +158,30 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	// conf backup (docs/conf-backup-redesign.md): the server's policy turns the automatic copies
 	// on and off; manual conf backups and the copies backups are taken with work either way
 	confPol := &confPolicy{env: cfg.Env, host: cfg.Hostname, file: confPolicyFile(cfg.StateDir), fetch: c.ConfPolicy, log: log}
-	var watch *configwatch.Watcher // nil without a bucket: the copies have nowhere to go
-	if cfg.Backup.Enabled() {
-		watch = &configwatch.Watcher{Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
-			StateFile: configwatch.DefaultStateFile(cfg.StateDir), Report: cfgBox.Record,
-			Checked: m.ConfigChecked, Changed: m.ConfigChanged, Off: m.ConfigOff, Policy: confPol.Get, Every: cfg.ConfigEvery, Log: log}
-		if pkg != nil { // the other packages' conf files (docs/conf-backup-redesign.md 3)
-			watch.Targets = configwatch.Catalog{Policy: confPol.Get, Log: log, Installed: func(ctx context.Context, name string) bool {
-				n, err := pkg.Installed(ctx, name)
-				return err == nil && n != nil
-			}}.Targets
+	// the copies go where the policy says (docs/conf-backup-redesign.md 8): the bucket, a named
+	// storage, a local directory (no bucket needed) or both
+	watch := &configwatch.Watcher{Bucket: bucket.open, Stores: confStores(stores), Env: cfg.Env, Host: cfg.Hostname,
+		StateFile: configwatch.DefaultStateFile(cfg.StateDir), Report: cfgBox.Record,
+		Checked: m.ConfigChecked, Changed: m.ConfigChanged, Off: m.ConfigOff, Policy: confPol.Get, Every: cfg.ConfigEvery, Log: log}
+	if pkg != nil { // the other packages' conf files (docs/conf-backup-redesign.md 3)
+		watch.Targets = configwatch.Catalog{Policy: confPol.Get, Log: log, Installed: func(ctx context.Context, name string) bool {
+			n, err := pkg.Installed(ctx, name)
+			return err == nil && n != nil
+		}}.Targets
+	}
+	runner.Around = func(ctx context.Context, j api.Job) func() {
+		if pkgs := heldPackages(j); len(pkgs) > 0 {
+			return watch.HoldPackages(ctx, pkgs, j.ID)
 		}
-		runner.Around = func(ctx context.Context, j api.Job) func() {
-			if pkgs := heldPackages(j); len(pkgs) > 0 {
-				return watch.HoldPackages(ctx, pkgs, j.ID)
-			}
-			return nil
-		}
+		return nil
 	}
 	runner.Register("conf_backup", confBackupJob{w: watch})
+	runner.Register("conf_delete", confDeleteJob{w: watch, stores: stores, env: cfg.Env, host: cfg.Hostname})
+	var units unitControl
+	if sys != nil {
+		units = sys
+	}
+	runner.Register("conf_restore", confRestoreJob{w: watch, sys: units})
 	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
@@ -242,6 +247,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 
 		// the tools that come with the engines; backup tools change under the instance lock
 		locks := map[string]*sync.Mutex{api.EngineMySQL: my.Lock, api.EngineMongoDB: mg.Lock}
+		runner.Register("conf_restore", confRestoreJob{w: watch, sys: units, Locks: locks})
 		tools := pkgjobs.ToolUpdate{Pkg: pkg, Compat: c, Exec: opt.ToolExec, Locks: locks,
 			VersionCmd: map[string][]string{
 				"mysql-shell":   {paths.Mysqlsh, "--version"},
@@ -666,6 +672,7 @@ func heldPackages(j api.Job) []string {
 		Exporter string `json:"exporter"`
 		Program  string `json:"program"`
 		Tool     string `json:"tool"`
+		Package  string `json:"package"`
 	}
 	_ = json.Unmarshal(j.Params, &p)
 	pkgOf := func(name string) string {
@@ -692,6 +699,10 @@ func heldPackages(j api.Job) []string {
 		add(p.Program)
 	case "agent_update":
 		add(catalog.AgentPackage)
+	case "conf_restore": // the copy it writes is the job's (docs/conf-backup-redesign.md 13)
+		if p.Package != "" {
+			out = append(out, p.Package)
+		}
 	}
 	return out
 }

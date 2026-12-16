@@ -13,6 +13,7 @@ type ConfCopyFilter struct {
 	Path     string
 	SetID    string
 	Kind     string
+	Local    bool // has a local copy (location local or both)
 	Live     bool // not deleted
 	Limit    int
 	All      bool // no limit (retention): Limit is ignored
@@ -39,9 +40,15 @@ type ConfStore interface {
 	PutConfCopy(ctx context.Context, c api.ConfCopy) error
 	// ListConfCopies lists records newest first (by detected_at, then key).
 	ListConfCopies(ctx context.Context, f ConfCopyFilter) ([]api.ConfCopy, error)
+	// GetConfCopy is the record of one copy.
+	GetConfCopy(ctx context.Context, key string) (api.ConfCopy, error)
 	// MarkConfCopiesDeleted records that the copies' objects were removed; unknown keys are
 	// ignored.
 	MarkConfCopiesDeleted(ctx context.Context, keys []string, at time.Time) error
+	// MarkConfCopiesGone records that the copies' objects at location (s3 or local) were
+	// removed: a copy kept at both is then kept at the other one, else it is deleted (and a
+	// local copy's own content is dropped). Unknown keys are ignored.
+	MarkConfCopiesGone(ctx context.Context, keys []string, location string, at time.Time) error
 
 	// CreateConfSet records a manual conf backup; ErrConflict if the ID is taken.
 	CreateConfSet(ctx context.Context, cs api.ConfSet) error

@@ -281,7 +281,8 @@ func (s *Server) handleServerReviewPage(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	plans := map[string]api.ChangePlan{}
 	for _, when := range []string{api.ChangeMaintenance, api.ChangeNow} {
-		p, err := s.planChange(ctx, a, api.ChangeRequest{Hostname: a.Hostname, Items: items, When: when}, now)
+		// with the file backup first: the review's checkbox is on by default
+		p, err := s.planChange(ctx, a, api.ChangeRequest{Hostname: a.Hostname, Items: items, When: when, ConfBackup: true}, now)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

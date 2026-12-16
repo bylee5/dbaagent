@@ -36,7 +36,9 @@ const (
 	JobStorageCheck   = "storage_check"   // can the host write and read a storage
 	JobRestoreCleanup = "restore_cleanup" // delete the data directories a restore moved aside
 	// conf backup (docs/conf-backup-redesign.md 4.2)
-	JobConfBackup = "conf_backup" // a manual conf backup; created by POST /v1/conf/backups
+	JobConfBackup  = "conf_backup"  // a manual conf backup; created by POST /v1/conf/backups
+	JobConfDelete  = "conf_delete"  // local file copies; created by retention and DELETE /v1/conf/backups/{id}
+	JobConfRestore = "conf_restore" // write a file back from a copy; created by POST /v1/conf/restores
 )
 
 var knownTypes = map[string]bool{
@@ -45,7 +47,7 @@ var knownTypes = map[string]bool{
 	JobAgentUpdate: true, JobToolUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
-	JobConfBackup: true,
+	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -130,6 +132,18 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 		// the controller creates it for DELETE /v1/backups/{id}, which checks the backup's kind
 		return Requirement{MinRole: api.RoleAdmin, Reason: "deletes backups"}, nil
 
+	case JobConfDelete:
+		// the controller creates it (retention, deleting a manual file backup)
+		return Requirement{MinRole: api.RoleAdmin, Reason: "deletes file copies"}, nil
+
+	case JobConfRestore:
+		// docs/conf-backup-redesign.md 13: operator, admin and the host name in prod
+		r := Requirement{MinRole: api.RoleOperator, Reason: "writes a configuration file back"}
+		if prod {
+			r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+		}
+		return r, nil
+
 	case JobRestoreCleanup:
 		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "deletes old data directories"}, nil
 	}
@@ -154,7 +168,7 @@ func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && wan
 // change data or engines irreversibly and are always created per host, with confirm.
 func Schedulable(jobType string) error {
 	switch jobType {
-	case JobRestore, JobMajorUpgrade, JobEngineRemove, JobBackupDelete, JobRestoreCleanup:
+	case JobRestore, JobMajorUpgrade, JobEngineRemove, JobBackupDelete, JobRestoreCleanup, JobConfDelete, JobConfRestore:
 		return fmt.Errorf("%s cannot be scheduled; create a job per host (not_before can delay it)", jobType)
 	}
 	if !knownTypes[jobType] {

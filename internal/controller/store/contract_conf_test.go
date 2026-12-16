@@ -18,7 +18,8 @@ func TestContractConfPolicies(t *testing.T) {
 		}
 		p := api.ConfPolicy{Env: api.EnvProd, Hostname: "db1", Enabled: true, IntervalMin: 10, KeepDays: 30, KeepMin: 3,
 			Notify: api.ConfNotifyOff, Off: []string{"datadog-agent"}, ExtraPaths: []string{"/etc/my.cnf.d/*.cnf"}, ExtraKeys: []string{"dsn"},
-			Files:     []api.ConfFileRule{{Path: "/etc/dba-agent/agent.yaml", Off: true}, {Path: "/etc/mysql/my.cnf", Notify: api.ConfNotifyWarning, KeepDays: 90, KeepMin: 20}},
+			Files:    []api.ConfFileRule{{Path: "/etc/dba-agent/agent.yaml", Off: true}, {Path: "/etc/mysql/my.cnf", Notify: api.ConfNotifyWarning, KeepDays: 90, KeepMin: 20}},
+			Location: api.LocationBoth, Storage: "archive", LocalPath: "/data/conf", LocalKeep: 5,
 			UpdatedBy: "alice", UpdatedAt: t0}
 		if err := s.PutConfPolicy(ctx, p); err != nil {
 			t.Fatal(err)
@@ -45,7 +46,7 @@ func TestContractConfCopiesAndSets(t *testing.T) {
 		p := "backups/prod/db1/mysql/config/my.cnf/history/"
 		mk := func(key, kind, set string, at time.Time) api.ConfCopy {
 			return api.ConfCopy{Key: p + key, Env: api.EnvProd, Hostname: "db1", Engine: "mysql", Package: "mysql", Path: "/etc/mysql/my.cnf",
-				Kind: kind, SetID: set, Change: api.ConfigModified, SHA256: "ab", DetectedAt: at}
+				Kind: kind, SetID: set, Change: api.ConfigModified, SHA256: "ab", DetectedAt: at, Location: api.LocationS3}
 		}
 		for _, c := range []api.ConfCopy{mk("a.json", api.ConfAuto, "", t0), mk("b.json", api.ConfManual, "cb-1", t0.Add(time.Hour)),
 			mk("c.json", api.ConfAuto, "", t0.Add(2*time.Hour))} {
@@ -113,6 +114,56 @@ func TestContractConfCopiesAndSets(t *testing.T) {
 		}
 		if got, _ := s.GetConfSet(ctx, "cb-1"); got.DeletedBy != "carol" || got.DeletedAt == nil {
 			t.Fatalf("deleted %+v", got)
+		}
+	})
+}
+
+func TestContractConfCopyLocations(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		p := "backups/dev/db1/conf/_extra/etc%2Fa.conf/history/"
+		snap := &api.ConfigSnapshot{Path: "/etc/a.conf", Content: "x=1\n", SHA256: "ab", Key: p + "l.json", DetectedAt: t0}
+		mk := func(key, loc string, sn *api.ConfigSnapshot) api.ConfCopy {
+			return api.ConfCopy{Key: p + key, Env: api.EnvDev, Hostname: "db1", Package: "_extra", Path: "/etc/a.conf", Kind: api.ConfAuto,
+				Change: api.ConfigModified, SHA256: "ab", DetectedAt: t0, Location: loc, LocalPath: "/backup/conf", Storage: "archive", Snapshot: sn}
+		}
+		for _, c := range []api.ConfCopy{mk("l.json", api.LocationLocal, snap), mk("b.json", api.LocationBoth, nil), mk("s.json", api.LocationS3, nil)} {
+			if err := s.PutConfCopy(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		old := mk("o.json", "", nil) // recorded before locations
+		old.Storage, old.LocalPath = "", ""
+		_ = s.PutConfCopy(ctx, old)
+		got, err := s.GetConfCopy(ctx, p+"l.json")
+		if err != nil || got.Location != api.LocationLocal || got.LocalPath != "/backup/conf" || got.Snapshot == nil || got.Snapshot.Content != "x=1\n" {
+			t.Fatalf("local %+v %v", got, err)
+		}
+		if got, _ := s.GetConfCopy(ctx, p+"o.json"); got.Location != api.LocationS3 || got.Snapshot != nil {
+			t.Fatalf("old %+v", got)
+		}
+		if _, err := s.GetConfCopy(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		if got, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Local: true}); len(got) != 2 {
+			t.Fatalf("local copies %+v", got)
+		}
+		// the local copies go: the local one is deleted, the one at both is kept in S3
+		if err := s.MarkConfCopiesGone(ctx, []string{p + "l.json", p + "b.json", p + "s.json", "unknown"}, api.LocationLocal, t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		l, _ := s.GetConfCopy(ctx, p+"l.json")
+		b, _ := s.GetConfCopy(ctx, p+"b.json")
+		sc, _ := s.GetConfCopy(ctx, p+"s.json")
+		if l.DeletedAt == nil || l.Snapshot != nil || b.DeletedAt != nil || b.Location != api.LocationS3 || sc.DeletedAt != nil || sc.Location != api.LocationS3 {
+			t.Fatalf("local gone: %+v %+v %+v", l, b, sc)
+		}
+		// then the S3 ones
+		_ = s.PutConfCopy(ctx, mk("b2.json", api.LocationBoth, nil))
+		_ = s.MarkConfCopiesGone(ctx, []string{p + "b.json", p + "b2.json"}, api.LocationS3, t0.Add(2*time.Hour))
+		b, _ = s.GetConfCopy(ctx, p+"b.json")
+		b2, _ := s.GetConfCopy(ctx, p+"b2.json")
+		if b.DeletedAt == nil || !b.DeletedAt.Equal(t0.Add(2*time.Hour)) || b2.DeletedAt != nil || b2.Location != api.LocationLocal {
+			t.Fatalf("s3 gone: %+v %+v", b, b2)
 		}
 	})
 }
