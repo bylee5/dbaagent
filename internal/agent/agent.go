@@ -30,6 +30,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 	"github.com/bylee5/dbaagent/internal/catalog"
+	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
@@ -149,7 +150,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	runner.Register("backup_copy", bstore.CopyJob{Jobs: storeJobs})
 	runner.Register("storage_check", bstore.Check{Jobs: storeJobs})
 	cfgBox, err := newOutbox(filepath.Join(cfg.StateDir, "outbox-config"), func(ch api.ConfigChange) string {
-		return ch.DetectedAt.UTC().Format("20060102T150405.000000000Z") + "-" + ch.Engine
+		return ch.DetectedAt.UTC().Format("20060102T150405.000000000Z") + "-" + configfile.SHA256(ch.Path)[:12]
 	}, c.PostConfigChange, log)
 	if err != nil {
 		return err
@@ -162,6 +163,18 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		watch = &configwatch.Watcher{Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: configwatch.DefaultStateFile(cfg.StateDir), Report: cfgBox.Record,
 			Checked: m.ConfigChecked, Changed: m.ConfigChanged, Off: m.ConfigOff, Policy: confPol.Get, Every: cfg.ConfigEvery, Log: log}
+		if pkg != nil { // the other packages' conf files (docs/conf-backup-redesign.md 3)
+			watch.Targets = configwatch.Catalog{Policy: confPol.Get, Log: log, Installed: func(ctx context.Context, name string) bool {
+				n, err := pkg.Installed(ctx, name)
+				return err == nil && n != nil
+			}}.Targets
+		}
+		runner.Around = func(ctx context.Context, j api.Job) func() {
+			if pkgs := heldPackages(j); len(pkgs) > 0 {
+				return watch.HoldPackages(ctx, pkgs, j.ID)
+			}
+			return nil
+		}
 	}
 	runner.Register("conf_backup", confBackupJob{w: watch})
 	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
@@ -198,7 +211,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			StateFile: filepath.Join(cfg.StateDir, "binlog-shipped.json"), Log: log}
 		update[api.EngineMySQL] = mysqleng.Update{Engine: my, Pause: ship.Pause}
 		myBackup := mysqleng.Backup{Engine: my, Bucket: bucket.open, Stores: stores, RecordCopy: recordCopies, Log: log,
-			Env: cfg.Env, Host: cfg.Hostname, Record: record, Config: configRef(watch, api.EngineMySQL), ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
+			Env: cfg.Env, Host: cfg.Hostname, Record: record, Config: configRef(watch, api.EngineMySQL), ConfSet: confSetRef(watch, api.EngineMySQL), ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
 		backup[api.EngineMySQL] = myBackup
 		ship.Enabled = schedule(api.EngineMySQL, my.Managed, myBackup.Do).pitr
 		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open, Stores: stores, Source: source.open,
@@ -216,7 +229,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		update[api.EngineMongoDB] = mongoeng.Update{Engine: mg, Pause: oplogShip.Pause}
 		mgBackup := mongoeng.Backup{Engine: mg, Bucket: bucket.open, Stores: stores, RecordCopy: recordCopies, Log: log,
 			Env: cfg.Env, Host: cfg.Hostname, Record: record,
-			Config: configRef(watch, api.EngineMongoDB)}
+			Config: configRef(watch, api.EngineMongoDB), ConfSet: confSetRef(watch, api.EngineMongoDB)}
 		backup[api.EngineMongoDB] = mgBackup
 		oplogShip.Enabled = schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do).pitr
 		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Stores: stores, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
@@ -255,12 +268,12 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				api.EngineMongoDB: {"/data/mongodb", "/etc/mongodb/keyfile", mpaths.Secrets}}})
 
 		// the jobs that hold the instance and may change its configuration file
-		runner.Register("install", configHeld(install, watch))
-		runner.Register("update", configHeld(update, watch))
+		runner.Register("install", install)
+		runner.Register("update", update)
 		runner.Register("backup", backup)
-		runner.Register("restore", configHeld(restore, watch))
-		runner.Register("restore_test", configHeld(restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
-			done: m.RestoreTested, log: log, now: time.Now}, watch))
+		runner.Register("restore", restore)
+		runner.Register("restore_test", restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
+			done: m.RestoreTested, log: log, now: time.Now})
 	}
 
 	out.onState = m.Contact
@@ -598,27 +611,84 @@ func configRef(w *configwatch.Watcher, engine string) func(context.Context) (str
 	}
 }
 
-// configHeld attributes a change of the configuration file found while a job runs, or right
-// after it, to that job (DESIGN 8.2).
-func configHeld(h jobrunner.Handler, w *configwatch.Watcher) jobrunner.Handler {
+// confSetRef gives a backup the copies of its engine's and exporter's conf files
+// (docs/conf-backup-redesign.md 4.3): the latest automatic copies while the conf policy is on,
+// else copies taken now and kept with the backup.
+func confSetRef(w *configwatch.Watcher, engine string) func(context.Context) []api.ConfRef {
 	if w == nil {
-		return h
+		return nil
 	}
-	return heldHandler{Handler: h, w: w}
+	pkgs := []string{engine}
+	for _, e := range catalog.Exporters {
+		if e.Engine == engine {
+			pkgs = append(pkgs, e.Package)
+		}
+	}
+	return func(ctx context.Context) []api.ConfRef {
+		if w.Enabled() {
+			return w.Refs(ctx, pkgs)
+		}
+		in := map[string]bool{}
+		for _, p := range pkgs {
+			in[p] = true
+		}
+		cs, err := w.Snapshots(ctx, func(f configwatch.File) bool {
+			p := f.Package
+			if p == "" {
+				p = f.Engine
+			}
+			return in[p]
+		}, api.ConfBackup, "")
+		if err != nil {
+			w.Log.Warn("conf copies for the backup manifest", "engine", engine, "err", err)
+		}
+		var out []api.ConfRef
+		for _, c := range cs {
+			p := c.File.Package
+			if p == "" {
+				p = c.File.Engine
+			}
+			out = append(out, api.ConfRef{Package: p, Path: c.File.Path, Key: c.Ref.Key, SHA256: c.Ref.SHA256})
+		}
+		return out
+	}
 }
 
-type heldHandler struct {
-	jobrunner.Handler
-	w *configwatch.Watcher
-}
-
-func (h heldHandler) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (json.RawMessage, error) {
+// heldPackages are the packages whose conf files a job may change: their changes found while it
+// runs, or right after, are the job's (docs/conf-backup-redesign.md 4.1). Backups and the jobs
+// that only read are not listed: a change made by hand meanwhile stays by hand.
+func heldPackages(j api.Job) []string {
 	var p struct {
-		Engine string `json:"engine"`
+		Engine   string `json:"engine"`
+		Exporter string `json:"exporter"`
+		Program  string `json:"program"`
+		Tool     string `json:"tool"`
 	}
 	_ = json.Unmarshal(j.Params, &p)
-	if p.Engine != "" {
-		defer h.w.Hold(ctx, p.Engine, j.ID)()
+	pkgOf := func(name string) string {
+		if e, ok := catalog.ExporterByName(name); ok {
+			return e.Package
+		}
+		return name
 	}
-	return h.Handler.Run(ctx, j, prog)
+	var out []string
+	add := func(name string) {
+		if name != "" {
+			out = append(out, pkgOf(name))
+		}
+	}
+	switch j.Type {
+	case "install", "update", "restore", "restore_test", "major_upgrade", "engine_remove":
+		add(p.Engine)
+		add(p.Program)
+	case "exporter_install", "exporter_update", "exporter_remove":
+		add(p.Exporter)
+		add(p.Program)
+	case "tool_install", "tool_update", "tool_remove":
+		add(p.Tool)
+		add(p.Program)
+	case "agent_update":
+		add(catalog.AgentPackage)
+	}
+	return out
 }

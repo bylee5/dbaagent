@@ -84,7 +84,7 @@ engines)
 backups)
   step "a backup of each server, so the backups page has something"
   for he in db-prod-01:mysql db-stg-01:mysql db-dev-01:mongodb; do
-    as_alice "dbactl backup run --host ${he%%:*} --engine ${he##*:} --wait" | grep -E '^backup ' || true
+    as_alice "dbactl backup run --host ${he%%:*} --engine ${he##*:} --note lab --wait" | grep -E '^backup ' || true
   done ;;
 
 new)

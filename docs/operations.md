@@ -104,7 +104,7 @@ controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 �
 
 새 버전을 배포하기 전에 이 시험을 돌린다.
 
-## 4. conf 백업 (my.cnf · mongod.conf)
+## 4. conf 백업 (웹 메뉴 "파일")
 
 **서버별 conf 백업 정책이 켜져 있어야** 자동 사본이 남는다. 새 서버는 기본 꺼짐이고, 0018 마이그레이션 전부터 엔진이 있던 서버는 켜짐으로 옮겨졌다.
 
@@ -115,9 +115,18 @@ dbactl conf policy set db-dev-03 --off                    # prod를 끄려면 ad
 dbactl conf policy apply --hosts db-a,db-b --from db-prod-01   # 한 서버 정책을 여러 서버에
 dbactl conf backup run db-prod-01 --note "my.cnf 손보기 전"   # 수동 conf 백업 (Job)
 dbactl conf backup list | show <id> | delete <id>             # 삭제: prod는 admin
+dbactl conf policy set db-prod-01 --skip datadog-agent        # 이 패키지 파일은 빼기 (prod는 admin)
+dbactl conf policy set db-prod-01 --extra-path /etc/logrotate.d/mysql --extra-key dsn   # 추가 경로·가릴 키 (주면 통째로 바꾼다)
 ```
 
-켜져 있으면 agent가 엔진 설정 파일을 정책 주기(기본 5분)마다 비교해, 바뀌면 사본을 S3 `backups/<env>/<host>/<engine>/config/<파일>/`에 남기고 controller에 알린다(DESIGN 8.2). 이름에 `password`가 들어간 옵션의 값은 `***`로 가린 뒤 올린다. 비밀번호만 바뀐 것은 변경으로 치지 않는다.
+대상은 엔진 파일(my.cnf·mongod.conf)과 **설치된 패키지의 conf 파일**(exporter, datadog, dba-agent, prometheus, alertmanager, grafana; conf-backup-redesign 3.1), 서버별 추가 경로다. 추가 경로는 `/etc/` 아래만 받고 비밀 파일(키·인증서·secrets 디렉터리 등)은 거부한다. 형식은 경로로 정해지며(ini·yaml·env·text), text 파일은 값을 가리지 않으니 비밀이 있는 파일은 넣지 않는다.
+
+```bash
+dbactl conf files --host db-prod-01      # 이 서버에서 보관 중인 파일 (패키지, 경로, 사본 수, 마지막 변경)
+dbactl conf history --host db-prod-01 --path /etc/mysqld-exporter/my.cnf     # 엔진 파일이 아니면 --path
+```
+
+켜져 있으면 agent가 엔진 설정 파일을 정책 주기(기본 5분)마다 비교해, 바뀌면 사본을 S3 `backups/<env>/<host>/<engine>/config/<파일>/`에 남기고 controller에 알린다(DESIGN 8.2). 이름에 `password`가 들어간 옵션의 값은 `***`로 가린 뒤 올린다(엔진 파일 기준. 그 밖의 파일은 `conf/<패키지>/<경로>/`에 남고, 기본으로 `password`·`secret`·`token`·`api_key`와 정책의 추가 키를 가린다). 비밀번호만 바뀐 것은 변경으로 치지 않는다.
 
 ```bash
 dbactl conf history --host db-prod-01 --engine mysql   # 옛 이름 config도 된다

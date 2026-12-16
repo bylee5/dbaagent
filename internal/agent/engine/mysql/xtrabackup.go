@@ -228,6 +228,9 @@ func (h Backup) doPhysical(ctx context.Context, p api.BackupParams, m *api.Manif
 	if h.Config != nil {
 		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
 	}
+	if h.ConfSet != nil {
+		m.ConfSet = h.ConfSet(ctx)
+	}
 	if mirror != nil {
 		prog("copying the backup to "+mirror.Copy.Name(), 0.95)
 	}

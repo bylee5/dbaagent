@@ -20,8 +20,8 @@ as_alice "dbactl pkg versions --host db1 --repo mysql84"
 step "conf backup on (docs/conf-backup-redesign.md 5): new servers start off"
 as_alice "dbactl conf policy show db1" | grep -E ' no '
 as_alice "dbactl conf policy set db1 --on"
-for _ in $(seq 90); do journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true' && break; sleep 1; done
-journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true'
+for _ in $(seq 90); do journalctl -u dba-agent --no-pager | grep -q '"msg":"conf policy".*"enabled":true' && break; sleep 1; done
+journalctl -u dba-agent --no-pager | grep -q '"msg":"conf policy".*"enabled":true'
 
 step "install mysql 8.4.13"
 as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mysql\",\"repo\":\"mysql84\",\"version\":\"8.4.13\"}' --wait" | tee /tmp/job.out | grep -E '^(state|result|message)|progress' || true
@@ -74,6 +74,8 @@ hist
 prev=$(hist | tail -1 | awk '{print $1}')
 printf '\n[mysqld]\nmax_connections = 321\n[mysqldump]\npassword = e2e-secret\n' >> /etc/mysql/my.cnf
 wait_for "manual change" "hist | tail -1 | grep -qE ' modified +hand '"
+# current.json is overwritten in place: the lab's S3 (SeaweedFS) has served the old one for a moment
+wait_for "current.json of the change" "as_alice 'dbactl conf show --host db1 --engine mysql' | grep -q '^max_connections = 321$'"
 hist
 as_alice "dbactl conf diff --host db1 --engine mysql $prev" | tee /tmp/diff.out
 grep -qE '^[+~] \[mysqld\] max_connections = (.* → )?321$' /tmp/diff.out
@@ -93,10 +95,23 @@ as_alice "dbactl conf history --host db1 --engine mysql" | grep -q "manual $cb"
 as_alice "dbactl conf backup delete $cb"
 if as_alice "dbactl conf backup list --host db1" | grep -q "$cb"; then echo "deleted conf backup still listed"; exit 1; fi
 
+step "conf files of the installed packages (conf-backup-redesign 2단계): the exporter's my.cnf is kept masked"
+wait_for "exporter my.cnf copied" "as_alice 'dbactl conf files --host db1' | grep -q '/etc/mysqld-exporter/my.cnf'"
+as_alice "dbactl conf files --host db1" | tee /tmp/files.out
+grep -q 'mysqld-exporter' /tmp/files.out
+as_alice "dbactl conf show --host db1 --path /etc/mysqld-exporter/my.cnf" > /tmp/xshow.out
+grep -Eq '^password *= *\*\*\*' /tmp/xshow.out
+if grep -Eq '^password *= *[^* ]' /tmp/xshow.out; then echo "exporter password in the copy"; exit 1; fi
+
+step "PITR on (backup-redesign 7): binlog shipping is off until the server's settings turn it on"
+as_alice "dbactl backup policy set --env dev --host db1 --disabled --pitr"
+for _ in $(seq 90); do grep -q '"pitr":true' /var/lib/dba-agent/backup-policy-mysql.json 2>/dev/null && break; sleep 1; done
+grep -q '"pitr":true' /var/lib/dba-agent/backup-policy-mysql.json   # the agent fetches the settings every minute
+
 step "backup (mysqlsh → S3, manifest last)"
 q "INSERT INTO app.t VALUES (3,'c')"
 q "CREATE USER 'app'@'%' IDENTIFIED BY 'app-pw-1'; GRANT SELECT ON app.* TO 'app'@'%'"
-as_alice "dbactl backup run --host db1 --wait" | tee /tmp/backup.out
+as_alice "dbactl backup run --host db1 --note lab --wait" | tee /tmp/backup.out
 id=$(awk '/^backup /{sub(":", "", $2); print $2}' /tmp/backup.out)
 [ -n "$id" ]
 wait_for "backup record" "as_alice 'dbactl backup list --host db1' | grep -q \"^$id .* ok \""
@@ -109,7 +124,7 @@ grep -q '"config_key": "backups/dev/db1/mysql/config/my.cnf/history/' /tmp/b.jso
 [ "$(as_alice "dbactl conf show --host db1 --engine mysql --backup $id" | head -1)" = "$(as_alice "dbactl conf show --host db1 --engine mysql" | head -1)" ]
 
 step "an inconsistent dump is allowed in dev and recorded as such"
-as_alice "dbactl backup run --host db1 --inconsistent --threads 2 --wait"
+as_alice "dbactl backup run --host db1 --note lab --inconsistent --threads 2 --wait"
 
 step "binlog shipping: a rotated file reaches the bucket whole"
 q "INSERT INTO app.t VALUES (4,'d')"
@@ -155,30 +170,30 @@ q "DROP TABLE app.t"
 as_alice "dbactl restore run --host db1 --backup $id --mode partial --include app.t --wait"
 [ "$(q 'SELECT GROUP_CONCAT(id ORDER BY id) FROM app.t')" = "1,2,3" ]
 
-step "backup policy: env default, host override, the agent fetches it"
-as_alice "dbactl backup policy show db1" | tee /tmp/p.out
-grep -q '(default)' /tmp/p.out
-as_alice "dbactl backup policy set --env dev --cron '0 4 * * *' --keep-daily 5"
-as_alice "dbactl backup policy set --env dev --host db1 --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+step "backup policy: per server (no env default), the agent fetches it"
+as_alice "dbactl backup policy show db1"
+as_alice "dbactl backup policy set --env dev --host db1 --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0 --pitr"
 as_alice "dbactl backup policy list --env dev"
 for _ in $(seq 90); do grep -q '\*/2' /var/lib/dba-agent/backup-policy-mysql.json 2>/dev/null && break; sleep 1; done
 grep '\*/2' /var/lib/dba-agent/backup-policy-mysql.json   # the agent fetches the policy every minute
 
-step "the agent's own schedule takes a backup (D5)"
-n0=$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)
-for _ in $(seq 240); do
-  [ "$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)" -gt "$n0" ] && break; sleep 1
-done
-as_alice "dbactl backup list --host db1" | grep '(schedule)'
+step "the agent's own schedule takes backups (D5): two, so retention has one to delete"
+sched() { as_alice "dbactl backup list --host db1 --status ok" | awk '$5=="auto"' | wc -l; }
+for _ in $(seq 480); do [ "$(sched)" -ge 2 ] && break; sleep 1; done
+[ "$(sched)" -ge 2 ]
+as_alice "dbactl backup list --host db1" | grep ' auto '
 curl -sf localhost:9900/metrics | grep -E '^dba_backup_(last_success_timestamp_seconds|bytes|duration_seconds)'
-as_alice "dbactl backup policy set --env dev --host db1 --disabled --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+as_alice "dbactl backup policy set --env dev --host db1 --disabled --pitr --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
 
-step "retention: keep-daily 1 keeps only the newest backup"
+step "retention: keep-daily 1 keeps only the newest automatic backup; manual backups stay"
 as_alice "dbactl backup retention" | tee /tmp/ret.out
 grep -qE '^deleted [1-9][0-9]* backup' /tmp/ret.out
-[ "$(as_alice "dbactl backup list --host db1 --status ok" | tail -n +2 | wc -l)" = 1 ]
+[ "$(sched)" = 1 ]
 as_alice "dbactl backup list --host db1"
+curl -sf -o /dev/null "http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/full/$id/manifest.json"   # manual: no retention
+
+step "a manual backup is deleted by hand"
+as_alice "dbactl backup delete $id"
 if curl -sf -o /dev/null "http://minio:8888/buckets/dba-backups/backups/dev/db1/mysql/full/$id/manifest.json"; then echo "manifest of $id still there"; exit 1; fi
-as_alice "dbactl backup retention"   # nothing left to delete
 
 echo; echo "mysql: OK"

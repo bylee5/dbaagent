@@ -1,6 +1,6 @@
 # conf 백업 재설계 (설정 이력 → conf 백업)
 
-- 상태: v0.2 결정 확정 (2026-12-15). 15장: D1은 **기본 꺼짐**으로 정했고, 나머지는 제안을 채택했다. **1단계 구현됨 (2026-12-16, DESIGN v0.5.29).** 구현과 다른 점은 14.1.
+- 상태: v0.2 결정 확정 (2026-12-15). 15장: D1은 **기본 꺼짐**으로 정했고, 나머지는 제안을 채택했다. **1단계 구현됨 (2026-12-16, DESIGN v0.5.29). 2단계 구현됨 (2026-12-16, DESIGN v0.5.31).** 구현과 다른 점은 14.1·14.2. 메뉴 이름은 **파일**이다(10.1).
 - 관련: DESIGN 8.2(엔진 설정 파일 이력, M6), [backup-redesign.md](backup-redesign.md)(백업 종류·서버별 설정·저장 위치를 같은 틀로 맞춘다), [webui.md](webui.md) 6.5, [server-edit.md](server-edit.md)(change), [package-view.md](package-view.md)
 
 ## 1. 지금 문제
@@ -190,7 +190,7 @@ agent가 사본을 남길 때마다 outbox로 controller에 보고하고(지금 
 
 ### 10.1 메뉴
 
-- 상단 탭 이름: `conf 백업` (완료). URL `/config`는 바꾸지 않는다(공유된 링크 유지).
+- 상단 탭 이름: `파일`(2026-12-16, `conf 백업`에서 다시 바꿈). 기능 이름은 conf 백업 그대로다. URL `/config`는 바꾸지 않는다(공유된 링크 유지).
 - 백업 재설계의 메뉴(백업, 복구, 스토리지, 일정)와 나란히 둔다.
 
 ### 10.2 conf 백업 화면
@@ -270,6 +270,20 @@ DESIGN의 2차 `config_apply`를 conf 복원으로 당긴다. 백업에 복구�
 - Slack: 손 수정(Job id 없음, `initial` 제외)만 보낸다. 수준은 정책 `notify`(기본: prod warning·그 밖 info, `off`·`info`·`warning`). Job 변경은 감사 로그만 남는다.
 - 권한: 정책 바꾸기 operator, prod에서 끄기는 admin. 수동 conf 백업 operator, 삭제는 dev·stg operator·prod admin.
 - API: `GET /v1/agents/{id}/conf-policy`(agent), `GET·PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET·POST /v1/conf/backups`, `GET·DELETE /v1/conf/backups/{id}`. `POST /v1/jobs`로 `conf_backup`을 만들 수 없다.
+
+### 14.2 2단계 구현 메모 (설계와 다른 점)
+
+- **파일 식별은 절대 경로다.** 상태·`conf_copies`·화면·API(`--path`, `?path=`) 모두 경로로 찾는다. 엔진 파일은 `--engine`으로도 찾는다.
+- **엔진 파일(my.cnf·mongod.conf)은 옛 S3 경로를 그대로 쓴다**(`<engine>/config/<file>/`). 옛 사본·`current.json`·옛 감시 상태를 옮기지 않으려는 것이다. 그 밖의 파일은 `conf/<package>/<path의 /를 %2F로>/history/`이고, 추가 경로는 패키지 `_extra`다.
+- **엔진 파일은 `password`만 가린다**(옛 sha가 그대로 이어지게). 카탈로그 항목은 자기 비밀 조각을 두고, 기본은 `password`·`secret`·`token`·`api_key`다. env 파일은 URI 안의 비밀번호도 가린다. **text 파일은 가리지 않고**, 옵션 비교 없이 줄 diff만 보여 준다(화면·`conf diff`에 안내).
+- **추가 경로는 `/etc/` 아래만** 받는다. 비밀 디렉터리, `.key`·`.pem`·`.p12`, keyfile, vault, alertmanager의 `*.url`, `*.token`은 거부한다. 심볼릭 링크는 엔진 파일이 아니면 읽지 않는다. 서버당 200개·파일당 1 MiB까지.
+- **정책 항목 셋을 더했다**: `off`(이 패키지는 빼기; prod에서 더하기는 admin), `extra_paths`, `extra_keys`(이 서버만 더 가릴 키 조각). 각 50개까지. `dbactl conf policy set --skip --extra-path --extra-key`(주면 통째로 바꾼다). `--from`은 다섯 항목과 `off`·`extra_keys`를 복사하고, 추가 경로는 `--with-paths`를 줄 때만 복사한다(서버마다 다른 경우가 많아서).
+- **Job 귀속**: jobrunner가 모든 Job 앞뒤에 그 Job이 건드리는 패키지(엔진, exporter, tool, dba-agent)를 묶어 두고, 끝나면 그 패키지 파일을 한 번 더 비교해 Job id를 붙인다. change 단계별 귀속은 그 단계 Job으로 된다.
+- **Slack 묶기**: 손 수정은 서버별로 1분 모아 한 번 보낸다("N conf files changed by hand" + 파일 목록).
+- **DB 백업 `conf_set`**: manifest에 엔진과 그 exporter 패키지 파일의 사본 키를 남긴다. 정책이 켜져 있으면 지금 자동 사본을 가리키고, 꺼져 있으면 `backup` 사본을 새로 쓴다. 보존은 살아 있는 DB 백업의 `conf_set`이 가리키는 사본을 지우지 않는다. `conf show --backup`은 경로로 찾는다.
+- **파일 목록은 사본 기록으로 만든다.** agent가 감시 대상 목록을 따로 보고하지 않는다. 사본이 하나도 없는 파일은 목록에 없고, 엔진은 인벤토리에 있으면 사본이 없어도 보인다. 사라진 파일은 `deleted`로 한 번 기록한다.
+- 위치는 아직 S3뿐이다(로컬은 3단계). "변경 전 conf 백업" 체크박스는 여전히 미룬다.
+- API: `GET /v1/conf/files?host=`, `conf history·show·diff`에 `path`. CLI: `dbactl conf files --host`, `--path`.
 
 ## 15. 결정
 

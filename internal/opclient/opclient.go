@@ -314,6 +314,7 @@ func (c *Client) RunRetention(ctx context.Context) (api.RetentionResult, error) 
 // ConfigQuery names a host's configuration file and a copy of it (DESIGN 8.2).
 type ConfigQuery struct {
 	Host, Engine string
+	Path         string // a file by its path (any package); else Engine names the engine's file
 	Since        string // history: RFC 3339
 	At, Backup   string // show: a time or a backup id; both empty for the current copy
 	From, To     string // diff: times; To empty for the current copy
@@ -322,7 +323,7 @@ type ConfigQuery struct {
 
 func (q ConfigQuery) values() string {
 	v := url.Values{}
-	for k, s := range map[string]string{"host": q.Host, "engine": q.Engine, "since": q.Since, "at": q.At,
+	for k, s := range map[string]string{"host": q.Host, "engine": q.Engine, "path": q.Path, "since": q.Since, "at": q.At,
 		"backup": q.Backup, "from": q.From, "to": q.To} {
 		if s != "" {
 			v.Set(k, s)
@@ -353,6 +354,12 @@ func (c *Client) ConfigDiff(ctx context.Context, q ConfigQuery) (api.ConfigDiff,
 }
 
 // ---------- conf backup (docs/conf-backup-redesign.md) ----------
+
+// ListConfFiles lists the files of a host the controller has copies of.
+func (c *Client) ListConfFiles(ctx context.Context, host string) ([]api.ConfFile, error) {
+	var out []api.ConfFile
+	return out, c.do(ctx, http.MethodGet, "/v1/conf/files?host="+url.QueryEscape(host), nil, &out)
+}
 
 // ListConfPolicies lists every server's conf policy ("" host for all).
 func (c *Client) ListConfPolicies(ctx context.Context, host string) ([]api.ConfPolicy, error) {

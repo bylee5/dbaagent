@@ -277,3 +277,7 @@ tr:target>*{background:var(--chip-bg)}
 .row-form .grow{flex:1 1 280px}
 .row-form .grow .input{width:100%}
 .row-form .err{flex-basis:100%;margin:0}
+
+/* conf backup: the selected server's files */
+.file-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.file-list .chip { text-decoration: none; }

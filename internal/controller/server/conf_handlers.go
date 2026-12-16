@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/catalog"
+	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
@@ -42,6 +44,26 @@ func validConfPolicy(p api.ConfPolicy) error {
 		return errors.New("keep_days must be 1..3650")
 	case p.KeepMin < 1 || p.KeepMin > 1000:
 		return errors.New("keep_min must be 1..1000")
+	case len(p.Off) > 50 || len(p.ExtraPaths) > 50 || len(p.ExtraKeys) > 50:
+		return errors.New("off, extra_paths and extra_keys hold at most 50 entries each")
+	}
+	for _, o := range p.Off {
+		if o == catalog.ExtraPackage || !confPackage(o) {
+			return fmt.Errorf("off: %q is not a package with conf files (%s)", o, strings.Join(catalog.ConfPackages(), ", "))
+		}
+	}
+	for _, x := range p.ExtraPaths {
+		if len(x) > 400 {
+			return fmt.Errorf("extra_paths: %.40s…: too long", x)
+		}
+		if why := configfile.Forbidden(x); why != "" {
+			return fmt.Errorf("extra_paths: %s: %s", x, why)
+		}
+	}
+	for _, k := range p.ExtraKeys {
+		if k == "" || len(k) > 64 || strings.ContainsAny(k, " \t\n=:") {
+			return fmt.Errorf("extra_keys: %q: a key fragment of 1..64 characters, no spaces, = or :", k)
+		}
 	}
 	switch p.Notify {
 	case api.ConfNotifyDefault, api.ConfNotifyOff, api.ConfNotifyInfo, api.ConfNotifyWarning:
@@ -52,8 +74,16 @@ func validConfPolicy(p api.ConfPolicy) error {
 
 // confPolicyRole is the role a policy change needs: operator, admin to turn it off in prod.
 func confPolicyRole(env api.Env, old, p api.ConfPolicy) api.Role {
-	if env == api.EnvProd && old.Enabled && !p.Enabled {
+	if env != api.EnvProd {
+		return api.RoleOperator
+	}
+	if old.Enabled && !p.Enabled {
 		return api.RoleAdmin
+	}
+	for _, o := range p.Off { // fewer files watched (docs/conf-backup-redesign.md 5.3)
+		if !slices.Contains(old.Off, o) {
+			return api.RoleAdmin
+		}
 	}
 	return api.RoleOperator
 }
@@ -154,7 +184,12 @@ func (s *Server) handlePutConfPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, got)
 }
 
-var confPolicyFields = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify"}
+// confPolicyFields are the fields an apply sets when it names none; off, extra_paths and
+// extra_keys replace the servers' lists only when named.
+var (
+	confPolicyFields    = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify"}
+	confPolicyAllFields = append(slices.Clone(confPolicyFields), "off", "extra_paths", "extra_keys")
+)
 
 // handleApplyConfPolicy: POST /v1/conf-policies/apply sets some fields on several servers. Every
 // server is checked first; nothing is stored unless all of them may be changed.
@@ -170,8 +205,8 @@ func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
 		fields = confPolicyFields
 	}
 	for _, f := range fields {
-		if !slices.Contains(confPolicyFields, f) {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("unknown field %q (fields: %s)", f, strings.Join(confPolicyFields, ", ")))
+		if !slices.Contains(confPolicyAllFields, f) {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("unknown field %q (fields: %s)", f, strings.Join(confPolicyAllFields, ", ")))
 			return
 		}
 	}
@@ -204,6 +239,12 @@ func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
 				p.KeepMin = req.Policy.KeepMin
 			case "notify":
 				p.Notify = req.Policy.Notify
+			case "off":
+				p.Off = req.Policy.Off
+			case "extra_paths":
+				p.ExtraPaths = req.Policy.ExtraPaths
+			case "extra_keys":
+				p.ExtraKeys = req.Policy.ExtraKeys
 			}
 		}
 		if err := validConfPolicy(p); err != nil {
@@ -394,4 +435,66 @@ func (s *Server) handleDeleteConfBackup(w http.ResponseWriter, r *http.Request) 
 	s.audit(ctx, o.User, "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note, "objects": len(keys)})
 	got, _ := s.store.GetConfSet(ctx, cs.ID)
 	writeJSON(w, http.StatusOK, got)
+}
+
+// handleListConfFiles: GET /v1/conf/files?host= lists the files of a host the controller has
+// copies of, engines' files first; an engine the host runs is listed even before its first
+// recorded copy (copies made before conf backup are not recorded).
+func (s *Server) handleListConfFiles(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a, err := s.store.GetAgentByHostname(ctx, r.URL.Query().Get("host"))
+	if err != nil || !opFrom(r).can(a.Env, api.RoleViewer) {
+		writeErr(w, http.StatusNotFound, "no agent registered for host "+r.URL.Query().Get("host"))
+		return
+	}
+	cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Live: true, All: true})
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	byPath := map[string]*api.ConfFile{}
+	var out []*api.ConfFile
+	for _, c := range cps { // newest first: the first copy of a path is its last
+		f := byPath[c.Path]
+		if f == nil {
+			pkg := c.Package
+			if pkg == "" {
+				pkg = c.Engine
+			}
+			f = &api.ConfFile{Package: pkg, Path: c.Path, Engine: c.Engine, Last: c.DetectedAt, Change: c.Change, Deleted: c.Change == api.ConfigDeleted}
+			byPath[c.Path] = f
+			out = append(out, f)
+		}
+		f.Copies++
+	}
+	if a.Inventory != nil {
+		for _, in := range a.Inventory.Instances {
+			found := false
+			for _, f := range out {
+				found = found || f.Engine == in.Engine
+			}
+			if !found && configfile.Name(in.Engine) != "" {
+				out = append(out, &api.ConfFile{Package: in.Engine, Engine: in.Engine})
+			}
+		}
+	}
+	rank := map[string]int{}
+	for i, p := range catalog.ConfPackages() {
+		rank[p] = i
+	}
+	rank[catalog.ExtraPackage] = len(rank)
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].Engine != "") != (out[j].Engine != "") {
+			return out[i].Engine != ""
+		}
+		if rank[out[i].Package] != rank[out[j].Package] {
+			return rank[out[i].Package] < rank[out[j].Package]
+		}
+		return out[i].Path < out[j].Path
+	})
+	res := make([]api.ConfFile, len(out))
+	for i, f := range out {
+		res[i] = *f
+	}
+	writeJSON(w, http.StatusOK, res)
 }

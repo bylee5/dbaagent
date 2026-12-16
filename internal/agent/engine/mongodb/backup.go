@@ -42,7 +42,10 @@ type Backup struct {
 	RecordCopy func(b api.Backup)
 	// Config checks the configuration file and returns its copy (DESIGN 8.2); nil: not recorded.
 	Config func(ctx context.Context) (sha256, key string)
-	Now    func() time.Time
+	// ConfSet returns the copies of the engine's and its exporter's conf files (docs/conf-backup-redesign.md
+	// 4.3); nil: not recorded.
+	ConfSet func(ctx context.Context) []api.ConfRef
+	Now     func() time.Time
 	// PartSize splits the archive (default 10 GiB, DESIGN 8: one S3 upload stays far below
 	// the 10000-part limit).
 	PartSize int64
@@ -278,6 +281,9 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	m.FinishedAt = h.now().UTC()
 	if h.Config != nil {
 		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
+	}
+	if h.ConfSet != nil {
+		m.ConfSet = h.ConfSet(ctx)
 	}
 	if mirror != nil {
 		prog("copying the backup to "+mirror.Copy.Name(), 0.95)

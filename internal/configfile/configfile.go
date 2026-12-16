@@ -4,18 +4,14 @@
 package configfile
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
-	"gopkg.in/yaml.v3"
 )
 
 // Engines and the one file watched for each.
@@ -44,92 +40,14 @@ func SHA256(content string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func secretKey(k string) bool { return strings.Contains(strings.ToLower(k), "password") }
-
 // Redact hides the value of every option whose name contains "password" (any case): in my.cnf
 // in every section, in mongod.conf the last element of the dotted path. The rest of the file is
 // kept as it is, comments included.
 func Redact(engine, content string) string {
-	switch engine {
-	case MySQL:
-		return redactCnf(content)
-	case MongoDB:
-		return redactYAML(content)
+	if f := EngineFormat(engine); f != "" {
+		return RedactAs(f, []string{"password"}, content)
 	}
 	return content
-}
-
-func redactCnf(content string) string {
-	var out strings.Builder
-	for _, line := range strings.SplitAfter(content, "\n") {
-		body := strings.TrimRight(line, "\r\n")
-		if k, _, ok := CnfLine(body); ok && secretKey(k) {
-			if i := strings.Index(body, "="); i >= 0 {
-				out.WriteString(body[:i+1] + " " + Masked + line[len(body):])
-				continue
-			}
-		}
-		out.WriteString(line)
-	}
-	return out.String()
-}
-
-// yamlSecretRE matches a block-style "key: value" line whose key holds "password".
-var yamlSecretRE = regexp.MustCompile(`(?i)^(\s*(?:-\s+)?["']?[A-Za-z0-9_.-]*password[A-Za-z0-9_.-]*["']?\s*:)(\s*)(\S.*)$`)
-
-func redactYAML(content string) string {
-	var out strings.Builder
-	for _, line := range strings.SplitAfter(content, "\n") {
-		body := strings.TrimRight(line, "\r\n")
-		if m := yamlSecretRE.FindStringSubmatch(body); m != nil && !strings.HasPrefix(strings.TrimSpace(m[3]), "#") {
-			out.WriteString(m[1] + ` "` + Masked + `"` + line[len(body):]) // quoted: a bare * starts an alias
-			continue
-		}
-		out.WriteString(line)
-	}
-	s := out.String()
-	// flow style ({bind: {queryPassword: x}}) or a value on the next line: the lines above do
-	// not see it, so mask the parsed document instead (formatting is lost, the secret too)
-	var doc yaml.Node
-	if yaml.Unmarshal([]byte(s), &doc) != nil {
-		return s // not YAML: mongod refuses it anyway; nothing parseable can be masked better
-	}
-	if !maskNode(&doc, false) {
-		return s
-	}
-	var b bytes.Buffer
-	enc := yaml.NewEncoder(&b)
-	enc.SetIndent(2)
-	if enc.Encode(&doc) != nil {
-		return s
-	}
-	return b.String()
-}
-
-// maskNode masks the unmasked secret scalars under n and reports whether it changed any.
-func maskNode(n *yaml.Node, secret bool) bool {
-	changed := false
-	switch n.Kind {
-	case yaml.DocumentNode, yaml.SequenceNode:
-		for _, c := range n.Content {
-			changed = maskNode(c, secret) || changed
-		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			changed = maskNode(n.Content[i+1], secret || secretKey(n.Content[i].Value)) || changed
-		}
-	case yaml.ScalarNode:
-		if secret && n.Value != Masked {
-			n.Value, n.Style, n.Tag = Masked, 0, "!!str"
-			return true
-		}
-	case yaml.AliasNode:
-		if secret {
-			n.Kind, n.Value, n.Alias, n.Tag = yaml.ScalarNode, Masked, nil, "!!str"
-			return true
-		}
-	}
-	return changed
 }
 
 // OptKey normalizes a my.cnf option name the way mysqld does: dashes and underscores are the same.
@@ -167,35 +85,19 @@ func CnfSection(line string) (string, bool) {
 	return "", false
 }
 
-// Options flattens a copy into comparable options: my.cnf "[section] key" (the last value wins,
-// like mysqld), mongod.conf the dotted path ("net.port"; lists as one JSON-like value).
+// Options flattens a copy of an engine's file into comparable options: my.cnf "[section] key"
+// (the last value wins, like mysqld), mongod.conf the dotted path ("net.port"; lists as one
+// JSON-like value).
 func Options(engine, content string) (map[string]string, error) {
-	switch engine {
-	case MySQL:
-		opts := map[string]string{}
-		sec := ""
-		sc := bufio.NewScanner(strings.NewReader(content))
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
-		for sc.Scan() {
-			if s, ok := CnfSection(sc.Text()); ok {
-				sec = s
-				continue
-			}
-			if k, v, ok := CnfLine(sc.Text()); ok {
-				opts["["+sec+"] "+k] = v
-			}
-		}
-		return opts, sc.Err()
-	case MongoDB:
-		var m any
-		if err := yaml.Unmarshal([]byte(content), &m); err != nil {
-			return nil, fmt.Errorf("mongod.conf: %w", err)
-		}
-		opts := map[string]string{}
-		flatten("", m, opts)
-		return opts, nil
+	f := EngineFormat(engine)
+	if f == "" {
+		return nil, fmt.Errorf("unknown engine %q", engine)
 	}
-	return nil, fmt.Errorf("unknown engine %q", engine)
+	opts, err := OptionsAs(f, content)
+	if err != nil && engine == MongoDB {
+		return nil, fmt.Errorf("mongod.conf: %w", err)
+	}
+	return opts, err
 }
 
 func flatten(prefix string, v any, out map[string]string) {

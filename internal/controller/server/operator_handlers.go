@@ -85,6 +85,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("GET /v1/conf-policies", s.handleListConfPolicies)
 	mux.HandleFunc("PUT /v1/conf-policies", s.handlePutConfPolicy)
 	mux.HandleFunc("POST /v1/conf-policies/apply", s.handleApplyConfPolicy)
+	mux.HandleFunc("GET /v1/conf/files", s.handleListConfFiles)
 	mux.HandleFunc("GET /v1/conf/backups", s.handleListConfBackups)
 	mux.HandleFunc("POST /v1/conf/backups", s.handleCreateConfBackup)
 	mux.HandleFunc("GET /v1/conf/backups/{id}", s.handleGetConfBackup)

@@ -14,24 +14,27 @@ func configCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:     "conf",
 		Aliases: []string{"config"},
-		Short:   "conf backup: copies of my.cnf and mongod.conf (docs/conf-backup-redesign.md)",
+		Short:   "conf backup: copies of the installed packages' conf files (docs/conf-backup-redesign.md)",
 		Long: `While a server's conf policy is on (off by default: conf policy set), its agent compares
-the engine's configuration file every few minutes and keeps a copy of every change in the
-backup bucket, with secrets (options named *password*) masked. A manual conf backup (conf
-backup run) copies the files now and stays until it is deleted. Times are UTC, written
-20261210T031500Z (or RFC 3339); a time means the copy in effect then. "config" is the old
-name of this command.`,
+the conf files of every installed package (my.cnf, mongod.conf, the exporters', datadog,
+agent.yaml, ...; conf files lists them) and the policy's extra paths every few minutes and
+keeps a copy of every change in the backup bucket, with secrets masked. A manual conf backup
+(conf backup run) copies the files now and stays until it is deleted. Name a file with
+--engine (the engine's server file) or --path. Times are UTC, written 20261210T031500Z (or
+RFC 3339); a time means the copy in effect then. "config" is the old name of this command.`,
 	}
 	var q opclient.ConfigQuery
 	flags := func(cmd *cobra.Command) {
 		cmd.Flags().StringVar(&q.Host, "host", "", "host")
-		cmd.Flags().StringVar(&q.Engine, "engine", "", "mysql or mongodb")
+		cmd.Flags().StringVar(&q.Engine, "engine", "", "the engine's server file: mysql or mongodb")
+		cmd.Flags().StringVar(&q.Path, "path", "", "a file by its absolute path (conf files lists them)")
 		_ = cmd.MarkFlagRequired("host")
-		_ = cmd.MarkFlagRequired("engine")
+		cmd.MarkFlagsOneRequired("engine", "path")
+		cmd.MarkFlagsMutuallyExclusive("engine", "path")
 	}
 
 	hist := &cobra.Command{
-		Use:   "history --host <host> --engine mysql|mongodb [--since <time>]",
+		Use:   "history --host <host> --engine mysql|mongodb | --path <file> [--since <time>]",
 		Short: "List the changes, oldest first",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if q.Since != "" {
@@ -72,7 +75,7 @@ name of this command.`,
 	hist.Flags().StringVar(&q.Since, "since", "", "only changes from this time on")
 
 	show := &cobra.Command{
-		Use:   "show --host <host> --engine mysql|mongodb [<time> | --backup <id>]",
+		Use:   "show --host <host> --engine mysql|mongodb | --path <file> [<time> | --backup <id>]",
 		Short: "Print a copy (default: the current one)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -103,7 +106,7 @@ name of this command.`,
 	show.Flags().StringVar(&q.Backup, "backup", "", "the copy this backup was taken with")
 
 	diff := &cobra.Command{
-		Use:   "diff --host <host> --engine mysql|mongodb <time-a> [<time-b>]",
+		Use:   "diff --host <host> --engine mysql|mongodb | --path <file> <time-a> [<time-b>]",
 		Short: "Compare two copies option by option (default <time-b>: the current copy)",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -145,7 +148,37 @@ name of this command.`,
 	flags(diff)
 	diff.Flags().BoolVar(&q.Unified, "unified", false, "line by line instead of option by option")
 
-	c.AddCommand(hist, show, diff, confPolicyCmd(), confBackupCmd())
+	var filesHost string
+	files := &cobra.Command{
+		Use:   "files --host <host>",
+		Short: "List the files of a server with copies, engines' first",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			fs, err := cl().ListConfFiles(cmd.Context(), filesHost)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(fs)
+			}
+			w := table()
+			fmt.Fprintln(w, "PACKAGE\tPATH\tCOPIES\tLAST\tCHANGE")
+			for _, f := range fs {
+				p, last := f.Path, "-"
+				if p == "" {
+					p = "(" + f.Engine + ", --engine " + f.Engine + ")"
+				}
+				if !f.Last.IsZero() {
+					last = f.Last.UTC().Format("20060102T150405Z")
+				}
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", f.Package, p, f.Copies, last, f.Change)
+			}
+			return w.Flush()
+		},
+	}
+	files.Flags().StringVar(&filesHost, "host", "", "host")
+	_ = files.MarkFlagRequired("host")
+
+	c.AddCommand(hist, show, diff, files, confPolicyCmd(), confBackupCmd())
 	return c
 }
 

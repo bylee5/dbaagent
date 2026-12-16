@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -94,19 +93,20 @@ func (h confBackupJob) Run(ctx context.Context, j api.Job, prog jobrunner.Progre
 		return nil, errors.New("no backup bucket in agent.yaml (backup.bucket): conf copies have nowhere to go")
 	}
 	var res api.ConfBackupResult
-	for _, engine := range h.w.Watched() {
-		prog("copy "+engine, 0)
-		ref, ok, err := h.w.Snapshot(ctx, engine, api.ConfManual, p.SetID)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", engine, err)
-		}
-		if ok {
-			res.Copies = append(res.Copies, api.ConfigEntry{Key: ref.Key, SHA256: ref.SHA256, Kind: api.ConfManual, SetID: p.SetID,
-				Change: api.ConfigCopied, JobID: j.ID, DetectedAt: time.Now().UTC()})
+	prog("copy the conf files", 0)
+	cs, err := h.w.Snapshots(ctx, nil, api.ConfManual, p.SetID)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cs {
+		res.Copies = append(res.Copies, api.ConfigEntry{Key: c.Ref.Key, SHA256: c.Ref.SHA256, Kind: api.ConfManual, SetID: p.SetID,
+			Change: api.ConfigCopied, JobID: j.ID, DetectedAt: time.Now().UTC(), Package: c.File.Package, Path: c.File.Path})
+		if res.Copies[len(res.Copies)-1].Package == "" {
+			res.Copies[len(res.Copies)-1].Package = c.File.Engine
 		}
 	}
 	if len(res.Copies) == 0 {
-		return nil, errors.New("no configuration file to copy on this host (no managed engine)")
+		return nil, errors.New("no configuration file to copy on this host (no package with conf files installed)")
 	}
 	return json.Marshal(res)
 }

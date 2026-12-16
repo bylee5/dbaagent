@@ -29,6 +29,7 @@ func (m *Mem) PutConfPolicy(_ context.Context, p api.ConfPolicy) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p.UpdatedAt, p.Builtin = p.UpdatedAt.UTC(), false
+	p.Off, p.ExtraPaths, p.ExtraKeys = clone(p.Off), clone(p.ExtraPaths), clone(p.ExtraKeys)
 	m.conf().policies[p.Hostname] = p
 	return nil
 }
@@ -73,7 +74,7 @@ func (m *Mem) ListConfCopies(_ context.Context, f ConfCopyFilter) ([]api.ConfCop
 	var out []api.ConfCopy
 	for _, c := range m.conf().copies {
 		if (f.Hostname != "" && c.Hostname != f.Hostname) || (f.SetID != "" && c.SetID != f.SetID) ||
-			(f.Kind != "" && c.Kind != f.Kind) || (f.Live && c.DeletedAt != nil) {
+			(f.Kind != "" && c.Kind != f.Kind) || (f.Live && c.DeletedAt != nil) || (f.Path != "" && c.Path != f.Path) {
 			continue
 		}
 		out = append(out, c)
@@ -84,7 +85,7 @@ func (m *Mem) ListConfCopies(_ context.Context, f ConfCopyFilter) ([]api.ConfCop
 		}
 		return out[i].Key > out[j].Key
 	})
-	if n := limitOf(f.Limit); len(out) > n {
+	if n := limitOf(f.Limit); len(out) > n && !f.All {
 		out = out[:n]
 	}
 	return out, nil
@@ -160,4 +161,11 @@ func (m *Mem) MarkConfSetDeleted(_ context.Context, id, by string, at time.Time)
 	cs.DeletedAt, cs.DeletedBy = &at, by
 	m.conf().sets[id] = cs
 	return nil
+}
+
+func clone(xs []string) []string {
+	if len(xs) == 0 {
+		return nil
+	}
+	return append([]string(nil), xs...)
 }

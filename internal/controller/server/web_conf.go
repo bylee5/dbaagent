@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/catalog"
 )
 
 // The conf backup page's manual and policy tabs and the server page's conf backup card
@@ -41,9 +42,10 @@ type confPolicyRow struct {
 }
 
 type confPolicyView struct {
-	Rows    []confPolicyRow
-	CanEdit bool
-	On, All int
+	Rows     []confPolicyRow
+	CanEdit  bool
+	On, All  int
+	Packages []string // the packages with conf files (catalog), for "off"
 }
 
 type confCard struct {
@@ -51,6 +53,7 @@ type confCard struct {
 	Custom  bool
 	Policy  string // "5분마다 · 400일, 파일마다 최소 10개 · 알림 기본"
 	Manual  int
+	Files   int // files with copies
 	Edit    string
 }
 
@@ -124,7 +127,7 @@ func (s *Server) confManualTab(r *http.Request, v *configView) {
 
 func (s *Server) confPolicyTab(r *http.Request, v *configView) {
 	o := opFrom(r)
-	pv := &confPolicyView{}
+	pv := &confPolicyView{Packages: catalog.ConfPackages()}
 	var ps []api.ConfPolicy
 	if err := s.apiGet(r, "/v1/conf-policies", &ps); err != nil {
 		v.Errors = append(v.Errors, err.Error())
@@ -160,6 +163,14 @@ func (s *Server) confCardOf(r *http.Request, a api.Agent, errs *[]string) *confC
 	var sets []api.ConfSet
 	if err := s.apiGet(r, "/v1/conf/backups?host="+url.QueryEscape(a.Hostname), &sets); err == nil {
 		c.Manual = len(sets)
+	}
+	var files []api.ConfFile
+	if err := s.apiGet(r, "/v1/conf/files?host="+url.QueryEscape(a.Hostname), &files); err == nil {
+		for _, f := range files {
+			if !f.Deleted {
+				c.Files++
+			}
+		}
 	}
 	return c
 }

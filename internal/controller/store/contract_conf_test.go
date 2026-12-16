@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,16 +17,20 @@ func TestContractConfPolicies(t *testing.T) {
 			t.Fatalf("unset: %v", err)
 		}
 		p := api.ConfPolicy{Env: api.EnvProd, Hostname: "db1", Enabled: true, IntervalMin: 10, KeepDays: 30, KeepMin: 3,
-			Notify: api.ConfNotifyOff, UpdatedBy: "alice", UpdatedAt: t0}
+			Notify: api.ConfNotifyOff, Off: []string{"datadog-agent"}, ExtraPaths: []string{"/etc/my.cnf.d/*.cnf"}, ExtraKeys: []string{"dsn"},
+			UpdatedBy: "alice", UpdatedAt: t0}
 		if err := s.PutConfPolicy(ctx, p); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.GetConfPolicy(ctx, "db1")
-		if err != nil || got != p {
+		if err != nil || !reflect.DeepEqual(got, p) {
 			t.Fatalf("get %+v %v", got, err)
 		}
-		p.Enabled = false
+		p.Enabled, p.Off, p.ExtraPaths, p.ExtraKeys = false, nil, nil, nil
 		_ = s.PutConfPolicy(ctx, p)
+		if got, _ := s.GetConfPolicy(ctx, "db1"); got.Off != nil || got.ExtraPaths != nil || got.ExtraKeys != nil {
+			t.Fatalf("cleared %+v", got)
+		}
 		_ = s.PutConfPolicy(ctx, api.ConfPolicy{Env: api.EnvDev, Hostname: "db0", IntervalMin: 5, KeepDays: 400, KeepMin: 10, UpdatedBy: "bob", UpdatedAt: t0})
 		list, err := s.ListConfPolicies(ctx)
 		if err != nil || len(list) != 2 || list[0].Hostname != "db0" || list[1].Enabled {
@@ -38,7 +43,7 @@ func TestContractConfCopiesAndSets(t *testing.T) {
 	forEach(t, func(t *testing.T, s Store) {
 		p := "backups/prod/db1/mysql/config/my.cnf/history/"
 		mk := func(key, kind, set string, at time.Time) api.ConfCopy {
-			return api.ConfCopy{Key: p + key, Env: api.EnvProd, Hostname: "db1", Engine: "mysql", Path: "/etc/mysql/my.cnf",
+			return api.ConfCopy{Key: p + key, Env: api.EnvProd, Hostname: "db1", Engine: "mysql", Package: "mysql", Path: "/etc/mysql/my.cnf",
 				Kind: kind, SetID: set, Change: api.ConfigModified, SHA256: "ab", DetectedAt: at}
 		}
 		for _, c := range []api.ConfCopy{mk("a.json", api.ConfAuto, "", t0), mk("b.json", api.ConfManual, "cb-1", t0.Add(time.Hour)),
@@ -60,12 +65,22 @@ func TestContractConfCopiesAndSets(t *testing.T) {
 		if got, _ := s.ListConfCopies(ctx, ConfCopyFilter{SetID: "cb-1"}); len(got) != 1 || got[0].Kind != api.ConfManual {
 			t.Fatalf("by set %+v", got)
 		}
+		ex := mk("e.json", api.ConfAuto, "", t0)
+		ex.Key, ex.Engine, ex.Package, ex.Path = "backups/prod/db1/conf/mysqld-exporter/etc%2Fmysqld-exporter%2Fmy.cnf/history/e.json", "", "mysqld-exporter", "/etc/mysqld-exporter/my.cnf"
+		_ = s.PutConfCopy(ctx, ex)
+		if got, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Path: ex.Path}); len(got) != 1 || got[0] != ex {
+			t.Fatalf("by path %+v", got)
+		}
+		if got, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Limit: 1, All: true}); len(got) != 4 {
+			t.Fatalf("all %+v", got)
+		}
+		_ = s.MarkConfCopiesDeleted(ctx, []string{ex.Key}, t0)
 		if err := s.MarkConfCopiesDeleted(ctx, []string{p + "a.json", "unknown"}, t0.Add(3*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		live, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Live: true})
 		all, _ := s.ListConfCopies(ctx, ConfCopyFilter{Hostname: "db1", Kind: api.ConfAuto})
-		if len(live) != 2 || len(all) != 2 || all[1].DeletedAt == nil || !all[1].DeletedAt.Equal(t0.Add(3*time.Hour)) {
+		if len(live) != 2 || len(all) != 3 || all[1].Key != p+"a.json" || all[1].DeletedAt == nil || !all[1].DeletedAt.Equal(t0.Add(3*time.Hour)) {
 			t.Fatalf("live %+v all %+v", live, all)
 		}
 

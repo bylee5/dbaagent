@@ -27,8 +27,8 @@ as_alice "dbactl pkg versions --host db1 --repo mongodb83"
 step "conf backup on (docs/conf-backup-redesign.md 5): new servers start off"
 as_alice "dbactl conf policy show db1" | grep -E ' no '
 as_alice "dbactl conf policy set db1 --on"
-for _ in $(seq 90); do journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true' && break; sleep 1; done
-journalctl -u dba-agent --no-pager | grep -q 'conf policy.*enabled=true'
+for _ in $(seq 90); do journalctl -u dba-agent --no-pager | grep -q '"msg":"conf policy".*"enabled":true' && break; sleep 1; done
+journalctl -u dba-agent --no-pager | grep -q '"msg":"conf policy".*"enabled":true'
 
 step "install mongodb 8.3.16"
 job '{"engine":"mongodb","repo":"mongodb83","version":"8.3.16","settings":{"replication.oplogSizeMB":"990"}}' install
@@ -85,10 +85,15 @@ wait_for "first copy of mongod.conf" "as_alice 'dbactl conf history --host db1 -
 as_alice "dbactl conf history --host db1 --engine mongodb"
 as_alice "dbactl conf show --host db1 --engine mongodb" | grep -q 'replSetName: rs0'
 
+step "PITR on (backup-redesign 7): oplog shipping is off until the server's settings turn it on"
+as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --disabled --pitr"
+for _ in $(seq 90); do grep -q '"pitr":true' /var/lib/dba-agent/backup-policy-mongodb.json 2>/dev/null && break; sleep 1; done
+grep -q '"pitr":true' /var/lib/dba-agent/backup-policy-mongodb.json   # the agent fetches the settings every minute
+
 step "backup (mongodump --archive --gzip --oplog → S3 parts, manifest last)"
 msh app --eval 'db.t.insertOne({_id: 3, v: "c"})' >/dev/null
 msh admin --eval 'db.createUser({user: "app", pwd: "app-pw-1", roles: [{role: "read", db: "app"}]})' >/dev/null
-as_alice "dbactl backup run --host db1 --engine mongodb --wait" | tee /tmp/backup.out
+as_alice "dbactl backup run --host db1 --engine mongodb --note lab --wait" | tee /tmp/backup.out
 id=$(awk '/^backup /{sub(":", "", $2); print $2}' /tmp/backup.out)
 [ -n "$id" ]
 wait_for "backup record" "as_alice 'dbactl backup list --host db1' | grep -q \"^$id .* mongodb .* ok \""
@@ -152,22 +157,20 @@ as_alice "dbactl restore run --host db1 --backup $id --mode partial --include ap
 [ "$(msh app --eval 'db.t.find().sort({_id: 1}).toArray().map(d => d._id).join(",")')" = "1,2,3" ]
 [ "$(msh app --eval 'db.u.countDocuments()')" = 1 ]   # other collections are left alone
 
-step "backup policy for mongodb: the agent's own schedule takes a backup (D5)"
-as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+step "backup policy for mongodb: the agent's own schedule takes backups (D5): two, so retention has one to delete"
+as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --cron '*/2 * * * *' --keep-daily 1 --keep-weekly 0 --keep-monthly 0 --pitr"
 for _ in $(seq 90); do grep -q '\*/2' /var/lib/dba-agent/backup-policy-mongodb.json 2>/dev/null && break; sleep 1; done
 grep '\*/2' /var/lib/dba-agent/backup-policy-mongodb.json   # the agent fetches the policy every minute
-n0=$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)
-for _ in $(seq 240); do
-  [ "$(as_alice "dbactl backup list --host db1 --status ok" | grep -c '(schedule)' || true)" -gt "$n0" ] && break; sleep 1
-done
-as_alice "dbactl backup list --host db1" | grep '(schedule)'
-as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --disabled --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
+sched() { as_alice "dbactl backup list --host db1 --status ok" | awk '$5=="auto"' | wc -l; }
+for _ in $(seq 480); do [ "$(sched)" -ge 2 ] && break; sleep 1; done
+[ "$(sched)" -ge 2 ]
+as_alice "dbactl backup policy set --env dev --host db1 --engine mongodb --disabled --pitr --keep-daily 1 --keep-weekly 0 --keep-monthly 0"
 
-step "retention: keep-daily 1 keeps the newest backup; oplog chunks stay binlog_days (1+)"
+step "retention: keep-daily 1 keeps the newest automatic backup; manual backups stay; oplog chunks stay binlog_days (1+)"
 as_alice "dbactl backup retention" | tee /tmp/ret.out
 grep -qE '^deleted [1-9][0-9]* backup' /tmp/ret.out
-[ "$(as_alice "dbactl backup list --host db1 --status ok" | tail -n +2 | wc -l)" = 1 ]
-if curl -sf -o /dev/null "$FILER/backups/dev/db1/mongodb/full/$id/manifest.json"; then echo "manifest of $id still there"; exit 1; fi
+[ "$(sched)" = 1 ]
+curl -sf -o /dev/null "$FILER/backups/dev/db1/mongodb/full/$id/manifest.json"   # manual: no retention
 [ -n "$(chunks "$rsid")" ] && [ -n "$(chunks "$rsid2")" ]
 
 echo; echo "mongodb: OK"

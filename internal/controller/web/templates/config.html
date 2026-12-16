@@ -1,21 +1,22 @@
-{{define "title"}}conf 백업{{end}}
+{{define "title"}}파일{{end}}
 {{define "content"}}{{with .Data}}
 {{if eq .Tab "manual"}}{{template "conf-manual" .}}{{else if eq .Tab "policy"}}{{template "conf-policy" .}}{{else}}
 <div class="split">
   <aside class="facets" aria-label="서버">
     <div class="fh">서버</div>
     <nav class="host-list">
-      {{range .Hosts}}<a href="/config?host={{.Host}}&engine={{.Engine}}"{{if .On}} class="on" aria-current="page"{{end}}><span class="mono">{{.Host}}</span> <span class="muted small">{{.Engine}} · {{.Env}}</span></a>{{else}}<span class="muted small">없음</span>{{end}}
+      {{range .Hosts}}<a href="/config?host={{.Host}}"{{if .On}} class="on" aria-current="page"{{end}}><span class="mono">{{.Host}}</span> <span class="muted small">{{.Env}}</span></a>{{else}}<span class="muted small">없음</span>{{end}}
     </nav>
   </aside>
   <main class="main">
     <div class="head-row">
-      <h1>conf 백업{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Engine}} · {{.File}}</span>{{end}}{{end}}</h1>
+      <h1>파일{{if .Host}} · <span class="mono">{{.Host}}</span> {{if .File}}<span class="chip">{{.Package}} · {{.File}}</span>{{end}}{{end}}</h1>
       {{template "conf-tabs" .}}
       {{if .LastChecked}}<span class="muted small">마지막 변경 감지 {{.LastChecked}}</span>{{end}}
       {{if .CanBackup}}<span class="bar-right"><a href="/config?tab=manual&host={{.Host}}#new" class="btn">지금 conf 백업…</a></span>{{end}}
     </div>
     {{with .Policy}}{{if not .Enabled}}<p class="warn-note small">이 서버는 conf 백업이 꺼져 있습니다. 파일이 바뀌어도 사본을 남기지 않습니다(수동 conf 백업과 백업 때 사본만 남음).{{if $.Data.CanPolicy}} <a href="/config?tab=policy&host={{.Hostname}}">켜기…</a>{{end}}</p>{{else}}<p class="muted small">자동 conf 백업 켬 · {{.IntervalMin}}분마다 비교 · {{.KeepDays}}일 보존, 파일마다 최소 {{.KeepMin}}개</p>{{end}}{{end}}
+    {{if .Files}}<nav class="file-list" aria-label="파일">{{range .Files}}<a href="{{.URL}}" class="chip{{if .On}} run{{end}}"{{if .On}} aria-current="page"{{end}} title="{{.Package}} · 사본 {{.Copies}}개"><span class="muted">{{.Package}}</span> <span class="mono">{{.Name}}</span>{{if .Deleted}} <span class="t-bad">삭제됨</span>{{end}}</a>{{end}}</nav>{{end}}
     {{if .Error}}<p class="err">{{.Error}}</p>{{else}}
     <div class="config-split">
       <div class="table-card scroll config-list">
@@ -46,6 +47,7 @@
           </div>
         </div>
         {{if $.Data.DiffError}}<p class="err">{{$.Data.DiffError}}</p>{{end}}
+        {{if $.Data.TextLines}}<p class="muted small">{{$.Data.TextLines}} · text 파일은 옵션 비교 없이 줄 단위로만 비교하고 값을 가리지 않습니다.</p>{{end}}
         {{if eq $.Data.View "options"}}
           <ul class="opts">
           {{range $.Data.Options}}
@@ -70,12 +72,12 @@
 {{end}}
 {{end}}{{end}}
 
-{{define "conf-tabs"}}<nav class="seg" aria-label="conf 백업 보기"><a href="/config{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "auto"}} primary{{end}}"{{if eq .Tab "auto"}} aria-current="page"{{end}}>자동</a><a href="/config?tab=manual" class="btn sm{{if eq .Tab "manual"}} primary{{end}}"{{if eq .Tab "manual"}} aria-current="page"{{end}}>수동</a><a href="/config?tab=policy" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>{{end}}
+{{define "conf-tabs"}}<nav class="seg" aria-label="파일 보기"><a href="/config{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "auto"}} primary{{end}}"{{if eq .Tab "auto"}} aria-current="page"{{end}}>자동</a><a href="/config?tab=manual" class="btn sm{{if eq .Tab "manual"}} primary{{end}}"{{if eq .Tab "manual"}} aria-current="page"{{end}}>수동</a><a href="/config?tab=policy" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>{{end}}
 
 {{define "conf-manual"}}{{$m := .Manual}}
 <main class="main">
   <div class="head-row">
-    <h1>conf 백업</h1>
+    <h1>파일</h1>
     {{template "conf-tabs" .}}
     <span class="muted small">수동 conf 백업은 서버의 설정 파일을 한 번에 복사해 직접 지울 때까지 남깁니다</span>
   </div>
@@ -127,7 +129,7 @@
 {{define "conf-policy"}}{{$p := .Policies}}
 <main class="main">
   <div class="head-row">
-    <h1>conf 백업</h1>
+    <h1>파일</h1>
     {{template "conf-tabs" .}}
     <span class="muted small">서버마다 하나 · 새 서버는 꺼짐 · prod에서 끄려면 admin · 켬 {{$p.On}} / {{$p.All}}대</span>
   </div>
@@ -136,7 +138,7 @@
     <section class="table-card scroll" aria-labelledby="cp-h">
       <div class="table-bar"><h2 id="cp-h">서버별 conf 백업 정책</h2></div>
       <table class="t">
-        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">conf 백업</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">손 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
+        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">conf 백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">손 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
         <tbody>
         {{range $p.Rows}}
           <tr{{if .Sel}} class="sel"{{end}}>
@@ -144,13 +146,14 @@
             <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <th scope="row"><a href="/config?host={{.Hostname}}" class="mono">{{.Hostname}}</a></th>
             <td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}</td>
+            <td class="small">설치된 패키지 전부{{if .Off}}<br><span class="muted">제외: {{join .Off ", "}}</span>{{end}}{{if .ExtraPaths}}<br><span class="muted" title="{{join .ExtraPaths ", "}}">추가 경로 {{len .ExtraPaths}}개</span>{{end}}{{if .ExtraKeys}}<br><span class="muted">가릴 키 +{{join .ExtraKeys ", "}}</span>{{end}}</td>
             <td>{{.IntervalMin}}분</td>
             <td>{{.KeepDays}}일 · 최소 {{.KeepMin}}개</td>
             <td>{{if eq .Notify "off"}}끔{{else if eq .Notify ""}}기본 <span class="muted small">{{if eq .Env "prod"}}warning{{else}}info{{end}}</span>{{else}}{{.Notify}}{{end}}</td>
             <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
           </tr>
         {{else}}
-          <tr><td colspan="8" class="empty">서버가 없습니다.</td></tr>
+          <tr><td colspan="9" class="empty">서버가 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -170,7 +173,15 @@
         <label class="field"><span>보존 일수 (1~3650)</span><input class="input" type="number" min="1" max="3650" name="keep_days" placeholder="바꾸지 않음"></label>
         <label class="field"><span>파일마다 최소 개수</span><input class="input" type="number" min="1" max="1000" name="keep_min" placeholder="바꾸지 않음"></label>
       </div>
-      <p class="warn-note small" data-conf-admin-off hidden>선택한 prod 서버를 끄려면 admin 역할이 필요합니다.</p>
+      <fieldset class="field"><legend>제외할 패키지 <select class="input sm" name="off_mode"><option value="">바꾸지 않음</option><option value="set">아래 것으로 바꿈</option></select></legend>
+        <div class="checks">{{range $p.Packages}}<label><input type="checkbox" name="off" value="{{.}}"> <span class="mono">{{.}}</span></label> {{end}}</div></fieldset>
+      <div class="row3">
+        <label class="field"><span>추가 경로 (/etc/ 아래, 한 줄에 하나, glob 가능) <select class="input sm" name="extra_paths_mode"><option value="">바꾸지 않음</option><option value="set">이것으로 바꿈</option></select></span>
+          <textarea class="input mono" name="extra_paths" rows="3" placeholder="/etc/my.cnf.d/*.cnf"></textarea></label>
+        <label class="field"><span>추가로 가릴 키 (쉼표로) <select class="input sm" name="extra_keys_mode"><option value="">바꾸지 않음</option><option value="set">이것으로 바꿈</option></select></span>
+          <input class="input mono" name="extra_keys" placeholder="dsn, private"></label>
+      </div>
+      <p class="warn-note small" data-conf-admin-off hidden>선택한 prod 서버를 끄거나 패키지를 제외하려면 admin 역할이 필요합니다.</p>
       <div><button class="btn primary">적용</button> <p class="err" data-form-error hidden></p></div>
     </section>
     {{end}}

@@ -10,10 +10,12 @@ import (
 // ConfCopyFilter narrows ListConfCopies. Zero values mean "any".
 type ConfCopyFilter struct {
 	Hostname string
+	Path     string
 	SetID    string
 	Kind     string
 	Live     bool // not deleted
 	Limit    int
+	All      bool // no limit (retention): Limit is ignored
 }
 
 // ConfSetFilter narrows ListConfSets. Zero values mean "any".

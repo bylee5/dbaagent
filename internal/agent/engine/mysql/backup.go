@@ -40,6 +40,9 @@ type Backup struct {
 	RecordCopy func(b api.Backup)
 	// Config checks the configuration file and returns its copy (DESIGN 8.2); nil: not recorded.
 	Config func(ctx context.Context) (sha256, key string)
+	// ConfSet returns the copies of the engine's and its exporter's conf files (docs/conf-backup-redesign.md
+	// 4.3); nil: not recorded.
+	ConfSet func(ctx context.Context) []api.ConfRef
 	// ShellHome is MYSQLSH_USER_CONFIG_HOME (mysqlsh writes its log and history there).
 	ShellHome string
 	Now       func() time.Time
@@ -302,6 +305,9 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	}
 	if h.Config != nil {
 		m.ConfigSHA256, m.ConfigKey = h.Config(ctx)
+	}
+	if h.ConfSet != nil {
+		m.ConfSet = h.ConfSet(ctx)
 	}
 	if mirror != nil {
 		prog("copying the backup to "+mirror.Copy.Name(), 0.95)

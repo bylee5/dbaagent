@@ -98,6 +98,7 @@ func startController(t *testing.T, opts ...func(*ctrlcfg.Config)) *env {
 	}
 	alerts := &recorder{}
 	srv.SetNotifier(alerts)
+	srv.SetConfNotifyWindow(0) // each conf change at once; batching has its own test
 	tlsCfg, err := srv.AgentTLSConfig()
 	if err != nil {
 		t.Fatal(err)

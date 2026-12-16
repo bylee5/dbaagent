@@ -87,6 +87,9 @@ type Runner struct {
 
 	// OnDone is called after a job's final state was reported (metrics, inventory refresh).
 	OnDone func(jobType string, state api.JobState)
+	// Around is called before a job's Run; the func it returns, when not nil, right after it
+	// (the conf backup attributes the changes found meanwhile to the job, DESIGN 8.2).
+	Around func(ctx context.Context, j api.Job) func()
 }
 
 func (r *Runner) done(jobType string, state api.JobState) {
@@ -265,7 +268,15 @@ func (r *Runner) phases(ctx context.Context, j api.Job) (result json.RawMessage,
 	if err := r.enter(ctx, j, api.JobRunning); err != nil {
 		return nil, err
 	}
-	if result, err = h.Run(ctx, j, progress); err != nil {
+	var after func()
+	if r.Around != nil {
+		after = r.Around(ctx, j)
+	}
+	result, err = h.Run(ctx, j, progress)
+	if after != nil {
+		after()
+	}
+	if err != nil {
 		return nil, err
 	}
 	if err := r.enter(ctx, j, api.JobPostcheck); err != nil {

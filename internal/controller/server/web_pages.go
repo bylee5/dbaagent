@@ -20,7 +20,7 @@ var webNav = []navItem{
 	{Href: "/backups", Label: "백업"},
 	{Href: "/restore", Label: "복구"},
 	{Href: "/storage", Label: "스토리지"},
-	{Href: "/config", Label: "conf 백업"},
+	{Href: "/config", Label: "파일"},
 	{Href: "/policies", Label: "정책·일정"},
 	{Href: "/audit", Label: "감사 로그"},
 }

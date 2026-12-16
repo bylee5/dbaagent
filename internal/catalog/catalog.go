@@ -39,6 +39,7 @@ var packages = map[string]string{
 	"datadog-agent":    "datadog-agent",
 	"prometheus":       "prometheus",
 	"grafana":          "grafana",
+	"alertmanager":     "alertmanager",
 }
 
 // Package returns the main package of a repository, or "" if unknown.
@@ -121,7 +122,7 @@ func ToolByPackage(name string) (Tool, bool) {
 var TrackedPackages = []string{
 	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup-84", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
-	"prometheus", "grafana", "dba-controller",
+	"prometheus", "alertmanager", "grafana", "dba-controller",
 }
 
 // BackedUp are the server packages D15 applies to: a build is installed only if a backup

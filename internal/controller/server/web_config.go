@@ -19,9 +19,16 @@ import (
 const configRows = 30
 
 type hostLink struct {
-	Host, Engine string
-	Env          api.Env
-	On           bool
+	Host string
+	Env  api.Env
+	On   bool
+}
+
+// fileLink is one file of the selected server.
+type fileLink struct {
+	api.ConfFile
+	URL, Name string
+	On        bool
 }
 
 type configRow struct {
@@ -35,7 +42,9 @@ type diffLine struct{ Text, Class string }
 
 type configView struct {
 	Hosts         []hostLink
+	Files         []fileLink
 	Host, Engine  string
+	Path, Package string
 	Env           api.Env
 	File          string
 	Rows          []configRow
@@ -45,6 +54,7 @@ type configView struct {
 	Content       string
 	View          string
 	DiffError     string
+	TextLines     string // a text file: no options, the line counts
 	Error         string
 	LastChecked   string
 	OptionsURL    string
@@ -63,7 +73,7 @@ type configView struct {
 
 func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), View: q.Get("view"), Tab: q.Get("tab")}
+	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), Path: q.Get("path"), View: q.Get("view"), Tab: q.Get("tab")}
 	switch v.Tab {
 	case "manual":
 		s.confManualTab(r, &v)
@@ -84,29 +94,58 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		if a.Inventory == nil {
 			continue
 		}
-		for _, in := range a.Inventory.Instances {
-			if configfile.Name(in.Engine) == "" {
-				continue
-			}
-			if v.Host == "" {
-				v.Host = a.Hostname
-			}
-			if a.Hostname == v.Host && v.Engine == "" {
-				v.Engine = in.Engine
-			}
-			if a.Hostname == v.Host {
-				v.Env = a.Env
-			}
-			v.Hosts = append(v.Hosts, hostLink{Host: a.Hostname, Engine: in.Engine, Env: a.Env,
-				On: a.Hostname == v.Host && in.Engine == v.Engine})
+		if v.Host == "" {
+			v.Host = a.Hostname
 		}
+		if a.Hostname == v.Host {
+			v.Env = a.Env
+		}
+		v.Hosts = append(v.Hosts, hostLink{Host: a.Hostname, Env: a.Env, On: a.Hostname == v.Host})
 	}
 	if v.Host == "" {
-		v.Error = "설정을 추적하는 서버가 없습니다."
+		v.Error = "conf 파일을 보관하는 서버가 없습니다."
 		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
 		return
 	}
-	v.File = configfile.Name(v.Engine)
+	// the server's files: the one asked for, else the first (an engine's)
+	var files []api.ConfFile
+	_ = s.apiGet(r, "/v1/conf/files?host="+url.QueryEscape(v.Host), &files)
+	for _, f := range files {
+		fl := fileLink{ConfFile: f, Name: f.Path}
+		if f.Engine != "" {
+			fl.URL = "/config?host=" + url.QueryEscape(v.Host) + "&engine=" + url.QueryEscape(f.Engine)
+			if fl.Name == "" {
+				fl.Name = configfile.Name(f.Engine)
+			}
+		} else {
+			fl.URL = "/config?host=" + url.QueryEscape(v.Host) + "&path=" + url.QueryEscape(f.Path)
+		}
+		if v.Engine == "" && v.Path == "" {
+			v.Engine, v.Path = f.Engine, f.Path
+			if f.Engine != "" {
+				v.Path = ""
+			}
+		}
+		fl.On = (v.Engine != "" && f.Engine == v.Engine) || (v.Engine == "" && v.Path != "" && f.Path == v.Path)
+		if fl.On {
+			v.Package, v.File = f.Package, fl.Name
+		}
+		v.Files = append(v.Files, fl)
+	}
+	if v.Engine == "" && v.Path == "" {
+		v.Error = "이 서버에는 아직 conf 사본이 없습니다."
+		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+		return
+	}
+	if v.File == "" {
+		v.File = v.Path
+		if v.Engine != "" {
+			v.File = configfile.Name(v.Engine)
+		}
+	}
+	if v.Package == "" {
+		v.Package = v.Engine
+	}
 	var pols []api.ConfPolicy
 	if err := s.apiGet(r, "/v1/conf-policies?host="+url.QueryEscape(v.Host), &pols); err == nil && len(pols) == 1 {
 		v.Policy = &pols[0]
@@ -114,6 +153,9 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		v.CanBackup = v.CanPolicy
 	}
 	base := "?host=" + url.QueryEscape(v.Host) + "&engine=" + url.QueryEscape(v.Engine)
+	if v.Engine == "" {
+		base = "?host=" + url.QueryEscape(v.Host) + "&path=" + url.QueryEscape(v.Path)
+	}
 	var hist []api.ConfigEntry
 	if err := s.apiGet(r, "/v1/config/history"+base, &hist); err != nil {
 		var ae *apiError
@@ -158,7 +200,7 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		case i == len(hist)-1 && v.HiddenEntries == 0:
 			row.Sum = "처음"
 		case i < len(hist)-1:
-			d := s.diffKeys(ctx, v.Engine, hist[i+1].Key, e.Key, false)
+			d := s.diffKeys(ctx, hist[i+1].Key, e.Key, false)
 			row.Sum = changeCounts(d)
 		}
 		v.Rows = append(v.Rows, row)
@@ -221,8 +263,8 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 			v.DiffError = err.Error()
 		}
 	default:
-		d := s.diffKeys(ctx, v.Engine, v.From.Key, v.To.Key, v.View == "diff")
-		v.Options, v.DiffError = d.Options, d.Error
+		d := s.diffKeys(ctx, v.From.Key, v.To.Key, v.View == "diff")
+		v.Options, v.DiffError, v.TextLines = d.Options, d.Error, d.Lines
 		for _, l := range strings.Split(strings.TrimRight(d.Unified, "\n"), "\n") {
 			cls := ""
 			switch {
@@ -246,6 +288,9 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 func changeCounts(d api.ConfigDiff) string {
 	if d.Error != "" {
 		return "?"
+	}
+	if d.Lines != "" {
+		return "줄 diff"
 	}
 	n := map[string]int{}
 	for _, o := range d.Options {

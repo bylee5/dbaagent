@@ -43,7 +43,8 @@ type Server struct {
 	storages  storageCache
 	// sourceGrants marks restore jobs whose first source read was audited
 	sourceGrants sync.Map
-	configSeen   sync.Map // config change keys already reported (DESIGN 8.2)
+	configSeen   sync.Map  // config change keys already reported (DESIGN 8.2)
+	confBatch    confBatch // conf changes by hand gathered for Slack
 	web          webState
 	pitr         pitrCache
 	autoSeen     autoState // automatic upgrade windows already looked at

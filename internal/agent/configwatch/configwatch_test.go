@@ -241,7 +241,7 @@ func TestSnapshot(t *testing.T) {
 	if _, ok, err := f.w.Snapshot(ctx, "mysql", api.ConfManual, "cb-2"); ok || err != nil {
 		t.Fatalf("unmanaged: %v %v", ok, err)
 	}
-	if got := f.w.Watched(); len(got) != 0 {
+	if got := f.w.Watched(context.Background()); len(got) != 0 {
 		t.Fatalf("watched %v", got)
 	}
 }

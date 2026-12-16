@@ -17,7 +17,7 @@ SECRETS=/etc/dba-agent/secrets/mysql.cnf
 q() { mysql --defaults-extra-file=$SECRETS -N -e "$1"; }
 job_ok() { grep -q '^state: *SUCCEEDED' /tmp/job.out || { cat /tmp/job.out; journalctl -u dba-agent -n 40 --no-pager; exit 1; }; }
 backup_now() { # backup_now : prints the id of a new backup of db1
-  as_alice "dbactl backup run --host db1 --wait" > /tmp/backup.out
+  as_alice "dbactl backup run --host db1 --note lab --wait" > /tmp/backup.out
   awk '/^backup /{sub(":", "", $2); print $2}' /tmp/backup.out
 }
 last_backup() { grep -o '"id":"[^"]*"' /var/lib/dba-agent/backup-last-mysql.json | head -1 | cut -d'"' -f4; }

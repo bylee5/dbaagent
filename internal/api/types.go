@@ -828,6 +828,9 @@ type Manifest struct {
 	// of its masked copy and the history key of that copy. Empty when not watched.
 	ConfigSHA256 string `json:"config_sha256,omitempty"`
 	ConfigKey    string `json:"config_key,omitempty"`
+	// ConfSet is every conf file of the engine and its exporter when the backup was taken
+	// (docs/conf-backup-redesign.md 4.3): retention keeps these copies while the backup lives.
+	ConfSet []ConfRef `json:"conf_set,omitempty"`
 	// Copies are where the backup is kept (docs/backup-redesign.md 8): the same objects under
 	// Prefix in each. Empty in older manifests: one copy in Bucket.
 	Copies []ManifestCopy `json:"copies,omitempty"`
@@ -1223,10 +1226,12 @@ const (
 // ConfigSnapshot is one copy of an engine's configuration file in the bucket:
 // backups/<env>/<host>/<engine>/config/<file>/history/<ts>-<sha8>.json and current.json.
 type ConfigSnapshot struct {
-	Engine     string    `json:"engine"`
+	Engine     string    `json:"engine"` // the engine whose server file this is; "" for other files
 	Path       string    `json:"path"`
-	SHA256     string    `json:"sha256"` // of Content; "" when deleted
-	Size       int64     `json:"size"`   // of the file on disk
+	Package    string    `json:"package,omitempty"` // "" in older copies: the engine
+	Format     string    `json:"format,omitempty"`  // ini, yaml, env, text; "" in older copies: the engine's
+	SHA256     string    `json:"sha256"`            // of Content; "" when deleted
+	Size       int64     `json:"size"`              // of the file on disk
 	Mode       string    `json:"mode"`
 	MTime      time.Time `json:"mtime"`
 	DetectedAt time.Time `json:"detected_at"`
@@ -1241,8 +1246,10 @@ type ConfigSnapshot struct {
 
 // ConfigChange is what the agent reports when a file changes (POST /v1/agents/{id}/config-changes).
 type ConfigChange struct {
-	Engine     string    `json:"engine"`
+	Engine     string    `json:"engine"` // "" for a file that is not an engine's server file
 	Path       string    `json:"path"`
+	Package    string    `json:"package,omitempty"` // catalog package, or "_extra"; "" from older agents: the engine
+	Format     string    `json:"format,omitempty"`
 	Change     string    `json:"change"`
 	OldKey     string    `json:"old_key,omitempty"` // the previous copy; "" for initial
 	NewKey     string    `json:"new_key"`
@@ -1262,6 +1269,27 @@ type ConfigEntry struct {
 	JobID      string    `json:"job_id,omitempty"`
 	Kind       string    `json:"kind,omitempty"`
 	SetID      string    `json:"set_id,omitempty"`
+	Package    string    `json:"package,omitempty"`
+	Path       string    `json:"path,omitempty"`
+}
+
+// ConfRef is one file's copy in a DB backup's conf set.
+type ConfRef struct {
+	Package string `json:"package"`
+	Path    string `json:"path"`
+	Key     string `json:"key"`
+	SHA256  string `json:"sha256"`
+}
+
+// ConfFile is a file whose copies a host has (GET /v1/conf/files).
+type ConfFile struct {
+	Package string    `json:"package"`
+	Path    string    `json:"path"`
+	Engine  string    `json:"engine,omitempty"`
+	Copies  int       `json:"copies"`
+	Last    time.Time `json:"last"`
+	Change  string    `json:"change"` // of the last copy
+	Deleted bool      `json:"deleted,omitempty"`
 }
 
 // ConfigDiff compares two copies.
@@ -1270,6 +1298,7 @@ type ConfigDiff struct {
 	To      ConfigEntry    `json:"to"`
 	Options []ConfigOption `json:"options"`           // option by option
 	Unified string         `json:"unified,omitempty"` // line by line, when asked
+	Lines   string         `json:"lines,omitempty"`   // a text file's line counts (no options)
 	Error   string         `json:"error,omitempty"`   // a copy could not be parsed: options are missing
 }
 
@@ -1299,16 +1328,21 @@ const (
 // ConfPolicy is a server's conf backup settings (docs/conf-backup-redesign.md 5). Off until
 // someone turns it on; servers that kept the history before the redesign were moved over on.
 type ConfPolicy struct {
-	Env         Env       `json:"env"`
-	Hostname    string    `json:"hostname"`
-	Enabled     bool      `json:"enabled"`
-	IntervalMin int       `json:"interval_min"` // how often the files are compared, 1..60
-	KeepDays    int       `json:"keep_days"`    // automatic copies older than this go...
-	KeepMin     int       `json:"keep_min"`     // ...except the newest KeepMin of each file
-	Notify      string    `json:"notify"`       // ConfNotify*
-	UpdatedBy   string    `json:"updated_by,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at,omitempty"`
-	Builtin     bool      `json:"builtin,omitempty"` // never set: the default
+	Env         Env    `json:"env"`
+	Hostname    string `json:"hostname"`
+	Enabled     bool   `json:"enabled"`
+	IntervalMin int    `json:"interval_min"` // how often the files are compared, 1..60
+	KeepDays    int    `json:"keep_days"`    // automatic copies older than this go...
+	KeepMin     int    `json:"keep_min"`     // ...except the newest KeepMin of each file
+	Notify      string `json:"notify"`       // ConfNotify*
+	// Off are the packages whose files are not watched (docs/conf-backup-redesign.md 5.1).
+	Off []string `json:"off,omitempty"`
+	// ExtraPaths are more files or globs under /etc/ (3.2); ExtraKeys more key fragments to mask.
+	ExtraPaths []string  `json:"extra_paths,omitempty"`
+	ExtraKeys  []string  `json:"extra_keys,omitempty"`
+	UpdatedBy  string    `json:"updated_by,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at,omitempty"`
+	Builtin    bool      `json:"builtin,omitempty"` // never set: the default
 }
 
 // DefaultConfPolicy is the policy of a server nobody has set: off.
@@ -1329,7 +1363,8 @@ type ConfCopy struct {
 	Key        string     `json:"key"`
 	Env        Env        `json:"env"`
 	Hostname   string     `json:"hostname"`
-	Engine     string     `json:"engine"`
+	Engine     string     `json:"engine"` // "" for a file that is not an engine's server file
+	Package    string     `json:"package"`
 	Path       string     `json:"path"`
 	Kind       string     `json:"kind"`
 	SetID      string     `json:"set_id,omitempty"`

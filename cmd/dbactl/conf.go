@@ -40,13 +40,13 @@ func confPolicyCmd() *cobra.Command {
 				return printJSON(ps)
 			}
 			w := table()
-			fmt.Fprintln(w, "ENV\tHOST\tENABLED\tEVERY\tKEEP\tNOTIFY\tUPDATED")
+			fmt.Fprintln(w, "ENV\tHOST\tENABLED\tFILES\tEVERY\tKEEP\tNOTIFY\tUPDATED")
 			for _, p := range ps {
 				upd := "-"
 				if !p.Builtin {
 					upd = p.UpdatedBy + " " + p.UpdatedAt.UTC().Format(time.RFC3339)
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%dm\t%dd, min %d\t%s\t%s\n", p.Env, p.Hostname, yesNo(p.Enabled), p.IntervalMin,
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%dm\t%dd, min %d\t%s\t%s\n", p.Env, p.Hostname, yesNo(p.Enabled), targetsText(p), p.IntervalMin,
 					p.KeepDays, p.KeepMin, notifyText(p.Notify), upd)
 			}
 			return w.Flush()
@@ -58,6 +58,8 @@ func confPolicyCmd() *cobra.Command {
 		every, days, keep int
 		notify, copyFrom  string
 		hostsCSV          string
+		skip, paths, keys []string
+		withPaths         bool
 	)
 	fields := func(cmd *cobra.Command) (api.ConfPolicy, []string, error) {
 		var p api.ConfPolicy
@@ -84,6 +86,15 @@ func confPolicyCmd() *cobra.Command {
 			}
 			p.Notify, fs = notify, append(fs, "notify")
 		}
+		if cmd.Flags().Changed("skip") {
+			p.Off, fs = nonEmpty(skip), append(fs, "off")
+		}
+		if cmd.Flags().Changed("extra-path") {
+			p.ExtraPaths, fs = nonEmpty(paths), append(fs, "extra_paths")
+		}
+		if cmd.Flags().Changed("extra-key") {
+			p.ExtraKeys, fs = nonEmpty(keys), append(fs, "extra_keys")
+		}
 		return p, fs, nil
 	}
 	setFlags := func(cmd *cobra.Command) {
@@ -93,6 +104,9 @@ func confPolicyCmd() *cobra.Command {
 		cmd.Flags().IntVar(&days, "keep-days", 400, "automatic copies older than this are deleted...")
 		cmd.Flags().IntVar(&keep, "keep-min", 10, "...except the newest this many of each file")
 		cmd.Flags().StringVar(&notify, "notify", "default", "Slack for a change by hand: default (warning in prod, info elsewhere), off, info, warning")
+		cmd.Flags().StringSliceVar(&skip, "skip", nil, `packages whose files are not watched (replaces the list; --skip "" clears it; admin in prod to add)`)
+		cmd.Flags().StringSliceVar(&paths, "extra-path", nil, `more files or globs under /etc/ (replaces the list; text files are not masked)`)
+		cmd.Flags().StringSliceVar(&keys, "extra-key", nil, "more key fragments whose values are masked (replaces the list)")
 	}
 
 	set := &cobra.Command{
@@ -105,7 +119,7 @@ func confPolicyCmd() *cobra.Command {
 				return err
 			}
 			if len(fs) == 0 {
-				return errors.New("nothing to change: give --on, --off, --every, --keep-days, --keep-min or --notify")
+				return errors.New("nothing to change: give --on, --off, --every, --keep-days, --keep-min, --notify, --skip, --extra-path or --extra-key")
 			}
 			got, err := cl().ApplyConfPolicy(cmd.Context(), api.ConfPolicyApply{Hosts: args, Policy: p, Fields: fs})
 			if err != nil {
@@ -150,6 +164,10 @@ func confPolicyCmd() *cobra.Command {
 					return fmt.Errorf("no server %s", copyFrom)
 				}
 				p = ps[0]
+				fs = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify", "off", "extra_keys"}
+				if withPaths {
+					fs = append(fs, "extra_paths")
+				}
 			} else if len(fs) == 0 {
 				return errors.New("nothing to change: give --from or a setting")
 			}
@@ -166,7 +184,8 @@ func confPolicyCmd() *cobra.Command {
 	}
 	setFlags(apply)
 	apply.Flags().StringVar(&hostsCSV, "hosts", "", "comma-separated servers")
-	apply.Flags().StringVar(&copyFrom, "from", "", "copy every setting of this server")
+	apply.Flags().StringVar(&copyFrom, "from", "", "copy every setting of this server but its extra paths")
+	apply.Flags().BoolVar(&withPaths, "with-paths", false, "with --from: its extra paths too")
 
 	c.AddCommand(show, set, apply)
 	return c
@@ -269,4 +288,26 @@ func confBackupCmd() *cobra.Command {
 
 	c.AddCommand(run, list, show, del)
 	return c
+}
+
+func nonEmpty(xs []string) []string {
+	var out []string
+	for _, x := range xs {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// targetsText sums up what a policy watches: all installed packages, minus some, plus paths.
+func targetsText(p api.ConfPolicy) string {
+	t := "all"
+	if len(p.Off) > 0 {
+		t += " -" + strings.Join(p.Off, ",-")
+	}
+	if len(p.ExtraPaths) > 0 {
+		t += fmt.Sprintf(" +%d path(s)", len(p.ExtraPaths))
+	}
+	return t
 }

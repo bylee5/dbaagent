@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -236,8 +237,14 @@ const retentionUser = "dba-controller"
 func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, backups []api.Backup, st *RetentionStats) error {
 	referenced := map[string]bool{}
 	for _, b := range backups {
-		if b.Status != api.BackupDeleted && b.Manifest.ConfigKey != "" {
+		if b.Status == api.BackupDeleted {
+			continue
+		}
+		if b.Manifest.ConfigKey != "" {
 			referenced[b.Manifest.ConfigKey] = true
+		}
+		for _, c := range b.Manifest.ConfSet {
+			referenced[c.Key] = true
 		}
 	}
 	agents, err := s.store.ListAgents(ctx)
@@ -253,10 +260,14 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		}
 		// what the controller knows of the host's copies: older copies are not recorded and
 		// are all automatic
-		cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Live: true})
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", a.Hostname, err))
-			continue
+		var cps []api.ConfCopy
+		for _, kind := range []string{api.ConfManual, api.ConfBackup} {
+			k, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Kind: kind, Live: true, All: true})
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", a.Hostname, err))
+				continue
+			}
+			cps = append(cps, k...)
 		}
 		special := map[string]bool{}
 		liveSet := map[string]bool{}
@@ -275,30 +286,42 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 			}
 		}
 		rule := retention.ConfigRule{Days: pol.KeepDays, Min: pol.KeepMin}
-		for _, engine := range []string{api.EngineMySQL, api.EngineMongoDB} {
-			prefix := configfile.Prefix(string(a.Env), a.Hostname, engine) + "history/"
+		// every file of the host: the engines' under their old prefixes, the others under conf/
+		files := map[string][]retention.Object{}
+		for _, prefix := range []string{configfile.Prefix(string(a.Env), a.Hostname, api.EngineMySQL),
+			configfile.Prefix(string(a.Env), a.Hostname, api.EngineMongoDB), configfile.HostConfPrefix(string(a.Env), a.Hostname)} {
 			objs, err := bucket.List(ctx, prefix)
 			if err != nil {
 				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
 				continue
 			}
-			ro := make([]retention.Object, len(objs))
-			for i, o := range objs {
-				ro[i] = retention.Object{Key: o.Key, LastModified: o.LastModified}
+			for _, o := range objs {
+				if !strings.Contains(o.Key, "/history/") {
+					continue // current.json stays
+				}
+				fp := configfile.PrefixOf(o.Key)
+				files[fp] = append(files[fp], retention.Object{Key: o.Key, LastModified: o.LastModified})
 			}
-			doomed := retention.ConfigHistory(ro, rule, s.now(), referenced, special)
+		}
+		prefixes := make([]string, 0, len(files))
+		for fp := range files {
+			prefixes = append(prefixes, fp)
+		}
+		sort.Strings(prefixes)
+		for _, fp := range prefixes {
+			doomed := retention.ConfigHistory(files[fp], rule, s.now(), referenced, special)
 			if len(doomed) == 0 {
 				continue
 			}
 			if err := bucket.Delete(ctx, doomed); err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+				errs = append(errs, fmt.Sprintf("%s: %v", fp, err))
 				continue
 			}
 			if err := s.store.MarkConfCopiesDeleted(ctx, doomed, s.now()); err != nil {
-				errs = append(errs, fmt.Sprintf("%s: %v", prefix, err))
+				errs = append(errs, fmt.Sprintf("%s: %v", fp, err))
 			}
 			st.ConfigObjects += len(doomed)
-			s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, map[string]any{"engine": engine, "deleted": len(doomed),
+			s.audit(ctx, "dba-controller", "retention.config", a.Hostname, a.Env, map[string]any{"prefix": fp, "deleted": len(doomed),
 				"keep_days": rule.Days, "keep_min": rule.Min, "first": doomed[0], "last": doomed[len(doomed)-1]})
 		}
 	}

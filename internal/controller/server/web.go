@@ -113,6 +113,7 @@ var webAPI = []string{
 	"GET /v1/conf-policies",
 	"PUT /v1/conf-policies",
 	"POST /v1/conf-policies/apply",
+	"GET /v1/conf/files",
 	"GET /v1/conf/backups",
 	"POST /v1/conf/backups",
 	"GET /v1/conf/backups/{id}",
@@ -567,6 +568,7 @@ func (l *ipLimiter) sweep(now time.Time) {
 var templateFuncs = template.FuncMap{
 	"since":      func(t time.Time) string { return humanSince(time.Since(t)) },
 	"when":       whenKST,
+	"join":       func(xs []string, sep string) string { return strings.Join(xs, sep) },
 	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"kst":        func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
 	"dur":        func(a, b time.Time) string { return longDur(b.Sub(a)) },

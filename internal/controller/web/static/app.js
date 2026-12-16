@@ -537,7 +537,8 @@ document.addEventListener('DOMContentLoaded', function () {
   function sync() {
     var n = picked().length, cnt = $('[data-conf-count]', pf), warn = $('[data-conf-admin-off]', pf);
     if (cnt) cnt.textContent = n + '대 선택';
-    if (warn) warn.hidden = !(pe.enabled && pe.enabled.value === 'off' && picked().some(function (c) { return c.hasAttribute('data-admin-off'); }));
+    var less = (pe.enabled && pe.enabled.value === 'off') || (pe.off_mode && pe.off_mode.value === 'set' && $$('input[name=off]:checked', pf).length > 0);
+    if (warn) warn.hidden = !(less && picked().some(function (c) { return c.hasAttribute('data-admin-off'); }));
   }
   if (all) all.addEventListener('change', function () {
     $$('input[name=hosts]', pf).forEach(function (c) { c.checked = all.checked; });
@@ -556,6 +557,18 @@ document.addEventListener('DOMContentLoaded', function () {
       if (pe[n].value !== '') { pol[n] = parseInt(pe[n].value, 10) || 0; fields.push(n); }
     });
     if (pe.notify.value !== '-') { pol.notify = pe.notify.value; fields.push('notify'); }
+    if (pe.off_mode && pe.off_mode.value === 'set') {
+      pol.off = $$('input[name=off]:checked', pf).map(function (c) { return c.value; }); fields.push('off');
+    }
+    if (pe.extra_paths_mode && pe.extra_paths_mode.value === 'set') {
+      pol.extra_paths = pe.extra_paths.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean); fields.push('extra_paths');
+      // text files: no keys to mask (docs/conf-backup-redesign.md 3.2)
+      var text = pol.extra_paths.filter(function (p) { return !/\.(cnf|ini|ya?ml|env)$/.test(p) && p.indexOf('/etc/sysconfig/') !== 0; });
+      if (text.length && !confirm('text 형식 파일은 값을 가리지 않고 그대로 보관합니다:\n' + text.join('\n') + '\n비밀이 없는 파일만 넣으세요. 계속할까요?')) return;
+    }
+    if (pe.extra_keys_mode && pe.extra_keys_mode.value === 'set') {
+      pol.extra_keys = pe.extra_keys.value.split(',').map(function (k) { return k.trim(); }).filter(Boolean); fields.push('extra_keys');
+    }
     if (!fields.length) { showErr(perr, '바꿀 항목을 고르세요'); return; }
     if (pol.enabled === false && !confirm(hosts.length + '대의 conf 백업을 끌까요? 이후 파일 변경은 사본을 남기지 않습니다.')) return;
     api('POST', '/v1/conf-policies/apply', { hosts: hosts, policy: pol, fields: fields }).then(function () {

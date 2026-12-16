@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,21 +14,44 @@ import (
 
 // ---------- conf backup (docs/conf-backup-redesign.md) ----------
 
-const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, updated_by, updated_at"
+const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, updated_by, updated_at"
 
 func scanConfPolicy(sc scanner) (api.ConfPolicy, error) {
 	var p api.ConfPolicy
-	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &p.UpdatedBy, &p.UpdatedAt)
+	var off, paths, keys sql.NullString
+	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &off, &paths, &keys, &p.UpdatedBy, &p.UpdatedAt)
 	p.UpdatedAt = p.UpdatedAt.UTC()
+	p.Off, p.ExtraPaths, p.ExtraKeys = strList(off), strList(paths), strList(keys)
 	return p, err
 }
 
+// strList and listStr keep a string list as a JSON array; an empty list is NULL.
+func strList(v sql.NullString) []string {
+	var out []string
+	if v.Valid && v.String != "" {
+		_ = json.Unmarshal([]byte(v.String), &out)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func listStr(xs []string) any {
+	if len(xs) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(xs)
+	return string(b)
+}
+
 func (m *MySQL) PutConfPolicy(ctx context.Context, p api.ConfPolicy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE env=VALUES(env), enabled=VALUES(enabled), interval_min=VALUES(interval_min),
-		keep_days=VALUES(keep_days), keep_min=VALUES(keep_min), notify=VALUES(notify),
-		updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
-		p.Hostname, string(p.Env), p.Enabled, p.IntervalMin, p.KeepDays, p.KeepMin, p.Notify, p.UpdatedBy, ut(p.UpdatedAt))
+		keep_days=VALUES(keep_days), keep_min=VALUES(keep_min), notify=VALUES(notify), off_packages=VALUES(off_packages),
+		extra_paths=VALUES(extra_paths), extra_keys=VALUES(extra_keys), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
+		p.Hostname, string(p.Env), p.Enabled, p.IntervalMin, p.KeepDays, p.KeepMin, p.Notify,
+		listStr(p.Off), listStr(p.ExtraPaths), listStr(p.ExtraKeys), p.UpdatedBy, ut(p.UpdatedAt))
 	return mapErr(err)
 }
 
@@ -56,22 +80,22 @@ func (m *MySQL) ListConfPolicies(ctx context.Context) ([]api.ConfPolicy, error) 
 	return out, rows.Err()
 }
 
-const confCopyCols = "object_key, env, hostname, engine, path, kind, set_id, change_kind, job_id, sha256, detected_at, deleted_at"
+const confCopyCols = "object_key, env, hostname, engine, package, path, kind, set_id, change_kind, job_id, sha256, detected_at, deleted_at"
 
 func scanConfCopy(sc scanner) (api.ConfCopy, error) {
 	var c api.ConfCopy
 	var del sql.NullTime
-	err := sc.Scan(&c.Key, &c.Env, &c.Hostname, &c.Engine, &c.Path, &c.Kind, &c.SetID, &c.Change, &c.JobID, &c.SHA256, &c.DetectedAt, &del)
+	err := sc.Scan(&c.Key, &c.Env, &c.Hostname, &c.Engine, &c.Package, &c.Path, &c.Kind, &c.SetID, &c.Change, &c.JobID, &c.SHA256, &c.DetectedAt, &del)
 	c.DetectedAt, c.DeletedAt = c.DetectedAt.UTC(), ptrTime(del)
 	return c, err
 }
 
 func (m *MySQL) PutConfCopy(ctx context.Context, c api.ConfCopy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_copies ("+confCopyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-		ON DUPLICATE KEY UPDATE env=VALUES(env), hostname=VALUES(hostname), engine=VALUES(engine), path=VALUES(path),
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_copies ("+confCopyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE env=VALUES(env), hostname=VALUES(hostname), engine=VALUES(engine), package=VALUES(package), path=VALUES(path),
 		kind=VALUES(kind), set_id=VALUES(set_id), change_kind=VALUES(change_kind), job_id=VALUES(job_id),
 		sha256=VALUES(sha256), detected_at=VALUES(detected_at), deleted_at=VALUES(deleted_at)`,
-		c.Key, string(c.Env), c.Hostname, c.Engine, c.Path, c.Kind, c.SetID, c.Change, c.JobID, c.SHA256, ut(c.DetectedAt), nullTime(c.DeletedAt))
+		c.Key, string(c.Env), c.Hostname, c.Engine, c.Package, c.Path, c.Kind, c.SetID, c.Change, c.JobID, c.SHA256, ut(c.DetectedAt), nullTime(c.DeletedAt))
 	return mapErr(err)
 }
 
@@ -84,6 +108,9 @@ func (m *MySQL) ListConfCopies(ctx context.Context, f ConfCopyFilter) ([]api.Con
 	if f.SetID != "" {
 		where, args = append(where, "set_id=?"), append(args, f.SetID)
 	}
+	if f.Path != "" {
+		where, args = append(where, "path=?"), append(args, f.Path)
+	}
 	if f.Kind != "" {
 		where, args = append(where, "kind=?"), append(args, f.Kind)
 	}
@@ -94,7 +121,10 @@ func (m *MySQL) ListConfCopies(ctx context.Context, f ConfCopyFilter) ([]api.Con
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	q += fmt.Sprintf(" ORDER BY detected_at DESC, object_key DESC LIMIT %d", limitOf(f.Limit))
+	q += " ORDER BY detected_at DESC, object_key DESC"
+	if !f.All {
+		q += fmt.Sprintf(" LIMIT %d", limitOf(f.Limit))
+	}
 	rows, err := m.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
