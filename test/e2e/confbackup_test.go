@@ -235,19 +235,27 @@ func TestConfBackupWeb(t *testing.T) {
 	w.c.Jar.SetCookies(u, []*http.Cookie{{Name: "dba_session", Value: webSessionFor(t, e, "alice"), Path: "/"}})
 	w.csrf = "screenshot-csrf-token-000000000000000000000"
 
-	w.get("/config?tab=policy")
-	w.expect(200, "/config", "서버별 파일백업 정책")
+	w.get("/config?tab=policy") // the old address of the policies: now the 백업정책 menu
+	w.expect(200, "/policies?tab=file", "서버별 파일백업 정책")
 	if !strings.Contains(w.body, `value="db-w"`) || !strings.Contains(w.body, "설정 안 함") {
 		t.Fatalf("policy tab: %.2000s", w.body)
 	}
 	if code := w.api("POST", "/v1/conf-policies/apply", `{"hosts":["db-w"],"policy":{"enabled":true,"interval_min":15},"fields":["enabled","interval_min"]}`, true); code != 200 {
 		t.Fatalf("apply %d %s", code, w.body)
 	}
-	w.get("/config?tab=policy&host=db-w")
-	w.expect(200, "/config", "15분")
+	w.get("/policies?tab=file&host=db-w")
+	w.expect(200, "/policies", "15분")
+	if !strings.Contains(w.body, `aria-current="page">파일백업</a>`) {
+		t.Fatalf("the 파일백업 button: %.2000s", w.body)
+	}
 
 	w.get("/config?host=db-w")
 	w.expect(200, "/config", "자동 파일백업 켬 · 15분마다")
+	if !strings.Contains(w.body, `aria-current="page">전체</a>`) || strings.Contains(w.body, ">정책</a>") {
+		t.Fatalf("the 파일백업 buttons: 전체 · 자동 · 수동: %.2000s", w.body)
+	}
+	w.get("/config?host=db-w&tab=auto")
+	w.expect(200, "/config", `aria-current="page">자동</a>`)
 
 	if code := w.api("POST", "/v1/conf/backups", `{"hostname":"db-w","note":"web before tuning"}`, true); code != 201 {
 		t.Fatalf("conf backup %d %s", code, w.body)

@@ -38,8 +38,18 @@ type backupRow struct {
 	CanCopy    bool // a local copy only: it can be copied to S3
 }
 
+// kindTab is one of the buttons above a list: 전체 · 자동 · 수동.
+type kindTab struct {
+	Label string
+	URL   string
+	On    bool
+	Count int
+}
+
 type backupsView struct {
-	CanBackup bool // operator somewhere: the manual backup button
+	Kind      string    // "", auto or manual: the button pressed
+	KindTabs  []kindTab // 전체 · 자동 · 수동
+	CanBackup bool      // operator somewhere: the manual backup button
 	PITRError string
 	Bars      []pitrBar
 	Axis      []string
@@ -169,7 +179,35 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
-	for _, fd := range []struct{ key, label string }{{"kind", "종류"}, {"location", "위치"}, {"status", "상태"}, {"env", "env"}, {"engine", "엔진"}, {"host", "서버"}} {
+	// the kind is a button above the list, not a facet (one at a time)
+	v.Kind = q.Get("kind")
+	if v.Kind != api.BackupAuto && v.Kind != api.BackupManual {
+		v.Kind = ""
+	}
+	delete(sel, "kind")
+	if v.Kind != "" {
+		sel["kind"] = map[string]bool{v.Kind: true}
+	}
+	for _, kt := range []struct{ kind, label string }{{"", "전체"}, {api.BackupAuto, "자동"}, {api.BackupManual, "수동"}} {
+		qq := cloneValues(q)
+		qq.Del("limit")
+		qq.Del("kind")
+		if kt.kind != "" {
+			qq.Set("kind", kt.kind)
+		}
+		u := "/backups"
+		if e := qq.Encode(); e != "" {
+			u += "?" + e
+		}
+		t := kindTab{Label: kt.label, URL: u, On: v.Kind == kt.kind}
+		for _, b := range all {
+			if match(b, "kind") && (kt.kind == "" || b.Manifest.KindOf() == kt.kind) {
+				t.Count++
+			}
+		}
+		v.KindTabs = append(v.KindTabs, t)
+	}
+	for _, fd := range []struct{ key, label string }{{"location", "위치"}, {"status", "상태"}, {"env", "env"}, {"engine", "엔진"}, {"host", "서버"}} {
 		counts := map[string]int{}
 		seen := map[string]bool{}
 		for _, b := range all {

@@ -3,6 +3,7 @@
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/backups" data-autosubmit id="filters">
+      {{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}
       {{range .Facets}}
       <fieldset class="facet-group" data-all-is-none><legend class="fh">{{.Label}}</legend>
         {{$key := .Key}}{{range .Values}}
@@ -11,13 +12,14 @@
       </fieldset>
       {{end}}
       <noscript><button class="btn">적용</button></noscript>
-      <p class="small"><a href="/backups">필터 지우기</a></p>
+      <p class="small"><a href="/backups{{if .Kind}}?kind={{.Kind}}{{end}}">필터 지우기</a></p>
     </form>
   </aside>
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
-    <div class="head-row">
+    <div class="head-row with-tabs">
       <h1>DB백업</h1>
+      <nav class="seg" aria-label="DB백업 종류">{{range .KindTabs}}<a href="{{.URL}}" class="btn sm{{if .On}} primary{{end}}"{{if .On}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
       <span class="muted small">자동 DB백업은 서버별 설정의 보존을 따르고, 수동 DB백업은 직접 지울 때까지 남습니다 · <a href="/policies">백업정책</a></span>
       {{if .CanBackup}}<span class="bar-right"><a href="/backups/new" class="btn primary">수동 DB백업…</a></span>{{end}}
     </div>

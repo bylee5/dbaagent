@@ -270,14 +270,16 @@ func TestConfFiles(t *testing.T) {
 		w := e.newWebClient(t, base)
 		u, _ := url.Parse(base)
 		w.c.Jar.SetCookies(u, []*http.Cookie{{Name: "dba_session", Value: webSessionFor(t, e, "tester"), Path: "/"}})
-		w.get("/config?tab=policy&edit=db-f")
-		w.expect(200, "/config", "파일별 정책")
+		w.get("/policies?tab=file&edit=db-f")
+		w.expect(200, "/policies", "파일별 정책")
 		if !strings.Contains(w.body, agentYAML) || !strings.Contains(w.body, `data-path="`+textFile+`" data-was="off"`) {
 			t.Fatalf("%.4000s", w.body)
 		}
-		w.get("/config?tab=policy")
-		w.expect(200, "/config", "뺀 파일 1개")
-		w.get("/config?tab=policy&edit=nope")
-		w.expect(200, "/config", "nope")
+		w.get("/policies?tab=file")
+		w.expect(200, "/policies", "뺀 파일 1개")
+		w.get("/policies?tab=file&edit=nope")
+		w.expect(200, "/policies", "nope")
+		w.get("/config?tab=policy&edit=db-f") // shared before the move
+		w.expect(200, "/policies?edit=db-f&tab=file", "파일별 정책")
 	})
 }

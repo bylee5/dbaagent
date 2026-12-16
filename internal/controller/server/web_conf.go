@@ -147,17 +147,18 @@ func (s *Server) confManualTab(r *http.Request, v *configView) {
 	v.Manual = m
 }
 
-func (s *Server) confPolicyTab(r *http.Request, v *configView) {
+// confPolicies is the 백업정책 page's 파일백업 tab: every server's file backup policy, or one
+// server's per-file policy (?edit=<host>).
+func (s *Server) confPolicies(r *http.Request, errs *[]string) *confPolicyView {
 	o := opFrom(r)
 	pv := &confPolicyView{Packages: catalog.ConfPackages()}
 	if host := r.URL.Query().Get("edit"); host != "" {
-		pv.Edit = s.confFilesEditOf(r, host, &v.Errors)
-		v.Policies = pv
-		return
+		pv.Edit = s.confFilesEditOf(r, host, errs)
+		return pv
 	}
 	var ps []api.ConfPolicy
 	if err := s.apiGet(r, "/v1/conf-policies", &ps); err != nil {
-		v.Errors = append(v.Errors, err.Error())
+		*errs = append(*errs, err.Error())
 	}
 	sel := r.URL.Query()["host"]
 	for _, p := range ps {
@@ -179,7 +180,7 @@ func (s *Server) confPolicyTab(r *http.Request, v *configView) {
 		pv.All++
 		pv.Rows = append(pv.Rows, row)
 	}
-	v.Policies = pv
+	return pv
 }
 
 // confFilesEditOf is the per-file policy of host: every file the agent can copy or has copies of.
@@ -230,7 +231,7 @@ func (s *Server) confCardOf(r *http.Request, a api.Agent, errs *[]string) *confC
 	}
 	p := ps[0]
 	c := &confCard{Enabled: p.Enabled, Custom: !p.Builtin, Policy: confPolicyText(p),
-		Edit: "/config?tab=policy&host=" + url.QueryEscape(a.Hostname), Per: "/config?tab=policy&edit=" + url.QueryEscape(a.Hostname)}
+		Edit: "/policies?tab=file&host=" + url.QueryEscape(a.Hostname), Per: "/policies?tab=file&edit=" + url.QueryEscape(a.Hostname)}
 	for _, r := range p.Files {
 		if !r.Off {
 			c.Rules++

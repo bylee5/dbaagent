@@ -62,13 +62,13 @@ type configView struct {
 	FileURL       string
 	HiddenEntries int
 	// conf backup (docs/conf-backup-redesign.md 10)
-	Tab       string // auto, manual, policy
+	Tab       string // all (the history, every kind), auto (automatic copies only), manual
+	TabQ      string // "&tab=auto" on the history's links while the auto button is pressed
 	Errors    []string
-	Policy    *api.ConfPolicy // the selected server's (auto tab)
+	Policy    *api.ConfPolicy // the selected server's (history)
 	CanPolicy bool
 	CanBackup bool
 	Manual    *confManualView
-	Policies  *confPolicyView
 }
 
 func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
@@ -79,12 +79,16 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		s.confManualTab(r, &v)
 		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
 		return
-	case "policy":
-		s.confPolicyTab(r, &v)
-		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
+	case "policy": // the policies moved to the 백업정책 menu: links shared before still open
+		qq := cloneValues(q)
+		qq.Set("tab", "file")
+		http.Redirect(w, r, "/policies?"+qq.Encode(), http.StatusSeeOther)
 		return
+	case "auto":
+		v.TabQ = "&tab=auto"
+	default:
+		v.Tab = "all"
 	}
-	v.Tab = "auto"
 	if v.View != "diff" && v.View != "file" {
 		v.View = "options"
 	}
@@ -113,12 +117,12 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	for _, f := range files {
 		fl := fileLink{ConfFile: f, Name: f.Path}
 		if f.Engine != "" {
-			fl.URL = "/config?host=" + url.QueryEscape(v.Host) + "&engine=" + url.QueryEscape(f.Engine)
+			fl.URL = "/config?host=" + url.QueryEscape(v.Host) + "&engine=" + url.QueryEscape(f.Engine) + v.TabQ
 			if fl.Name == "" {
 				fl.Name = configfile.Name(f.Engine)
 			}
 		} else {
-			fl.URL = "/config?host=" + url.QueryEscape(v.Host) + "&path=" + url.QueryEscape(f.Path)
+			fl.URL = "/config?host=" + url.QueryEscape(v.Host) + "&path=" + url.QueryEscape(f.Path) + v.TabQ
 		}
 		if v.Engine == "" && v.Path == "" {
 			v.Engine, v.Path = f.Engine, f.Path
@@ -203,6 +207,9 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 			d := s.diffKeys(ctx, hist[i+1].Key, e.Key, false)
 			row.Sum = changeCounts(d)
 		}
+		if v.Tab == "auto" && (e.Kind == api.ConfManual || e.Kind == api.ConfBackup) {
+			continue // the auto button: automatic copies only (their change counts stay against the copy before)
+		}
 		v.Rows = append(v.Rows, row)
 	}
 	if len(v.Rows) > 0 {
@@ -239,7 +246,7 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		v.Rows[from].Sel = true
 		v.From = &v.Rows[from]
 	}
-	pair := base
+	pair := base + v.TabQ
 	if v.From != nil {
 		pair += "&from=" + url.QueryEscape(v.From.Key)
 	}

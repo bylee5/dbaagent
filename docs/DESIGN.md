@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.32 (2026-12-16)
+- 상태: 초안 v0.5.33 (2026-12-16)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.33 | **화면 구성 통일**([webui.md](webui.md) 6.4~6.6). 정책은 **백업정책** 메뉴 한 곳: 위 버튼 `DB백업` · `파일백업` · `예약`(`/policies`, `?tab=file`, `?tab=schedules`). 파일백업 정책·파일별 정책은 파일백업 화면에서 옮겼다(`/config?tab=policy`는 `/policies?tab=file`로 넘어감). DB백업·파일백업 화면은 같은 모양의 `전체` · `자동` · `수동` 버튼(DB백업은 왼쪽 "종류" 필터를 버튼으로, `?kind=`; 파일백업은 `?tab=auto`로 자동 사본만). API·dbactl은 그대로 |
 | v0.5.32 | **파일별 정책, 용어 "파일백업"(메뉴 "파일" → "파일백업")**([conf-backup-redesign.md](conf-backup-redesign.md) 5.5, 14.3, D9·D10). 서버 정책 안에서 파일마다 백업 켜기/끄기·직접 수정 알림·보존(기간·최소 개수)을 정한다(`conf_policies.file_rules`, 마이그레이션 0020). agent가 인벤토리 `conf_files`로 후보 파일(정책이 끈 것·사본 없는 것 포함)을 보고한다. 화면: 정책 탭 `파일별…`(`/config?tab=policy&edit=`), 서버 카드 "백업 N / M개". dbactl `conf policy file`, `conf files`에 RULE 열. prod에서 파일을 빼려면 admin. 기능 이름 "conf 백업" → **"파일백업"**, "손 수정" → **"직접 수정"**, "백업" → **"DB백업"**, "복구" → **"DB복구"**, 메뉴 "정책·일정"(백업 설정·일정) → **"백업정책"**(화면·문서·도움말·점검 메시지; 명령·API·Job 이름·URL은 그대로) |
 | v0.5.31 | **conf 백업 재설계 2단계**([conf-backup-redesign.md](conf-backup-redesign.md) 14.2). **대상 확장**: `catalog.ConfFiles`가 설치된 패키지(exporter 셋, datadog, dba-agent, prometheus, alertmanager, grafana)의 conf 파일을 glob으로 정한다. 파일 식별은 절대 경로, 엔진 파일은 옛 S3 경로 그대로, 그 밖은 `conf/<package>/<path>/`. **형식별 파서·가리기**: ini·yaml·env·text, 항목별 비밀 조각(기본 password·secret·token·api_key), text는 가리지 않고 줄 diff만. **정책 항목**: `off`(패키지 빼기, prod 더하기 admin)·`extra_paths`(`/etc/` 아래, 비밀 파일 거부)·`extra_keys`, 마이그레이션 0019. **Job 귀속**: 모든 Job이 건드리는 패키지를 묶고 끝나면 다시 비교. **Slack**: 손 수정을 서버별 1분 묶음. **DB 백업 `conf_set`**: manifest에 엔진·exporter 파일 사본 키, 보존이 지우지 않는다. 화면: 파일 목록(칩), 정책에 빼기·추가 경로·추가 키, 서버 상세 "파일 N개". API `GET /v1/conf/files`, `path` 인자. CLI `dbactl conf files`, `--path`, `conf policy set --skip --extra-path --extra-key` |
 | v0.5.30 | **새 Job 화면 없앰**([webui.md](webui.md) 6.3): 수동 백업은 백업 화면의 `/backups/new`, 복구·복구 시험은 복구 화면에서만 만든다. Job 메뉴는 목록·상세·취소. 예전 `/jobs/new` 주소는 해당 화면으로 넘긴다. **복구 사전 확인 강제**: `POST /v1/jobs`가 restore·restore_test를 만들 때 `POST /v1/restores/plan`과 같은 확인을 돌려 오류면 400 |

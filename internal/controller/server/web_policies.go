@@ -99,6 +99,10 @@ type scheduleForm struct {
 }
 
 type policiesView struct {
+	// Tab is the button pressed: db (the servers' DB backup policies), file (their file backup
+	// policies, docs/conf-backup-redesign.md 5) or schedules
+	Tab          string
+	File         *confPolicyView
 	Policies     []policyRow
 	Form         *policyForm
 	Schedules    []scheduleRow
@@ -172,7 +176,17 @@ func (s *Server) handleCronPreview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	o := opFrom(r)
-	v := policiesView{Rules: webRules(o)}
+	v := policiesView{Rules: webRules(o), Tab: q.Get("tab")}
+	switch {
+	case v.Tab == "file":
+		v.File = s.confPolicies(r, &v.Errors)
+		s.render(w, http.StatusOK, "layout", "policies", s.appPage(r, "/policies", v))
+		return
+	case v.Tab == "schedules", q.Get("schedule") != "", q.Get("new_schedule") != "": // links made before the tabs
+		v.Tab = "schedules"
+	default:
+		v.Tab = "db"
+	}
 	var agents []api.Agent
 	if err := s.apiGet(r, "/v1/agents", &agents); err != nil {
 		v.Errors = append(v.Errors, err.Error())

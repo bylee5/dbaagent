@@ -478,7 +478,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (t === 'restore_test') { body.params.source_host = se.source_host.value; body.params.source_env = srcEnv(); }
     if (!cbox.hidden) body.confirm = se.confirm.value.trim();
     api('POST', '/v1/schedules', body).then(function (sc) {
-      location.href = '/policies?schedule=' + encodeURIComponent(sc.id) + '#schedules';
+      location.href = '/policies?tab=schedules&schedule=' + encodeURIComponent(sc.id) + '#schedules';
     }).catch(function (x) { showErr(serr, x.message); });
   });
 });
@@ -620,7 +620,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!fields.length) { showErr(perr, '바꿀 항목을 고르세요'); return; }
     if (pol.enabled === false && !confirm(hosts.length + '대의 파일백업을 끌까요? 이후 파일 변경은 사본을 남기지 않습니다.')) return;
     api('POST', '/v1/conf-policies/apply', { hosts: hosts, policy: pol, fields: fields }).then(function () {
-      location.href = '/config?tab=policy&' + hosts.map(function (h) { return 'host=' + encodeURIComponent(h); }).join('&');
+      location.href = '/policies?tab=file&' + hosts.map(function (h) { return 'host=' + encodeURIComponent(h); }).join('&');
     }).catch(function (x) { showErr(perr, x.message); });
   });
 });

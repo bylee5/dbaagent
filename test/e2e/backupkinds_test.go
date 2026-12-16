@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +117,20 @@ func TestBackupKinds(t *testing.T) {
 		bs, _ = e.op.ListBackups(e.ctx, opclient.BackupQuery{Host: "db-k", Kind: api.BackupAuto})
 		if len(bs) != 3 {
 			t.Fatalf("auto: %d", len(bs))
+		}
+	})
+
+	t.Run("web: the 전체 · 자동 · 수동 buttons", func(t *testing.T) {
+		base := e.startWeb(t)
+		w := e.newWebClient(t, base)
+		u, _ := url.Parse(base)
+		w.c.Jar.SetCookies(u, []*http.Cookie{{Name: "dba_session", Value: webSessionFor(t, e, "tester"), Path: "/"}})
+		w.get("/backups?host=db-k&kind=manual")
+		w.expect(200, "/backups", `aria-current="page">수동 <span class="count">1</span>`)
+		if !strings.Contains(w.body, `>전체 <span class="count">4</span>`) || !strings.Contains(w.body, `>자동 <span class="count">3</span>`) ||
+			!strings.Contains(w.body, "20261210T030000Z-aaaaaa") || strings.Contains(w.body, "20261211T030000Z-bbbbbb") ||
+			!strings.Contains(w.body, `name="kind" value="manual"`) || strings.Contains(w.body, `<legend class="fh">종류</legend>`) {
+			t.Fatalf("%.4000s", w.body)
 		}
 	})
 

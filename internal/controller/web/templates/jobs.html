@@ -39,7 +39,7 @@
             <td class="mono">{{.Hostname}} <span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <td><span class="chip {{.StateClass}}">{{jobKo .State}}</span></td>
             <td>{{if ge .Progress 0}}<div class="progress"><progress value="{{.Progress}}" max="100" aria-label="진행률"></progress>{{.Progress}}%</div>{{else}}<span class="{{.SumClass}}">{{.Summary}}</span>{{end}}</td>
-            <td>{{if .ScheduleID}}<a href="/policies?schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
+            <td>{{if .ScheduleID}}<a href="/policies?tab=schedules&schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
             <td><span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
           </tr>
         {{else}}
@@ -63,7 +63,7 @@
         </span>
       </div>
       {{if or (eq .Job.State "FAILED") (eq .Job.State "ROLLED_BACK")}}<p class="err"><b>{{jobKo .Job.State}}</b> · {{.Job.Message}}</p>{{end}}
-      <div class="muted small">{{if .Context}}{{verText .Context}} · {{end}}요청 {{if .ScheduleID}}schedule (<a href="/policies?schedule={{.ScheduleID}}">{{.ScheduleID}}</a>, {{.Job.CreatedBy}}){{else}}{{.Job.CreatedBy}}{{end}} · <span title="{{utc .Job.CreatedAt}}">{{kst .Job.CreatedAt}} KST</span></div>
+      <div class="muted small">{{if .Context}}{{verText .Context}} · {{end}}요청 {{if .ScheduleID}}schedule (<a href="/policies?tab=schedules&schedule={{.ScheduleID}}">{{.ScheduleID}}</a>, {{.Job.CreatedBy}}){{else}}{{.Job.CreatedBy}}{{end}} · <span title="{{utc .Job.CreatedAt}}">{{kst .Job.CreatedAt}} KST</span></div>
       <ol class="steps" aria-label="단계">{{range .Steps}}<li class="chip {{.Class}}">{{.Label}}</li>{{end}}</ol>
       <pre class="log" aria-label="로그" data-log>{{range .Log}}{{.}}
 {{else}}(아직 로그가 없습니다){{end}}</pre>
