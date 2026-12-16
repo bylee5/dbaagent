@@ -5,7 +5,7 @@
     <h1><span class="mono">{{.Agent.Hostname}}</span> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span> 수정</h1>
     <a href="/servers/{{.Agent.Hostname}}" class="small">← 서버 상세</a>
   </div>
-  {{if .Active}}<p class="err">끝나지 않은 변경 <a href="/changes/{{.Active.ID}}" class="mono">{{.Active.ID}}</a>이 있어 적용할 수 없습니다.</p>{{end}}
+  {{if .Active}}<p class="err">끝나지 않은 배포 <a href="/changes/{{.Active.ID}}" class="mono">{{.Active.ID}}</a>가 있어 적용할 수 없습니다.</p>{{end}}
   {{if .Agent.OfflineSince}}<p class="err">agent가 오프라인입니다. 적용하면 다시 연결된 뒤에 시작합니다.</p>{{end}}
   <p class="small">유지관리 시간 <b>{{.Window}}</b> (KST){{if not .WindowSet}} <span class="muted">· 기본값</span>{{end}} · 바꾸려면 <a href="/servers/{{.Agent.Hostname}}">서버 상세</a>의 유지관리 카드에서</p>
   <form method="get" action="/servers/{{.Agent.Hostname}}/review" class="stack" data-edit data-repos="{{.PkgRepos}}" data-versions="{{.Versions}}" data-host="{{.Agent.Hostname}}">

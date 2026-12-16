@@ -212,7 +212,7 @@ function openBulk(kind, hosts) {
   }
   $('[data-bulk-title]', d).textContent = bulkLabels[kind] + ' · ' + hosts.length + '대';
   $('[data-bulk-desc]', d).textContent = kind === 'backup'
-    ? '서버마다 backup Job을 지금 만듭니다.'
+    ? '서버마다 backup 실행을 지금 만듭니다.'
     : '엔진마다 롤아웃을 하나씩 만듭니다. 확인 화면에서 시작 시점과 진행 방식을 고릅니다.';
   var box = $('[data-bulk-plan]', d);
   clearNode(box);
@@ -271,7 +271,7 @@ document.addEventListener('DOMContentLoaded', function () {
 document.addEventListener('DOMContentLoaded', function () {
   var cancel = $('[data-cancel-job]');
   if (cancel) cancel.addEventListener('click', function () {
-    if (!confirm(cancel.dataset.cancelJob + ' Job을 취소할까요?')) return;
+    if (!confirm(cancel.dataset.cancelJob + ' 실행을 취소할까요?')) return;
     cancel.disabled = true;
     api('POST', '/v1/jobs/' + encodeURIComponent(cancel.dataset.cancelJob) + '/cancel').then(function () {
       location.reload();
@@ -879,7 +879,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.addEventListener('click', function (ev) {
     var b = ev.target.closest && ev.target.closest('[data-cancel-change]');
     if (!b) return;
-    if (!confirm('변경 ' + b.dataset.cancelChange + '의 시작하지 않은 단계를 취소할까요? 실행 중인 단계는 끝까지 갑니다.')) return;
+    if (!confirm('배포 ' + b.dataset.cancelChange + '의 시작하지 않은 단계를 취소할까요? 실행 중인 단계는 끝까지 갑니다.')) return;
     b.disabled = true;
     api('POST', '/v1/changes/' + encodeURIComponent(b.dataset.cancelChange) + '/cancel').then(function () {
       location.reload();

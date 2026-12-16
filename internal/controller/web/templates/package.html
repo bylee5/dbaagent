@@ -35,7 +35,7 @@
   <form method="get" action="/packages/{{.Name}}/review" class="stack" data-pick-form data-versions="{{.VerJSON}}">
   <div class="table-card scroll">
     <table class="t one">
-      <thead><tr>{{if .Picks}}<th scope="col" class="pick"><input type="checkbox" data-pick-all aria-label="모두 선택"></th>{{end}}<th scope="col">서버</th><th scope="col">설치된 버전</th><th scope="col">유지관리 시간</th><th scope="col">진행 중인 변경</th></tr></thead>
+      <thead><tr>{{if .Picks}}<th scope="col" class="pick"><input type="checkbox" data-pick-all aria-label="모두 선택"></th>{{end}}<th scope="col">서버</th><th scope="col">설치된 버전</th><th scope="col">유지관리 시간</th><th scope="col">진행 중인 배포</th></tr></thead>
       <tbody>
       {{range .Rows}}
         <tr>{{if $.Data.Picks}}<td class="pick">{{if .Pick}}<input type="checkbox" name="h" value="{{.Agent.Hostname}}" data-pick data-actions="{{.Actions}}" data-repo="{{.Repo}}" data-env="{{.Agent.Env}}" aria-label="{{.Agent.Hostname}} 선택">{{end}}</td>{{end}}
@@ -61,6 +61,6 @@
   </div>
   {{end}}
   </form>
-  <p class="muted small">서버를 골라 한 번에 바꾸면 롤아웃이 됩니다: 서버마다 변경을 하나씩 만들어 동시에 정한 대수만큼, dev → stg → prod 순서로 진행합니다. 칸을 누르면 그 서버의 수정 화면으로 갑니다.{{if eq .Kind "엔진"}} 엔진 설치·삭제·중지는 서버 수정에서 한 대씩 합니다.{{end}}</p>
+  <p class="muted small">서버를 골라 한 번에 바꾸면 롤아웃이 됩니다: 서버마다 배포를 하나씩 만들어 동시에 정한 대수만큼, dev → stg → prod 순서로 진행합니다. 칸을 누르면 그 서버의 수정 화면으로 갑니다.{{if eq .Kind "엔진"}} 엔진 설치·삭제·중지는 서버 수정에서 한 대씩 합니다.{{end}}</p>
 </main>
 {{end}}{{end}}

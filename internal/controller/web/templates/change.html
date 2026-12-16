@@ -1,9 +1,9 @@
-{{define "title"}}변경 {{.Data.Change.ID}}{{end}}
+{{define "title"}}배포 {{.Data.Change.ID}}{{end}}
 {{define "content"}}{{with .Data}}
 <main class="main">
 <div id="change-live"{{if .Live}} data-live="3"{{end}}>
   <div class="head-row">
-    <h1>변경 <span class="mono">{{.Change.ID}}</span> · <a href="/servers/{{.Change.Hostname}}" class="mono">{{.Change.Hostname}}</a> <span class="chip env-{{.Change.Env}}">{{.Change.Env}}</span></h1>
+    <h1>배포 <span class="mono">{{.Change.ID}}</span> · <a href="/servers/{{.Change.Hostname}}" class="mono">{{.Change.Hostname}}</a> <span class="chip env-{{.Change.Env}}">{{.Change.Env}}</span></h1>
     <span class="head-actions">{{if .CanCancel}}<button type="button" class="btn" data-cancel-change="{{.Change.ID}}">남은 단계 취소</button>{{end}}</span>
   </div>
   <section class="card pad-card">
@@ -17,7 +17,7 @@
     </dl>
     <div class="table-card scroll">
       <table class="t">
-        <thead><tr><th scope="col">단계</th><th scope="col">프로그램</th><th scope="col">작업</th><th scope="col">버전</th><th scope="col">상태</th><th scope="col">Job</th></tr></thead>
+        <thead><tr><th scope="col">단계</th><th scope="col">프로그램</th><th scope="col">작업</th><th scope="col">버전</th><th scope="col">상태</th><th scope="col">실행</th></tr></thead>
         <tbody>
         {{range .Steps}}
           {{$cls := .StateClass}}<tr><th scope="row">{{.Step}}</th><td class="mono">{{.Program}}</td><td>{{actionKo .Action}}</td>

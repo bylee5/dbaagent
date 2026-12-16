@@ -11,7 +11,7 @@
         <option value="web.login"><option value="web.login_failed"><option value="web.lock"><option value="web.logout"><option value="web.password">
         <option value="web.totp_enroll"><option value="web.user_add"><option value="web.user_reset">
       </datalist>
-      <label class="field"><span class="fh">대상</span><input class="input sm-input mono" name="target" value="{{.Target}}" placeholder="db-prod-01, Job ID"></label>
+      <label class="field"><span class="fh">대상</span><input class="input sm-input mono" name="target" value="{{.Target}}" placeholder="db-prod-01, 실행 ID"></label>
       <label class="field"><span class="fh">env</span><select class="input sm-input" name="env">
         <option value=""{{if eq .Env ""}} selected{{end}}>전체</option>
         <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option></select></label>

@@ -79,7 +79,7 @@
         <label><input type="checkbox" value="status" checked> 상태·기능</label>
         <label><input type="checkbox" value="avail" checked> 설치 가능</label>
         <label><input type="checkbox" value="backup" checked> 마지막 DB백업</label>
-        <label><input type="checkbox" value="job" checked> Job</label>
+        <label><input type="checkbox" value="job" checked> 실행</label>
       </div>
       <div class="scroll" id="server-table" data-live="10">
       {{if .Packages}}{{template "package-table" .}}{{else}}
@@ -93,7 +93,7 @@
           <th scope="col" data-col="status">상태·기능</th>
           <th scope="col" data-col="avail">설치 가능</th>
           <th scope="col" data-col="backup">마지막 DB백업</th>
-          <th scope="col" data-col="job">Job</th>
+          <th scope="col" data-col="job">실행</th>
         </tr></thead>
         {{range .Groups}}
         <tbody>

@@ -43,11 +43,11 @@
   <div class="pol-split">
     <section class="table-card scroll" id="schedules" aria-labelledby="sch-h">
       <div class="table-bar">
-        <h2 id="sch-h">예약</h2><span class="muted small">controller가 Job을 만듦 · restore는 예약 불가</span>
+        <h2 id="sch-h">예약</h2><span class="muted small">controller가 실행을 만듦 · restore는 예약 불가</span>
         {{if .CanAdd}}<span class="bar-right"><a href="/policies?tab=schedules&new_schedule=1#schedules" class="btn sm">예약 만들기</a></span>{{end}}
       </div>
       <table class="t">
-        <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">Job</th><th scope="col">실행</th><th scope="col">동시·실패</th><th scope="col">다음</th><th scope="col">마지막</th><th scope="col"><span class="hidden">켜기·끄기</span></th></tr></thead>
+        <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">종류</th><th scope="col">실행</th><th scope="col">동시·실패</th><th scope="col">다음</th><th scope="col">마지막</th><th scope="col"><span class="hidden">켜기·끄기</span></th></tr></thead>
         <tbody>
         {{range .Schedules}}
           <tr class="{{if .On}}sel{{end}}{{if not .Enabled}} off{{end}}">
@@ -79,7 +79,7 @@
         {{if .Params}}<dt>params</dt><dd><pre class="pre small">{{.Params}}</pre></dd>{{end}}
       </dl>
       <table class="t">
-        <thead><tr><th scope="col">예정</th><th scope="col">실행</th><th scope="col">Job</th><th scope="col">결과</th></tr></thead>
+        <thead><tr><th scope="col">예정</th><th scope="col">실행</th><th scope="col">실행이력</th><th scope="col">결과</th></tr></thead>
         <tbody>
         {{$d := .}}
         {{range .Runs}}
@@ -103,7 +103,7 @@
         <div class="head-row"><h2 id="ns-h">예약 만들기</h2></div>
         <div class="row3">
           <label class="field"><span>env</span><select class="input" name="env">{{range .Envs}}<option>{{.}}</option>{{end}}</select></label>
-          <label class="field"><span>Job</span><select class="input" name="job_type">{{range .Types}}<option>{{.}}</option>{{end}}</select></label>
+          <label class="field"><span>종류</span><select class="input" name="job_type">{{range .Types}}<option>{{.}}</option>{{end}}</select></label>
           <label class="field" data-show-for="update backup restore_test"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option></select></label>
         </div>
         <label class="field"><span>이름</span><input class="input mono" name="name" required pattern="[a-z0-9][a-z0-9._\-]{0,99}" autocomplete="off" placeholder="stg-restore-test"></label>

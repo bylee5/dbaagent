@@ -3,7 +3,7 @@
 <main class="main">
   <div class="head-row">
     <h1>DB복구</h1>
-    <span class="muted small">DB백업을 고르고 → 대상과 방식을 정하면 → controller가 계획을 확인한 뒤 Job을 만듭니다 · <a href="/backups">DB백업 목록</a></span>
+    <span class="muted small">DB백업을 고르고 → 대상과 방식을 정하면 → controller가 계획을 확인한 뒤 실행을 만듭니다 · <a href="/backups">DB백업 목록</a></span>
   </div>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
 
@@ -57,9 +57,9 @@
   </form>
 
   <section class="table-card scroll" aria-labelledby="hist-h">
-    <div class="table-bar"><h2 id="hist-h">DB복구 이력</h2><span class="muted small">최근 restore·restore_test Job 50개</span></div>
+    <div class="table-bar"><h2 id="hist-h">DB복구 이력</h2><span class="muted small">최근 restore·restore_test 실행 50개</span></div>
     <table class="t">
-      <thead><tr><th scope="col">Job</th><th scope="col">종류</th><th scope="col">원본 → 대상</th><th scope="col">DB백업</th><th scope="col">시점</th><th scope="col">상태</th><th scope="col">걸린 시간</th><th scope="col">만든 사람</th></tr></thead>
+      <thead><tr><th scope="col">실행 ID</th><th scope="col">종류</th><th scope="col">원본 → 대상</th><th scope="col">DB백업</th><th scope="col">시점</th><th scope="col">상태</th><th scope="col">걸린 시간</th><th scope="col">만든 사람</th></tr></thead>
       <tbody>
       {{range .History}}
         <tr>

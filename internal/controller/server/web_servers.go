@@ -37,7 +37,7 @@ const (
 
 var problemLabels = map[string]string{
 	probOffline: "오프라인", probCert: "인증서 30일 이내", probBackup: "DB백업 늦음",
-	probUpdate: "업데이트 있음", probExporter: "exporter 멈춤", probJob: "최근 Job 실패",
+	probUpdate: "업데이트 있음", probExporter: "exporter 멈춤", probJob: "최근 실행 실패",
 }
 
 var problemOrder = []string{probOffline, probBackup, probCert, probExporter, probJob, probUpdate}

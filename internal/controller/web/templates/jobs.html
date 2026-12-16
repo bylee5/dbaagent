@@ -1,4 +1,4 @@
-{{define "title"}}Job{{end}}
+{{define "title"}}실행이력{{end}}
 {{define "content"}}{{with .Data}}
 <div class="split">
   <aside class="facets" aria-label="필터">
@@ -24,13 +24,13 @@
   </aside>
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
-    <div class="head-row">
-      <h1>Job{{if .Host}} · <span class="mono">{{.Host}}</span>{{end}}{{if .Run}} · 예약 run <span class="mono">{{.Run}}</span>{{end}}</h1>
+    <div class="head-row with-tabs">
+      <h1>패키지</h1>{{template "pkg-tabs" "jobs"}}{{if .Host}}<span class="mono">{{.Host}}</span>{{end}}{{if .Run}}<span>예약 run <span class="mono">{{.Run}}</span></span>{{end}}
       <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span></span>
     </div>
     <div class="table-card scroll" id="job-table" data-live="10">
       <table class="t">
-        <thead><tr><th scope="col" class="w-jid">Job ID</th><th scope="col">종류</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col" class="w-prog">진행</th><th scope="col">요청자</th><th scope="col">만든 시각</th></tr></thead>
+        <thead><tr><th scope="col" class="w-jid">실행 ID</th><th scope="col">종류</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col" class="w-prog">진행</th><th scope="col">요청자</th><th scope="col">만든 시각</th></tr></thead>
         <tbody>
         {{range .Rows}}
           <tr{{if .Selected}} class="sel"{{end}}>
@@ -43,7 +43,7 @@
             <td><span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
           </tr>
         {{else}}
-          <tr><td colspan="7" class="empty">조건에 맞는 Job이 없습니다.</td></tr>
+          <tr><td colspan="7" class="empty">조건에 맞는 실행이 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -54,7 +54,7 @@
       {{if .NextURL}}<a href="{{.NextURL}}">다음 →</a>{{end}}
     </div>
     {{with .Detail}}
-    <section class="card detail" aria-label="선택한 Job" id="job-detail" data-job="{{.Job.ID}}" data-events="{{.Events}}"{{if .Live}} data-job-live{{end}}>
+    <section class="card detail" aria-label="선택한 실행" id="job-detail" data-job="{{.Job.ID}}" data-events="{{.Events}}"{{if .Live}} data-job-live{{end}}>
       <div class="head-row">
         <h2><span class="mono">{{.Job.ID}}</span> · {{.Job.Type}} · <span class="mono">{{.Job.Hostname}}</span> <span class="chip env-{{.Job.Env}}">{{.Job.Env}}</span></h2>
         <span class="head-actions">

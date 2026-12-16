@@ -126,7 +126,7 @@
         made[vid] = versions(body.params && body.params.repo);
         return json({ id: vid, state: 'PENDING' });
       }
-      later('데모: Job을 만들지 않았습니다. 실행 중인 Job 화면을 대신 보여줍니다');
+      later('데모: 실행을 만들지 않았습니다. 실행 중인 실행이력 화면을 대신 보여줍니다');
       return json({ id: 'j-running', state: 'PENDING' });
     }
     if (method === 'POST' && p === '/api/v1/schedules') {
@@ -145,8 +145,8 @@
     ['/jobs/new?type=tool_update&host=db-prod-02', '도구 업데이트', 'mongodb-tools · mongosh, prod는 호스트 이름 확인'],
     ['/jobs/new?type=update&host=db-prod-01', '엔진 업데이트', '버전 목록과 D15 DB백업 도구 호환'],
     ['/jobs/new?type=restore_test&backup=20261210T180000Z-a1&source=db-prod-01', 'DB복구 시험', '원본 DB백업 고르기, 시험 서버'],
-    ['/jobs/j-running', '실행 중 Job', '진행률과 이벤트 로그'],
-    ['/jobs/j-failed', '실패한 Job', '사전 점검에서 멈춘 update'],
+    ['/jobs/j-running', '실행 중인 실행', '진행률과 이벤트 로그'],
+    ['/jobs/j-failed', '실패한 실행', '사전 점검에서 멈춘 update'],
     ['/backups', 'DB백업 · PITR', 'DB복구 가능 구간 막대, 시점 고르기'],
     ['/config?engine=mysql&host=db-prod-01&view=diff', '파일백업', 'my.cnf 파일 diff'],
     ['/policies', '백업정책', '백업정책, 예약과 실행 기록'],

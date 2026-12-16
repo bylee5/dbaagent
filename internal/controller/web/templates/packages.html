@@ -2,8 +2,9 @@
 {{define "content"}}{{with .Data}}
 <main class="main">
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
-  <div class="head-row">
+  <div class="head-row with-tabs">
     <h1>패키지</h1>
+    {{template "pkg-tabs" "packages"}}
     <span class="muted small">우리가 관리하는 패키지 · 서버 수는 내가 볼 수 있는 서버 기준</span>
   </div>
   <div class="table-card scroll">

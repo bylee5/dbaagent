@@ -17,7 +17,7 @@
     </dl>
     <div class="table-card scroll">
       <table class="t">
-        <thead><tr><th scope="col">서버</th><th scope="col">변경</th><th scope="col">상태</th><th scope="col">버전</th><th scope="col">메시지</th></tr></thead>
+        <thead><tr><th scope="col">서버</th><th scope="col">배포</th><th scope="col">상태</th><th scope="col">버전</th><th scope="col">메시지</th></tr></thead>
         <tbody>
         {{range .Rows}}
           <tr><th scope="row" class="host"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>

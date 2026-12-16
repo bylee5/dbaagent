@@ -236,7 +236,7 @@ func (s *Server) renderJobs(w http.ResponseWriter, r *http.Request, selected str
 			v.Detail = jobDetail(d, o.can(d.Job.Env, api.RoleOperator))
 		}
 	}
-	s.render(w, http.StatusOK, "layout", "jobs", s.appPage(r, "/jobs", v))
+	s.render(w, http.StatusOK, "layout", "jobs", s.appPage(r, "/packages", v))
 }
 
 func requester(j api.Job) string {

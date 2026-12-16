@@ -431,5 +431,5 @@ func (s *Server) handleChangePage(w http.ResponseWriter, r *http.Request) {
 	if pending && v.Live {
 		v.Start = kstRange(c.NotBefore, c.NotAfter, s.now())
 	}
-	s.render(w, http.StatusOK, "layout", "change", s.appPage(r, "/changes", v))
+	s.render(w, http.StatusOK, "layout", "change", s.appPage(r, "/packages", v))
 }

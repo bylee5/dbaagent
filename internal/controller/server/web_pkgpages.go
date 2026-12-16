@@ -553,7 +553,7 @@ func (s *Server) handleRolloutPage(w http.ResponseWriter, r *http.Request) {
 		v.Excluded = append(v.Excluded, struct{ Host, Why string }{h, why})
 	}
 	sort.Slice(v.Excluded, func(i, k int) bool { return v.Excluded[i].Host < v.Excluded[k].Host })
-	s.render(w, http.StatusOK, "layout", "rollout", s.appPage(r, "/changes", v))
+	s.render(w, http.StatusOK, "layout", "rollout", s.appPage(r, "/packages", v))
 }
 
 type changesView struct {
@@ -595,5 +595,5 @@ func (s *Server) handleChangesPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Changes = append(v.Changes, changeRow{Change: c, StateClass: changeClass(c.State), Summary: changeSummary(c)})
 	}
-	s.render(w, http.StatusOK, "layout", "changes", s.appPage(r, "/changes", v))
+	s.render(w, http.StatusOK, "layout", "changes", s.appPage(r, "/packages", v))
 }

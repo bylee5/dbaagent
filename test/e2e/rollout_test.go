@@ -173,7 +173,7 @@ func TestRollout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ro.Changes) != 2 || !strings.HasPrefix(ro.Excluded["rl-stg"], "진행 중인 변경 "+busy.ID) || ro.MaxParallel != 2 {
+		if len(ro.Changes) != 2 || !strings.HasPrefix(ro.Excluded["rl-stg"], "진행 중인 배포 "+busy.ID) || ro.MaxParallel != 2 {
 			t.Fatalf("created: %d %v", len(ro.Changes), ro.Excluded)
 		}
 		if rs, err := e.op.ListRollouts(e.ctx, true, 10); err != nil || len(rs) != 1 {

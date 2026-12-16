@@ -119,7 +119,7 @@ func (s *Server) planRollout(ctx context.Context, o operator, req api.RolloutReq
 			}
 			switch {
 			case busy[a.ID] != "":
-				t.Excluded = "진행 중인 변경 " + busy[a.ID]
+				t.Excluded = "진행 중인 배포 " + busy[a.ID]
 			case len(t.Blocks) > 0:
 				t.Excluded = strings.Join(t.Blocks, "; ")
 			case len(t.Steps) == 0:

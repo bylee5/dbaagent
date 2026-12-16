@@ -15,8 +15,6 @@ type navItem struct {
 var webNav = []navItem{
 	{Href: "/servers", Label: "서버"},
 	{Href: "/packages", Label: "패키지"},
-	{Href: "/changes", Label: "변경"},
-	{Href: "/jobs", Label: "Job"},
 	{Href: "/backups", Label: "DB백업"},
 	{Href: "/restore", Label: "DB복구"},
 	{Href: "/storage", Label: "스토리지"},

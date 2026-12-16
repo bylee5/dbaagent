@@ -103,7 +103,7 @@
       <span class="bar-right small">{{if $m.ShowAll}}<a href="/config?tab=manual{{if $m.Host}}&host={{$m.Host}}{{end}}">남아 있는 것만</a>{{else}}<a href="/config?tab=manual&deleted=1{{if $m.Host}}&host={{$m.Host}}{{end}}">지운 것도 보기</a>{{end}}</span>
     </div>
     <table class="t">
-      <thead><tr><th scope="col">ID</th><th scope="col">서버</th><th scope="col">메모</th><th scope="col">파일</th><th scope="col">만든 사람</th><th scope="col">나이</th><th scope="col">Job</th><th scope="col"><span class="hidden">삭제</span></th></tr></thead>
+      <thead><tr><th scope="col">ID</th><th scope="col">서버</th><th scope="col">메모</th><th scope="col">파일</th><th scope="col">만든 사람</th><th scope="col">나이</th><th scope="col">실행</th><th scope="col"><span class="hidden">삭제</span></th></tr></thead>
       <tbody>
       {{range $m.Sets}}
         <tr{{if .DeletedAt}} class="off"{{end}}>
