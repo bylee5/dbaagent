@@ -336,4 +336,5 @@ agent가 인벤토리로 보고하는 서버 설정을 화면에서 확인하고
 - **복구 이력**: `GET /v1/restores` 대신 Job 목록(restore, restore_test)으로 만든다. 옛 데이터 디렉터리는 인벤토리 `old_dirs`로 보고되고, `restore_cleanup` Job은 그 목록에 있는 경로만 지운다(operator, prod는 confirm).
 - **스토리지 화면**: 요약 카드, 저장소 표(사용량, 30일 추세, 접근 확인, admin 추가·수정·삭제), 서버별 표, 정리 후보(90일 넘은 수동 백업, 실패한 백업, 옛 데이터 디렉터리). 구성 막대와 binlog·oplog 사용량은 아직 없다. 사용량 API는 `GET /v1/storages/usage?days=30`.
 - **로컬 경로**: `<local_path>/backups/<env>/<host>/<engine>/full/<backup_id>/`(S3 키와 같은 구조), 디렉터리는 `dba-agent` 소유.
+- **테이블 없는 MySQL**: mysqlsh `dumpInstance`는 체크섬할 테이블이 없으면(스키마 없음, 빈 스키마, 뷰만) `Still in progress (LogicError)`로 실패한다. agent는 사용자 BASE TABLE이 없으면 그 덤프만 `checksum` 없이 받고, 복구는 덤프의 `@.json` `checksum`을 따라 `loadDump`의 `checksum`을 정한다(없는 덤프에 켜면 loadDump가 거부한다).
 - **아직 리눅스 실기 확인 전**: XtraBackup 백업·증분·복구, mysqlsh 로컬 덤프, 물리 복구의 init_file 계정 재설정.

@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -237,6 +238,10 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 		return nil, err
 	}
 	err = db.QueryRowContext(ctx, "SELECT VERSION(), @@server_uuid").Scan(&m.ServerVersion, &m.Position.ServerUUID)
+	var tables int
+	if err == nil {
+		tables, err = userTables(ctx, db)
+	}
 	db.Close()
 	if err != nil {
 		return nil, fmt.Errorf("connecting as %s: %w", userAgent, err)
@@ -249,7 +254,7 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	data := m.Prefix + "data"
 	path, opts := dumpTarget(bucket, data)
 	for k, v := range map[string]any{"threads": threads, "compression": "zstd", "bytesPerChunk": "256M",
-		"consistent": !p.Inconsistent, "checksum": true, "showProgress": false} {
+		"consistent": !p.Inconsistent, "checksum": tables > 0, "showProgress": false} {
 		opts[k] = v
 	}
 	if bucket.Local() {
@@ -309,6 +314,28 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	}
 	prog(fmt.Sprintf("backup %s: %d objects, %s stored (%s)", m.BackupID, m.Objects, humanBytes(m.StoredBytes), m.LocationOf()), 1)
 	return warn, nil
+}
+
+// userTables counts the base tables outside the system schemas. mysqlsh's dumpInstance fails
+// with "Still in progress (LogicError)" when checksum is on and there is no table to checksum
+// (no schema, empty schemas or views only), so a dump of such a server goes without checksums.
+func userTables(ctx context.Context, db *sql.DB) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE'
+		AND table_schema NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')`).Scan(&n)
+	return n, err
+}
+
+// dumpChecksum reports whether a dump carries checksums (@.json "checksum"): loadDump refuses
+// checksum on a dump without them. Dumps older than the field are taken to have them.
+func dumpChecksum(ctx context.Context, st *s3store.Store, data string) bool {
+	var meta struct {
+		Checksum *bool `json:"checksum"`
+	}
+	if err := getJSON(ctx, st, data+"/@.json", &meta); err != nil || meta.Checksum == nil {
+		return true
+	}
+	return *meta.Checksum
 }
 
 func getJSON(ctx context.Context, b *s3store.Store, key string, v any) error {

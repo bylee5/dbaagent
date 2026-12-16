@@ -611,7 +611,7 @@ func (h Restore) load(ctx context.Context, pl restorePlan, work string, prog job
 	}
 	path, o := dumpTarget(pl.data, pl.m.Prefix+"data")
 	for k, v := range map[string]any{"threads": threads, "progressFile": filepath.Join(work, "load-progress.json"),
-		"deferTableIndexes": "all", "showProgress": false, "checksum": true} {
+		"deferTableIndexes": "all", "showProgress": false, "checksum": dumpChecksum(ctx, pl.data, pl.m.Prefix+"data")} {
 		o[k] = v
 	}
 	if full {
