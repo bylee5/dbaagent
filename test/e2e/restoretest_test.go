@@ -17,6 +17,11 @@ func TestRestoreTest(t *testing.T) {
 	e := startController(t, func(c *ctrlcfg.Config) { c.SchedulerInterval = ctrlcfg.Duration(100 * time.Millisecond) })
 	src := e.enrolledClient(t, "db-src")
 	tst := e.enrolledClient(t, "db-test")
+	// the controller checks the target before it creates the job (restore plan)
+	if err := tst.PutInventory(e.ctx, api.Inventory{Instances: []api.Instance{{Engine: api.EngineMySQL, Version: "2:8.4.13-1.DBA", Managed: true, Active: true}},
+		Packages: []api.InstalledPackage{{Name: "mysql", EVR: "2:8.4.13-1.DBA"}, {Name: "mysql-shell", EVR: "2:8.4.8-1.DBA"}}}); err != nil {
+		t.Fatal(err)
+	}
 
 	t0 := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
 	put := func(id string, started time.Time, consistent bool) {
@@ -52,6 +57,15 @@ func TestRestoreTest(t *testing.T) {
 		_, err := e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-test", Type: "restore_test",
 			Params: json.RawMessage(`{"engine":"mongodb","source_host":"db-src"}`)})
 		if err == nil || !strings.Contains(err.Error(), "no successful consistent mongodb backup of db-src") {
+			t.Fatalf("got %v", err)
+		}
+	})
+
+	t.Run("the restore plan is enforced on job create", func(t *testing.T) {
+		// db-src reports no MySQL: dbactl job create gets the same checks as the restore page
+		_, err := e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-src", Type: "restore_test",
+			Params: json.RawMessage(`{"engine":"mysql","source_host":"db-src"}`)})
+		if err == nil || !strings.Contains(err.Error(), "restore checks failed") || !strings.Contains(err.Error(), "target:") {
 			t.Fatalf("got %v", err)
 		}
 	})

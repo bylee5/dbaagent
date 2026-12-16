@@ -41,6 +41,41 @@ func (s *Server) handleRestorePlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, plan)
 }
 
+// checkRestorePlan refuses a restore or restore_test job whose plan has an error, so every way
+// of creating one (the restore page, dbactl restore run, dbactl job create) gets the same checks.
+// params are the prepared ones (the backup and the copy filled in).
+func (s *Server) checkRestorePlan(ctx context.Context, o operator, a api.Agent, typ string, params json.RawMessage) error {
+	var req api.RestorePlanRequest
+	switch typ {
+	case policy.JobRestore:
+		if err := json.Unmarshal(params, &req.Restore); err != nil {
+			return fmt.Errorf("restore params: %w", err)
+		}
+	case policy.JobRestoreTest:
+		var p api.RestoreTestParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return fmt.Errorf("restore_test params: %w", err)
+		}
+		req.Test = true
+		req.Restore = api.RestoreParams{Engine: p.Engine, Mode: api.RestoreNewHost, BackupID: p.BackupID, SourceHost: p.SourceHost,
+			SourceEnv: p.SourceEnv, Until: p.Until, Threads: p.Threads, Location: p.Location, Storage: p.Storage}
+	default:
+		return nil
+	}
+	req.Hostname = a.Hostname
+	pl := s.restorePlan(ctx, o, a, req)
+	if pl.OK {
+		return nil
+	}
+	var errs []string
+	for _, c := range pl.Checks {
+		if c.Level == checkError {
+			errs = append(errs, c.Name+": "+c.Message)
+		}
+	}
+	return fmt.Errorf("restore checks failed (POST /v1/restores/plan): %s", strings.Join(errs, "; "))
+}
+
 func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req api.RestorePlanRequest) (pl api.RestorePlan) {
 	p := req.Restore
 	pl = api.RestorePlan{JobType: policy.JobRestore, Checks: []api.RestoreCheck{}}
@@ -141,6 +176,8 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 		add("target", checkError, "%s 에 %s 가 설치되어 있지 않습니다", a.Hostname, m.Engine)
 	case !inst.Managed:
 		add("target", checkError, "%s 의 %s 는 agent가 관리하지 않습니다", a.Hostname, m.Engine)
+	case m.ServerVersion == "":
+		add("target", checkWarn, "%s %s (%s): 백업의 서버 버전이 기록되지 않아 agent가 확인합니다", a.Hostname, inst.Version, a.Env)
 	case !sameSeriesEVR(inst.Version, m.ServerVersion):
 		add("target", checkError, "백업은 %s %s, 대상은 %s 입니다 (같은 메이저로만 복구)", m.Engine, m.ServerVersion, inst.Version)
 	default:

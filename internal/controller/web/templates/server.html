@@ -78,7 +78,7 @@
     <dl class="kv">
       <dt>자동 백업</dt><dd>{{if .Disabled}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{else}}<span class="chip ok">켬</span> {{.Policy}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
       <dt>PITR</dt><dd>{{if .PITR}}<span class="chip ok">켬</span> {{.PITR}}{{else}}<span class="chip off">끔</span>{{end}}</dd>
-      <dt>수동 백업</dt><dd>{{if .Manual}}<a href="/backups?kind=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/jobs/new?type=backup&host={{$.Data.Agent.Hostname}}" class="small">수동 백업…</a></dd>
+      <dt>수동 백업</dt><dd>{{if .Manual}}<a href="/backups?kind=manual&host={{$.Data.Agent.Hostname}}">{{.Manual}}개 보관 중</a>{{else}}<span class="muted">없음</span>{{end}} · <a href="/backups/new?host={{$.Data.Agent.Hostname}}&engine={{.Engine}}" class="small">수동 백업…</a></dd>
       <dt>마지막 성공</dt><dd>{{if .Last}}{{.Last}}{{else}}<span class="muted">없음</span>{{end}}</dd>
       {{if .Next}}<dt>다음 백업</dt><dd>{{.Next}}</dd>{{end}}
     </dl>

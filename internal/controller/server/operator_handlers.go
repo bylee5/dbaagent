@@ -241,6 +241,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		params, err = s.prepareStorageParams(ctx, req.Type, a, params)
 	}
+	if err == nil {
+		err = s.checkRestorePlan(ctx, o, a, req.Type, params)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

@@ -483,7 +483,7 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 
-// ---------- new job (docs/webui.md 5.3, 6.3) ----------
+// ---------- backups, manual backups and job waiting (docs/webui.md 6.3, 6.4) ----------
 var jobTerminal = ['SUCCEEDED', 'FAILED', 'ROLLED_BACK', 'EXPIRED', 'CANCELED'];
 
 // manual backups: delete (docs/backup-redesign.md 3)
@@ -578,76 +578,25 @@ function waitJob(id, tries) {
   });
 }
 
+// the manual backup page (docs/webui.md 6.3): a backup job, confirmed in a dialog
 document.addEventListener('DOMContentLoaded', function () {
-  var page = $('[data-newjob-page]');
+  var page = $('[data-backupnew-page]');
   if (!page) return;
-  var f = $('[data-newjob]', page), e = f.elements, rules = rulesOf(page), user = page.dataset.user;
+  var f = $('[data-backupnew]', page), e = f.elements, rules = rulesOf(page), user = page.dataset.user;
   var msg = $('[data-rule-msg]', f), next = $('[data-next]', f), cmd = $('[data-cmd]', f);
-  var wantBackup = f.dataset.backup;
-  var backupKey = '';
 
-  function type() { return $('input[name=type]:checked', f).value; }
-  function info(sel) {
-    var o = sel.options[sel.selectedIndex];
-    return o ? { host: o.value, env: o.dataset.env, engine: o.dataset.engine || '', version: o.dataset.version || '',
-      repo: o.dataset.repo || '', offline: !!o.dataset.offline } : null;
+  function info() {
+    var o = e.host.options[e.host.selectedIndex];
+    return o ? { host: o.value, env: o.dataset.env, engine: o.dataset.engine || '', offline: !!o.dataset.offline } : null;
   }
-  function restoreLike(t) { return t === 'restore' || t === 'restore_test'; }
-  function rule(t, h) {
-    if (!h) return null;
-    var src = info(e.source);
-    return rules[t + '|' + h.env + '|' + (t === 'restore' ? e.mode.value : '') + '|' +
-      (restoreLike(t) ? (src ? src.env : h.env) : '')] || null;
-  }
-
-  function loadBackups() {
-    var t = type(), s = info(e.source);
-    if (!restoreLike(t) || !s) return;
-    var key = t + '|' + s.host;
-    if (key === backupKey) return;
-    backupKey = key;
-    var sel = e.backup;
-    clearNode(sel);
-    sel.appendChild(el('option', { value: '', text: t === 'restore_test' ? '최신 성공 백업 (실행 시점)' : '고르세요' }));
-    api('GET', '/v1/backups?host=' + encodeURIComponent(s.host) + '&status=ok&limit=50', undefined, true).then(function (bs) {
-      if (backupKey !== key) return;
-      (bs || []).forEach(function (b) {
-        var m = b.manifest;
-        sel.appendChild(el('option', { value: b.id, 'data-engine': m.engine,
-          text: kstText(new Date(m.started_at)) + ' · ' + b.id + (b.verified_at ? ' · 시험 통과' : '') }));
-      });
-      if (!bs || !bs.length) sel.options[0].textContent = '성공한 백업이 없습니다';
-      if (wantBackup) {
-        sel.value = wantBackup;
-        if (sel.value !== wantBackup) sel.selectedIndex = 0;
-        wantBackup = '';
-      }
-      render();
-    }).catch(function (x) { sel.options[0].textContent = '불러오지 못함: ' + x.message; });
-  }
+  function rule(h) { return h ? rules['backup|' + h.env + '||'] || null : null; }
 
   function build() {
-    var t = type(), h = info(e.host), src = info(e.source), p = null;
-    var r = { hostname: h ? h.host : '', type: t };
-    switch (t) {
-      case 'backup':
-        p = { engine: h ? h.engine : '', method: e.method.value, note: e.note.value.trim(), location: e.location.value };
-        if (p.location !== 'local' && e.storage.value) p.storage = e.storage.value;
-        if (p.location !== 's3' && e.local_path.value.trim() && e.local_path.value.trim() !== '/backup') p.local_path = e.local_path.value.trim();
-        break;
-      case 'restore':
-      case 'restore_test':
-        var bo = e.backup.options[e.backup.selectedIndex];
-        p = { engine: (bo && bo.dataset.engine) || (src ? src.engine : ''), source_host: src ? src.host : '', source_env: src ? src.env : '' };
-        if (e.backup.value) p.backup_id = e.backup.value;
-        if (e.until.value) p.until = kstISO(e.until.value);
-        if (t === 'restore') {
-          p.mode = e.mode.value;
-          if (p.mode === 'partial') p.include = e.include.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-        }
-        break;
-    }
-    if (p) r.params = p;
+    var h = info();
+    var p = { engine: h ? h.engine : '', method: e.method.value, note: e.note.value.trim(), location: e.location.value };
+    if (p.location !== 'local' && e.storage.value) p.storage = e.storage.value;
+    if (p.location !== 's3' && e.local_path.value.trim() && e.local_path.value.trim() !== '/backup') p.local_path = e.local_path.value.trim();
+    var r = { hostname: h ? h.host : '', type: 'backup', params: p };
     var nb = e.not_before.value ? new Date(kstISO(e.not_before.value)) : null;
     if (nb) r.not_before = nb.toISOString();
     if (e.not_after.value) r.not_after = new Date((nb || new Date()).getTime() + parseInt(e.not_after.value, 10) * 3600e3).toISOString();
@@ -655,89 +604,58 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   function render() {
-    var t = type(), h = info(e.host);
-    showFor(f, 'data-for', t);
-    $$('[data-mode]', f).forEach(function (x) { if (!x.hidden) x.hidden = e.mode.value !== x.dataset.mode; });
-    $('[data-host-label]', f).textContent = t === 'restore_test' ? '시험 서버 (데이터가 지워집니다)' : t === 'restore' ? '복구할 서버' : '대상 서버';
-    var needEngine = t === 'backup';
-    $$('option', e.host).forEach(function (o) { o.disabled = needEngine && !o.dataset.engine; });
-    if (e.method) {
-      var phys = $('[data-mysql-only]', e.method);
-      if (phys) {
-        phys.disabled = !(h && h.engine === 'mysql');
-        if (phys.disabled && e.method.value === 'physical') e.method.value = 'logical';
-      }
+    var h = info();
+    var phys = $('[data-mysql-only]', e.method);
+    if (phys) {
+      phys.disabled = !(h && h.engine === 'mysql');
+      if (phys.disabled && e.method.value === 'physical') e.method.value = 'logical';
     }
-    var r = rule(t, h), stop = [], warn = [];
-    if (!h) stop.push('고를 수 있는 서버가 없습니다');
+    var r = rule(h), stop = [], warn = [];
+    if (!h) stop.push('엔진이 설치된 서버가 없습니다');
     else {
       if (r && r.err) stop.push(r.err);
       else if (r && !r.ok) stop.push(h.env + '에서 ' + r.role + ' 역할이 필요합니다');
-      if (needEngine && !h.engine) stop.push(h.host + '에는 엔진이 없습니다');
-      var src = info(e.source);
-      if (t === 'restore_test' && src && src.host === h.host) stop.push('원본과 다른 서버를 시험 서버로 고르세요');
-      if (restoreLike(t) && src && h.engine && src.engine !== h.engine) stop.push(h.host + '는 ' + h.engine + ' 서버입니다. 원본은 ' + src.engine);
-      if (t === 'restore_test' && h.env === 'prod') warn.push('prod 서버 ' + h.host + '의 데이터가 지워집니다');
       if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
     }
-    if (t === 'restore' && !e.backup.value) stop.push('원본 백업을 고르세요');
-    if (t === 'backup' && !e.note.value.trim()) stop.push('메모를 적으세요 (왜 백업하는지)');
+    if (!e.note.value.trim()) stop.push('메모를 적으세요 (왜 백업하는지)');
     showErr(msg, stop.concat(warn).join(' · '));
     msg.className = stop.length ? 'err' : 'note-warn';
     next.disabled = stop.length > 0;
 
-    var req = build();
-    var parts = ['dbactl job create --type ' + t, '--host ' + req.hostname];
-    if (req.params) parts.push("--params '" + JSON.stringify(req.params) + "'");
-    if (req.not_before) parts.push('--not-before ' + kstRFC3339(new Date(req.not_before)));
-    if (e.not_after.value) parts.push('--not-after ' + (req.not_before ? kstRFC3339(new Date(req.not_after)) : '+' + e.not_after.value));
+    var req = build(), p = req.params;
+    var parts = ['dbactl backup run --host ' + req.hostname, '--engine ' + p.engine, "--note '" + p.note.replace(/'/g, '') + "'"];
+    if (p.method !== 'logical') parts.push('--method ' + p.method);
+    if (p.location !== 's3') parts.push('--location ' + p.location);
+    if (p.storage) parts.push('--storage ' + p.storage);
+    if (p.local_path) parts.push('--local-path ' + p.local_path);
+    if (req.not_before || e.not_after.value) parts = ['dbactl job create --type backup --host ' + req.hostname, "--params '" + JSON.stringify(p) + "'"].concat(
+      req.not_before ? ['--not-before ' + kstRFC3339(new Date(req.not_before))] : [],
+      e.not_after.value ? ['--not-after ' + (req.not_before ? kstRFC3339(new Date(req.not_after)) : '+' + e.not_after.value)] : []);
     if (r && r.confirm) parts.push('--confirm ' + req.hostname);
     cmd.textContent = parts.join(' ');
-  }
-
-  function what(t, h, req) {
-    var p = req.params || {};
-    switch (t) {
-      case 'backup': return h.engine + ' 수동 전체 백업 (' + (p.method === 'physical' ? '물리' : '논리') + ', ' +
-        ({ s3: 'S3', local: '로컬', both: '로컬+S3' }[p.location] || 'S3') + (p.storage ? ' ' + p.storage : '') + ') · 메모: ' + p.note;
-      case 'restore': return p.source_host + '의 백업 ' + (p.backup_id || '') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + ' · ' + p.mode;
-      case 'restore_test': return p.source_host + '의 ' + (p.backup_id ? '백업 ' + p.backup_id : '최신 백업') + (p.until ? ', ' + kstText(new Date(p.until)) + ' KST까지 PITR' : '') + '으로 시험';
-    }
-    return t;
-  }
-  function impact(t, h, req) {
-    var p = req.params || {};
-    switch (t) {
-      case 'backup': return (h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : '서비스는 멈추지 않습니다') + '. 직접 지울 때까지 남습니다';
-      case 'restore':
-        if (p.mode === 'in-place') return '지금 데이터 디렉터리를 옆으로 옮기고 백업으로 바꿉니다. 그동안 서비스가 멈춥니다';
-        if (p.mode === 'partial') return '고른 스키마·테이블만 실행 중인 서버에 불러옵니다';
-        return '응용 스키마가 없는 서버에 백업을 불러옵니다';
-      case 'restore_test': return h.host + '의 데이터를 지우고 백업을 불러온 뒤 점검합니다';
-    }
-    return '';
   }
 
   var dlg = $('#confirm-dialog');
   f.addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (next.disabled) return;
-    var t = type(), h = info(e.host), r = rule(t, h) || {}, req = build(), later = !!req.not_before;
-    $('[data-c-title]', dlg).textContent = h.env + ' 서버에 ' + t + '를 ' + (later ? '예약합니다' : '실행합니다');
+    var h = info(), r = rule(h) || {}, req = build(), p = req.params, later = !!req.not_before;
+    $('[data-c-title]', dlg).textContent = h.env + ' 서버의 수동 백업을 ' + (later ? '예약합니다' : '시작합니다');
     dlg.classList.toggle('danger-dialog', !!r.confirm);
     var ul = $('[data-c-list]', dlg);
     clearNode(ul);
-    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + what(t, h, req)]));
+    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine + ' 수동 전체 백업 (' + (p.method === 'physical' ? '물리' : '논리') + ', ' +
+      ({ s3: 'S3', local: '로컬', both: '로컬+S3' }[p.location] || 'S3') + (p.storage ? ' ' + p.storage : '') + ') · 메모: ' + p.note]));
     ul.appendChild(el('li', { text: (later ? kstText(new Date(req.not_before)) + ' KST에 시작' : '지금 시작') +
       (req.not_after ? ', ' + kstText(new Date(req.not_after)) + '까지 시작하지 못하면 만료' : '') }));
-    ul.appendChild(el('li', { text: impact(t, h, req) }));
+    ul.appendChild(el('li', { text: (h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : '서비스는 멈추지 않습니다') + '. 직접 지울 때까지 남습니다' }));
     ul.appendChild(el('li', {}, ['감사 로그에 ', el('b', { text: user + ' (웹)' }), '으로 남습니다']));
     var box = $('[data-c-confirm]', dlg), inp = $('input', box), go = $('[data-c-go]', dlg), err = $('[data-c-error]', dlg);
     box.hidden = !r.confirm;
     inp.value = '';
     showErr(err, '');
     $('[data-c-host]', dlg).textContent = h.host;
-    go.textContent = later ? '예약' : '실행';
+    go.textContent = later ? '예약' : '시작';
     go.className = 'btn ' + (r.confirm ? 'danger' : 'primary');
     var ready = function () { go.disabled = !!r.confirm && inp.value.trim() !== h.host; };
     inp.oninput = ready;
@@ -753,18 +671,9 @@ document.addEventListener('DOMContentLoaded', function () {
     if (r.confirm) inp.focus();
   });
 
-  f.addEventListener('change', function () { loadBackups(); render(); });
+  f.addEventListener('change', render);
   f.addEventListener('input', render);
-  // a restore test needs a server other than its source
-  if (type() === 'restore_test' && e.host.value === e.source.value) {
-    var src0 = info(e.source), cands = $$('option', e.host).filter(function (o) {
-      return src0 && o.value !== src0.host && o.dataset.engine === src0.engine;
-    });
-    var other = cands.filter(function (o) { return o.dataset.env !== 'prod'; })[0] || cands[0];
-    if (other) e.host.value = other.value;
-  }
   render();
-  loadBackups();
 });
 
 // ---------- server edit (docs/server-edit.md 2.2): actions per program, versions from one job ----------

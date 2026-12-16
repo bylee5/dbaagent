@@ -19,7 +19,7 @@
     <div class="head-row">
       <h1>백업</h1>
       <span class="muted small">자동 백업은 서버별 설정의 보존을 따르고, 수동 백업은 직접 지울 때까지 남습니다 · <a href="/policies">백업 설정</a></span>
-      {{if .CanBackup}}<span class="bar-right"><a href="/jobs/new?type=backup" class="btn primary">수동 백업…</a></span>{{end}}
+      {{if .CanBackup}}<span class="bar-right"><a href="/backups/new" class="btn primary">수동 백업…</a></span>{{end}}
     </div>
     <section class="card detail" aria-label="PITR 가능 범위">
       <div class="head-row">

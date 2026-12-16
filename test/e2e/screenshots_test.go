@@ -69,8 +69,8 @@ func TestScreenshots(t *testing.T) {
 		{"policy-edit", "/policies?edit=prod//mysql", "정책·일정 · 정책 수정"},
 		{"schedule", "/policies?schedule=stg-restore-test", "정책·일정 · 예약 run"},
 		{"schedule-new", "/policies?new_schedule=1", "정책·일정 · 예약 만들기"},
-		{"job-new", "/jobs/new?type=backup&host=db-prod-01", "새 Job · backup"},
-		{"job-new-restore", "/jobs/new?type=restore_test&source=db-prod-01&backup=20261210T180000Z-a1", "새 Job · 복구 시험"},
+		{"backup-new", "/backups/new?host=db-prod-01", "수동 백업"},
+		{"restore-test", "/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1", "복구 · 복구 시험"},
 		{"restore", "/restore?backup=20261210T180000Z-a1", "복구 · 백업 골라 둠"},
 		{"storage", "/storage", "스토리지"},
 		{"storage-new", "/storage?new=1", "스토리지 · S3 저장소 추가"},
@@ -172,11 +172,13 @@ func TestScreenshots(t *testing.T) {
 					chromedp.WaitVisible(chromedp.CSS(`[data-rollout-review]`))) {
 					add(file, "서버 · 여러 대 agent 업데이트 → 롤아웃 확인 · "+theme)
 				}
-				file = "job-confirm-" + theme + ".jpg"
-				if shoot(ctx, file, "/jobs/new?type=backup&host=db-prod-01",
+				file = "backup-confirm-" + theme + ".jpg"
+				if shoot(ctx, file, "/backups/new?host=db-prod-01",
 					chromedp.SetValue(chromedp.CSS(`input[name=not_before]`), now.In(time.FixedZone("KST", 9*3600)).Add(7*24*time.Hour).Format("2006-01-02")+"T02:00"),
-					chromedp.Click(chromedp.CSS(`button[data-next]`))) {
-					add(file, "새 Job · prod backup 확인 창 · "+theme)
+					chromedp.SendKeys(chromedp.CSS(`input[name=note]`), "스키마 변경 전"),
+					chromedp.Click(chromedp.CSS(`button[data-next]`)),
+					chromedp.WaitVisible(chromedp.CSS(`#confirm-dialog`))) {
+					add(file, "수동 백업 · prod 확인 창 · "+theme)
 				}
 			}
 			cancel()

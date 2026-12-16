@@ -26,7 +26,7 @@
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row">
       <h1>Job{{if .Host}} · <span class="mono">{{.Host}}</span>{{end}}{{if .Run}} · 예약 run <span class="mono">{{.Run}}</span>{{end}}</h1>
-      <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span>{{if .CanCreate}} <a href="/jobs/new{{if .Host}}?host={{.Host}}{{end}}" class="btn primary">새 Job</a>{{end}}</span>
+      <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span></span>
     </div>
     <div class="table-card scroll" id="job-table" data-live="10">
       <table class="t">

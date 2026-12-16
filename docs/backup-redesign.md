@@ -337,4 +337,5 @@ agent가 인벤토리로 보고하는 서버 설정을 화면에서 확인하고
 - **스토리지 화면**: 요약 카드, 저장소 표(사용량, 30일 추세, 접근 확인, admin 추가·수정·삭제), 서버별 표, 정리 후보(90일 넘은 수동 백업, 실패한 백업, 옛 데이터 디렉터리). 구성 막대와 binlog·oplog 사용량은 아직 없다. 사용량 API는 `GET /v1/storages/usage?days=30`.
 - **로컬 경로**: `<local_path>/backups/<env>/<host>/<engine>/full/<backup_id>/`(S3 키와 같은 구조), 디렉터리는 `dba-agent` 소유.
 - **테이블 없는 MySQL**: mysqlsh `dumpInstance`는 체크섬할 테이블이 없으면(스키마 없음, 빈 스키마, 뷰만) `Still in progress (LogicError)`로 실패한다. agent는 사용자 BASE TABLE이 없으면 그 덤프만 `checksum` 없이 받고, 복구는 덤프의 `@.json` `checksum`을 따라 `loadDump`의 `checksum`을 정한다(없는 덤프에 켜면 loadDump가 거부한다).
+- **새 Job 화면 정리 (DESIGN v0.5.30)**: 새 Job 화면을 없앴다. 수동 백업은 `/backups/new`, 복구·복구 시험은 복구 화면에서만 만든다. `POST /v1/jobs`가 restore·restore_test에도 복구 사전 확인을 강제한다(예전에는 plan 엔드포인트에서만 확인해 `dbactl job create`나 새 Job 화면으로 만들면 건너뛰었다). 백업의 서버 버전이 기록되지 않았으면 대상 버전 확인은 오류가 아니라 경고다.
 - **아직 리눅스 실기 확인 전**: XtraBackup 백업·증분·복구, mysqlsh 로컬 덤프, 물리 복구의 init_file 계정 재설정.

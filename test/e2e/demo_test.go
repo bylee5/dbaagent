@@ -42,11 +42,8 @@ func TestDemo(t *testing.T) {
 	seeds := []string{"/servers", "/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job",
 		"/servers?group=env", "/jobs", "/backups", "/audit", "/policies", "/policies?new_schedule=1",
 		"/config?host=db-prod-01&engine=mysql", "/config?host=db-prod-01&engine=mysql&view=diff"}
-	for _, typ := range []string{"backup", "restore", "restore_test"} {
-		seeds = append(seeds, "/jobs/new?type="+typ)
-	}
-	seeds = append(seeds, "/jobs/new?type=backup&host=db-prod-01",
-		"/jobs/new?type=restore_test&source=db-prod-01&backup=20261210T180000Z-a1",
+	seeds = append(seeds, "/backups/new", "/backups/new?host=db-prod-01", "/restore", "/storage",
+		"/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1",
 		"/servers?view=packages", "/packages", "/changes")
 
 	reHref := regexp.MustCompile(`href="(/[^"#]*)`)

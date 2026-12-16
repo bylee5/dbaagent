@@ -342,12 +342,22 @@ func TestWebJobFlow(t *testing.T) {
 		return false
 	})
 
-	// the new job page knows the host's repository and the rules
-	w.get("/jobs/new?type=backup&host=db-prod-01")
-	w.expect(200, "/jobs/new", `value="db-prod-01" data-env="prod"`)
+	// the manual backup page lists servers with an engine (this agent reports none) and the rules
+	w.get("/backups/new?host=db-prod-01")
+	w.expect(200, "/backups/new", "엔진이 설치된 서버가 없습니다")
 	if !strings.Contains(w.body, "backup|prod||") {
 		t.Fatalf("rules missing from the page")
 	}
+	// the old new job page sends bookmarks to where those jobs are made now
+	w.get("/jobs/new?type=backup&host=db-prod-01")
+	w.expect(200, "/backups/new?host=db-prod-01", "수동 백업")
+	w.get("/jobs/new?type=restore_test&source=db-prod-01&backup=b-1")
+	w.expect(200, "/restore?", "data-restore-form")
+	if !strings.Contains(w.at, "test=1") || !strings.Contains(w.at, "backup=b-1") {
+		t.Fatalf("restore_test redirect: %s", w.at)
+	}
+	w.get("/jobs/new?type=update")
+	w.expect(200, "/packages", "")
 
 	// the version list: a pkg_versions job created and polled through the web API
 	jobID := func() string {
@@ -375,7 +385,7 @@ func TestWebJobFlow(t *testing.T) {
 	}
 
 	// package jobs are made by changes and rollouts, not one by one from the web
-	w.get("/jobs/new") // a fresh CSRF token, as the page would have
+	w.get("/backups/new") // a fresh CSRF token, as the page would have
 	nb := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	if w.api("POST", "/v1/jobs", `{"hostname":"db-prod-01","type":"update","params":{"engine":"mysql"},"confirm":"db-prod-01"}`, true) != 403 {
 		t.Fatalf("update job from the web: %d %s", w.code, w.body)
@@ -388,8 +398,13 @@ func TestWebJobFlow(t *testing.T) {
 	if w.api("POST", "/v1/jobs", body+`,"confirm":"db-prod-1"}`, true) != 428 {
 		t.Fatalf("wrong confirm: %d %s", w.code, w.body)
 	}
-	if w.api("POST", "/v1/jobs", body+`,"confirm":"db-prod-01"}`, true) != 201 {
+	// confirmed, it reaches the restore plan, which refuses a backup that does not exist
+	if w.api("POST", "/v1/jobs", body+`,"confirm":"db-prod-01"}`, true) != 400 || !strings.Contains(w.body, "restore checks failed") {
 		t.Fatalf("with confirm: %d %s", w.code, w.body)
+	}
+	// a job waiting for its start can be canceled
+	if w.api("POST", "/v1/jobs", `{"hostname":"db-prod-01","type":"pkg_versions","params":{"repo":"mysql84"},"not_before":"`+nb+`"}`, true) != 201 {
+		t.Fatalf("pending job: %d %s", w.code, w.body)
 	}
 	up := jobID()
 	w.get("/jobs/" + up)
