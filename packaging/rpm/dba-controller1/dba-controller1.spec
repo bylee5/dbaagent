@@ -20,9 +20,9 @@
 # 업데이트: 실행 중이면 재시작 (agent 는 재시도하므로 영향 없음, 메타DB 마이그레이션은 기동 시 자동)
 #
 # 빌드 (Source0 은 dbaagent 저장소의 packaging/dist.sh 결과):
-#   sh build-rpm.sh packages/dba/dba-controller1/dba-controller1.spec al2023 --define "app_ver 1.0.0"
+#   sh build-rpm.sh packages/dba/dba-controller1/dba-controller1.spec al2023 --define "app_ver 1.0.1"
 
-%{!?app_ver:%global app_ver 1.0.0}
+%{!?app_ver:%global app_ver 1.0.1}
 %{!?rel:%global rel 1}
 %global gh_repo    bylee5/dbaagent
 %global upstream   dba-controller
