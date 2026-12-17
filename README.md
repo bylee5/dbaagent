@@ -29,9 +29,9 @@ MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일
 
 | 바이너리 | 설치 위치 | 패키지 |
 |---|---|---|
-| `dba-agent` | 모든 DB 서버 | `dba-agent0` rpm |
-| `dba-controller` | 관리 서버(controller) | `dba-controller0` rpm |
-| `dbactl` | 관리 서버(운영자가 SSH로 접속해 사용) | `dba-controller0` rpm에 포함 |
+| `dba-agent` | 모든 DB 서버 | `dba-agent1` rpm |
+| `dba-controller` | 관리 서버(controller) | `dba-controller1` rpm |
+| `dbactl` | 관리 서버(운영자가 SSH로 접속해 사용) | `dba-controller1` rpm에 포함 |
 
 - agent는 controller로 나가는 연결만 씁니다(mTLS, long-poll). DB 서버에 열어야 하는 인바운드 포트는 exporter용뿐입니다.
 - agent 바이너리에는 controller 코드(CA, 비밀 보관소)가 들어가지 않습니다.
@@ -84,7 +84,7 @@ sh test/linux/lab.sh down     # 모두 지움
 VERSION=1.0.0 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
 ```
 
-GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/`의 spec이 그 주소를 Source0으로 받아 rpmbuilder에서 `dba-agent0`·`dba-controller0` rpm을 만듭니다.
+GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/`의 spec이 그 주소를 Source0으로 받아 rpmbuilder에서 `dba-agent1`·`dba-controller1` rpm을 만듭니다.
 
 ## 문서
 

@@ -6,10 +6,10 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 
 | 구성 | 패키지 | 비고 |
 |---|---|---|
-| dba-controller (agent API, scheduler, CA, vault, Slack 알림) | `dba-controller` (저장소 `dba-controller0`) | systemd `dba-controller.service` |
+| dba-controller (agent API, scheduler, CA, vault, Slack 알림) | `dba-controller` (저장소 `dba-controller1`) | systemd `dba-controller.service` |
 | dbactl (운영자 CLI) | 같은 rpm | 이 서버에서만 쓴다. 로컬 unix socket으로만 controller에 붙는다 |
 | 메타DB MySQL 8.4 | `mysql84` | 같은 EC2 |
-| dba-agent | `dba-agent` (저장소 `dba-agent0`) | 메타DB의 install·update·DB백업도 다른 서버와 똑같이 관리한다 |
+| dba-agent | `dba-agent` (저장소 `dba-agent1`) | 메타DB의 install·update·DB백업도 다른 서버와 똑같이 관리한다 |
 
 ## 1. EC2와 네트워크
 
@@ -197,7 +197,7 @@ controller가 돌고 있으면 rpm이 재시작한다. 메타DB 마이그레이�
 dba-agent는 서버에 접속하지 않고 controller에서 올린다(DESIGN 6.6). agent_update 기능이 없는 이전 빌드는 처음 한 번만 그 서버에서 `dnf install dba-agent-<버전>`으로 올린다.
 
 ```bash
-dbactl pkg versions --host db-dev-01 --repo dba-agent0                  # 올릴 수 있는 빌드
+dbactl pkg versions --host db-dev-01 --repo dba-agent1                  # 올릴 수 있는 빌드
 dbactl job create --host db-dev-01 --type agent_update --wait           # 최신으로
 dbactl schedule create agent-rollout-dev --at +5m --type agent_update --env dev --max-parallel 2   # env 전체
 ```

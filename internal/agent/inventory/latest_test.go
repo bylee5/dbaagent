@@ -39,7 +39,7 @@ func nevra(name, ver string) pkgmgr.NEVRA {
 func TestRepoOf(t *testing.T) {
 	for _, c := range []struct{ name, ver, want string }{
 		{"mysql", "8.4.4", "mysql84"}, {"mysql", "26.10.0", "mysql2610"}, {"mongodb", "8.0.4", "mongodb80"},
-		{"dba-agent", "0.1.1", "dba-agent0"}, {"mysql-shell", "8.4.4", "mysqlsh"}, {"mongosh", "2.3.1", "mongosh2"}, {"node-exporter", "1.8.0", "node-exporter1"}, {"mysqld-exporter", "0.16.0", "mysqld-exporter0"}, {"unknown", "1.0", ""}, {"mysql", "8", ""},
+		{"dba-agent", "0.1.1", "dba-agent1"}, {"mysql-shell", "8.4.4", "mysqlsh"}, {"mongosh", "2.3.1", "mongosh2"}, {"node-exporter", "1.8.0", "node-exporter1"}, {"mysqld-exporter", "0.16.0", "mysqld-exporter0"}, {"unknown", "1.0", ""}, {"mysql", "8", ""},
 	} {
 		if got := RepoOf(c.name, nevra(c.name, c.ver)); got != c.want {
 			t.Errorf("RepoOf(%s %s) = %q, want %q", c.name, c.ver, got, c.want)
@@ -54,7 +54,7 @@ func TestLatestCachesAndRetries(t *testing.T) {
 			"mysql-shell": ptr(nevra("mysql-shell", "8.4.4"))},
 		versions: map[string][]pkgmgr.NEVRA{
 			"mysql84":    {nevra("mysql", "8.4.3"), nevra("mysql", "8.4.10"), nevra("mysql", "8.4.5")},
-			"dba-agent0": {nevra("dba-agent", "0.1.1"), nevra("dba-agent", "0.2.0")},
+			"dba-agent1": {nevra("dba-agent", "0.1.1"), nevra("dba-agent", "0.2.0")},
 			"mysqlsh":    {nevra("mysql-shell", "9.1.0")},
 			// not installed: reported as available (node-exporter on every host, mysqld-exporter
 			// with mysql); mongodb's tools are not looked up without mongodb

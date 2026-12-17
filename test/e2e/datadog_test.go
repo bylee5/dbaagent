@@ -24,7 +24,7 @@ func TestDatadog(t *testing.T) {
 	fake := &fakePkg{
 		repos: map[string][]pkgmgr.NEVRA{
 			"datadog-agent7": {build("datadog-agent", "7.60.0"), build("datadog-agent", "7.61.0")},
-			"dba-agent0":     {build("dba-agent", "0.1.0")},
+			"dba-agent1":     {build("dba-agent", "0.1.0")},
 		},
 		installed: map[string]pkgmgr.NEVRA{"dba-agent": build("dba-agent", "0.1.0")},
 	}

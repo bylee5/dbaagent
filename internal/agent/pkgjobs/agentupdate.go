@@ -19,7 +19,7 @@ type InstallCommander interface {
 	InstallCommand(ctx context.Context, repo string, pkgs ...pkgmgr.NEVRA) ([]string, error)
 }
 
-// AgentUpdate updates dba-agent from repository dba-agent0 (DESIGN 5.1).
+// AgentUpdate updates dba-agent from repository dba-agent1 (DESIGN 5.1).
 //
 // The package's %postun restarts the service while dnf is still running, so dnf runs in a
 // transient systemd unit, not as a child of the agent. The job is checkpointed first; the old

@@ -40,10 +40,10 @@ UNIT
 
   step "dba rpms: agent 0.1.0 and 0.1.1, controller 0.1.0 (only 0.1.0 published)"
   for v in 0.1.0 0.1.1; do
-    rpmbuild -bb --define "dist .DBA" --define "app_ver $v" /root/specs/dba-agent0.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
+    rpmbuild -bb --define "dist .DBA" --define "app_ver $v" /root/specs/dba-agent1.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
   done
-  rpmbuild -bb --define "dist .DBA" --define "app_ver 0.1.0" /root/specs/dba-controller0.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
-  repo.sh add dba-agent0 $RPMS/dba-agent-0.1.0-*.rpm
+  rpmbuild -bb --define "dist .DBA" --define "app_ver 0.1.0" /root/specs/dba-controller1.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
+  repo.sh add dba-agent1 $RPMS/dba-agent-0.1.0-*.rpm
 
   step "MySQL 8.4.13, mysql-shell, mysqld_exporter 0.17.2"
   MYSQL_VERS=8.4.13 MYSQLD_EXPORTER_VER=0.17.2 build_mysql_rpms
@@ -93,8 +93,8 @@ new)
   step "MongoDB 8.3.17, mongosh 2.14.3"
   MONGO_VERS=8.3.17 MONGOSH_VER=2.14.3 build_mongo_rpms
   step "dba-agent 0.1.1"
-  repo.sh add dba-agent0 $RPMS/dba-agent-0.1.1-*.rpm
-  for r in mysql84 mysqld-exporter0 mongodb83 mongosh2 dba-agent0; do
+  repo.sh add dba-agent1 $RPMS/dba-agent-0.1.1-*.rpm
+  for r in mysql84 mysqld-exporter0 mongodb83 mongosh2 dba-agent1; do
     echo "$r: $(ls /srv/repo/yum/al2023/x86_64/$r/*.rpm | xargs -n1 basename | tr '\n' ' ')"
   done ;;
 

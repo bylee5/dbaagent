@@ -3,7 +3,7 @@
 # dist.sh : 릴리스 tarball을 만든다 (rpmbuilder go-bin spec의 Source0).
 #
 # 사용법:
-#   VERSION=0.1.0 sh packaging/dist.sh
+#   VERSION=1.0.0 sh packaging/dist.sh
 #
 # 결과 (dist/):
 #   dba-agent-<버전>.linux-amd64.tar.gz       dba-agent, dba-agent.service, agent.yaml.example
@@ -12,7 +12,7 @@
 #   SHA256SUMS
 #
 # rpmbuilder 저장소에서는 이 tarball을 sources/ 에 두고
-#   sh build-rpm.sh packages/dba/dba-agent0/dba-agent0.spec al2023 --define "app_ver <버전>"
+#   sh build-rpm.sh packages/dba/dba-agent1/dba-agent1.spec al2023 --define "app_ver <버전>"
 # 로 빌드한다. spec은 packaging/rpm/ 에 있다.
 # =============================================================================
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi

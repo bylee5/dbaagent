@@ -35,7 +35,7 @@ func TestServerChangeWeb(t *testing.T) {
 	fake := &fakePkg{
 		repos: map[string][]pkgmgr.NEVRA{
 			"node-exporter1": {build("node-exporter", "1.8.2"), build("node-exporter", "1.9.1")},
-			"dba-agent0":     {build("dba-agent", "0.1.0")},
+			"dba-agent1":     {build("dba-agent", "0.1.0")},
 			"mongosh2":       {build("mongosh", "2.14.3")},
 		},
 		installed: map[string]pkgmgr.NEVRA{"dba-agent": build("dba-agent", "0.1.0"), "mongodb": build("mongodb", "8.3.16")},

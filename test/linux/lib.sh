@@ -4,13 +4,13 @@ set -euo pipefail
 step() { echo; echo "=== $*"; }
 as_alice() { su - alice -c "$*"; }
 
-# build_dba_rpms <agent versions...> : packaging/rpm spec 으로 rpm 빌드, dba-agent 는 dba-agent0 저장소에 넣음
+# build_dba_rpms <agent versions...> : packaging/rpm spec 으로 rpm 빌드, dba-agent 는 dba-agent1 저장소에 넣음
 build_dba_rpms() {
   for v in "$@"; do
-    rpmbuild -bb --define "dist .DBA" --define "app_ver $v" /root/specs/dba-agent0.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
+    rpmbuild -bb --define "dist .DBA" --define "app_ver $v" /root/specs/dba-agent1.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
   done
-  rpmbuild -bb --define "dist .DBA" --define "app_ver 0.1.0" /root/specs/dba-controller0.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
-  repo.sh add dba-agent0 /root/rpmbuild/RPMS/x86_64/dba-agent-*.rpm
+  rpmbuild -bb --define "dist .DBA" --define "app_ver 0.1.0" /root/specs/dba-controller1.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
+  repo.sh add dba-agent1 /root/rpmbuild/RPMS/x86_64/dba-agent-*.rpm
 }
 
 # build_node_exporter_rpms <versions...> : rpmbuilder 의 node-exporter1 spec 과 공식 tarball 로 rpm 을 만들어
@@ -83,7 +83,7 @@ YAML
 # setup_agent <version> <host> : 서명 저장소에서 dba-agent 설치, 토큰으로 등록.
 #   AGENT_EXTRA: agent.yaml 에 덧붙일 내용, AGENT_ENV: "K=V ..." dba-agent 서비스 환경 변수
 setup_agent() {
-  curl -sf -o /etc/yum.repos.d/dba-agent0.repo http://127.0.0.1:8080/repos/dba-agent0.repo
+  curl -sf -o /etc/yum.repos.d/dba-agent1.repo http://127.0.0.1:8080/repos/dba-agent1.repo
   dnf -y -q install "dba-agent-2:$1-1.DBA"
   as_alice "dbactl agent token --host $2 --env dev" | sed -n '/^controller_url/,/^bootstrap_token/p' > /tmp/id.yaml
   { cat /tmp/id.yaml; cat <<'YAML'

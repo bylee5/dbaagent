@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.36 (2026-12-17)
+- 상태: 초안 v0.5.37 (2026-12-17)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.37 | **저장소 ID를 메이저 버전에 맞춤**(6.4·6.5): 1.0.0 릴리즈에 맞춰 `dba-agent0` → **`dba-agent1`**, `dba-controller0` → **`dba-controller1`**(사내 규칙: 저장소 ID 끝 숫자 = 메이저). spec은 `packaging/rpm/dba-agent1/`, `dba-controller1/`. 패키지 이름(`dba-agent`, `dba-controller`)은 그대로. 다음 메이저는 `dba-agent2`이고, 메이저를 넘는 agent 자체 업데이트는 그때 다룬다 |
 | v0.5.36 | **파일백업 이력 줄마다 복원 버튼**([webui.md](webui.md) 6.5, [conf-backup-redesign.md](conf-backup-redesign.md) 14.5). 최신 사본과 내용이 다른 사본 줄에 `복원…`: 그 사본과 최신 사본 비교를 복원 양식을 펼친 채 연다. 아무것도 쓰지 않은 복원의 빈 "복원 전" 세트도 보관 작업이 1시간 뒤 지운다. **로그인 화면 안내 문구 제거**([webui.md](webui.md) 4.2): 로그인·비밀번호 변경·OTP·OTP 등록 화면의 단계 표시·도움말과 로그아웃·비밀번호 변경 뒤 알림을 없앴다. **서버 화면 안내 카드 제거**([webui.md](webui.md) 6.1): 업데이트 대상 · 문제 있는 서버 · DB백업 정상 카드를 없앴다(필터 개수·칩·저장된 보기로 본다) |
 | v0.5.35 | **파일백업 3·4단계와 변경 전 파일백업**([conf-backup-redesign.md](conf-backup-redesign.md) 14.4~14.6). **저장 위치**: 정책 `location`(s3·local·both)·`storage`·`local_path`·`local_keep`, 마이그레이션 0021. 로컬에만 있는 사본은 agent가 보고에 내용을 실어 보내고 controller가 보관해 읽는다(읽기 중계 Job 없음). 로컬 보존은 controller가 정해 `conf_delete` Job으로 지운다. **파일 복원**: `POST /v1/conf/restores`·`conf_restore` Job·`dbactl conf restore`. 가린 값은 지금 파일 값으로 채우고 없으면 거부, 검사(`mysqld --validate-config`·mongod 섹션·파싱), "복원 전" 수동 파일백업, 소유자·모드 유지, 재시작과 실패 시 롤백. operator, prod admin + 서버 이름, 감사 `conf.restore`. **변경 전 파일백업**: 서버 수정 확인 화면 체크박스(기본 켬) → change 1단계 `conf_backup`, API `conf_backup`, dbactl `--no-conf-backup` |
 | v0.5.34 | **패키지 메뉴에 배포·실행이력**([webui.md](webui.md) 6.2, 6.9). `변경`·`Job` 메뉴를 없애고 패키지 화면 위 버튼 `목록` · `배포`(`/changes`) · `실행이력`(`/jobs`)으로. 화면 글의 change는 **배포**, Job은 **실행**(실행 ID, "실행 중 N"). 주소·API·dbactl·ID는 그대로 |
@@ -101,9 +102,9 @@
 
 | 바이너리 | 배포 위치 | 패키지 |
 |---|---|---|
-| `dba-agent` | 모든 DB 서버, controller EC2, 모니터링 EC2 | `dba-agent0` rpm / Windows zip |
-| `dba-controller` | controller EC2만 | `dba-controller0` rpm |
-| `dbactl` | **관리 서버(controller EC2)에만** | `dba-controller0` rpm에 함께 포함(`/usr/local/bin/dbactl`). 운영자는 관리 서버에 SSH로 접속해서 쓴다 |
+| `dba-agent` | 모든 DB 서버, controller EC2, 모니터링 EC2 | `dba-agent1` rpm / Windows zip |
+| `dba-controller` | controller EC2만 | `dba-controller1` rpm |
+| `dbactl` | **관리 서버(controller EC2)에만** | `dba-controller1` rpm에 함께 포함(`/usr/local/bin/dbactl`). 운영자는 관리 서버에 SSH로 접속해서 쓴다 |
 
 - 세 바이너리는 `internal/api`(DTO)만 공유한다.
 - **agent 바이너리에는 controller 코드(CA, vault, 보존 주기 삭제)가 링크되지 않는다.** DB 서버가 탈취되어도 CA 키나 vault 로직이 노출되지 않고, 바이너리도 작게 유지된다.
@@ -445,7 +446,7 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 
 | 저장소 ID | 패키지 | 상태 (rpmbuilder catalog, 2026-12-08) |
 |---|---|---|
-| `dba-agent0`, `dba-controller0` | dba-agent, dba-controller | spec은 이 저장소 `packaging/rpm/`(6.5). rpmbuilder `packages/dba/`에 추가 필요 |
+| `dba-agent1`, `dba-controller1` | dba-agent, dba-controller | spec은 이 저장소 `packaging/rpm/`(6.5). rpmbuilder `packages/dba/`에 추가 필요 |
 | `mysql84`, `mysql97`, `mysql2610` | mysql | done |
 | `mysqlsh` | mysql-shell | done (항상 최신 하나) |
 | `mongodb83`, `mongodb90`, `mongodb-tools100`, `mongosh2` | mongodb, mongodb-tools, mongosh | done |
@@ -472,7 +473,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 | 설정 오류 | 재시도해도 소용없는 오류는 exit 78로 끝나고 unit의 `RestartPreventExitStatus=78`로 재시작 반복을 막는다 |
 
 ### 6.6 agent 자체 업데이트 (`agent_update`)
-- params: `{"version": "0.2.0"}`(`0.2.0-1.DBA`, `2:0.2.0-1.DBA`도 가능; 생략하면 `dba-agent0`의 최신). 현재보다 낮은 버전은 `"allow_downgrade": true`가 있어야 한다. 권한은 operator, prod는 confirm(3.6). 여러 대는 schedule(5.3, `max_parallel`, 실패 시 중단)로 롤아웃한다.
+- params: `{"version": "0.2.0"}`(`0.2.0-1.DBA`, `2:0.2.0-1.DBA`도 가능; 생략하면 `dba-agent1`의 최신). 현재보다 낮은 버전은 `"allow_downgrade": true`가 있어야 한다. 권한은 operator, prod는 confirm(3.6). 여러 대는 schedule(5.3, `max_parallel`, 실패 시 중단)로 롤아웃한다.
 - 문제: rpm의 `%postun`이 dnf 실행 중에 `systemctl try-restart dba-agent`를 부른다.
   - dnf가 agent의 자식이면 agent가 죽을 때 출력 파이프가 끊긴다. 그러면 dnf가 트랜잭션 도중에 실패할 수 있다.
   - agent unit은 `KillMode=process`라 dnf 프로세스 자체는 남지만, 파이프 문제는 그대로다.

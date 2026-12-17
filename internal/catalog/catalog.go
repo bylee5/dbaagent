@@ -6,7 +6,7 @@ import "strings"
 
 // Repository IDs and package names of the DBA packages the agent manages itself.
 const (
-	AgentRepo    = "dba-agent0"
+	AgentRepo    = "dba-agent1"
 	AgentPackage = "dba-agent"
 )
 

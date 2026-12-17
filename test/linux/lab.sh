@@ -128,8 +128,8 @@ up() {
     put "$CTL" "$ROOT/dist/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"
   done
   put "$CTL" "$ROOT/dist/dba-controller-0.1.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-0.1.0.linux-amd64.tar.gz
-  put "$CTL" "$ROOT/packaging/rpm/dba-agent0/dba-agent0.spec" /root/specs/dba-agent0.spec
-  put "$CTL" "$ROOT/packaging/rpm/dba-controller0/dba-controller0.spec" /root/specs/dba-controller0.spec
+  put "$CTL" "$ROOT/packaging/rpm/dba-agent1/dba-agent1.spec" /root/specs/dba-agent1.spec
+  put "$CTL" "$ROOT/packaging/rpm/dba-controller1/dba-controller1.spec" /root/specs/dba-controller1.spec
   for f in repo.sh lib.sh labctl.sh; do put "$CTL" "$ROOT/test/linux/$f" "/usr/local/bin/$f"; done
 
   docker exec "$CTL" labctl.sh old
@@ -147,7 +147,7 @@ up() {
       printf "[Unit]\nDescription=lab repository proxy\n[Service]\nExecStart=/usr/bin/python3 /usr/local/bin/repo-proxy.py\nRestart=always\n[Install]\nWantedBy=multi-user.target\n" > /etc/systemd/system/lab-repo-proxy.service
       systemctl daemon-reload && systemctl enable --now lab-repo-proxy
       for _ in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:8080/keys/RPM-GPG-KEY-DBA && break; sleep 0.2; done
-      curl -sf -o /etc/yum.repos.d/dba-agent0.repo http://127.0.0.1:8080/repos/dba-agent0.repo
+      curl -sf -o /etc/yum.repos.d/dba-agent1.repo http://127.0.0.1:8080/repos/dba-agent1.repo
       dnf -y -q install "dba-agent-2:0.1.0-1.DBA"
       { cat /tmp/id.yaml
         printf "state_dir: /var/lib/dba-agent\nrepo_base_url: http://127.0.0.1:8080\ninventory_interval: 10s\n"

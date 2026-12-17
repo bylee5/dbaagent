@@ -3,7 +3,7 @@
 #   이름     : dba-agent
 #   Epoch    : 2      → 사내 패키지 규칙 (mysql, mongodb 와 동일)
 #   Release  : N.DBA  → build-rpm.sh 가 --define "dist .DBA" 로 지정
-#   저장소   : dba-agent0
+#   저장소   : dba-agent1
 #
 # 구성
 #   바이너리 : /opt/dba-agent/dba-agent    (경로에 버전 없음, 업그레이드 시 제자리 교체)
@@ -23,11 +23,11 @@
 # 업데이트: 실행 중이면 재시작 (진행 중이던 Job은 FAILED로 보고됨. 업데이트는 Job이 없을 때)
 #
 # 빌드 (Source0 은 dbaagent 저장소의 packaging/dist.sh 결과):
-#   sh build-rpm.sh packages/dba/dba-agent0/dba-agent0.spec al2023 --define "app_ver 0.1.0"
+#   sh build-rpm.sh packages/dba/dba-agent1/dba-agent1.spec al2023 --define "app_ver 1.0.0"
 #
 # Release 규칙: 새 버전은 1부터, 같은 버전에서 패키지 내용이 바뀌면 1씩 증가
 
-%{!?app_ver:%global app_ver 0.1.0}
+%{!?app_ver:%global app_ver 1.0.0}
 %{!?rel:%global rel 1}
 %global gh_repo    bylee5/dbaagent
 %global upstream   dba-agent

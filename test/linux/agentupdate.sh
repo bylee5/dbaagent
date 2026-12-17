@@ -5,7 +5,7 @@ set -euo pipefail
 
 step "rpm 빌드 (packaging/rpm spec)"
 build_dba_rpms 0.1.0 0.1.1
-ls /srv/repo/yum/al2023/x86_64/dba-agent0/
+ls /srv/repo/yum/al2023/x86_64/dba-agent1/
 
 step "controller (rpm, memory store)"
 setup_controller
@@ -14,7 +14,7 @@ step "agent 0.1.0 (rpm from the signed repository)"
 setup_agent 0.1.0 test1
 
 step "dbactl pkg versions"
-as_alice "dbactl pkg versions --host test1 --repo dba-agent0"
+as_alice "dbactl pkg versions --host test1 --repo dba-agent1"
 
 step "agent_update to the latest (0.1.1)"
 as_alice "dbactl job create --host test1 --type agent_update --wait"

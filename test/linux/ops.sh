@@ -48,7 +48,7 @@ db2)
   step "db2: agent from db1's repository (served here on loopback) and token"
   nohup python3 -m http.server 8080 -b 127.0.0.1 -d /srv/repo >/var/log/repo-http.log 2>&1 &
   for _ in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:8080/keys/RPM-GPG-KEY-DBA && break; sleep 0.2; done
-  curl -sf -o /etc/yum.repos.d/dba-agent0.repo http://127.0.0.1:8080/repos/dba-agent0.repo
+  curl -sf -o /etc/yum.repos.d/dba-agent1.repo http://127.0.0.1:8080/repos/dba-agent1.repo
   dnf -y -q install "dba-agent-2:0.1.1-1.DBA"
   { cat /tmp/db2-id.yaml; printf 'state_dir: /var/lib/dba-agent\nrepo_base_url: http://127.0.0.1:8080\ninventory_interval: 10s\n%s\n' "$S3"; } > /etc/dba-agent/agent.yaml
   mkdir -p /etc/systemd/system/dba-agent.service.d

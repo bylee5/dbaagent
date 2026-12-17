@@ -80,7 +80,7 @@ func TestAgentUpdateAcrossRestart(t *testing.T) {
 	e := startController(t)
 	fake := &fakePkg{
 		repos: map[string][]pkgmgr.NEVRA{
-			"dba-agent0": {build("dba-agent", "0.1.0"), build("dba-agent", "0.2.0")},
+			"dba-agent1": {build("dba-agent", "0.1.0"), build("dba-agent", "0.2.0")},
 		},
 		installed: map[string]pkgmgr.NEVRA{"dba-agent": build("dba-agent", "0.1.0")},
 	}
@@ -104,7 +104,7 @@ func TestAgentUpdateAcrossRestart(t *testing.T) {
 	waitFor(t, func() bool { return agentVersion(t, e, "db-upd") == "0.1.0" })
 
 	// a downgrade needs allow_downgrade; an unknown version fails in precheck
-	if j := createAndWait(t, e, "db-upd", `{"version":"9.9.9"}`); j.State != api.JobFailed || !strings.Contains(j.Message, "is not in dba-agent0") {
+	if j := createAndWait(t, e, "db-upd", `{"version":"9.9.9"}`); j.State != api.JobFailed || !strings.Contains(j.Message, "is not in dba-agent1") {
 		t.Fatalf("unknown version: %s %s", j.State, j.Message)
 	}
 

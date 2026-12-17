@@ -10,7 +10,7 @@ controller는 이미 `docs/deploy-controller.md` 순서로 떠 있어야 한다.
 | Prometheus | `prometheus` (`prometheus313`) | `prometheus`, 9090 | `/etc/prometheus/`, 데이터 `/data/prometheus` |
 | Alertmanager | `alertmanager` (`alertmanager0`) | `alertmanager`, 9093 | `/etc/alertmanager/`, 데이터 `/data/alertmanager` |
 | Grafana | `grafana` (`grafana13`) | `grafana-server`, 3000 | `/etc/grafana/`, 데이터 `/data/grafana` |
-| dba-agent | `dba-agent` (`dba-agent0`) | `dba-agent`, 9900 | 다른 서버와 똑같이 등록한다 |
+| dba-agent | `dba-agent` (`dba-agent1`) | `dba-agent`, 9900 | 다른 서버와 똑같이 등록한다 |
 | node_exporter | `node-exporter` (`node-exporter1`) | `node_exporter`, 9100 | `exporter_install` Job으로 설치 |
 
 설정 파일 원본은 이 저장소의 `deploy/monitoring/`에 있다. 서버에 복사한 뒤 controller 주소만 바꿔서 쓴다.
@@ -91,7 +91,7 @@ curl -s --cacert $CA -H "Authorization: Bearer $(cat /etc/dba-controller/secrets
 
 ```bash
 BASE=https://dba-repo.s3.ap-northeast-2.amazonaws.com
-for r in prometheus313 alertmanager0 grafana13 dba-agent0; do
+for r in prometheus313 alertmanager0 grafana13 dba-agent1; do
   curl -sfo /etc/yum.repos.d/$r.repo $BASE/repos/$r.repo
 done
 dnf -y install prometheus alertmanager grafana dba-agent

@@ -139,8 +139,8 @@ case "${1:-}" in
     docker exec "$NAME" mkdir -p /root/rpmbuild/SOURCES /root/specs
     for v in $vers; do put "$ROOT/dist/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"; done
     put "$ROOT/dist/dba-controller-0.1.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-0.1.0.linux-amd64.tar.gz
-    put "$ROOT/packaging/rpm/dba-agent0/dba-agent0.spec" /root/specs/dba-agent0.spec
-    put "$ROOT/packaging/rpm/dba-controller0/dba-controller0.spec" /root/specs/dba-controller0.spec
+    put "$ROOT/packaging/rpm/dba-agent1/dba-agent1.spec" /root/specs/dba-agent1.spec
+    put "$ROOT/packaging/rpm/dba-controller1/dba-controller1.spec" /root/specs/dba-controller1.spec
     put "$ROOT/test/linux/lib.sh" /usr/local/bin/lib.sh
     put "$ROOT/test/linux/$1.sh" "/usr/local/bin/$1.sh"
     envs=(-e MYSQL_VERS="$MYSQL_VERS" -e MYSQLSH_VER="$MYSQLSH_VER" -e MYSQLD_EXPORTER_VER="$MYSQLD_EXPORTER_VER"
