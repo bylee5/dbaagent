@@ -9,7 +9,8 @@
 #   dba-agent-<버전>.linux-amd64.tar.gz       dba-agent, dba-agent.service, agent.yaml.example
 #   dba-controller-<버전>.linux-amd64.tar.gz  dba-controller, dbactl, dba-controller.service,
 #                                              controller.yaml.example
-#   SHA256SUMS
+#   SHA256SUMS                                 두 tarball의 sha256 (sha256sum -c)
+#   <tarball>.sha256                           tarball마다 하나: spec의 source_checksum sha256 검증용
 #
 # rpmbuilder 저장소에서는 이 tarball을 sources/ 에 두고
 #   sh build-rpm.sh packages/dba/dba-agent1/dba-agent1.spec al2023 --define "app_ver <버전>"
@@ -47,5 +48,11 @@ build "dba-agent-$VERSION.linux-$ARCH" dba-agent -- \
 build "dba-controller-$VERSION.linux-$ARCH" dba-controller dbactl -- \
   deploy/dba-controller.service deploy/controller.yaml.example
 
-(cd "$OUT" && sha256sum dba-agent-"$VERSION".linux-"$ARCH".tar.gz dba-controller-"$VERSION".linux-"$ARCH".tar.gz > SHA256SUMS)
+tars=(dba-agent-"$VERSION".linux-"$ARCH".tar.gz dba-controller-"$VERSION".linux-"$ARCH".tar.gz)
+(cd "$OUT" && sha256sum "${tars[@]}" | sed 's/ \*/  /' > SHA256SUMS)
 echo "wrote $OUT/SHA256SUMS"
+# rpmbuilder 의 source_checksum sha256: tarball 마다 <파일>.sha256 ("<해시>  <파일>")
+for t in "${tars[@]}"; do
+  (cd "$OUT" && sha256sum "$t" | sed 's/ \*/  /' > "$t.sha256")
+  echo "wrote $OUT/$t.sha256"
+done

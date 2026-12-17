@@ -8,11 +8,11 @@ q() { mysql --defaults-extra-file=$SECRETS -N -e "$1"; }
 
 step "rpms: mysql $MYSQL_VERS, mysql-shell $MYSQLSH_VER, mysqld-exporter $MYSQLD_EXPORTER_VER"
 build_mysql_rpms
-build_dba_rpms 0.1.1
+build_dba_rpms 1.0.1
 
 step "controller and agent"
 CTRL_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' CTRL_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret" setup_controller
-AGENT_EXTRA=$'backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}\nconfig_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
+AGENT_EXTRA=$'backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}\nconfig_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 1.0.1 db1
 
 step "backup tool check (D15): the mysql * rule needs mysql-shell >= server"
 as_alice "dbactl pkg versions --host db1 --repo mysql84"

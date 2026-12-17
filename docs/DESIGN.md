@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.37 (2026-12-17)
+- 상태: 초안 v0.5.38 (2026-12-17)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.38 | **rpm spec에 `major`와 소스 sha256 검증**(6.5): `%global major 1`(버전이 메이저와 다르면 spec 단계에서 거부), `%global source_checksum sha256`, `dist.sh`가 tarball마다 `.sha256`. 실습·컨테이너 시험의 agent 버전을 0.1.x → 1.0.x로 |
 | v0.5.37 | **저장소 ID를 메이저 버전에 맞춤**(6.4·6.5): 1.0.0 릴리즈에 맞춰 `dba-agent0` → **`dba-agent1`**, `dba-controller0` → **`dba-controller1`**(사내 규칙: 저장소 ID 끝 숫자 = 메이저). spec은 `packaging/rpm/dba-agent1/`, `dba-controller1/`. 패키지 이름(`dba-agent`, `dba-controller`)은 그대로. 다음 메이저는 `dba-agent2`이고, 메이저를 넘는 agent 자체 업데이트는 그때 다룬다 |
 | v0.5.36 | **파일백업 이력 줄마다 복원 버튼**([webui.md](webui.md) 6.5, [conf-backup-redesign.md](conf-backup-redesign.md) 14.5). 최신 사본과 내용이 다른 사본 줄에 `복원…`: 그 사본과 최신 사본 비교를 복원 양식을 펼친 채 연다. 아무것도 쓰지 않은 복원의 빈 "복원 전" 세트도 보관 작업이 1시간 뒤 지운다. **로그인 화면 안내 문구 제거**([webui.md](webui.md) 4.2): 로그인·비밀번호 변경·OTP·OTP 등록 화면의 단계 표시·도움말과 로그아웃·비밀번호 변경 뒤 알림을 없앴다. **서버 화면 안내 카드 제거**([webui.md](webui.md) 6.1): 업데이트 대상 · 문제 있는 서버 · DB백업 정상 카드를 없앴다(필터 개수·칩·저장된 보기로 본다) |
 | v0.5.35 | **파일백업 3·4단계와 변경 전 파일백업**([conf-backup-redesign.md](conf-backup-redesign.md) 14.4~14.6). **저장 위치**: 정책 `location`(s3·local·both)·`storage`·`local_path`·`local_keep`, 마이그레이션 0021. 로컬에만 있는 사본은 agent가 보고에 내용을 실어 보내고 controller가 보관해 읽는다(읽기 중계 Job 없음). 로컬 보존은 controller가 정해 `conf_delete` Job으로 지운다. **파일 복원**: `POST /v1/conf/restores`·`conf_restore` Job·`dbactl conf restore`. 가린 값은 지금 파일 값으로 채우고 없으면 거부, 검사(`mysqld --validate-config`·mongod 섹션·파싱), "복원 전" 수동 파일백업, 소유자·모드 유지, 재시작과 실패 시 롤백. operator, prod admin + 서버 이름, 감사 `conf.restore`. **변경 전 파일백업**: 서버 수정 확인 화면 체크박스(기본 켬) → change 1단계 `conf_backup`, API `conf_backup`, dbactl `--no-conf-backup` |
@@ -464,7 +465,8 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 | 항목 | 내용 |
 |---|---|
 | Source0 | `VERSION=x.y.z sh packaging/dist.sh`가 만드는 `dist/<이름>-<버전>.linux-<arch>.tar.gz` (GitHub release 자산). 바이너리는 `CGO_ENABLED=0`, `-trimpath`, 버전은 ldflags로 주입 |
-| 버전 | Epoch 2, Release `N.DBA` |
+| 버전 | Epoch 2, Release `N.DBA`. `%global major 1`: 저장소 ID 끝 숫자와 같고, `app_ver`가 `1.x`가 아니면 spec을 읽을 때 멈춘다(새 메이저는 새 저장소·spec) |
+| 소스 검증 | `%global source_checksum sha256`: rpmbuilder `build-rpm.sh`가 Source0 옆의 `<tarball>.sha256`을 받아 비교한다. `dist.sh`가 tarball마다 `.sha256`과 `SHA256SUMS`를 만들고 둘 다 릴리즈에 올린다 |
 | 경로 | 바이너리 `/opt/<이름>/`, 명령 `/usr/local/bin/` 심볼릭 링크, unit `/usr/lib/systemd/system/` |
 | 설정 | `%config(noreplace)`. agent.yaml은 root 0600(토큰 포함), controller.yaml은 root:dba-controller 0640 |
 | 비밀 디렉터리 | agent `/etc/dba-agent/secrets` root 0700. controller `secrets/`, `keys/` dba-controller 0700. **`keys/`는 rpm -e로 지워지지 않게 한다**(master key) |

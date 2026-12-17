@@ -2,13 +2,13 @@
 # labctl.sh <phase> : lab.sh 가 controller 컨테이너(ctl) 안에서 실행. 웹 UI 실습 환경 (lab.sh 머리말 참고).
 #
 #   old        rpm 빌드, 저장소에 "지금 설치된" 버전만 넣음 (MySQL 8.4.13, MongoDB 8.3.16, mongosh 2.14.0,
-#              mysqld_exporter 0.17.2, dba-agent 0.1.0) 과 아무 데도 설치하지 않는 node_exporter 1.9.1·mysqltop·mongodbtop
+#              mysqld_exporter 0.17.2, dba-agent 1.0.0) 과 아무 데도 설치하지 않는 node_exporter 1.9.1·mysqltop·mongodbtop
 #   controller controller (메타DB·S3·웹 UI :8444), alice 를 세 env 의 admin 과 웹 계정으로
 #   token <host> <env>   agent 등록 token (agent.yaml 의 앞 5줄)
 #   engines    db-prod-01·db-stg-01 에 MySQL, db-dev-01 에 MongoDB 설치
 #   backups    서버마다 백업 한 번
 #   new        저장소에 새 버전을 넣음 (MySQL 8.4.13.1, MongoDB 8.3.17, mongosh 2.14.3,
-#              mysqld_exporter 0.21.0, dba-agent 0.1.1)
+#              mysqld_exporter 0.21.0, dba-agent 1.0.1)
 set -euo pipefail
 . /usr/local/bin/lib.sh
 # .repo 의 baseurl 은 agent 의 repo_base_url(http://127.0.0.1:8080) 아래여야 한다: ctl 은 직접, DB 서버는 repo-proxy.py 로
@@ -38,12 +38,12 @@ UNIT
   systemctl daemon-reload && systemctl enable --now lab-repo
   wait_for "repository" "curl -sf http://127.0.0.1:8080/keys/RPM-GPG-KEY-DBA"
 
-  step "dba rpms: agent 0.1.0 and 0.1.1, controller 0.1.0 (only 0.1.0 published)"
-  for v in 0.1.0 0.1.1; do
+  step "dba rpms: agent 1.0.0 and 1.0.1, controller 1.0.0 (only 1.0.0 published)"
+  for v in 1.0.0 1.0.1; do
     rpmbuild -bb --define "dist .DBA" --define "app_ver $v" /root/specs/dba-agent1.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
   done
-  rpmbuild -bb --define "dist .DBA" --define "app_ver 0.1.0" /root/specs/dba-controller1.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
-  repo.sh add dba-agent1 $RPMS/dba-agent-0.1.0-*.rpm
+  rpmbuild -bb --define "dist .DBA" --define "app_ver 1.0.0" /root/specs/dba-controller1.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
+  repo.sh add dba-agent1 $RPMS/dba-agent-1.0.0-*.rpm
 
   step "MySQL 8.4.13, mysql-shell, mysqld_exporter 0.17.2"
   MYSQL_VERS=8.4.13 MYSQLD_EXPORTER_VER=0.17.2 build_mysql_rpms
@@ -92,8 +92,8 @@ new)
   MYSQL_VERS=8.4.13.1 MYSQLD_EXPORTER_VER=0.21.0 build_mysql_rpms
   step "MongoDB 8.3.17, mongosh 2.14.3"
   MONGO_VERS=8.3.17 MONGOSH_VER=2.14.3 build_mongo_rpms
-  step "dba-agent 0.1.1"
-  repo.sh add dba-agent1 $RPMS/dba-agent-0.1.1-*.rpm
+  step "dba-agent 1.0.1"
+  repo.sh add dba-agent1 $RPMS/dba-agent-1.0.1-*.rpm
   for r in mysql84 mysqld-exporter0 mongodb83 mongosh2 dba-agent1; do
     echo "$r: $(ls /srv/repo/yum/al2023/x86_64/$r/*.rpm | xargs -n1 basename | tr '\n' ' ')"
   done ;;

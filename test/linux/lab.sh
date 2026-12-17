@@ -21,7 +21,7 @@
 #   metadb       controller 메타DB (mysql:8.4)      s3  백업 버킷 (SeaweedFS)
 #
 # 처음에는 아래 "지금" 버전이 설치되고, 끝에 저장소에 새 버전을 넣는다. 웹 UI 서버 화면에 업데이트 칩이 뜬다.
-#   MySQL 8.4.13 → 8.4.13.1      MongoDB 8.3.16 → 8.3.17      dba-agent 0.1.0 → 0.1.1
+#   MySQL 8.4.13 → 8.4.13.1      MongoDB 8.3.16 → 8.3.17      dba-agent 1.0.0 → 1.0.1
 #   mongosh 2.14.0 → 2.14.3 (tool_update)    mysqld_exporter 0.17.2 → 0.21.0 (exporter_update, dbactl)
 #   node_exporter 1.9.1, mysqltop, mongodbtop 은 저장소에만 있다: 서버 화면 "설치 가능" 열 (서버 수정으로 설치)
 #
@@ -123,11 +123,11 @@ up() {
   fetch https://fastdl.mongodb.org/tools/db/mongodb-database-tools-amazon2023-x86_64-100.20.1.tgz
   for v in 2.14.0 2.14.3; do fetch "https://downloads.mongodb.com/compass/mongosh-$v-linux-x64-openssl3.tgz"; done
   fetch https://github.com/percona/mongodb_exporter/releases/download/v0.55.0/mongodb_exporter-0.55.0.linux-amd64.tar.gz
-  for v in 0.1.0 0.1.1; do
+  for v in 1.0.0 1.0.1; do
     (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null)
     put "$CTL" "$ROOT/dist/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"
   done
-  put "$CTL" "$ROOT/dist/dba-controller-0.1.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-0.1.0.linux-amd64.tar.gz
+  put "$CTL" "$ROOT/dist/dba-controller-1.0.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-1.0.0.linux-amd64.tar.gz
   put "$CTL" "$ROOT/packaging/rpm/dba-agent1/dba-agent1.spec" /root/specs/dba-agent1.spec
   put "$CTL" "$ROOT/packaging/rpm/dba-controller1/dba-controller1.spec" /root/specs/dba-controller1.spec
   for f in repo.sh lib.sh labctl.sh; do put "$CTL" "$ROOT/test/linux/$f" "/usr/local/bin/$f"; done
@@ -136,7 +136,7 @@ up() {
   for _ in $(seq 300); do docker exec $P-metadb mysql -h127.0.0.1 -udba_controller -pmetadb-pw -e 'SELECT 1' dba_controller >/dev/null 2>&1 && break; sleep 1; done
   docker exec "$CTL" labctl.sh controller
 
-  echo; echo "=== agents 0.1.0"
+  echo; echo "=== agents 1.0.0"
   for d in $DBS; do
     IFS=: read -r c h e <<<"$d"
     put "$P-$c" "$ROOT/test/linux/repo-proxy.py" /usr/local/bin/repo-proxy.py
@@ -148,7 +148,7 @@ up() {
       systemctl daemon-reload && systemctl enable --now lab-repo-proxy
       for _ in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:8080/keys/RPM-GPG-KEY-DBA && break; sleep 0.2; done
       curl -sf -o /etc/yum.repos.d/dba-agent1.repo http://127.0.0.1:8080/repos/dba-agent1.repo
-      dnf -y -q install "dba-agent-2:0.1.0-1.DBA"
+      dnf -y -q install "dba-agent-2:1.0.0-1.DBA"
       { cat /tmp/id.yaml
         printf "state_dir: /var/lib/dba-agent\nrepo_base_url: http://127.0.0.1:8080\ninventory_interval: 10s\n"
         echo "backup: {bucket: dba-backups, region: us-east-1, endpoint: \"http://minio:9000\"}"; } > /etc/dba-agent/agent.yaml
@@ -182,17 +182,17 @@ finish() {
 }
 
 deploy() { # the working tree's binaries in place of the installed ones (same rpm version)
-  (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=0.1.0 bash packaging/dist.sh >/dev/null)
+  (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=1.0.0 bash packaging/dist.sh >/dev/null)
   # copied next to the running binary and renamed over it: a running file cannot be written
   docker exec -i "$CTL" bash -c 'set -e; d=$(mktemp -d); tar xzf - -C "$d" --strip-components=1
     for b in dba-controller dbactl; do install -m 0755 "$d/$b" /opt/dba-controller/$b.new; mv -f /opt/dba-controller/$b.new /opt/dba-controller/$b; done
-    systemctl restart dba-controller' < "$ROOT/dist/dba-controller-0.1.0.linux-amd64.tar.gz"
+    systemctl restart dba-controller' < "$ROOT/dist/dba-controller-1.0.0.linux-amd64.tar.gz"
   echo "controller: restarted"
   for d in $DBS; do
     IFS=: read -r c h _ <<<"$d"
     docker exec -i "$P-$c" bash -c 'set -e; d=$(mktemp -d); tar xzf - -C "$d" --strip-components=1
       install -m 0755 "$d/dba-agent" /opt/dba-agent/dba-agent.new; mv -f /opt/dba-agent/dba-agent.new /opt/dba-agent/dba-agent
-      systemctl restart dba-agent' < "$ROOT/dist/dba-agent-0.1.0.linux-amd64.tar.gz"
+      systemctl restart dba-agent' < "$ROOT/dist/dba-agent-1.0.0.linux-amd64.tar.gz"
     echo "$h: agent restarted"
   done
   for _ in $(seq 60); do alice "dbactl agent list" >/dev/null 2>&1 && break; sleep 1; done

@@ -26,12 +26,12 @@ case "${1:-}" in
 source)
   step "rpms: mysql $MYSQL_VERS, mysql-shell $MYSQLSH_VER, mysqld-exporter $MYSQLD_EXPORTER_VER"
   build_mysql_rpms
-  build_dba_rpms 0.1.1
+  build_dba_rpms 1.0.1
 
   step "controller with the MySQL metadata DB, agent db1"
   CTRL_HOST=dbatest CTRL_CNF=$'[client]\nuser=dba_controller\npassword=metadb-pw\nhost=metadb\nport=3306' \
     CTRL_EXTRA="$S3" CTRL_ENV="$S3ENV" setup_controller
-  AGENT_EXTRA="$S3" AGENT_ENV="$S3ENV" setup_agent 0.1.1 db1
+  AGENT_EXTRA="$S3" AGENT_ENV="$S3ENV" setup_agent 1.0.1 db1
 
   step "db1: MySQL with data and a backup"
   as_alice "dbactl job create --host db1 --type install --params '{\"engine\":\"mysql\",\"repo\":\"mysql84\",\"version\":\"8.4.13\"}' --wait" > /tmp/job.out; job_ok
@@ -49,7 +49,7 @@ db2)
   nohup python3 -m http.server 8080 -b 127.0.0.1 -d /srv/repo >/var/log/repo-http.log 2>&1 &
   for _ in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:8080/keys/RPM-GPG-KEY-DBA && break; sleep 0.2; done
   curl -sf -o /etc/yum.repos.d/dba-agent1.repo http://127.0.0.1:8080/repos/dba-agent1.repo
-  dnf -y -q install "dba-agent-2:0.1.1-1.DBA"
+  dnf -y -q install "dba-agent-2:1.0.1-1.DBA"
   { cat /tmp/db2-id.yaml; printf 'state_dir: /var/lib/dba-agent\nrepo_base_url: http://127.0.0.1:8080\ninventory_interval: 10s\n%s\n' "$S3"; } > /etc/dba-agent/agent.yaml
   mkdir -p /etc/systemd/system/dba-agent.service.d
   { echo "[Service]"; for kv in $S3ENV; do echo "Environment=$kv"; done; } > /etc/systemd/system/dba-agent.service.d/test-env.conf

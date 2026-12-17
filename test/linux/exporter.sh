@@ -8,9 +8,9 @@ step "node-exporter rpm (rpmbuilder spec, 공식 릴리스 tarball)"
 build_node_exporter_rpms 1.13.0 1.13.1
 
 step "controller and agent"
-build_dba_rpms 0.1.1
+build_dba_rpms 1.0.1
 setup_controller
-setup_agent 0.1.1 test1
+setup_agent 1.0.1 test1
 
 step "dbactl pkg versions --repo node-exporter1"
 as_alice "dbactl pkg versions --host test1 --repo node-exporter1"

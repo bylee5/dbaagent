@@ -24,6 +24,9 @@
 
 %{!?app_ver:%global app_ver 1.0.1}
 %{!?rel:%global rel 1}
+%global major      1
+# build-rpm.sh 가 Source0 옆의 <URL>.sha256 (packaging/dist.sh 가 만들어 릴리즈에 올림)을 받아 비교
+%global source_checksum sha256
 %global gh_repo    bylee5/dbaagent
 %global upstream   dba-controller
 %global prefix_dir /opt/dba-controller
@@ -39,6 +42,15 @@
 %global go_arch    arm64
 %endif
 %global tarname    %{upstream}-%{app_ver}.linux-%{go_arch}
+
+# 저장소 ID 끝 숫자(메이저)와 버전이 맞아야 한다: %{upstream}%{major} 에는 %{major}.x 만.
+# spec 을 읽을 때 검사하므로 소스를 받기 전에 멈춘다. 새 메이저는 새 저장소와 spec 으로.
+%{lua:
+local v, m = rpm.expand("%{app_ver}"), rpm.expand("%{major}")
+if v:sub(1, #m + 1) ~= m .. "." then
+  error("app_ver " .. v .. ": " .. rpm.expand("%{upstream}") .. m .. " 저장소에는 " .. m .. ".x 만 넣습니다", 0)
+end
+}
 
 %global debug_package     %{nil}
 %global __os_install_post %{nil}

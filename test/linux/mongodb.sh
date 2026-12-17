@@ -14,13 +14,13 @@ job() { # job <json params> <type> : 결과를 /tmp/job.out 에 남기고 SUCCEE
 
 step "rpms: mongodb $MONGO_VERS, mongodb-tools $MONGO_TOOLS_VER, mongosh $MONGOSH_VER, mongodb-exporter $MONGODB_EXPORTER_VER"
 build_mongo_rpms
-build_dba_rpms 0.1.1
+build_dba_rpms 1.0.1
 
 step "controller and agent"
 CTRL_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}' CTRL_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret" setup_controller
 AGENT_EXTRA='backup: {bucket: dba-backups, region: us-east-1, endpoint: "http://minio:9000"}
 oplog_every: 15s
-config_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 0.1.1 db1
+config_every: 10s' AGENT_ENV="AWS_ACCESS_KEY_ID=dbatest AWS_SECRET_ACCESS_KEY=dbatest-secret"   setup_agent 1.0.1 db1
 
 as_alice "dbactl pkg versions --host db1 --repo mongodb83"
 

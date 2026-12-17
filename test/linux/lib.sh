@@ -9,7 +9,7 @@ build_dba_rpms() {
   for v in "$@"; do
     rpmbuild -bb --define "dist .DBA" --define "app_ver $v" /root/specs/dba-agent1.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
   done
-  rpmbuild -bb --define "dist .DBA" --define "app_ver 0.1.0" /root/specs/dba-controller1.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
+  rpmbuild -bb --define "dist .DBA" --define "app_ver 1.0.0" /root/specs/dba-controller1.spec >/tmp/rpmbuild.log 2>&1 || { tail -20 /tmp/rpmbuild.log; exit 1; }
   repo.sh add dba-agent1 /root/rpmbuild/RPMS/x86_64/dba-agent-*.rpm
 }
 
@@ -49,7 +49,7 @@ build_top_rpms() {
 # setup_controller : rpm 설치, memory store (CTRL_CNF 가 있으면 그 [client] 파일로 MySQL 메타DB), admin alice.
 #   CTRL_HOST: agent 가 접속할 이름 (기본 localhost), CTRL_EXTRA: controller.yaml 에 덧붙일 내용
 setup_controller() {
-  dnf -y -q install /root/rpmbuild/RPMS/x86_64/dba-controller-0.1.0-1.DBA.x86_64.rpm
+  dnf -y -q install /root/rpmbuild/RPMS/x86_64/dba-controller-1.0.0-1.DBA.x86_64.rpm
   useradd -m -G dba-operators alice
   local store='store: {type: memory}'
   if [ -n "${CTRL_CNF:-}" ]; then store='store: {type: mysql, mysql_cnf: /etc/dba-controller/secrets/mysql.cnf, database: dba_controller}'; fi

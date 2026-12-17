@@ -486,7 +486,7 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 |---|---|---|
 | MySQL | 8.4.13 → 8.4.13.1 | 엔진 업데이트 (prod는 호스트 이름 확인) |
 | MongoDB | 8.3.16 → 8.3.17 | 엔진 업데이트 |
-| dba-agent | 0.1.0 → 0.1.1 | agent 업데이트 |
+| dba-agent | 1.0.0 → 1.0.1 | agent 업데이트 |
 | mongosh | 2.14.0 → 2.14.3 | 도구 업데이트 |
 | mysqld_exporter | 0.17.2 → 0.21.0 | 칩만 표시. 업데이트는 `dbactl job create --type exporter_update` |
 | node_exporter | 없음 → 1.9.1 | 설치 가능 열에만 표시. 설치는 `dbactl job create --type exporter_install` |

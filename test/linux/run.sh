@@ -134,11 +134,11 @@ case "${1:-}" in
     if [ "$1" = mysql ] || [ "$1" = ops ]; then mysql_sources; fi
     if [ "$1" = mongodb ]; then mongo_sources; fi
     # release tarballs, then rpms built in the container from packaging/rpm
-    vers="0.1.0 0.1.1"
+    vers="1.0.0 1.0.1"
     for v in $vers; do (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null); done
     docker exec "$NAME" mkdir -p /root/rpmbuild/SOURCES /root/specs
     for v in $vers; do put "$ROOT/dist/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"; done
-    put "$ROOT/dist/dba-controller-0.1.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-0.1.0.linux-amd64.tar.gz
+    put "$ROOT/dist/dba-controller-1.0.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-1.0.0.linux-amd64.tar.gz
     put "$ROOT/packaging/rpm/dba-agent1/dba-agent1.spec" /root/specs/dba-agent1.spec
     put "$ROOT/packaging/rpm/dba-controller1/dba-controller1.spec" /root/specs/dba-controller1.spec
     put "$ROOT/test/linux/lib.sh" /usr/local/bin/lib.sh

@@ -6,12 +6,12 @@ set -euo pipefail
 . /usr/local/bin/lib.sh
 TOKEN=/etc/dba-controller/secrets/prometheus.token
 
-step "rpms: node-exporter 1.13.1, dba-agent 0.1.1, dba-controller"
+step "rpms: node-exporter 1.13.1, dba-agent 1.0.1, dba-controller"
 build_node_exporter_rpms 1.13.1
-build_dba_rpms 0.1.1
+build_dba_rpms 1.0.1
 
 step "controller with prometheus.listen :9443"
-dnf -y -q install /root/rpmbuild/RPMS/x86_64/dba-controller-0.1.0-1.DBA.x86_64.rpm
+dnf -y -q install /root/rpmbuild/RPMS/x86_64/dba-controller-1.0.0-1.DBA.x86_64.rpm
 mkdir -p /etc/dba-controller/secrets
 od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > $TOKEN   # = openssl rand -hex 32 (no openssl in this image)
 chown dba-controller: $TOKEN; chmod 600 $TOKEN
@@ -19,7 +19,7 @@ CTRL_HOST=dbatest CTRL_EXTRA="prometheus: {listen: ':9443', token_file: $TOKEN}"
 wait_for "prometheus listener" "curl -s -o /dev/null --cacert /var/lib/dba-controller/ca.crt https://dbatest:9443/metrics"
 
 step "agent (connects to https://dbatest:8443, so the controller sees the container IP)"
-setup_agent 0.1.1 test1
+setup_agent 1.0.1 test1
 as_alice "dbactl job create --host test1 --type exporter_install --params '{\"exporter\":\"node_exporter\"}' --wait" | grep -E '^state'
 wait_for "inventory with node_exporter" "as_alice 'dbactl agent get test1' | grep -q 'node_exporter.*active'"
 as_alice "dbactl agent get test1" | grep -E '^address|node_exporter'
