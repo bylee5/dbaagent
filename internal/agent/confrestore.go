@@ -312,11 +312,7 @@ func validateMyCnf(ctx context.Context, path, content string) error {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "--defaults-file="+tmp.Name(), "--validate-config", "--user=mysql").CombinedOutput()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 2000 {
-			msg = msg[:2000]
-		}
-		return fmt.Errorf("mysqld --validate-config: %s", msg)
+		return fmt.Errorf("mysqld --validate-config: %s", validateErrors(string(out)))
 	}
 	return nil
 }
@@ -343,4 +339,26 @@ func validateMongodConf(content string) error {
 		return fmt.Errorf("mongod.conf: unknown section(s) %s", strings.Join(unknown, ", "))
 	}
 	return nil
+}
+
+// validateErrors keeps the [ERROR] lines of mysqld's output without the "Aborting" one (the
+// notes about plugins say nothing about the file), or all of it if there are none.
+func validateErrors(out string) string {
+	var errs []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "[ERROR]") && !strings.Contains(l, "Aborting") {
+			if i := strings.Index(l, "[Server] "); i >= 0 {
+				l = l[i+len("[Server] "):]
+			}
+			errs = append(errs, strings.TrimSpace(l))
+		}
+	}
+	msg := strings.Join(errs, "; ")
+	if msg == "" {
+		msg = strings.TrimSpace(out)
+	}
+	if len(msg) > 2000 {
+		msg = msg[:2000]
+	}
+	return msg
 }

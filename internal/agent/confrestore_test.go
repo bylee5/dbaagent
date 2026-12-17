@@ -168,6 +168,18 @@ func TestConfRestoreJob(t *testing.T) {
 	}
 }
 
+func TestValidateErrors(t *testing.T) {
+	out := "2026-12-16T23:49:49Z 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.\n" +
+		"2026-12-16T23:49:49Z 0 [ERROR] [MY-000067] [Server] unknown variable 'bogus=1'.\n" +
+		"2026-12-16T23:49:49Z 0 [ERROR] [MY-010119] [Server] Aborting\n"
+	if got := validateErrors(out); got != "unknown variable 'bogus=1'." {
+		t.Fatalf("%q", got)
+	}
+	if got := validateErrors("no such file\n"); got != "no such file" {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestValidateMongodConf(t *testing.T) {
 	if err := validateMongodConf("net:\n  port: 27017\nstorage:\n  dbPath: /d\n"); err != nil {
 		t.Fatal(err)

@@ -259,6 +259,9 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		return err
 	}
 	var errs []string
+	if err := s.dropEmptyConfSets(ctx); err != nil {
+		errs = append(errs, "empty file backups: "+err.Error())
+	}
 	for _, a := range agents {
 		pol, err := s.effectiveConfPolicy(ctx, a.Env, a.Hostname)
 		if err != nil {
@@ -511,4 +514,37 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// dropEmptyConfSets deletes the manual file backups that will never get a copy: their job
+// (a conf restore stopped by its checks, a change's first step that failed) ended without
+// success over an hour ago, so a late report has had time to arrive.
+func (s *Server) dropEmptyConfSets(ctx context.Context) error {
+	sets, err := s.store.ListConfSets(ctx, store.ConfSetFilter{Live: true, Limit: 10000})
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	for _, cs := range sets {
+		if cs.JobID == "" {
+			continue
+		}
+		j, err := s.store.GetJob(ctx, cs.JobID)
+		if err != nil || !j.State.Terminal() || j.State == api.JobSucceeded || j.FinishedAt == nil || now.Sub(*j.FinishedAt) < time.Hour {
+			continue
+		}
+		cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{SetID: cs.ID})
+		if err != nil {
+			return err
+		}
+		if len(cps) > 0 {
+			continue
+		}
+		if err := s.store.MarkConfSetDeleted(ctx, cs.ID, "retention", now); err != nil {
+			return err
+		}
+		s.audit(ctx, "retention", "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note,
+			"reason": "job " + cs.JobID + " ended " + string(j.State) + " without a copy"})
+	}
+	return nil
 }
