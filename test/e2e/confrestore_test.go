@@ -118,6 +118,10 @@ func TestConfRestore(t *testing.T) {
 		if err := ag.PutInventory(e.ctx, api.Inventory{Instances: []api.Instance{{Engine: api.EngineMySQL, Managed: true}}}); err != nil {
 			t.Fatal(err)
 		}
+		// a newer copy: the older one gets a 복원 button in the history
+		at = at.Add(time.Minute)
+		newer := put(ag, api.EnvDev, "db-r", configfile.Redact(api.EngineMySQL, "[mysqld]\nport=3307\npassword=pw\n"), api.ConfigModified)
+		row := "/config?host=db-r&amp;engine=mysql&amp;from=" + url.QueryEscape(key) + "&amp;to=" + url.QueryEscape(newer) + "&amp;restore=1#restore"
 		w := e.newWebClient(t, base)
 		u, _ := url.Parse(base)
 		for _, role := range []api.Role{api.RoleViewer, api.RoleOperator} {
@@ -134,6 +138,15 @@ func TestConfRestore(t *testing.T) {
 			if has && (!strings.Contains(w.body, "mysqld.service") || !strings.Contains(w.body, `value="`+key+`"`)) {
 				t.Fatalf("form: %.3000s", w.body)
 			}
+			if strings.Contains(w.body, row) != has || strings.Count(w.body, "&amp;restore=1#restore") != map[bool]int{true: 1}[has] {
+				t.Fatalf("%s: row button: %.4000s", role, w.body)
+			}
+		}
+		// the row's button: that copy against the newest, the form open with it chosen
+		w.get(strings.ReplaceAll(row, "&amp;", "&"))
+		w.expect(200, "/config", `id="restore" open`)
+		if !strings.Contains(w.body, `value="`+key+`" checked`) {
+			t.Fatalf("chosen copy: %.4000s", w.body)
 		}
 	})
 

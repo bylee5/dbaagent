@@ -92,28 +92,19 @@ type serverGroup struct {
 }
 
 type serversView struct {
-	Total, Shown      int
-	Facets            []facet
-	Groups            []serverGroup
-	Query             string
-	Group             string
-	Per, Page, Pages  int
-	PrevURL, NextURL  string
-	CSVURL            string
-	UpdateCount       int
-	EngineUpdates     []string // "mysql → 8.4.5 3대"
-	AgentLatest       string
-	AgentOld          int
-	ProblemCount      int
-	ProblemSummary    string
-	ProblemURL        string
-	BackupOK, BackupN int
-	Verified          int
-	BackupNote        string
-	DonutDash         string
-	CanOperate        bool
-	Errors            []string
-	Now               time.Time
+	Total, Shown     int
+	Facets           []facet
+	Groups           []serverGroup
+	Query            string
+	Group            string
+	Per, Page, Pages int
+	PrevURL, NextURL string
+	CSVURL           string
+	AgentLatest      string
+	ProblemURL       string
+	CanOperate       bool
+	Errors           []string
+	Now              time.Time
 	// the package view (docs/package-view.md 3)
 	Packages               bool
 	PkgColumns             []pkgColumn
@@ -612,66 +603,20 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 		v.Facets = append(v.Facets, fc)
 	}
 
-	// cards
+	// the saved view 문제 있는 서버: every problem some server has, but updates
 	probCount := map[string]int{}
-	engineUpd := map[string]int{}
 	for _, row := range rows {
-		if row.EngineUpdate != "" {
-			engineUpd[row.EngineUpdate]++
-		}
-		for _, t := range row.ToolUpdates {
-			engineUpd[t]++
-		}
-		if !row.AgentLatest {
-			v.AgentOld++
-		}
-		if len(row.ProblemKeys) > 0 && !(len(row.ProblemKeys) == 1 && row.ProblemKeys[probUpdate]) {
-			v.ProblemCount++
-		}
 		for k := range row.ProblemKeys {
 			probCount[k]++
 		}
-		if row.BackupFacet == "ok" || row.BackupFacet == "late" {
-			v.BackupN++
-			if row.BackupFacet == "ok" {
-				v.BackupOK++
-			}
-		}
 	}
-	v.UpdateCount = probCount[probUpdate]
-	for k, n := range engineUpd {
-		v.EngineUpdates = append(v.EngineUpdates, fmt.Sprintf("%s %d대", k, n))
-	}
-	sort.Strings(v.EngineUpdates)
-	var parts []string
 	pq := url.Values{}
 	for _, k := range problemOrder {
-		if k == probUpdate || probCount[k] == 0 {
-			continue
+		if k != probUpdate && probCount[k] > 0 {
+			pq.Add("problem", k)
 		}
-		parts = append(parts, fmt.Sprintf("%s %d", problemLabels[k], probCount[k]))
-		pq.Add("problem", k)
 	}
-	v.ProblemSummary = strings.Join(parts, " · ")
 	v.ProblemURL = "/servers?" + pq.Encode()
-	for _, row := range rows {
-		if row.BackupFacet == "late" && v.BackupNote == "" {
-			if row.LastBackup == nil {
-				v.BackupNote = row.Host + " DB백업 없음"
-			} else {
-				v.BackupNote = row.Host + " DB백업이 " + shortDur(v.Now.Sub(row.LastBackup.Manifest.StartedAt)) + " 전"
-			}
-		}
-		if row.Verified {
-			v.Verified++
-		}
-	}
-	const circ = 87.96 // 2πr, r=14
-	if v.BackupN > 0 {
-		v.DonutDash = fmt.Sprintf("%.1f %.1f", circ*float64(v.BackupOK)/float64(v.BackupN), circ)
-	} else {
-		v.DonutDash = "0 88"
-	}
 
 	var shown []serverRow
 	for _, row := range rows {

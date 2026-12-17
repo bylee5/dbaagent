@@ -38,6 +38,7 @@ type configRow struct {
 	Who, WhoClass, JobType string
 	Sum                    string
 	Sel                    bool
+	RestoreURL             string // this copy against the newest one with the restore form open; "" = nothing to restore
 }
 
 type diffLine struct{ Text, Class string }
@@ -64,15 +65,16 @@ type configView struct {
 	FileURL       string
 	HiddenEntries int
 	// conf backup (docs/conf-backup-redesign.md 10)
-	Tab       string // all (the history, every kind), auto (automatic copies only), manual
-	TabQ      string // "&tab=auto" on the history's links while the auto button is pressed
-	Errors    []string
-	Policy    *api.ConfPolicy // the selected server's (history)
-	Where     string          // where its copies go
-	CanPolicy bool
-	CanBackup bool
-	Manual    *confManualView
-	Restore   *confRestoreForm // the selected copies can be written back (docs/conf-backup-redesign.md 13)
+	Tab         string // all (the history, every kind), auto (automatic copies only), manual
+	TabQ        string // "&tab=auto" on the history's links while the auto button is pressed
+	Errors      []string
+	Policy      *api.ConfPolicy // the selected server's (history)
+	Where       string          // where its copies go
+	CanPolicy   bool
+	CanBackup   bool
+	Manual      *confManualView
+	Restore     *confRestoreForm // the selected copies can be written back (docs/conf-backup-redesign.md 13)
+	RestoreOpen bool             // ?restore=1: a row's 복원 button opened the page
 }
 
 // confRestoreForm writes one of the selected copies back to the file.
@@ -90,7 +92,8 @@ type confRestoreCopy struct {
 
 func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), Path: q.Get("path"), View: q.Get("view"), Tab: q.Get("tab")}
+	v := configView{Host: q.Get("host"), Engine: q.Get("engine"), Path: q.Get("path"), View: q.Get("view"), Tab: q.Get("tab"),
+		RestoreOpen: q.Get("restore") == "1"}
 	switch v.Tab {
 	case "manual":
 		s.confManualTab(r, &v)
@@ -232,6 +235,17 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(v.Rows) > 0 {
 		v.LastChecked = whenKST(v.Rows[0].DetectedAt)
+		// each copy that differs from the newest one gets a 복원 button (docs/webui.md 6.5)
+		if _, ok := canConfRestore(r, v.Env); ok {
+			now := v.Rows[0]
+			for i := 1; i < len(v.Rows); i++ {
+				c := &v.Rows[i]
+				if c.SHA256 == "" || c.Change == api.ConfigDeleted || c.SHA256 == now.SHA256 {
+					continue
+				}
+				c.RestoreURL = "/config" + base + v.TabQ + "&from=" + url.QueryEscape(c.Key) + "&to=" + url.QueryEscape(now.Key) + "&restore=1#restore"
+			}
+		}
 	}
 
 	// the pair compared: ?from=&to= (keys), ?key= (a backup's copy), default the last change
@@ -331,11 +345,11 @@ func changeCounts(d api.ConfigDiff) string {
 // confRestoreFormOf offers the selected copies (the older first when the newer is the newest
 // entry: going back) to a caller who may restore a file on the server.
 func (s *Server) confRestoreFormOf(r *http.Request, v *configView, base string) *confRestoreForm {
-	if v.To == nil || v.Env == "" {
+	if v.To == nil {
 		return nil
 	}
-	need, err := policy.ForJob(policy.JobConfRestore, v.Env, nil)
-	if err != nil || !opFrom(r).can(v.Env, need.MinRole) {
+	need, ok := canConfRestore(r, v.Env)
+	if !ok {
 		return nil
 	}
 	f := &confRestoreForm{Confirm: need.NeedConfirm}
@@ -372,6 +386,18 @@ func (s *Server) confRestoreFormOf(r *http.Request, v *configView, base string) 
 		f.NowURL = "/config" + base + v.TabQ + "&from=" + url.QueryEscape(v.To.Key) + "&to=" + url.QueryEscape(v.Rows[0].Key)
 	}
 	return f
+}
+
+// canConfRestore: the caller may restore a file on a server of env.
+func canConfRestore(r *http.Request, env api.Env) (policy.Requirement, bool) {
+	if env == "" {
+		return policy.Requirement{}, false
+	}
+	need, err := policy.ForJob(policy.JobConfRestore, env, nil)
+	if err != nil || !opFrom(r).can(env, need.MinRole) {
+		return policy.Requirement{}, false
+	}
+	return need, true
 }
 
 func shortSHA(s string) string {

@@ -143,7 +143,7 @@ func TestWebLoginFlow(t *testing.T) {
 		t.Fatalf("whoami without session: %d", w.code)
 	}
 	resp := w.get("/")
-	w.expect(200, "/auth/login", "계정 확인")
+	w.expect(200, "/auth/login", `name="password"`)
 	for _, h := range []string{"Content-Security-Policy", "Strict-Transport-Security", "X-Frame-Options"} {
 		if resp.Header.Get(h) == "" {
 			t.Errorf("missing header %s", h)
@@ -164,7 +164,7 @@ func TestWebLoginFlow(t *testing.T) {
 
 	// temporary password → new password → OTP registration → home
 	w.login("alice", temp.TempPassword)
-	w.expect(200, "/auth/password", "임시 비밀번호입니다")
+	w.expect(200, "/auth/password", `name="new"`)
 	if w.api("GET", "/v1/whoami", "", false) != 401 {
 		t.Fatalf("partial session reached the API: %d", w.code)
 	}
@@ -172,7 +172,7 @@ func TestWebLoginFlow(t *testing.T) {
 	w.expect(400, "", "비밀번호를 입력하세요")
 	const pw = "correct horse battery"
 	w.post("/auth/password", url.Values{"new": {pw}, "confirm": {pw}})
-	w.expect(200, "/auth/enroll", "OTP 앱")
+	w.expect(200, "/auth/enroll", `name="enroll"`)
 	m := reSecret.FindStringSubmatch(w.body)
 	if m == nil || reEnroll.FindStringSubmatch(w.body) == nil {
 		t.Fatalf("enroll page: %.800s", w.body)
@@ -227,14 +227,14 @@ func TestWebLoginFlow(t *testing.T) {
 
 	// logout ends the session
 	w.post("/auth/logout", url.Values{})
-	w.expect(200, "/auth/login", "로그아웃했습니다")
+	w.expect(200, "/auth/login", `name="password"`)
 	if w.api("GET", "/v1/whoami", "", false) != 401 {
 		t.Fatalf("whoami after logout: %d", w.code)
 	}
 
 	// second login: the TOTP step used at enrollment is not accepted again
 	w.login("alice", pw)
-	w.expect(200, "/auth/totp", "OTP 앱의 6자리")
+	w.expect(200, "/auth/totp", `name="code"`)
 	w.post("/auth/totp", url.Values{"code": {totpNow(secret, 1)}})
 	w.expect(200, "/", "alice")
 
@@ -265,9 +265,9 @@ func TestWebNoLockout(t *testing.T) {
 		w.expect(401, "", "ID 또는 비밀번호가 맞지 않습니다")
 	}
 	w.login("bob", temp.TempPassword) // "bob"
-	w.expect(200, "/auth/password", "임시 비밀번호입니다")
+	w.expect(200, "/auth/password", `name="new"`)
 	w.post("/auth/password", url.Values{"new": {"bob"}, "confirm": {"bob"}}) // the ID, kept as is
-	w.expect(200, "/auth/enroll", "OTP 앱")
+	w.expect(200, "/auth/enroll", `name="enroll"`)
 	if locks, err := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "web.lock"}); err != nil || len(locks) != 0 {
 		t.Fatalf("web.lock audit: %v %+v", err, locks)
 	}
@@ -298,7 +298,7 @@ func (e *env) webFirstLogin(t *testing.T, base, user string) *webClient {
 	w.expect(200, "/auth/password", "")
 	const pw = "correct horse battery staple"
 	w.post("/auth/password", url.Values{"new": {pw}, "confirm": {pw}})
-	w.expect(200, "/auth/enroll", "OTP 앱")
+	w.expect(200, "/auth/enroll", `name="enroll"`)
 	m, tok := reSecret.FindStringSubmatch(w.body), reEnroll.FindStringSubmatch(w.body)
 	if m == nil || tok == nil {
 		t.Fatalf("enroll page: %.800s", w.body)

@@ -1,6 +1,5 @@
 {{define "title"}}OTP 등록{{end}}
 {{define "content"}}
-<div class="muted small">{{.User}} · OTP 앱(Google Authenticator 등)에 등록하세요</div>
 <img class="qr" src="{{.QR}}" width="176" height="176" alt="OTP 등록용 QR 코드">
 <div class="muted small center">직접 입력: <span class="mono ink">{{.Secret}}</span></div>
 <input type="hidden" name="enroll" value="{{.Enroll}}">

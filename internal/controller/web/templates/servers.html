@@ -30,23 +30,6 @@
       <nav class="vswitch" aria-label="보기" data-server-view="{{if .Packages}}packages{{else}}status{{end}}"><a href="{{.StatusURL}}"{{if not .Packages}} class="on" aria-current="page"{{end}}>상태</a><a href="{{.PackagesURL}}"{{if .Packages}} class="on" aria-current="page"{{end}}>패키지</a></nav></div>
       <span class="muted small">서버 {{.Shown}} / {{.Total}}대 · <span title="{{utc .Now}}">{{when .Now}}</span> 기준</span>
     </div>
-    <div class="cards" id="server-cards" data-live="10">
-      <section class="card-s">
-        <div class="card-top"><div class="ico warn-bg">{{template "i-up"}}</div>
-          <div><div class="b">업데이트 대상 {{.UpdateCount}}대</div><div class="muted small">{{if .AgentOld}}agent → {{ver .AgentLatest}} {{.AgentOld}}대{{else}}agent는 모두 최신{{if .AgentLatest}} {{ver .AgentLatest}}{{end}}{{end}}{{range .EngineUpdates}} · {{verText .}}{{end}}</div></div></div>
-        <div class="card-links"><a href="/servers?problem=update">대상만 보기</a>{{if .CanOperate}}<a href="/servers?problem=update" data-hint="표에서 서버를 고른 뒤 agent·엔진·도구 업데이트를 누르세요">업데이트 예약 →</a>{{end}}</div>
-      </section>
-      <section class="card-s">
-        <div class="card-top"><div class="ico bad-bg">{{template "i-warn"}}</div>
-          <div><div class="b">문제 있는 서버 {{.ProblemCount}}대</div><div class="muted small">{{if .ProblemSummary}}{{.ProblemSummary}}{{else}}문제 없음{{end}}</div></div></div>
-        <div class="card-links"><a href="{{.ProblemURL}}">문제 보기</a><a href="/audit">감사 로그 →</a></div>
-      </section>
-      <section class="card-s">
-        <div class="card-top"><svg width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="DB백업 정상 {{.BackupN}}대 중 {{.BackupOK}}대" class="donut"><circle cx="18" cy="18" r="14" class="donut-bg"/><circle cx="18" cy="18" r="14" class="donut-fg" stroke-dasharray="{{.DonutDash}}" transform="rotate(-90 18 18)"/></svg>
-          <div><div class="b">DB백업 정상 {{.BackupOK}} / {{.BackupN}}대 · DB복구 시험 통과 {{.Verified}}대</div><div class="muted small">{{if .BackupNote}}{{.BackupNote}}{{else}}26시간 안에 모두 성공{{end}}</div></div></div>
-        <div class="card-links"><a href="/backups">DB백업 보기</a><a href="/policies">백업정책 →</a></div>
-      </section>
-    </div>
     <div class="search">
       <label class="search-q"><span class="search-k">검색</span><input class="mono" name="q" form="filters" value="{{.Query}}" placeholder="env:prod engine:mysql version:8.4.* host:db-*" aria-label="검색식"></label>
       <label class="search-g"><span class="muted small">묶기</span><select name="group" form="filters" data-autosubmit-select>
@@ -171,5 +154,3 @@
 </dialog>
 {{end}}
 
-{{define "i-up"}}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>{{end}}
-{{define "i-warn"}}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>{{end}}

@@ -28,11 +28,11 @@ const msgBadLogin = "ID 또는 비밀번호가 맞지 않습니다."
 
 // authPage is the data of the login pages.
 type authPage struct {
-	Asset, CSRF, User, Error, Notice string
-	Form                             map[string]string
-	Temp                             bool
-	QR                               template.URL
-	Secret, Enroll                   string
+	Asset, CSRF, User, Error string
+	Form                     map[string]string
+	Temp                     bool
+	QR                       template.URL
+	Secret, Enroll           string
 }
 
 func (s *Server) authPage(sess store.WebSession) authPage {
@@ -73,10 +73,6 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	}
 	p := authPage{Asset: s.web.asset}
 	switch r.URL.Query().Get("m") {
-	case "changed":
-		p.Notice = "비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요."
-	case "bye":
-		p.Notice = "로그아웃했습니다."
 	case "expired":
 		p.Error = "시간이 지나 처음부터 다시 로그인합니다."
 	}

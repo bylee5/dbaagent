@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.35 (2026-12-16)
+- 상태: 초안 v0.5.36 (2026-12-17)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.36 | **파일백업 이력 줄마다 복원 버튼**([webui.md](webui.md) 6.5, [conf-backup-redesign.md](conf-backup-redesign.md) 14.5). 최신 사본과 내용이 다른 사본 줄에 `복원…`: 그 사본과 최신 사본 비교를 복원 양식을 펼친 채 연다. 아무것도 쓰지 않은 복원의 빈 "복원 전" 세트도 보관 작업이 1시간 뒤 지운다. **로그인 화면 안내 문구 제거**([webui.md](webui.md) 4.2): 로그인·비밀번호 변경·OTP·OTP 등록 화면의 단계 표시·도움말과 로그아웃·비밀번호 변경 뒤 알림을 없앴다. **서버 화면 안내 카드 제거**([webui.md](webui.md) 6.1): 업데이트 대상 · 문제 있는 서버 · DB백업 정상 카드를 없앴다(필터 개수·칩·저장된 보기로 본다) |
 | v0.5.35 | **파일백업 3·4단계와 변경 전 파일백업**([conf-backup-redesign.md](conf-backup-redesign.md) 14.4~14.6). **저장 위치**: 정책 `location`(s3·local·both)·`storage`·`local_path`·`local_keep`, 마이그레이션 0021. 로컬에만 있는 사본은 agent가 보고에 내용을 실어 보내고 controller가 보관해 읽는다(읽기 중계 Job 없음). 로컬 보존은 controller가 정해 `conf_delete` Job으로 지운다. **파일 복원**: `POST /v1/conf/restores`·`conf_restore` Job·`dbactl conf restore`. 가린 값은 지금 파일 값으로 채우고 없으면 거부, 검사(`mysqld --validate-config`·mongod 섹션·파싱), "복원 전" 수동 파일백업, 소유자·모드 유지, 재시작과 실패 시 롤백. operator, prod admin + 서버 이름, 감사 `conf.restore`. **변경 전 파일백업**: 서버 수정 확인 화면 체크박스(기본 켬) → change 1단계 `conf_backup`, API `conf_backup`, dbactl `--no-conf-backup` |
 | v0.5.34 | **패키지 메뉴에 배포·실행이력**([webui.md](webui.md) 6.2, 6.9). `변경`·`Job` 메뉴를 없애고 패키지 화면 위 버튼 `목록` · `배포`(`/changes`) · `실행이력`(`/jobs`)으로. 화면 글의 change는 **배포**, Job은 **실행**(실행 ID, "실행 중 N"). 주소·API·dbactl·ID는 그대로 |
 | v0.5.33 | **화면 구성 통일**([webui.md](webui.md) 6.4~6.6). 정책은 **백업정책** 메뉴 한 곳: 위 버튼 `DB백업` · `파일백업` · `예약`(`/policies`, `?tab=file`, `?tab=schedules`). 파일백업 정책·파일별 정책은 파일백업 화면에서 옮겼다(`/config?tab=policy`는 `/policies?tab=file`로 넘어감). DB백업·파일백업 화면은 같은 모양의 `전체` · `자동` · `수동` 버튼(DB백업은 왼쪽 "종류" 필터를 버튼으로, `?kind=`; 파일백업은 `?tab=auto`로 자동 사본만). API·dbactl은 그대로 |

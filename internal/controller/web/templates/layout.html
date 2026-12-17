@@ -43,7 +43,6 @@
     {{if .CSRF}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}
     {{template "content" .}}
     {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
-    {{if .Notice}}<p class="note" role="status">{{.Notice}}</p>{{end}}
   </form>
 </div>
 </body>

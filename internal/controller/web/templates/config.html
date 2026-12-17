@@ -21,7 +21,7 @@
     <div class="config-split">
       <div class="table-card scroll config-list">
         <table class="t" data-compare>
-          <thead><tr><th scope="col" class="nowrap"><span class="muted">비교</span></th><th scope="col">감지</th><th scope="col">누가</th><th scope="col">변경</th><th scope="col">sha</th></tr></thead>
+          <thead><tr><th scope="col" class="nowrap"><span class="muted">비교</span></th><th scope="col">감지</th><th scope="col">누가</th><th scope="col">변경</th><th scope="col">sha</th><th scope="col"><span class="hidden">복원</span></th></tr></thead>
           <tbody>
           {{range .Rows}}
             <tr{{if .Sel}} class="sel"{{end}}>
@@ -30,9 +30,10 @@
               <td>{{if eq .Kind "manual"}}<a href="/config?tab=manual&host={{$.Data.Host}}" class="chip run" title="{{.SetID}}">수동 파일백업</a>{{else if eq .Kind "backup"}}<span class="chip">DB백업 때 사본</span>{{else if .JobID}}{{if .JobType}}{{.JobType}} {{end}}<a href="/jobs/{{.JobID}}" class="mono">{{short .JobID 14}}…</a>{{else}}<span class="chip {{.WhoClass}}">{{.Who}}</span>{{end}}</td>
               <td class="nowrap">{{if eq .Change "deleted"}}<span class="t-bad">파일 삭제</span>{{else if eq .Change "copied"}}<span class="muted">사본</span>{{if .Sum}} · {{.Sum}}{{end}}{{else}}{{.Sum}}{{end}}</td>
               <td class="mono">{{if .SHA256}}{{short .SHA256 8}}{{else}}—{{end}}</td>
+              <td class="nowrap">{{if .RestoreURL}}<a href="{{.RestoreURL}}" class="btn sm" title="이 사본을 지금 파일과 비교하고 복원">복원…</a>{{end}}</td>
             </tr>
           {{else}}
-            <tr><td colspan="5" class="empty">아직 기록이 없습니다.</td></tr>
+            <tr><td colspan="6" class="empty">아직 기록이 없습니다.</td></tr>
           {{end}}
           </tbody>
         </table>
@@ -64,7 +65,7 @@
         {{end}}
         <div class="muted small">비밀 값은 agent가 올리기 전에 <span class="mono">***</span>로 가립니다.</div>
         {{with $.Data.Restore}}
-        <details class="restore-box">
+        <details class="restore-box" id="restore"{{if $.Data.RestoreOpen}} open{{end}}>
           <summary class="btn sm">사본으로 복원…</summary>
           <form data-conf-restore data-host="{{$.Data.Host}}" class="stack">
             <p class="small">고른 사본을 <span class="mono">{{$.Data.File}}</span>에 다시 씁니다. 가린 값(<span class="mono">***</span>)은 지금 파일의 같은 키 값으로 채우고, 지금 파일에 그 키가 없으면 거부합니다. 쓰기 전에 형식을 검사하고 지금 파일을 수동 파일백업(메모 "복원 전: …")으로 남깁니다.{{if .NowURL}} <a href="{{.NowURL}}">고른 사본과 최신 사본 비교</a>{{end}}</p>

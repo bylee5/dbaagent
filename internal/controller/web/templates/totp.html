@@ -1,7 +1,5 @@
 {{define "title"}}OTP{{end}}
 {{define "content"}}
-<div class="muted small">2 / 2 · {{.User}} · OTP 앱의 6자리</div>
 <label class="field"><span>인증 코드</span><input class="input mono code" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" required autofocus></label>
 <button class="btn primary big">로그인</button>
-<p class="muted small help">30분 동안 아무것도 하지 않거나 12시간이 지나면 다시 로그인합니다. OTP 기기를 잃었다면 admin에게 <span class="mono">dbactl web user reset --totp</span>를 요청하세요.</p>
 {{end}}
