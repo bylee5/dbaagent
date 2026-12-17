@@ -65,6 +65,8 @@ func TestScreenshots(t *testing.T) {
 		{"jobs", "/jobs", "패키지 · 실행이력"},
 		{"job-running", "/jobs/j-running", "실행이력 · 실행 중"},
 		{"job-failed", "/jobs/j-failed", "실행이력 · 실패"},
+		{"job-upgrade-check", "/jobs/j-upcheck", "실행이력 · 메이저 업그레이드 점검"},
+		{"server-edit-major", "/servers/db-prod-01/edit?a.mysql=major", "서버 수정 · 메이저 업그레이드"},
 		{"backups", "/backups", "DB백업"},
 		{"config", "/config?host=db-prod-01&engine=mysql", "파일백업 · 옵션별"},
 		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "파일백업 · 파일 diff"},
@@ -437,6 +439,28 @@ func seedScreens(t *testing.T, e *env) {
 			{State: api.JobPrecheck, Message: "checking disk and replication", Time: at(9 * time.Hour)},
 			{State: api.JobFailed, Message: "precheck: /var/lib/mysql has 1.2 GB free, need 6 GB", Time: at(9*time.Hour - 2*time.Second)},
 		}, "", "")
+	// a major upgrade check that found a removed option (docs/major-upgrade.md 4)
+	job("j-upcheck", "agent-03", "db-stg-01", api.EnvStg, "upgrade_check", "alice", 3*time.Hour, `{"program":"mysql","repo":"mysql97"}`,
+		[]api.JobEvent{
+			{State: api.JobAccepted, Time: at(3 * time.Hour)},
+			{State: api.JobPrecheck, Time: at(3 * time.Hour)},
+			{State: api.JobRunning, Message: "checking", Progress: 0.1, Time: at(3 * time.Hour)},
+		}, "", "")
+	upRes, _ := json.Marshal(api.MajorResult{Program: "mysql", Package: "mysql", From: "2:8.4.13-1.DBA", To: "2:9.7.4.1-8.DBA",
+		FromRepo: "mysql84", ToRepo: "mysql97", Findings: []api.UpgradeFinding{
+			{Level: api.FindingOK, Code: "path", Message: "mysql84 → mysql97"},
+			{Level: api.FindingOK, Code: "target", Message: "mysql 2:8.4.13-1.DBA → 2:9.7.4.1-8.DBA"},
+			{Level: api.FindingOK, Code: "disk", Message: "/var/lib/dba-agent/tmp: 114731 MiB free"},
+			{Level: api.FindingOK, Code: "running", Message: "mysqld.service runs"},
+			{Level: api.FindingOK, Code: "tool_compat", Message: "the installed backup tool fits 9.7.4.1"},
+			{Level: api.FindingWarn, Code: "upgrade_checker", Message: "System variable check for deprecation, removal, changes in defaults values or invalid values. (sysVars): 19 problem(s): authentication_ldap_sasl_auth_method_name: default value changed from SCRAM-SHA-1 to SCRAM-SHA-256..; …"},
+			{Level: api.FindingOK, Code: "upgrade_checker", Message: "upgrade checker for 9.7.4.1: 0 errors, 19 warnings, 0 notices"},
+			{Level: api.FindingBlock, Code: "config", Message: "mysqld 9.7.4.1 does not accept /etc/mysql/my.cnf: [ERROR] [MY-000067] [Server] unknown variable 'mysql_native_password=ON'.; [ERROR] [MY-010119] [Server] Aborting"},
+		}})
+	_, err := st.UpdateJob(ctx, "j-upcheck", store.JobUpdate{From: api.JobRunning, To: api.JobPostcheck, Time: at(3*time.Hour - 40*time.Second)})
+	must(err)
+	_, err = st.UpdateJob(ctx, "j-upcheck", store.JobUpdate{From: api.JobPostcheck, To: api.JobSucceeded, Result: upRes, Time: at(3*time.Hour - 40*time.Second)})
+	must(err)
 	job("j-ok", "agent-03", "db-stg-01", api.EnvStg, "backup", "alice", 2*time.Hour, `{"engine":"mysql"}`,
 		[]api.JobEvent{
 			{State: api.JobAccepted, Time: at(2 * time.Hour)},

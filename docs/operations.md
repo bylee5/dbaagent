@@ -259,6 +259,7 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01                     # �
 - 엔진 메이저 단계는 유지관리 시간이 60분 이상 남아야 시작한다. MySQL은 느린 종료(`innodb_fast_shutdown=0`)와 데이터 사전 업그레이드로 큰 서버일수록 오래 걸린다.
 - 결과가 `restore: true`(Slack Critical)면 새 메이저로 바뀐 데이터다. 서버는 멈춰 있거나 새 버전으로 떠 있다. 직전 DB백업으로 DB복구한다(이전 메이저 rpm을 다시 설치해도 데이터를 읽지 못한다).
 - MongoDB는 FCV를 올리기 전까지 이전 메이저로 돌아갈 수 있다. FCV를 올린 뒤에는 돌아갈 수 없다.
+- 새 메이저에 맞는 DB백업 도구 규칙(D15)이 없으면 `tool_compat`에서 막힌다. MongoDB는 시리즈마다 규칙이 필요하다: `dbactl compat set mongodb 9.0 --tool-repo mongodb-tools100 --tool mongodb-tools --min-tool 100.20.0 --note "..."`. MySQL은 기본 규칙(`*`, Shell ≥ 서버)이 맞춘다.
 - 새 기본 설정은 `my.cnf.rpmnew`·`mongod.conf.rpmnew`로 남는다. 바뀐 기본값을 비교해 필요한 것만 옮긴다.
 
 **agent가 업그레이드 도중 재시작되어 Job이 FAILED("agent restarted while the job was in RUNNING")가 되면** 손으로 정리한다. 자동으로 이어 가지 않는다.

@@ -19,7 +19,7 @@ func TestParseCheckReport(t *testing.T) {
     "warningCount": 1,
     "noticeCount": 1,
     "summary": "1 errors were found.",
-    "checks": [
+    "checksPerformed": [
         {"id": "removedSysVars", "title": "Removed system variables", "status": "OK",
          "detectedProblems": [{"level": "Error", "dbObject": "query_cache_size", "description": "removed in 9.0"}]},
         {"id": "deprecatedDefaultAuth", "title": "Deprecated default authentication", "status": "OK",
@@ -34,6 +34,9 @@ func TestParseCheckReport(t *testing.T) {
 	}
 	if r.ErrorCount != 1 || len(r.Checks) != 3 || r.Checks[0].DetectedProblems[0].DbObject != "query_cache_size" {
 		t.Fatalf("%+v", r)
+	}
+	if checkerVersion("9.7.4.1") != "9.7.4" || checkerVersion("26.10.0") != "26.10.0" {
+		t.Fatal("checkerVersion")
 	}
 	if err := parseCheckReport([]byte("Access denied"), &r); err == nil {
 		t.Fatal("no JSON accepted")

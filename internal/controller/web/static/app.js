@@ -849,6 +849,10 @@ document.addEventListener('DOMContentLoaded', function () {
     // a major upgrade picks its repository; the versions are that repository's
     if (msel) { msel.hidden = msel.disabled = act !== 'major'; vsel.dataset.repo = act === 'major' ? msel.value : vsel.dataset.home; }
     vsel.disabled = act !== 'install' && act !== 'update' && act !== 'major';
+    // the first option names the newest of the row's own repository: not that of a major's target
+    var first = vsel.options[0];
+    if (first.dataset.label === undefined) first.dataset.label = first.textContent;
+    first.textContent = act === 'major' ? '저장소 최신' : first.dataset.label;
     var res = results[vsel.dataset.repo];
     if (!res || res.error) {
       if (vsel.dataset.filled !== vsel.dataset.repo) while (vsel.options.length > 1) vsel.remove(1);

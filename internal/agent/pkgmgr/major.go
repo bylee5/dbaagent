@@ -112,13 +112,15 @@ func (d *Dnf) Extract(ctx context.Context, id string, pkg NEVRA, dir string) err
 	if err := os.MkdirAll(dl, 0o700); err != nil {
 		return err
 	}
-	if _, err := d.Run(ctx, "dnf", "-q", "--setopt=reposdir="+repos, "--setopt="+id+".gpgcheck=1",
-		"download", "--destdir", dl, pkg.String()); err != nil {
+	// install --downloadonly is in dnf itself (download needs dnf-plugins-core, which AL2023
+	// does not have); it resolves the transaction but runs nothing
+	if _, err := d.Run(ctx, "dnf", "-q", "-y", "--setopt=reposdir="+repos, "--setopt="+id+".gpgcheck=1",
+		"install", "--downloadonly", "--downloaddir="+dl, pkg.String()); err != nil {
 		return err
 	}
-	rpms, _ := filepath.Glob(filepath.Join(dl, pkg.Name+"-*.rpm"))
+	rpms, _ := filepath.Glob(filepath.Join(dl, pkg.Name+"-"+pkg.Version+"-*.rpm"))
 	if len(rpms) == 0 {
-		return fmt.Errorf("dnf download left no %s rpm in %s", pkg.Name, dl)
+		return fmt.Errorf("dnf left no %s rpm in %s", pkg.String(), dl)
 	}
 	// rpm -K checks the signature against the imported DBA key before anything is unpacked
 	if _, err := d.Run(ctx, "rpm", "-K", rpms[0]); err != nil {
@@ -128,6 +130,19 @@ func (d *Dnf) Extract(ctx context.Context, id string, pkg NEVRA, dir string) err
 }
 
 func unpack(ctx context.Context, rpm, dir string) error {
+	// rpm payloads leave out directories the package does not own (/usr/local/bin), and cpio -d
+	// does not make them for symlinks: make every file's directory first
+	list, err := exec.CommandContext(ctx, "rpm", "-qlp", rpm).Output()
+	if err != nil {
+		return fmt.Errorf("rpm -qlp %s: %v", filepath.Base(rpm), err)
+	}
+	for _, f := range strings.Split(string(list), "\n") {
+		if strings.HasPrefix(f, "/") {
+			if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755); err != nil {
+				return err
+			}
+		}
+	}
 	r := exec.CommandContext(ctx, "rpm2cpio", rpm)
 	c := exec.CommandContext(ctx, "cpio", "-idm", "--quiet", "--no-absolute-filenames")
 	c.Dir = dir
@@ -143,10 +158,18 @@ func unpack(ctx context.Context, rpm, dir string) error {
 	}
 	if err := r.Run(); err != nil {
 		_ = c.Wait()
-		return fmt.Errorf("rpm2cpio %s: %v %s", filepath.Base(rpm), err, errb.String())
+		return fmt.Errorf("rpm2cpio %s: %v %s", filepath.Base(rpm), err, lastLines(errb.String(), 5))
 	}
 	if err := c.Wait(); err != nil {
-		return fmt.Errorf("cpio %s: %v %s", filepath.Base(rpm), err, errb.String())
+		return fmt.Errorf("cpio %s: %v %s", filepath.Base(rpm), err, lastLines(errb.String(), 5))
 	}
 	return nil
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = append([]string{"…"}, lines[len(lines)-n:]...)
+	}
+	return strings.Join(lines, "\n")
 }

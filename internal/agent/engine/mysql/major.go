@@ -77,7 +77,8 @@ type checkReport struct {
 	ErrorCount   int `json:"errorCount"`
 	WarningCount int `json:"warningCount"`
 	NoticeCount  int `json:"noticeCount"`
-	Checks       []struct {
+	// Checks are checksPerformed (MySQL Shell 8.0 and later; older shells said checks)
+	Checks []struct {
 		ID               string `json:"id"`
 		Title            string `json:"title"`
 		Status           string `json:"status"`
@@ -86,7 +87,7 @@ type checkReport struct {
 			DbObject    string `json:"dbObject"`
 			Description string `json:"description"`
 		} `json:"detectedProblems"`
-	} `json:"checks"`
+	} `json:"checksPerformed"`
 }
 
 // upgradeChecker runs MySQL Shell's upgrade checker as dba_agent and adds a finding per check
@@ -140,9 +141,11 @@ func (h Major) checkForServerUpgrade(ctx context.Context, target string) (checkR
 	if err != nil {
 		return r, err
 	}
+	// the password comes from stdin only: no credential store (it wants HOME, which the
+	// agent's unit does not set)
 	cmd := exec.CommandContext(ctx, h.Paths.Mysqlsh, "--socket="+c.Socket, "--user="+c.User, "--passwords-from-stdin",
-		"--log-level=4", "--", "util", "check-for-server-upgrade", "--target-version="+target, "--output-format=JSON",
-		"--config-path="+h.Paths.MyCnf)
+		"--credential-store-helper=<disabled>", "--log-level=4", "--", "util", "check-for-server-upgrade",
+		"--target-version="+checkerVersion(target), "--output-format=JSON", "--config-path="+h.Paths.MyCnf)
 	cmd.Stdin = strings.NewReader(c.Password + "\n")
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	if h.TmpDir != "" {
@@ -158,6 +161,15 @@ func (h Major) checkForServerUpgrade(ctx context.Context, target string) (checkR
 		return r, fmt.Errorf("upgrade checker: %v (%v)\n%s", err, runErr, lastLines(redact(stderr.String()+out.String(), c.Password), 10))
 	}
 	return r, nil
+}
+
+// checkerVersion is the target as the checker takes it, MAJOR.MINOR.PATCH: 9.7.4.1 → 9.7.4.
+func checkerVersion(v string) string {
+	p := strings.SplitN(v, ".", 4)
+	if len(p) > 3 {
+		p = p[:3]
+	}
+	return strings.Join(p, ".")
 }
 
 // parseCheckReport takes the JSON object out of the Shell's output (it may print lines before).

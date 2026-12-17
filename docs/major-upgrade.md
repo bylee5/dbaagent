@@ -224,4 +224,25 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01 [--version 9.0]
 
 - 도구·exporter를 설치된 메이저의 저장소에서 업데이트한다(`mongosh` 3.x는 `mongosh3`에서). 업데이트·인벤토리 모두 `RepoOfInstalled`를 쓴다.
 - `major` 동작은 엔진은 `MajorPaths`에 다음 저장소가 있을 때, 도구·exporter는 끝 숫자가 있는 저장소일 때 보인다(다음 메이저 rpm이 실제로 있는지는 점검이 본다).
-- 남은 일: 실습 환경 시험(8장), 확인 화면에 최근 `upgrade_check` 결과 함께 보이기, 인벤토리에 FCV 보고.
+- 남은 일: 확인 화면에 최근 `upgrade_check` 결과 함께 보이기, 인벤토리에 FCV 보고.
+
+### 10.1 실습 결과 (2026-12-17, `lab.sh up` + `lab.sh majors`)
+
+rpmbuilder 빌드 mysql-9.7.4.1-8, mysql-26.10.0.1-6, mongodb-9.0.8-3을 실습 저장소에 넣고 시험했다.
+
+| 시험 | 결과 |
+|---|---|
+| 실패 주입: db-stg-01 my.cnf에 `mysql_native_password = ON`(8.4에서는 유효, 9.0에서 없어짐) | `upgrade_check`가 `config` BLOCK("unknown variable 'mysql_native_password=ON'"). 변경으로 건 `major_upgrade`는 PRECHECK에서 멈춤. 패키지·저장소·서버 그대로 |
+| MySQL 8.4.13 → 9.7.4.1 (db-stg-01) | 약 5분(시작 후 데이터 사전·시스템 표 업그레이드 2분 40초). 시험 표 체크섬 같음, `my.cnf` 유지·`my.cnf.rpmnew`, 저장소는 `mysql97.repo`만, 오류 로그 `[ERROR]` 0, mysqld_exporter 동작, 업그레이드 뒤 DB백업 성공. 검사기 경고 19건(기본값 바뀐 변수) |
+| MySQL 9.7.4.1 → 26.10.0.1 | 성공. 체크섬 같음, 오류 0, DB백업 성공. 검사기 경고 2건 |
+| MongoDB 8.3.16 → 9.0.8 (db-dev-01) | 처음엔 `tool_compat` BLOCK: 실습에 MongoDB 9.0의 pkg_compat 규칙이 없었다(`dbactl compat set mongodb 9.0 ...`로 추가). 그 뒤 성공. 문서 5건 그대로, PRIMARY, FCV 8.3 유지, `mongod.conf.rpmnew` |
+| `mongodb_fcv` | 확인 없이 428, 확인하고 8.3 → 9.0 성공, 다시 하면 PRECHECK "already 9.0". 업그레이드 뒤 DB백업 성공 |
+
+실습에서 찾아 고친 것:
+
+- 업그레이드 검사기에 4자리 버전(`9.7.4.1`)을 넘기면 거부한다: `MAJOR.MINOR.PATCH`로 자른다.
+- 검사기 JSON의 목록 키는 `checksPerformed`다(`checks`가 아니다).
+- agent unit에는 HOME이 없어 Shell이 비밀번호 저장소를 쓰려다 경고한다: `--credential-store-helper=<disabled>`.
+- AL2023 dnf에는 `download` 명령이 없다(dnf-plugins-core 없음): `dnf install --downloadonly --downloaddir`로 받는다.
+- rpm 안의 `/usr/local/bin` 심볼릭 링크는 상위 디렉터리 항목이 없어 cpio가 만들지 못한다: `rpm -qlp`로 디렉터리를 먼저 만든다.
+- 서버 수정에서 메이저를 고르면 버전 칸 첫 항목이 지금 저장소의 최신을 보여 주던 것을 "저장소 최신"으로.

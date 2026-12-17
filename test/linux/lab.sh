@@ -10,6 +10,8 @@
 #   sh test/linux/lab.sh deploy   지금 소스로 controller·dbactl·agent 바이너리만 바꾸고 재시작 (rpm 버전은 그대로)
 #   sh test/linux/lab.sh datadog  rpmbuilder 의 datadog-agent7 rpm 을 저장소에 넣고 Datadog API 키(시험용)를 둠
 #                                 (DD_RPMS, 기본 ../rpmbuilder/dist/al2023/datadog-agent7; DD_API_KEY)
+#   sh test/linux/lab.sh majors   rpmbuilder 의 다음 메이저 rpm(mysql97, mysql2610, mongodb90 의 가장 새 빌드)을
+#                                 저장소에 넣음: 메이저 업그레이드 실습 (MAJOR_RPMS, 기본 ../rpmbuilder/dist/al2023)
 #   sh test/linux/lab.sh shell <ctl|db1|db2|db3>   컨테이너 셸 (ctl 에서는 su - alice 후 dbactl)
 #   sh test/linux/lab.sh down     모두 지움
 #
@@ -93,6 +95,21 @@ datadog() { # rpm 이 크다(250MB): 공식 rpm 을 받아 다시 빌드하지 �
   docker exec "$CTL" bash -c 'repo.sh add datadog-agent7 /root/dd/*.rpm'
   printf '%s' "${DD_API_KEY:-0123456789abcdef0123456789abcdef}" | alice_in "dbactl datadog key set"
   alice "dbactl datadog status"
+}
+
+majors() { # 메이저 업그레이드 실습 (docs/major-upgrade.md 8): 공식 배포본으로 다시 빌드하지 않고 rpmbuilder 결과를 쓴다
+  local base="${MAJOR_RPMS:-$ROOT/../rpmbuilder/dist/al2023}" id pat f dbase
+  dbase="$(cd "$base" && (pwd -W 2>/dev/null || pwd))"
+  for id in mysql97 mysql2610 mongodb90; do
+    case $id in mongodb*) pat='mongodb-[0-9]*.rpm' ;; *) pat='mysql-[0-9]*.rpm' ;; esac
+    # 가장 새 빌드 하나 (버전·릴리즈 순)
+    f="$(cd "$base/$id" 2>/dev/null && ls $pat 2>/dev/null | sort -V | tail -1)"
+    if [ -z "$f" ]; then echo "no $id rpm in $base/$id (rpmbuilder: ./build-rpm.sh $id)"; exit 1; fi
+    echo "copying $id/$f"
+    docker exec "$CTL" mkdir -p "/root/majors/$id"
+    docker cp "$dbase/$id/$f" "$CTL:/root/majors/$id/"
+    docker exec "$CTL" bash -c "repo.sh add $id /root/majors/$id/*.rpm && rm -rf /root/majors/$id"
+  done
 }
 
 up() {
@@ -203,6 +220,7 @@ case "${1:-}" in
   up) up ;;
   deploy) deploy ;;
   datadog) datadog ;;
+  majors) majors ;;
   finish) finish ;;
   info) info ;;
   status) alice "dbactl agent list"; alice "dbactl job list --limit 10" ;;
