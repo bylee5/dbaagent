@@ -81,6 +81,12 @@ type jobDetailView struct {
 	Params     string
 	Result     string
 	ScheduleID string
+	// Major is the result of upgrade_check and major_upgrade (docs/major-upgrade.md 4.1).
+	Major *api.MajorResult
+}
+
+var findingKo = map[string]struct{ Text, Class string }{
+	api.FindingBlock: {"막음", "bad"}, api.FindingWarn: {"경고", "warn"}, api.FindingOK: {"통과", "ok"},
 }
 
 type jobsView struct {
@@ -310,6 +316,12 @@ func jobDetail(d api.JobDetail, operator bool) *jobDetailView {
 	v.Context = jobContext(j)
 	v.Params = prettyJSON(j.Params)
 	v.Result = prettyJSON(j.Result)
+	if (j.Type == policy.JobUpgradeCheck || j.Type == policy.JobMajorUpgrade) && len(j.Result) > 0 {
+		var m api.MajorResult
+		if json.Unmarshal(j.Result, &m) == nil && len(m.Findings) > 0 {
+			v.Major = &m
+		}
+	}
 	return v
 }
 

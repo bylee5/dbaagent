@@ -44,6 +44,8 @@ const (
 var webJobTypes = map[string]bool{
 	policy.JobBackup: true, policy.JobRestore: true, policy.JobRestoreTest: true, policy.JobPkgVersions: true,
 	policy.JobStorageCheck: true, policy.JobRestoreCleanup: true,
+	// docs/major-upgrade.md 6.3: the check changes nothing; the FCV is confirmed like a restore
+	policy.JobUpgradeCheck: true, policy.JobMongoFCV: true,
 }
 
 // packageJobTypes are the jobs the new job page used to make; asked for, it points to the
@@ -578,6 +580,7 @@ var templateFuncs = template.FuncMap{
 	"changeKo":   changeKo,
 	"rolloutKo":  rolloutKo,
 	"jobKo":      jobKo,
+	"findingKo":  func(level string) struct{ Text, Class string } { return findingKo[level] },
 	"backupKo":   backupKo,
 	"copyName":   func(c api.ManifestCopy) string { return copyLabel(c) },
 	"stateClass": stateClass,

@@ -47,6 +47,9 @@ var (
 	// ErrEnrollRejected means retrying the enrollment cannot succeed (bad or used token,
 	// binding mismatch, CA mismatch); a human must issue a new token or fix agent.yaml.
 	ErrEnrollRejected = errors.New("enrollment rejected")
+	// ErrNoToken means the agent is not enrolled and agent.yaml has no bootstrap_token:
+	// waiting cannot help, a human must put a token there.
+	ErrNoToken = errors.New("not enrolled and bootstrap_token is empty; create one with `dbactl agent token`")
 )
 
 // StatusError is a non-2xx answer from the controller not covered by the sentinel errors.
@@ -94,7 +97,7 @@ func Enrolled(stateDir string) bool {
 // in cfg.StateDir. The controller is authenticated by the pinned CA fingerprint.
 func Enroll(ctx context.Context, cfg config.Config) error {
 	if cfg.BootstrapToken == "" {
-		return errors.New("not enrolled and bootstrap_token is empty; create one with `dbactl agent token`")
+		return ErrNoToken
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return err

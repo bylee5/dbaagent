@@ -23,6 +23,8 @@ const (
 	JobAgentUpdate     = "agent_update"
 	JobToolUpdate      = "tool_update"
 	JobMajorUpgrade    = "major_upgrade"
+	JobUpgradeCheck    = "upgrade_check" // read-only checks before a major upgrade
+	JobMongoFCV        = "mongodb_fcv"   // raise featureCompatibilityVersion after one
 	JobPkgVersions     = "pkg_versions"
 	// server changes (docs/server-edit.md)
 	JobToolInstall    = "tool_install"
@@ -45,6 +47,7 @@ var knownTypes = map[string]bool{
 	JobNoop: true, JobInstall: true, JobUpdate: true, JobBackup: true, JobRestore: true,
 	JobRestoreTest: true, JobExporterInstall: true, JobExporterUpdate: true,
 	JobAgentUpdate: true, JobToolUpdate: true, JobMajorUpgrade: true, JobPkgVersions: true,
+	JobUpgradeCheck: true, JobMongoFCV: true,
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
@@ -88,7 +91,10 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 		// the data stays, but the server is gone until someone installs it again
 		return Requirement{MinRole: api.RoleAdmin, NeedConfirm: true, Reason: "removes the database server"}, nil
 
-	case JobMajorUpgrade:
+	case JobUpgradeCheck:
+		return Requirement{MinRole: api.RoleOperator, Reason: "checks a major upgrade (changes nothing)"}, nil
+
+	case JobMajorUpgrade, JobMongoFCV:
 		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: true, Reason: "major upgrade"}
 		if prod {
 			r.MinRole = api.RoleAdmin
@@ -168,7 +174,7 @@ func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && wan
 // change data or engines irreversibly and are always created per host, with confirm.
 func Schedulable(jobType string) error {
 	switch jobType {
-	case JobRestore, JobMajorUpgrade, JobEngineRemove, JobBackupDelete, JobRestoreCleanup, JobConfDelete, JobConfRestore:
+	case JobRestore, JobMajorUpgrade, JobMongoFCV, JobEngineRemove, JobBackupDelete, JobRestoreCleanup, JobConfDelete, JobConfRestore:
 		return fmt.Errorf("%s cannot be scheduled; create a job per host (not_before can delay it)", jobType)
 	}
 	if !knownTypes[jobType] {

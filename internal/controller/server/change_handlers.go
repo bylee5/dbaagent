@@ -76,6 +76,10 @@ func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequ
 		p.Steps = steps
 	}
 	p.Blocks = append(p.Blocks, s.datadogBlocks(ctx, req.Items)...)
+	if req.DBBackup {
+		// docs/major-upgrade.md 6: the option is there, the backup step comes later
+		p.Blocks = append(p.Blocks, "변경 전 수동 DB백업은 아직 지원하지 않습니다(추후 구현)")
+	}
 	for _, st := range p.Steps {
 		if !p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute).After(p.NotBefore) {
 			p.Blocks = append(p.Blocks, fmt.Sprintf("%d단계 %s: 시작에 %d분이 남아 있어야 하는데 시간이 모자랍니다",
@@ -91,6 +95,9 @@ func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequ
 	p.Command = change.Command(a.Hostname, req.When, req.Items)
 	if !req.ConfBackup {
 		p.Command += " --no-conf-backup"
+	}
+	if req.DBBackup {
+		p.Command += " --db-backup"
 	}
 	return p, nil
 }

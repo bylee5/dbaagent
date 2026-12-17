@@ -18,6 +18,34 @@ MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일
 | 웹 UI | ID·비밀번호 + TOTP 로그인, env별 역할(viewer·operator·admin), 서버·패키지·DB백업·파일백업·실행이력·감사 로그 화면 |
 | 모니터링 | Prometheus http_sd, agent `/metrics`, Alertmanager 규칙, Grafana 대시보드(`dba-fleet`) |
 
+## 화면
+
+시험용 가짜 서버 데이터로 찍은 웹 UI입니다(`go test ./test/e2e/ -run Screenshots`, 결과는 `test/e2e/out/screenshots/`).
+
+**서버 목록** — 서버마다 연락 상태, 엔진·agent 버전, 업데이트·문제, 마지막 DB백업과 실행 중인 작업
+
+![서버 목록](docs/images/servers.jpg)
+
+**서버 상세** — 유지관리 시간과 보류 중인 업그레이드, DB백업·파일백업 상태, 설치된 프로그램
+
+![서버 상세](docs/images/server.jpg)
+
+**서버 수정 · 배포 확인** — 고른 작업을 단계로 보여 주고, 시작 시점(즉시 또는 유지관리 시간)과 변경 전 파일백업을 정해 적용. 같은 dbactl 명령도 보여 줌
+
+![배포 확인](docs/images/server-review.jpg)
+
+**패키지** — 패키지별로 어느 서버에 어떤 버전이 있고 무엇을 올릴 수 있는지
+
+![패키지](docs/images/packages.jpg)
+
+**DB백업** — 시점 DB복구(PITR) 가능 범위와 DB백업 목록, DB복구 시험 결과
+
+![DB백업](docs/images/backups.jpg)
+
+**파일백업** — 설정 파일 변경 이력과 사본 사이 diff(비밀 값은 가림), 사본으로 복원
+
+![파일백업](docs/images/config-diff.jpg)
+
 ## 구성
 
 ```

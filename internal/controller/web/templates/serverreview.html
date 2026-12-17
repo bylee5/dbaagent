@@ -28,6 +28,8 @@
         {{end}}
       </fieldset>
       <label class="check"><input type="checkbox" name="conf_backup" checked> <b>변경 전 파일백업</b> <span class="muted small">첫 단계로 이 서버의 설정 파일을 수동 파일백업으로 남깁니다(메모: 배포 id와 내용). 지울 때까지 보관합니다.</span></label>
+      <label class="check"><input type="checkbox" name="db_backup"> <b>변경 전 수동 DB백업</b> <span class="muted small">첫 단계로 엔진의 전체 DB백업을 받습니다.</span>
+        <span class="t-bad small" data-db-backup-note hidden>아직 지원하지 않습니다(추후 구현). 켜면 적용할 수 없습니다.</span></label>
       {{if .NeedConfirm}}<label class="field"><span>확인: 서버 이름 <span class="mono">{{.Agent.Hostname}}</span>을 입력하세요</span>
         <input class="input mono" name="confirm" autocomplete="off" data-confirm="{{.Agent.Hostname}}"></label>{{end}}
       <p class="small">필요한 권한: {{.Agent.Env}} {{.MinRole}}{{if not .CanApply}}{{if not .Blocks}} <span class="t-bad">· 권한이 없습니다</span>{{end}}{{end}}</p>

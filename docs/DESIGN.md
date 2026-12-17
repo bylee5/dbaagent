@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.38 (2026-12-17)
-- 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 이중화 연동 등(11.2).
+- 상태: 초안 v0.5.39 (2026-12-17)
+- 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.39 | **메이저 업그레이드 1차**([major-upgrade.md](major-upgrade.md)): 기존 서버에서 바로 올림. 엔진 경로 MySQL 8.4→9.7, 9.7→26.10, MongoDB 8.3→9.0(한 번에 한 단계), 도구·exporter는 같은 계열의 더 큰 메이저. Job `upgrade_check`(점검만, operator)·`major_upgrade`(변경 단계로만, operator+확인, prod admin)·`mongodb_fcv`. 변경 동작 `major`(`--item mysql:major@mysql97`), 엔진 메이저는 남은 시간 60분. 24시간 안 DB백업이 없으면 경고만. 변경 요청 `db_backup`(기본 끔, 켜면 "아직 지원하지 않습니다"로 막음). 새 서버가 데이터를 바꾼 뒤 실패하면 `restore: true`와 Critical 알림. 도구·exporter 업데이트는 설치된 메이저의 저장소에서. **agent: bootstrap_token이 비어 있으면 종료 코드 78**(재시도 없이 끝냄). README에 웹 UI 화면 |
 | v0.5.38 | **rpm spec에 `major`와 소스 sha256 검증**(6.5): `%global major 1`(버전이 메이저와 다르면 spec 단계에서 거부), `%global source_checksum sha256`, `dist.sh`가 tarball마다 `.sha256`. 실습·컨테이너 시험의 agent 버전을 0.1.x → 1.0.x로 |
 | v0.5.37 | **저장소 ID를 메이저 버전에 맞춤**(6.4·6.5): 1.0.0 릴리즈에 맞춰 `dba-agent0` → **`dba-agent1`**, `dba-controller0` → **`dba-controller1`**(사내 규칙: 저장소 ID 끝 숫자 = 메이저). spec은 `packaging/rpm/dba-agent1/`, `dba-controller1/`. 패키지 이름(`dba-agent`, `dba-controller`)은 그대로. 다음 메이저는 `dba-agent2`이고, 메이저를 넘는 agent 자체 업데이트는 그때 다룬다 |
 | v0.5.36 | **파일백업 이력 줄마다 복원 버튼**([webui.md](webui.md) 6.5, [conf-backup-redesign.md](conf-backup-redesign.md) 14.5). 최신 사본과 내용이 다른 사본 줄에 `복원…`: 그 사본과 최신 사본 비교를 복원 양식을 펼친 채 연다. 아무것도 쓰지 않은 복원의 빈 "복원 전" 세트도 보관 작업이 1시간 뒤 지운다. **로그인 화면 안내 문구 제거**([webui.md](webui.md) 4.2): 로그인·비밀번호 변경·OTP·OTP 등록 화면의 단계 표시·도움말과 로그아웃·비밀번호 변경 뒤 알림을 없앴다. **서버 화면 안내 카드 제거**([webui.md](webui.md) 6.1): 업데이트 대상 · 문제 있는 서버 · DB백업 정상 카드를 없앴다(필터 개수·칩·저장된 보기로 본다) |
@@ -147,7 +148,7 @@
 - controller에 닿지 않으면 agent는 **프로세스 안에서** 재시도한다. 재시도 간격은 지수 증가 + jitter(등록 5초~5분, Job 조회 1초~1분)라서 DB복구 순간 agent들이 한꺼번에 몰리지 않는다.
 - TCP 연결과 TLS handshake는 각각 10초 안에 실패로 처리한다.
 - 로그: 장애 시작 1줄, 계속되면 10분마다 요약 1줄, DB복구 시 1줄.
-- 사람이 고쳐야 하는 실패(설정 오류, 이미 쓴 token, 폐기된 인증서, CA 지문 불일치)는 **종료 코드 78**로 끝낸다. systemd unit은 `RestartPreventExitStatus=78`로 이를 재시작하지 않는다.
+- 사람이 고쳐야 하는 실패(설정 오류, 비어 있거나 이미 쓴 token, 폐기된 인증서, CA 지문 불일치)는 **종료 코드 78**로 끝낸다. systemd unit은 `RestartPreventExitStatus=78`로 이를 재시작하지 않는다.
 - 측정(2026-12-08, controller 중지·연결 거부·네트워크 차단 각 240초): CPU 합계 10~30ms, RSS 증가 2MB 이내, 스레드·fd 증가 없음.
 
 ### 3.2 agent → controller API (v1)
@@ -633,7 +634,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
 
 ### 7.7 MongoDB update (같은 메이저)
 - oplog 수집을 잠시 멈춤 → stop → `dnf update` → start → 사후 확인(`rs.status()`, 버전) → oplog 수집 재개.
-- FCV는 같은 메이저 안에서는 바뀌지 않는다. 메이저 업그레이드(8.3→9.0)는 2차이며, FCV를 단계적으로 올리는 기간을 둔다.
+- FCV는 같은 메이저 안에서는 바뀌지 않는다. 메이저 업그레이드(8.3→9.0)는 바이너리만 바꾸고 FCV는 그대로 둔다. 지켜본 뒤 `mongodb_fcv`로 따로 올린다([major-upgrade.md](major-upgrade.md) 5.2).
 - 구현 메모 (M4): MySQL(7.3)과 같다. 업데이트 직전 자동 DB백업은 없고, 새 빌드가 primary로 돌아오지 않으면 이전 빌드로 되돌린다. 다운그레이드는 `allow_downgrade`가 필요하다. 사후 확인은 `buildInfo` 버전과 `replSetGetStatus`의 PRIMARY다.
 
 ### 7.8 MongoDB DB백업과 DB복구
@@ -964,7 +965,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 이 시스템의 몫은 수집기 배포를 agent가 관리하는 것(exporter와 같은 방식)과 Job·감사·설정 변경 이벤트를 보내는 것이다. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호 교체·재설정 | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단) | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 변경을 Job으로 적용하고 이력(8.2)에 실행자를 남긴다. 이력에서 이전 설정으로 되돌리기 | M6 |
-| 4 | 메이저 업그레이드 | `major_upgrade`(D20): 운영자가 대상 버전을 고르고, controller가 허용 경로(MySQL은 LTS→다음 LTS, MongoDB는 바로 다음 메이저만, FCV 선행)와 DB백업 도구 호환(D15)을 확인한다. 절차: 업그레이드 직전 전체 DB백업 → 엔진 중지 → 엔진 패키지만 제거(데이터 디렉터리 유지, `.rpmsave`가 된 설정 복원) → 저장소 교체 → 새 메이저 설치·기동 → 사후 확인. 되돌리기는 다운그레이드가 아니라 직전 DB백업으로 DB복구한다. 시작 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다 | D20 |
+| 4 | 메이저 업그레이드 | **1차(in-place) 구현됨: [major-upgrade.md](major-upgrade.md).** 남은 것은 새 서버로 전환하는 방식과 변경 전 수동 DB백업 기능. 처음 설계: `major_upgrade`(D20): 운영자가 대상 버전을 고르고, controller가 허용 경로(MySQL은 LTS→다음 LTS, MongoDB는 바로 다음 메이저만, FCV 선행)와 DB백업 도구 호환(D15)을 확인한다. 절차: 업그레이드 직전 전체 DB백업 → 엔진 중지 → 엔진 패키지만 제거(데이터 디렉터리 유지, `.rpmsave`가 된 설정 복원) → 저장소 교체 → 새 메이저 설치·기동 → 사후 확인. 되돌리기는 다운그레이드가 아니라 직전 DB백업으로 DB복구한다. 시작 전에 rpmbuilder spec의 `%preun`·`%postun`이 데이터를 지우지 않는지 확인한다 | D20 |
 | 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
 | 6 | 다른 환경 DB복구 마스킹 | prod → stg/dev DB복구 때 개인정보 마스킹 훅 | 3.6 |
 | 7 | PostgreSQL | 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter | D6 |

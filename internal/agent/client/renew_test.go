@@ -1,9 +1,13 @@
 package client
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/bylee5/dbaagent/internal/agent/config"
 )
 
 func TestFinishRenewal(t *testing.T) {
@@ -52,5 +56,14 @@ func TestFinishRenewal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An agent without a certificate and without a bootstrap token cannot enroll by waiting: the
+// error is final, so dba-agent exits 78 and systemd does not restart it.
+func TestEnrollWithoutToken(t *testing.T) {
+	err := Enroll(context.Background(), config.Config{StateDir: t.TempDir(), ControllerURL: "https://127.0.0.1:1"})
+	if !errors.Is(err, ErrNoToken) {
+		t.Fatalf("got %v, want ErrNoToken", err)
 	}
 }

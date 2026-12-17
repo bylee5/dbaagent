@@ -19,6 +19,9 @@ var Engines = []string{api.EngineMySQL, api.EngineMongoDB}
 const (
 	EngineMinLeft = 30 * time.Minute
 	OtherMinLeft  = 5 * time.Minute
+	// MajorMinLeft is for an engine's major upgrade (docs/major-upgrade.md 6): a slow
+	// shutdown and the first start of the new major take long.
+	MajorMinLeft = 60 * time.Minute
 )
 
 // BackupMaxAge is how recent a successful full backup must be to remove an engine.
@@ -56,6 +59,56 @@ type Program struct {
 	Actions []string `json:"actions"`
 	// Note says why an action is missing (e.g. the backup tool cannot be removed).
 	Note string `json:"note,omitempty"`
+	// MajorRepos are the repositories a major upgrade may go to (docs/major-upgrade.md 2).
+	MajorRepos []string `json:"major_repos,omitempty"`
+}
+
+// evrVersion is the version of an EVR: 2:9.7.1-1.DBA → 9.7.1.
+func evrVersion(evr string) string {
+	if i := strings.IndexByte(evr, ':'); i >= 0 {
+		evr = evr[i+1:]
+	}
+	if i := strings.IndexByte(evr, '-'); i >= 0 {
+		evr = evr[:i]
+	}
+	return evr
+}
+
+// majorRepos are the repositories pkg installed at evr may move to: the next steps of
+// catalog.MajorPaths for an engine, the next major of the family for the rest.
+func majorRepos(pkg, evr string) []string {
+	if !catalog.MajorPackage(pkg) || evr == "" {
+		return nil
+	}
+	from := catalog.RepoForVersion(pkg, evrVersion(evr))
+	if from == "" {
+		return nil
+	}
+	if to, ok := catalog.MajorPaths[from]; ok {
+		return to
+	}
+	if pkg == api.EngineMySQL || pkg == api.EngineMongoDB {
+		return nil
+	}
+	if to := catalog.NextMajor(from); to != "" {
+		return []string{to}
+	}
+	return nil
+}
+
+// withMajor adds the major action after update when a major upgrade applies.
+func withMajor(p Program, pkg string) Program {
+	if p.MajorRepos = majorRepos(pkg, p.Installed); len(p.MajorRepos) > 0 {
+		var acts []string
+		for _, a := range p.Actions {
+			acts = append(acts, a)
+			if a == api.ActionUpdate {
+				acts = append(acts, api.ActionMajor)
+			}
+		}
+		p.Actions = acts
+	}
+	return p
 }
 
 type state struct {
@@ -109,6 +162,7 @@ func Programs(a api.Agent) []Program {
 				p.Actions = append(p.Actions, api.ActionStart)
 			}
 			p.Actions = append(p.Actions, api.ActionRemove)
+			p = withMajor(p, e)
 		} else {
 			p.Actions = []string{api.ActionInstall}
 		}
@@ -135,6 +189,8 @@ func Programs(a api.Agent) []Program {
 			} else {
 				p.Actions = append(p.Actions, api.ActionRemove)
 			}
+			p.Repo = catalog.RepoOfInstalled(t.Package, evrVersion(pk.EVR), t.Repo)
+			p = withMajor(p, t.Package)
 		} else {
 			p.Latest = st.avail[t.Package].Latest
 			p.Actions = []string{api.ActionInstall}
@@ -162,6 +218,8 @@ func Programs(a api.Agent) []Program {
 				p.Actions = append(p.Actions, api.ActionStart)
 			}
 			p.Actions = append(p.Actions, api.ActionRemove)
+			p.Repo = catalog.RepoOfInstalled(e.Package, evrVersion(p.Installed), e.Repo)
+			p = withMajor(p, e.Package)
 		} else {
 			p.Latest = st.avail[e.Package].Latest
 			p.Actions = []string{api.ActionInstall}
@@ -187,11 +245,11 @@ func order(kind, action string) int {
 		return 1
 	case kind == KindEngine && action == api.ActionInstall:
 		return 2
-	case kind == KindEngine && action == api.ActionUpdate:
+	case kind == KindEngine && (action == api.ActionUpdate || action == api.ActionMajor):
 		return 3
-	case kind == KindTool && (action == api.ActionInstall || action == api.ActionUpdate):
+	case kind == KindTool && (action == api.ActionInstall || action == api.ActionUpdate || action == api.ActionMajor):
 		return 4
-	case kind == KindExporter && (action == api.ActionInstall || action == api.ActionUpdate || action == api.ActionStart):
+	case kind == KindExporter && (action == api.ActionInstall || action == api.ActionUpdate || action == api.ActionStart || action == api.ActionMajor):
 		return 5
 	case (kind == KindExporter || kind == KindTool) && (action == api.ActionStop || action == api.ActionRemove):
 		return 6
@@ -346,6 +404,26 @@ func step(p Program, it api.ChangeItem, h Host, st state) (api.PlanStep, error) 
 			return s, fmt.Errorf("%s 설치: %s는 %s 저장소가 아닙니다", p.Name, it.Repo, p.Name)
 		}
 		s.Type, params = policy.JobInstall, api.InstallParams{Engine: p.Name, Repo: it.Repo, Version: it.Version, Settings: it.Settings}
+	case it.Action == api.ActionMajor:
+		mp, err := majorStep(p, it, h)
+		if err != nil {
+			return s, err
+		}
+		if p.Kind == KindEngine {
+			s.MinLeftMinutes = int(MajorMinLeft / time.Minute)
+		}
+		s.Type, params = policy.JobMajorUpgrade, mp
+		s.To = mp.Repo
+		if it.Version != "" {
+			s.To = mp.Repo + " " + it.Version
+		}
+		b, err := json.Marshal(params)
+		if err != nil {
+			return s, err
+		}
+		s.Params = b
+		s.Impact = majorImpact(p, mp, h)
+		return s, nil
 	case p.Kind == KindEngine && it.Action == api.ActionUpdate:
 		s.Type, params = policy.JobUpdate, api.UpdateParams{Engine: p.Name, Version: it.Version, AllowDowngrade: it.AllowDowngrade}
 	case p.Kind == KindEngine && it.Action == api.ActionRemove:
@@ -428,6 +506,45 @@ func impact(p Program, it api.ChangeItem) string {
 	return ""
 }
 
+// majorStep checks a major upgrade item: the repository is one of p.MajorRepos (the only one
+// when the item names none) and the path is allowed.
+func majorStep(p Program, it api.ChangeItem, h Host) (api.MajorParams, error) {
+	pkg := p.Name
+	if e, ok := catalog.ExporterByName(p.Name); ok {
+		pkg = e.Package
+	}
+	repo := it.Repo
+	if repo == "" {
+		if len(p.MajorRepos) != 1 {
+			return api.MajorParams{}, fmt.Errorf("%s 메이저 업그레이드: 저장소(repo)를 골라야 합니다", p.Name)
+		}
+		repo = p.MajorRepos[0]
+	}
+	from := catalog.RepoForVersion(pkg, evrVersion(p.Installed))
+	if err := catalog.CheckMajorPath(pkg, from, repo); err != nil {
+		return api.MajorParams{}, fmt.Errorf("%s 메이저 업그레이드: %v", p.Name, err)
+	}
+	return api.MajorParams{Program: p.Name, Repo: repo, Version: it.Version}, nil
+}
+
+func majorImpact(p Program, mp api.MajorParams, h Host) string {
+	from := catalog.RepoForVersion(p.Name, evrVersion(p.Installed))
+	switch p.Kind {
+	case KindEngine:
+		s := fmt.Sprintf("%s → %s: 서버를 멈추고 패키지를 바꾼 뒤 새 메이저로 시작합니다. 새 서버가 데이터를 바꾼 뒤에는 DB백업 복원으로만 되돌릴 수 있습니다", from, mp.Repo)
+		if p.Name == api.EngineMongoDB {
+			s = fmt.Sprintf("%s → %s: 서버를 멈추고 패키지를 바꾼 뒤 새 메이저로 시작합니다. featureCompatibilityVersion은 그대로 두며 따로 올립니다", from, mp.Repo)
+		}
+		if last, ok := h.LastBackup[p.Name]; !ok || h.Now.Sub(last) > BackupMaxAge {
+			s += ". 경고: 24시간 안에 성공한 전체 DB백업이 없습니다"
+		}
+		return s
+	case KindExporter, KindMonitor:
+		return fmt.Sprintf("저장소를 %s로 바꾸고 새 메이저를 설치한 뒤 다시 시작합니다. 실패하면 이전 저장소와 버전으로 되돌립니다", mp.Repo)
+	}
+	return fmt.Sprintf("저장소를 %s로 바꾸고 새 메이저를 설치합니다. 실패하면 이전 저장소와 버전으로 되돌립니다", mp.Repo)
+}
+
 // ActionKo is the Korean label of an action.
 func ActionKo(a string) string { return actionKo(a) }
 
@@ -445,6 +562,8 @@ func actionKo(a string) string {
 		return "시작"
 	case api.ActionConfBackup:
 		return "변경 전 파일백업"
+	case api.ActionMajor:
+		return "메이저 업그레이드"
 	}
 	return a
 }

@@ -274,3 +274,4 @@ tr:target>*{background:var(--chip-bg)}
 /* conf backup: the selected server's files */
 .file-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .file-list .chip { text-decoration: none; }
+.pre-wrap{white-space:pre-wrap;overflow-wrap:anywhere}

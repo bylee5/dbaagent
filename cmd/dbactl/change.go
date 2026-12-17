@@ -52,19 +52,21 @@ stops and removals, dba-agent last). A step starts only after the previous one s
 the first step that does not succeed cancels the rest (docs/server-edit.md).
 
 Programs: mysql, mongodb, dba-agent, mysql-shell, mongodb-tools, mongosh, node_exporter,
-mysqld_exporter, mongodb_exporter. Actions: install, update, remove, stop, start.
+mysqld_exporter, mongodb_exporter. Actions: install, update, major, remove, stop, start.
+major moves to the repository of another major (docs/major-upgrade.md): mysql:major@mysql97.
 
 Examples:
   dbactl change plan  --host db-stg-01 --at maintenance --item mysql:update:8.4.13.1 --item node_exporter:install
   dbactl change apply --host db-stg-01 --at now --item mysqld_exporter:stop
-  dbactl change apply --host db-dev-01 --at now --item mongodb:install:8.3.16@mongodb83`,
+  dbactl change apply --host db-dev-01 --at now --item mongodb:install:8.3.16@mongodb83
+  dbactl change apply --host db-stg-01 --at maintenance --item mysql:major@mysql97`,
 	}
 
 	var host, at, confirm string
 	var items []string
-	var down, noConfBackup bool
+	var down, noConfBackup, dbBackup bool
 	request := func() (api.ChangeRequest, error) {
-		req := api.ChangeRequest{Hostname: host, When: at, Confirm: confirm, ConfBackup: !noConfBackup}
+		req := api.ChangeRequest{Hostname: host, When: at, Confirm: confirm, ConfBackup: !noConfBackup, DBBackup: dbBackup}
 		for _, s := range items {
 			it, err := parseItem(s, down)
 			if err != nil {
@@ -81,6 +83,7 @@ Examples:
 		f.StringSliceVar(&items, "item", nil, "program:action[:version][@repo] (repeatable, required); the version may have an epoch: mysql:update:2:8.4.13.1-1.DBA")
 		f.BoolVar(&down, "allow-downgrade", false, "allow versions lower than the installed ones")
 		f.BoolVar(&noConfBackup, "no-conf-backup", false, "skip the manual file backup the change takes first")
+		f.BoolVar(&dbBackup, "db-backup", false, "take a manual DB backup first (not supported yet: the change is refused)")
 		if withConfirm {
 			f.StringVar(&confirm, "confirm", "", "repeat the host name when the change needs it (prod, engine remove)")
 		}

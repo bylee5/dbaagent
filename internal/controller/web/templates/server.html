@@ -111,6 +111,14 @@
       </tbody>
     </table>
   </div>
+  {{if .CanOperate}}<form class="inline small" data-major-check="{{.Agent.Hostname}}" data-env="{{.Agent.Env}}">
+    {{$any := false}}{{range .Programs}}{{if .MajorRepos}}{{$any = true}}{{end}}{{end}}
+    {{if $any}}<label>메이저 업그레이드 <select class="input mono" name="target" aria-label="점검할 프로그램과 저장소">
+      {{range .Programs}}{{$p := .Name}}{{$from := .VersionRepo}}{{range .MajorRepos}}<option value="{{$p}}@{{.}}">{{$p}} {{$from}} → {{.}}</option>{{end}}{{end}}</select></label>
+    <button type="submit" class="btn sm">점검…</button> <span class="muted">바꾸지 않고 점검만 합니다. 업그레이드는 수정에서 고릅니다.</span>{{end}}
+    {{range .Programs}}{{if and (eq .Name "mongodb") .Installed}} <button type="button" class="btn sm" data-fcv>FCV 올리기…</button>{{end}}{{end}}
+    <span class="t-bad" data-major-err hidden></span>
+  </form>{{end}}
   <h2>최근 배포</h2>
   <div class="table-card scroll">
     <table class="t">

@@ -68,6 +68,12 @@
       <pre class="log" aria-label="로그" data-log>{{range .Log}}{{.}}
 {{else}}(아직 로그가 없습니다){{end}}</pre>
       {{if .Live}}<div class="muted small">2초마다 새 로그만 받아 붙입니다. 끝나면 화면을 다시 읽습니다.</div>{{end}}
+      {{with .Major}}<h3 class="card-h">메이저 업그레이드 점검 · <span class="mono">{{.Package}} {{.FromRepo}} → {{.ToRepo}}</span>
+        {{if .OK}}<span class="chip ok">진행 가능</span>{{else}}<span class="chip bad">막힘</span>{{end}}{{if .Restore}} <span class="chip bad">DB백업 복원 필요</span>{{end}}</h3>
+      <p class="small">{{ver .From}}{{if .To}} → {{ver .To}}{{end}}</p>
+      <div class="table-card"><table class="t"><thead><tr><th scope="col">결과</th><th scope="col">항목</th><th scope="col">내용</th></tr></thead><tbody>
+        {{range .Findings}}<tr><td><span class="chip {{(findingKo .Level).Class}}">{{(findingKo .Level).Text}}</span></td><td class="mono">{{.Code}}</td><td class="pre-wrap">{{.Message}}</td></tr>{{end}}
+      </tbody></table></div>{{end}}
       {{if .Params}}<details><summary class="small">params</summary><pre class="log">{{.Params}}</pre></details>{{end}}
       {{if .Result}}<details><summary class="small">result</summary><pre class="log">{{.Result}}</pre></details>{{end}}
     </section>

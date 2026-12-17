@@ -244,6 +244,30 @@ dbactl change cancel <id>                          # 시작하지 않은 단계�
 - 엔진 삭제는 데이터를 남긴다. 결과의 `kept` 경로를 치우기 전에는 같은 서버에 엔진을 다시 설치할 수 없다.
 - **변경 전 파일백업**: 확인 화면의 체크박스(기본 켬)와 dbactl 기본값으로, change의 1단계가 그 서버 설정 파일의 수동 파일백업(메모 "<change id>: 요약")이 된다. 필요 없으면 체크를 끄거나 `--no-conf-backup`. 파일을 저장소에 쓰지 못하면 그 단계에서 change가 멈춘다.
 
+### 메이저 업그레이드 (MySQL 8.4→9.7→26.10, MongoDB 8.3→9.0, 도구·exporter)
+
+설계는 [major-upgrade.md](major-upgrade.md). 한 번에 한 단계만 올린다.
+
+```bash
+dbactl upgrade check --host db-stg-01 --program mysql --repo mysql97        # 바꾸지 않고 점검(BLOCK이 없어야 진행)
+dbactl change apply --host db-stg-01 --at maintenance --item mysql:major@mysql97 --confirm db-stg-01
+dbactl change apply --host db-dev-01 --at now --item mongodb:major@mongodb90 --confirm db-dev-01
+dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01                     # 며칠 지켜본 뒤 MongoDB FCV 올리기
+```
+
+- 시작 전에 전체 DB백업이 있는지 본다. 24시간 안 DB백업이 없으면 확인 화면에 경고만 나오고 막지는 않는다. MySQL은 새 mysqld가 데이터를 바꾼 뒤 실패하면 DB복구 말고는 되돌릴 길이 없다.
+- 엔진 메이저 단계는 유지관리 시간이 60분 이상 남아야 시작한다. MySQL은 느린 종료(`innodb_fast_shutdown=0`)와 데이터 사전 업그레이드로 큰 서버일수록 오래 걸린다.
+- 결과가 `restore: true`(Slack Critical)면 새 메이저로 바뀐 데이터다. 서버는 멈춰 있거나 새 버전으로 떠 있다. 직전 DB백업으로 DB복구한다(이전 메이저 rpm을 다시 설치해도 데이터를 읽지 못한다).
+- MongoDB는 FCV를 올리기 전까지 이전 메이저로 돌아갈 수 있다. FCV를 올린 뒤에는 돌아갈 수 없다.
+- 새 기본 설정은 `my.cnf.rpmnew`·`mongod.conf.rpmnew`로 남는다. 바뀐 기본값을 비교해 필요한 것만 옮긴다.
+
+**agent가 업그레이드 도중 재시작되어 Job이 FAILED("agent restarted while the job was in RUNNING")가 되면** 손으로 정리한다. 자동으로 이어 가지 않는다.
+
+1. `rpm -q mysql`(또는 `mongodb`)로 어느 메이저가 설치되어 있는지, `ls /etc/yum.repos.d/`로 저장소 파일을 본다. `<옛 저장소>.repo.major`가 남아 있으면 교체 도중이었다.
+2. 패키지가 없거나 옛 메이저면: 새 저장소 파일을 지우고 `<옛 저장소>.repo.major`를 `<옛 저장소>.repo`로 되돌린 뒤 옛 패키지를 설치하고 `systemctl enable --now mysqld`. 설정 파일이 `.rpmsave`로 남았으면 되돌린다.
+3. 새 메이저가 설치되어 있으면: `<옛 저장소>.repo.major`를 지우고 서버를 시작해 본다. 오류 로그에 데이터 사전 업그레이드가 시작된 흔적이 있으면 옛 메이저로 돌아가지 말고 DB복구한다.
+4. 정리한 뒤 `dbactl upgrade check`로 다시 점검한다.
+
 ### 권장 버전과 자동 마이너 업그레이드
 
 설계는 [server-maintenance.md](server-maintenance.md). 서버 상세의 "보류 중인 유지관리"에서 업그레이드할 프로그램을 골라 `지금 적용` 또는 `다음 유지관리 시간에 적용`을 누르면 요약 화면을 거쳐 변경이 만들어진다.

@@ -31,11 +31,11 @@ func RepoOf(name string, n pkgmgr.NEVRA) string {
 		}
 	}
 	if t, ok := catalog.ToolByPackage(name); ok {
-		return t.Repo
+		return catalog.RepoOfInstalled(name, n.Version, t.Repo)
 	}
 	for _, e := range catalog.Exporters {
 		if e.Package == name {
-			return e.Repo
+			return catalog.RepoOfInstalled(name, n.Version, e.Repo)
 		}
 	}
 	return ""

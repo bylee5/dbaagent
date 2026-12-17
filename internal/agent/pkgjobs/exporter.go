@@ -65,15 +65,18 @@ func (h Exporter) plan(ctx context.Context, j api.Job) (catalog.Exporter, api.Ex
 	if e.Monitor && h.Monitors[e.Name] == nil {
 		return e, p, none, nil, fmt.Errorf("this agent cannot set up %s", e.Name)
 	}
-	if p.Repo == "" {
-		p.Repo = e.Repo
-	}
-	if catalog.Family(p.Repo) != catalog.Family(e.Repo) {
-		return e, p, none, nil, fmt.Errorf("repository %s does not ship %s", p.Repo, e.Package)
-	}
 	inst, err := h.Pkg.Installed(ctx, e.Package)
 	if err != nil {
 		return e, p, none, nil, err
+	}
+	if p.Repo == "" {
+		p.Repo = e.Repo
+		if inst != nil { // the installed major's (docs/major-upgrade.md 2.2)
+			p.Repo = catalog.RepoOfInstalled(e.Package, inst.Version, e.Repo)
+		}
+	}
+	if catalog.Family(p.Repo) != catalog.Family(e.Repo) {
+		return e, p, none, nil, fmt.Errorf("repository %s does not ship %s", p.Repo, e.Package)
 	}
 	if h.Update && inst == nil {
 		return e, p, none, nil, fmt.Errorf("%s is not installed; use exporter_install", e.Package)

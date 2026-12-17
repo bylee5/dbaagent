@@ -52,6 +52,8 @@ type programRow struct {
 	Version string
 	Repo    string
 	Repos   []string // engine install
+	// MajorRepo is the chosen repository of a major upgrade (one of Program.MajorRepos).
+	MajorRepo string
 }
 
 type actionOption struct {
@@ -98,6 +100,9 @@ func programRows(a api.Agent, q url.Values) []programRow {
 			}
 		}
 		row.Action, row.Version = q.Get("a."+p.Name), q.Get("v."+p.Name)
+		if row.MajorRepo = q.Get("m." + p.Name); row.MajorRepo == "" && len(p.MajorRepos) > 0 {
+			row.MajorRepo = p.MajorRepos[0]
+		}
 		row.Options = []actionOption{{Value: "", Label: "유지", Selected: row.Action == ""}}
 		for _, act := range p.Actions {
 			row.Options = append(row.Options, actionOption{Value: act, Label: change.ActionKo(act), Selected: row.Action == act})
@@ -117,6 +122,9 @@ func itemsFrom(a api.Agent, q url.Values) []api.ChangeItem {
 			continue
 		}
 		it := api.ChangeItem{Program: p.Name, Action: act, AllowDowngrade: down}
+		if act == api.ActionMajor {
+			it.Repo, it.Version, it.AllowDowngrade = q.Get("m."+p.Name), q.Get("v."+p.Name), false
+		}
 		if act == api.ActionInstall || act == api.ActionUpdate {
 			it.Version = q.Get("v." + p.Name)
 			if p.Kind == change.KindEngine && act == api.ActionInstall {
@@ -224,7 +232,11 @@ func (s *Server) handleServerEditPage(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	var repos []string
 	for _, p := range v.Programs {
-		for _, rp := range append([]string{p.VersionRepo}, p.Repos...) {
+		extra := p.Repos
+		if p.Kind == change.KindEngine {
+			extra = append(extra, p.MajorRepos...)
+		}
+		for _, rp := range append([]string{p.VersionRepo}, extra...) {
 			if rp != "" && !seen[rp] && catalog.Package(rp) != "" {
 				seen[rp] = true
 				repos = append(repos, rp)
@@ -344,6 +356,11 @@ func (s *Server) handleServerReviewPage(w http.ResponseWriter, r *http.Request) 
 			rs.ToLabel = st.To
 			if rs.ToLabel == "" {
 				rs.ToLabel = "저장소 최신"
+			}
+		case api.ActionMajor:
+			rs.ToLabel = st.To
+			if !strings.Contains(st.To, " ") {
+				rs.ToLabel += " 최신"
 			}
 		}
 		v.Steps = append(v.Steps, rs)

@@ -95,6 +95,7 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 		pl := toolPlan{tool: t, repo: t.Repo}
 		if inst != nil {
 			pl.inst = *inst
+			pl.repo = catalog.RepoOfInstalled(t.Package, inst.Version, t.Repo) // after a major upgrade
 		}
 		// a backup tool: the server's rule names its repository and the minimum it needs
 		min := ""

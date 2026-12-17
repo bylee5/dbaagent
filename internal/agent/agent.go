@@ -23,6 +23,7 @@ import (
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
 	"github.com/bylee5/dbaagent/internal/agent/inventory"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
+	"github.com/bylee5/dbaagent/internal/agent/major"
 	"github.com/bylee5/dbaagent/internal/agent/metrics"
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
@@ -273,6 +274,16 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			Kept: map[string][]string{api.EngineMySQL: {"/data/mysql", paths.Secrets},
 				api.EngineMongoDB: {"/data/mongodb", "/etc/mongodb/keyfile", mpaths.Secrets}}})
 
+		// major upgrades (docs/major-upgrade.md): upgrade_check only reads
+		mj := major.Handler{Pkg: pkg, Sys: sys, Compat: c, Locks: locks, Probe: opt.Probe, TmpDir: tmp,
+			FreeBytes: major.FreeBytes, Engines: map[string]major.Engine{
+				api.EngineMySQL:   mysqleng.Major{Engine: my, Pause: ship.Pause},
+				api.EngineMongoDB: mongoeng.Major{Engine: mg, Pause: oplogShip.Pause}}}
+		runner.Register("major_upgrade", mj)
+		mj.Check = true
+		runner.Register("upgrade_check", mj)
+		runner.Register("mongodb_fcv", mongoeng.FCV{Engine: mg})
+
 		// the jobs that hold the instance and may change its configuration file
 		runner.Register("install", install)
 		runner.Register("update", update)
@@ -368,7 +379,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 
 // enroll retries inside the process while the controller is unreachable, instead of exiting
 // and letting systemd restart the agent every few seconds. A refusal by the controller
-// (used token, wrong hostname/env, CA mismatch) is final and is returned.
+// (used token, wrong hostname/env, CA mismatch) and an empty bootstrap_token are final and
+// are returned.
 func enroll(ctx context.Context, cfg config.Config, out *outage, log *slog.Logger) error {
 	log.Info("not enrolled; enrolling", "controller", cfg.ControllerURL, "host", cfg.Hostname, "env", cfg.Env)
 	b := newBackoff(5*time.Second, 5*time.Minute)
@@ -379,7 +391,7 @@ func enroll(ctx context.Context, cfg config.Config, out *outage, log *slog.Logge
 			log.Info("enrolled; bootstrap_token is no longer needed and can be removed from agent.yaml")
 			return nil
 		}
-		if errors.Is(err, client.ErrEnrollRejected) || ctx.Err() != nil {
+		if errors.Is(err, client.ErrEnrollRejected) || errors.Is(err, client.ErrNoToken) || ctx.Err() != nil {
 			return err
 		}
 		out.fail("enroll", err)

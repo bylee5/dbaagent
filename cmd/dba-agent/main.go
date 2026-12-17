@@ -18,7 +18,7 @@ import (
 )
 
 // exitNoRetry tells systemd (RestartPreventExitStatus=78) not to restart the agent: the
-// failure needs a human (bad config, used token, revoked certificate), and restarting every
+// failure needs a human (bad config, empty or used token, revoked certificate), and restarting every
 // few seconds would only repeat a request the controller will refuse. 78 is EX_CONFIG.
 const exitNoRetry = 78
 
@@ -41,7 +41,7 @@ func main() {
 	log.Info("dba-agent starting", "version", buildinfo.Version, "host", cfg.Hostname, "env", cfg.Env)
 	if err := agent.Run(ctx, cfg, log); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("agent stopped", "err", err)
-		if errors.Is(err, client.ErrEnrollRejected) || errors.Is(err, client.ErrUnauthorized) {
+		if errors.Is(err, client.ErrEnrollRejected) || errors.Is(err, client.ErrUnauthorized) || errors.Is(err, client.ErrNoToken) {
 			os.Exit(exitNoRetry)
 		}
 		os.Exit(1)

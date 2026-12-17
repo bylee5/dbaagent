@@ -241,6 +241,10 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	case policy.JobConfDelete:
 		writeErr(w, http.StatusBadRequest, "file copies are deleted by retention and DELETE /v1/conf/backups/{id}")
 		return
+	case policy.JobMajorUpgrade:
+		// docs/major-upgrade.md 3: one server at a time, in its window, with the file backup
+		writeErr(w, http.StatusBadRequest, "a major upgrade is a change step: dbactl change apply --host <host> --item <program>:major@<repo> (check it first with dbactl upgrade check)")
+		return
 	}
 	if req.NotBefore != nil && req.NotAfter != nil && !req.NotAfter.After(*req.NotBefore) {
 		writeErr(w, http.StatusBadRequest, "not_after must be after not_before")

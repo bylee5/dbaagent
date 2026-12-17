@@ -32,6 +32,9 @@ func TestForJob(t *testing.T) {
 		{"stg data into prod forbidden", JobRestore, api.EnvProd, `{"source_env":"stg"}`, "", false, ErrForbidden},
 		{"prod major upgrade is admin", JobMajorUpgrade, api.EnvProd, ``, api.RoleAdmin, true, nil},
 		{"dev major upgrade", JobMajorUpgrade, api.EnvDev, ``, api.RoleOperator, true, nil},
+		{"prod upgrade check", JobUpgradeCheck, api.EnvProd, ``, api.RoleOperator, false, nil},
+		{"prod fcv is admin", JobMongoFCV, api.EnvProd, ``, api.RoleAdmin, true, nil},
+		{"stg fcv", JobMongoFCV, api.EnvStg, ``, api.RoleOperator, true, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

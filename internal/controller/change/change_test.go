@@ -135,7 +135,7 @@ func names(ps []Program) string {
 
 func TestPrograms(t *testing.T) {
 	got := names(Programs(mysqlHost().Agent))
-	want := "mysql[update,stop,remove] mongodb[install] dba-agent[update] mysql-shell[update] percona-xtrabackup-84[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,stop,remove] datadog-agent[install]"
+	want := "mysql[update,major,stop,remove] mongodb[install] dba-agent[update] mysql-shell[update] percona-xtrabackup-84[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install]"
 	if got != want {
 		t.Errorf("mysql host:\n got %s\nwant %s", got, want)
 	}
@@ -144,7 +144,7 @@ func TestPrograms(t *testing.T) {
 	both.Inventory.Packages = append(both.Inventory.Packages, api.InstalledPackage{Name: "mongodb", EVR: "8.3.16-1.DBA"})
 	both.Inventory.Instances = append(both.Inventory.Instances, api.Instance{Engine: "mongodb", Version: "8.3.16-1.DBA", Active: true, Managed: true})
 	got = names(Programs(both))
-	for _, w := range []string{"mongodb[update,stop,remove]", "mongodb-tools[install]", "mongosh[install]", "mongodbtop[install]", "mongodb_exporter[install]", "mysql-shell[update]", "mysqld_exporter[update,stop,remove]"} {
+	for _, w := range []string{"mongodb[update,major,stop,remove]", "mongodb-tools[install]", "mongosh[install]", "mongodbtop[install]", "mongodb_exporter[install]", "mysql-shell[update]", "mysqld_exporter[update,major,stop,remove]"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("both engines: %s missing in\n%s", w, got)
 		}
@@ -322,5 +322,51 @@ func TestCommand(t *testing.T) {
 	want := "dbactl change apply --host db-stg-01 --at maintenance --item node_exporter:install:1.9.1 --item mysqld_exporter:stop --item mysql:update:8.4.13 --allow-downgrade"
 	if got != want {
 		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestMajorPlan(t *testing.T) {
+	h := mysqlHost()
+	for _, p := range Programs(h.Agent) {
+		switch p.Name {
+		case "mysql":
+			if strings.Join(p.MajorRepos, ",") != "mysql97" {
+				t.Errorf("mysql major repos %v", p.MajorRepos)
+			}
+		case "mysqld_exporter":
+			if p.Repo != "mysqld-exporter0" || strings.Join(p.MajorRepos, ",") != "mysqld-exporter1" {
+				t.Errorf("mysqld_exporter repo %s major %v", p.Repo, p.MajorRepos)
+			}
+		case "mysql-shell": // mysqlsh has no major in its repository ID
+			if len(p.MajorRepos) != 0 {
+				t.Errorf("mysql-shell major %v", p.MajorRepos)
+			}
+		}
+	}
+	// the engine's only path is the default; the exporter goes after the engine
+	steps, blocks := Plan(h, []api.ChangeItem{{Program: "mysqld_exporter", Action: api.ActionMajor}, {Program: "mysql", Action: api.ActionMajor}})
+	if len(blocks) > 0 || len(steps) != 2 {
+		t.Fatalf("plan: %v %+v", blocks, steps)
+	}
+	if s := steps[0]; s.Program != "mysql" || s.Type != "major_upgrade" || s.MinLeftMinutes != 60 || s.To != "mysql97" ||
+		string(s.Params) != `{"program":"mysql","repo":"mysql97"}` || strings.Contains(s.Impact, "경고") {
+		t.Errorf("engine step %+v %s", s, s.Params)
+	}
+	if s := steps[1]; s.Program != "mysqld_exporter" || s.MinLeftMinutes != 5 || string(s.Params) != `{"program":"mysqld_exporter","repo":"mysqld-exporter1"}` {
+		t.Errorf("exporter step %+v %s", s, s.Params)
+	}
+	// two majors at once and the wrong family are blocked; an old backup only warns
+	for _, repo := range []string{"mysql2610", "mongodb90", "mysql84"} {
+		if _, blocks := Plan(h, []api.ChangeItem{{Program: "mysql", Action: api.ActionMajor, Repo: repo}}); len(blocks) == 0 {
+			t.Errorf("%s: not blocked", repo)
+		}
+	}
+	h.LastBackup = nil
+	steps, blocks = Plan(h, []api.ChangeItem{{Program: "mysql", Action: api.ActionMajor, Repo: "mysql97", Version: "9.7.0"}})
+	if len(blocks) > 0 || !strings.Contains(steps[0].Impact, "24시간 안에 성공한 전체 DB백업이 없습니다") || steps[0].To != "mysql97 9.7.0" {
+		t.Errorf("no backup: %v %+v", blocks, steps)
+	}
+	if c := Command("db-stg-01", "", []api.ChangeItem{{Program: "mysql", Action: api.ActionMajor, Repo: "mysql97"}}); !strings.Contains(c, "mysql:major@mysql97") {
+		t.Errorf("command %s", c)
 	}
 }

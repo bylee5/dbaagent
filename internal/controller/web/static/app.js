@@ -790,6 +790,28 @@ document.addEventListener('DOMContentLoaded', function () {
     var mdef = $('[data-maint-default]', mf);
     if (mdef) mdef.addEventListener('click', function () { save(''); });
   }
+  // major upgrade check and FCV (docs/major-upgrade.md 7)
+  var xf = $('[data-major-check]');
+  if (xf) {
+    var merr = $('[data-major-err]', xf), xhost = xf.dataset.majorCheck;
+    var go = function (body) {
+      merr.hidden = true;
+      api('POST', '/v1/jobs', body).then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+        .catch(function (x) { merr.textContent = x.message; merr.hidden = false; });
+    };
+    xf.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var t = (xf.elements.target.value || '').split('@');
+      go({ hostname: xhost, type: 'upgrade_check', params: { program: t[0], repo: t[1] } });
+    });
+    var fb = $('[data-fcv]', xf);
+    if (fb) fb.addEventListener('click', function () {
+      var c = prompt('MongoDB featureCompatibilityVersion을 실행 중인 메이저로 올립니다. 올린 뒤에는 이전 메이저로 돌아갈 수 없습니다.\n계속하려면 서버 이름 ' + xhost + '을 입력하세요.');
+      if (c === null) return;
+      go({ hostname: xhost, type: 'mongodb_fcv', params: {}, confirm: c.trim() });
+    });
+  }
+
   // server page: automatic minor upgrade (docs/server-maintenance.md 3)
   var af = $('[data-auto-upgrade]');
   if (af) {
@@ -822,11 +844,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function fill(row) {
     var act = $('[data-action]', row).value;
-    var vsel = $('[data-version]', row), rsel = $('[data-repo-select]', row);
+    var vsel = $('[data-version]', row), rsel = $('[data-repo-select]', row), msel = $('[data-major-select]', row);
     if (rsel) { rsel.disabled = act !== 'install'; vsel.dataset.repo = rsel.value; }
-    vsel.disabled = act !== 'install' && act !== 'update';
+    // a major upgrade picks its repository; the versions are that repository's
+    if (msel) { msel.hidden = msel.disabled = act !== 'major'; vsel.dataset.repo = act === 'major' ? msel.value : vsel.dataset.home; }
+    vsel.disabled = act !== 'install' && act !== 'update' && act !== 'major';
     var res = results[vsel.dataset.repo];
-    if (!res || res.error) return;
+    if (!res || res.error) {
+      if (vsel.dataset.filled !== vsel.dataset.repo) while (vsel.options.length > 1) vsel.remove(1);
+      return;
+    }
+    vsel.dataset.filled = vsel.dataset.repo;
     var keep = vsel.value, inst = row.dataset.installed ? res.installed : '';
     while (vsel.options.length > 1) vsel.options[1].parentNode.removeChild(vsel.options[1]);
     var vs = (res.versions || []).slice().reverse(); // newest first
@@ -900,6 +928,7 @@ document.addEventListener('DOMContentLoaded', function () {
       // the commands are planned with the file backup; dbactl takes it unless told not to
       if (c.dataset.base === undefined) c.dataset.base = c.textContent;
       c.textContent = on ? c.dataset.base : c.dataset.base.replace(/^(dbactl change apply \S+ \S+ \S+ \S+)/, '$1 --no-conf-backup');
+      if (f.elements.db_backup && f.elements.db_backup.checked) c.textContent = c.textContent.replace(/^(dbactl change apply \S+ \S+ \S+ \S+)/, '$1 --db-backup');
     });
     // the file backup step's row, and the step numbers after it
     var n = 0;
@@ -911,13 +940,18 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
   f.addEventListener('change', cmds);
+  f.addEventListener('change', function () {
+    var db = f.elements.db_backup, note = $('[data-db-backup-note]', f);
+    if (db && note) note.hidden = !db.checked;
+  });
   cmds();
   f.addEventListener('submit', function (ev) {
     ev.preventDefault();
     var w = $('input[name=when]:checked', f), btn = $('[data-apply-btn]', f);
     if (!w) { showErr(err, '시작 시점을 고르세요'); return; }
     var body = { hostname: page.dataset.host, items: JSON.parse(page.dataset.items || '[]'), when: w.value,
-      conf_backup: !f.elements.conf_backup || f.elements.conf_backup.checked };
+      conf_backup: !f.elements.conf_backup || f.elements.conf_backup.checked,
+      db_backup: !!(f.elements.db_backup && f.elements.db_backup.checked) };
     if (f.elements.confirm) body.confirm = f.elements.confirm.value.trim();
     btn.disabled = true;
     showErr(err, '');

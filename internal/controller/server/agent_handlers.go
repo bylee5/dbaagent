@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -281,7 +282,12 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 			s.confDeleted(ctx, j)
 		}
 		if j.State == api.JobFailed {
-			s.alert(j.Env, notify.Warning, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
+			sev := notify.Warning
+			if j.Type == policy.JobMajorUpgrade && needsRestore(j.Result) {
+				// docs/major-upgrade.md 7: the new major changed the data, only a restore goes back
+				sev = notify.Critical
+			}
+			s.alert(j.Env, sev, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
 			if j.RunID != "" {
 				s.haltRun(ctx, j)
 			}
@@ -330,4 +336,11 @@ func (s *Server) handleInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// needsRestore reports whether a major_upgrade result says only a restore brings the old
+// major back.
+func needsRestore(result json.RawMessage) bool {
+	var r api.MajorResult
+	return json.Unmarshal(result, &r) == nil && r.Restore
 }

@@ -786,6 +786,56 @@ type UpdateResult struct {
 	Tool    string `json:"tool,omitempty"` // mysql-shell EVR after the update
 }
 
+// MajorParams are the params of upgrade_check and major_upgrade (docs/major-upgrade.md 3):
+// a program (engine, tool or exporter) moved to the repository of another major.
+type MajorParams struct {
+	Program string `json:"program"`           // mysql, mongodb, a tool package or an exporter name
+	Repo    string `json:"repo"`              // the target repository: mysql97, mongosh3
+	Version string `json:"version,omitempty"` // default: the latest in Repo
+}
+
+// Upgrade finding levels.
+const (
+	FindingBlock = "block" // the upgrade cannot go on
+	FindingWarn  = "warn"  // it can, but read this
+	FindingOK    = "ok"
+)
+
+// UpgradeFinding is one item of a major upgrade check.
+type UpgradeFinding struct {
+	Level   string `json:"level"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// MajorResult is the result of upgrade_check and major_upgrade.
+type MajorResult struct {
+	Program  string           `json:"program"`
+	Package  string           `json:"package,omitempty"`
+	From     string           `json:"from,omitempty"` // installed EVR
+	To       string           `json:"to,omitempty"`   // target EVR
+	FromRepo string           `json:"from_repo,omitempty"`
+	ToRepo   string           `json:"to_repo,omitempty"`
+	OK       bool             `json:"ok"` // no block finding
+	Findings []UpgradeFinding `json:"findings,omitempty"`
+	Changed  bool             `json:"changed,omitempty"` // major_upgrade moved the program
+	// Restore says the upgrade failed after the new server changed the data: only a restore
+	// from a backup brings the old major back.
+	Restore bool `json:"restore,omitempty"`
+}
+
+// FCVParams are the params of mongodb_fcv: raise featureCompatibilityVersion after a major
+// upgrade (docs/major-upgrade.md 5.2).
+type FCVParams struct {
+	Version string `json:"version"` // 9.0
+}
+
+// FCVResult is the result of mongodb_fcv.
+type FCVResult struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // BackupPosition is where a full backup stands in the server's change stream: PITR replays
 // binary logs from here (DESIGN 7.4).
 type BackupPosition struct {
@@ -1809,6 +1859,8 @@ const (
 	ActionRemove  = "remove"
 	ActionStop    = "stop"
 	ActionStart   = "start"
+	// ActionMajor moves an engine, tool or exporter to another major (docs/major-upgrade.md 6)
+	ActionMajor = "major"
 
 	ChangeNow         = "now"
 	ChangeMaintenance = "maintenance"
@@ -1829,7 +1881,7 @@ type ChangeItem struct {
 	Program        string            `json:"program"`
 	Action         string            `json:"action"`
 	Version        string            `json:"version,omitempty"`
-	Repo           string            `json:"repo,omitempty"` // engine install: mysql84
+	Repo           string            `json:"repo,omitempty"` // engine install: mysql84; major: the target repository
 	AllowDowngrade bool              `json:"allow_downgrade,omitempty"`
 	Settings       map[string]string `json:"settings,omitempty"` // engine install
 }
@@ -1843,6 +1895,9 @@ type ChangeRequest struct {
 	// ConfBackup takes a manual file backup as the change's first step (the web review's
 	// "변경 전 파일백업", on by default there and in dbactl; docs/conf-backup-redesign.md 4.2)
 	ConfBackup bool `json:"conf_backup,omitempty"`
+	// DBBackup takes a manual DB backup before the change (off by default; not implemented
+	// yet: a change asking for it is refused; docs/major-upgrade.md 6.2)
+	DBBackup bool `json:"db_backup,omitempty"`
 }
 
 // ActionConfBackup is the action of a change's file backup step.

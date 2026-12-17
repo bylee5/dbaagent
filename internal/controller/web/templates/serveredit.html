@@ -21,7 +21,8 @@
             <td><select class="input" name="a.{{.Name}}" data-action aria-label="{{.Name}} 작업"{{if .Note}} title="{{.Note}}"{{end}}>
               {{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></td>
             <td>{{if .Repos}}<select class="input mono" name="r.{{.Name}}" data-repo-select aria-label="{{.Name}} 저장소">{{$r := .Repo}}{{range .Repos}}<option{{if eq . $r}} selected{{end}}>{{.}}</option>{{end}}</select> {{end}}
-              <select class="input mono" name="v.{{.Name}}" data-version data-repo="{{.VersionRepo}}" aria-label="{{.Name}} 버전">
+              {{if .MajorRepos}}<select class="input mono" name="m.{{.Name}}" data-major-select aria-label="{{.Name}} 메이저 업그레이드 저장소" title="메이저 업그레이드할 저장소">{{$m := .MajorRepo}}{{range .MajorRepos}}<option{{if eq . $m}} selected{{end}}>{{.}}</option>{{end}}</select> {{end}}
+              <select class="input mono" name="v.{{.Name}}" data-version data-repo="{{.VersionRepo}}" data-home="{{.VersionRepo}}" aria-label="{{.Name}} 버전">
                 <option value="">저장소 최신{{if .Latest}} ({{.Latest}}){{end}}</option>
                 {{if .Version}}<option selected>{{.Version}}</option>{{end}}
               </select></td>
