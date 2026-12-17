@@ -14,8 +14,9 @@ import (
 )
 
 // TestDropEmptyConfSets: a manual file backup whose job failed without a copy (a conf restore
-// stopped by its checks) is deleted an hour later; one with a copy, or whose job succeeded or
-// still runs, stays.
+// stopped by its checks), or whose conf restore succeeded without one (the file was already the
+// copy), is deleted an hour later; one with a copy, a change's empty conf_backup, or one whose
+// job still runs, stays.
 func TestDropEmptyConfSets(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMem()
@@ -26,9 +27,9 @@ func TestDropEmptyConfSets(t *testing.T) {
 	if err := st.UpsertAgent(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	mk := func(id string, states ...api.JobState) {
+	mk := func(id, typ string, states ...api.JobState) {
 		t.Helper()
-		j := api.Job{ID: "j-" + id, Type: "conf_restore", AgentID: a.ID, Hostname: a.Hostname, Env: a.Env, State: api.JobPending, CreatedAt: clock}
+		j := api.Job{ID: "j-" + id, Type: typ, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env, State: api.JobPending, CreatedAt: clock}
 		if err := st.CreateJob(ctx, j); err != nil {
 			t.Fatal(err)
 		}
@@ -43,10 +44,12 @@ func TestDropEmptyConfSets(t *testing.T) {
 			from = to
 		}
 	}
-	mk("failed", api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobFailed)
-	mk("copied", api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobFailed)
-	mk("ok", api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck, api.JobSucceeded)
-	mk("running", api.JobAccepted, api.JobPrecheck, api.JobRunning)
+	done := []api.JobState{api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck, api.JobSucceeded}
+	mk("failed", "conf_restore", api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobFailed)
+	mk("copied", "conf_restore", api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobFailed)
+	mk("same", "conf_restore", done...)
+	mk("change", "conf_backup", done...)
+	mk("running", "conf_restore", api.JobAccepted, api.JobPrecheck, api.JobRunning)
 	if err := st.PutConfCopy(ctx, api.ConfCopy{Key: "backups/dev/db-1/mysql/config/my.cnf/history/x.json", Env: a.Env, Hostname: a.Hostname,
 		Engine: "mysql", Package: "mysql", Path: "/etc/mysql/my.cnf", Kind: api.ConfManual, SetID: "cb-copied", Change: api.ConfigCopied,
 		SHA256: "x", DetectedAt: clock}); err != nil {
@@ -63,14 +66,14 @@ func TestDropEmptyConfSets(t *testing.T) {
 		}
 		return out
 	}
-	if err := s.dropEmptyConfSets(ctx); err != nil || len(live()) != 4 {
+	if err := s.dropEmptyConfSets(ctx); err != nil || len(live()) != 5 {
 		t.Fatalf("within the hour: %v %v", live(), err)
 	}
 	clock = clock.Add(2 * time.Hour)
 	if err := s.dropEmptyConfSets(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := live(); got["cb-failed"] || !got["cb-copied"] || !got["cb-ok"] || !got["cb-running"] {
+	if got := live(); got["cb-failed"] || got["cb-same"] || !got["cb-copied"] || !got["cb-change"] || !got["cb-running"] {
 		t.Fatalf("after: %v", got)
 	}
 }

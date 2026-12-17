@@ -75,7 +75,7 @@ YAML
     systemctl daemon-reload
   fi
   systemctl start dba-controller
-  for _ in $(seq 1500); do [ -S /run/dba-controller/api.sock ] && break; sleep 0.2; done  # a MySQL store migrates first (over a minute on a slow disk)
+  for _ in $(seq 4500); do [ -S /run/dba-controller/api.sock ] && break; sleep 0.2; done  # a MySQL store migrates first (8+ minutes on a slow disk)
   [ -S /run/dba-controller/api.sock ] || { journalctl -u dba-controller -n 20 --no-pager; exit 1; }
   as_alice "dbactl whoami"
 }

@@ -530,7 +530,10 @@ func (s *Server) dropEmptyConfSets(ctx context.Context) error {
 			continue
 		}
 		j, err := s.store.GetJob(ctx, cs.JobID)
-		if err != nil || !j.State.Terminal() || j.State == api.JobSucceeded || j.FinishedAt == nil || now.Sub(*j.FinishedAt) < time.Hour {
+		// A conf restore that succeeded without a copy found the file already the copy and wrote
+		// nothing; a conf_backup step of a change that succeeded empty stays, as its record.
+		if err != nil || !j.State.Terminal() || (j.State == api.JobSucceeded && j.Type != "conf_restore") ||
+			j.FinishedAt == nil || now.Sub(*j.FinishedAt) < time.Hour {
 			continue
 		}
 		cps, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{SetID: cs.ID})
@@ -543,8 +546,11 @@ func (s *Server) dropEmptyConfSets(ctx context.Context) error {
 		if err := s.store.MarkConfSetDeleted(ctx, cs.ID, "retention", now); err != nil {
 			return err
 		}
-		s.audit(ctx, "retention", "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note,
-			"reason": "job " + cs.JobID + " ended " + string(j.State) + " without a copy"})
+		reason := "job " + cs.JobID + " ended " + string(j.State) + " without a copy"
+		if j.State == api.JobSucceeded {
+			reason = "job " + cs.JobID + " found the file already the copy"
+		}
+		s.audit(ctx, "retention", "conf.backup.delete", cs.ID, cs.Env, map[string]any{"host": cs.Hostname, "note": cs.Note, "reason": reason})
 	}
 	return nil
 }
