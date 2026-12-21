@@ -2,7 +2,7 @@
 
 MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일 백업을 한곳에서 관리하는 도구입니다. DB 서버마다 agent를 두고, controller(웹 UI와 CLI)에서 작업을 내립니다.
 
-- 대상: Amazon Linux 2023(x86_64) 위 MySQL 8.4, MongoDB 8.x
+- 대상: Amazon Linux 2023(x86_64) 위 MySQL 8.4·9.7·26.10, MongoDB 8.x·9.0
 - 패키지: rpmbuilder 저장소의 DBA rpm(dnf)
 - 릴리즈: [최신 버전](https://github.com/bylee5/dbaagent/releases/latest)
 
@@ -11,6 +11,7 @@ MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일
 | 영역 | 내용 |
 |---|---|
 | 서버 수정(배포) | 엔진·도구·exporter·agent를 설치, 업데이트, 삭제, 중지, 시작한다. 즉시 또는 서버의 유지보수 시간에 실행하고, 첫 단계에서 설정 파일을 자동으로 파일백업한다 |
+| 메이저 업그레이드 | 기존 서버에서 바로 올린다: MySQL 8.4→9.7→26.10, MongoDB 8.3→9.0(FCV는 따로), 도구·exporter. 바꾸지 않고 점검만 하는 `upgrade_check`(업그레이드 검사기, 새 버전 mysqld로 my.cnf 검사, D15 도구 호환). 데이터가 바뀌기 전 실패는 이전 메이저로 되돌림([설계](docs/major-upgrade.md)) |
 | 여러 대 배포 | 패키지 하나를 여러 서버에 차례로 올린다(동시 실행 수, 실패하면 멈춤). 예약 실행과 자동 마이너 업그레이드 |
 | DB백업·DB복구 | 논리 DB백업(MySQL Shell, mongodump). 자동·수동 DB백업, S3·로컬 저장, 보존 정리, binlog·oplog 수집과 시점 복구(PITR), 다른 서버로 복구, DB복구 시험(RTO 측정) |
 | 파일백업 | my.cnf, mongod.conf, exporter·agent 설정 파일의 변경을 감지해 사본을 남긴다. 비밀 값은 가린다. 옵션별 비교와 파일 diff |
@@ -109,7 +110,7 @@ sh test/linux/lab.sh down     # 모두 지움
 ## 릴리즈와 rpm
 
 ```sh
-VERSION=1.0.1 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
+VERSION=1.1.0 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
 ```
 
 GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/`의 spec이 그 주소를 Source0으로 받아 rpmbuilder에서 `dba-agent1`·`dba-controller1` rpm을 만듭니다.

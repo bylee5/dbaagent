@@ -23,11 +23,11 @@
 # 업데이트: 실행 중이면 재시작 (진행 중이던 Job은 FAILED로 보고됨. 업데이트는 Job이 없을 때)
 #
 # 빌드 (Source0 은 dbaagent 저장소의 packaging/dist.sh 결과):
-#   sh build-rpm.sh packages/dba/dba-agent1/dba-agent1.spec al2023 --define "app_ver 1.0.1"
+#   sh build-rpm.sh packages/dba/dba-agent1/dba-agent1.spec al2023 --define "app_ver 1.1.0"
 #
 # Release 규칙: 새 버전은 1부터, 같은 버전에서 패키지 내용이 바뀌면 1씩 증가
 
-%{!?app_ver:%global app_ver 1.0.1}
+%{!?app_ver:%global app_ver 1.1.0}
 %{!?rel:%global rel 1}
 %global major      1
 # build-rpm.sh 가 Source0 옆의 <URL>.sha256 (packaging/dist.sh 가 만들어 릴리즈에 올림)을 받아 비교

@@ -3,7 +3,7 @@
 # dist.sh : 릴리스 tarball을 만든다 (rpmbuilder go-bin spec의 Source0).
 #
 # 사용법:
-#   VERSION=1.0.1 sh packaging/dist.sh
+#   VERSION=1.1.0 sh packaging/dist.sh
 #
 # 결과 (dist/):
 #   dba-agent-<버전>.linux-amd64.tar.gz       dba-agent, dba-agent.service, agent.yaml.example
