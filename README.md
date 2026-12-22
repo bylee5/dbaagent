@@ -115,7 +115,7 @@ sh test/linux/lab.sh down     # 모두 지움
 ## 릴리즈와 rpm
 
 ```sh
-VERSION=1.2.0 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
+VERSION=1.2.1 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
 ```
 
 GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/`의 spec이 그 주소를 Source0으로 받아 rpmbuilder에서 `dba-agent1`·`dba-controller1` rpm을 만듭니다.
