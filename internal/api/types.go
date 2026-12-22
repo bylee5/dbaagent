@@ -1139,12 +1139,14 @@ type BackupParams struct {
 	// Location is s3 (default), local or both; Storage names the S3 storage ("" the agent's
 	// bucket), Resolved is that storage (filled in by the controller); LocalPath is the local
 	// directory (default /backup) and LocalKeep how many full backups (with their
-	// incrementals) stay there.
-	Location  string   `json:"location,omitempty"`
-	Storage   string   `json:"storage,omitempty"`
-	Resolved  *Storage `json:"resolved,omitempty"`
-	LocalPath string   `json:"local_path,omitempty"`
-	LocalKeep int      `json:"local_keep,omitempty"`
+	// incrementals) stay there. LocalMaxGB caps the engine's automatic backups there (0 none):
+	// past it the oldest go, never the newest full one with its incrementals.
+	Location   string   `json:"location,omitempty"`
+	Storage    string   `json:"storage,omitempty"`
+	Resolved   *Storage `json:"resolved,omitempty"`
+	LocalPath  string   `json:"local_path,omitempty"`
+	LocalKeep  int      `json:"local_keep,omitempty"`
+	LocalMaxGB int      `json:"local_max_gb,omitempty"`
 	// IncrMax ends a chain: after this many incrementals the next backup is full (default 13).
 	IncrMax int `json:"incr_max,omitempty"`
 }
@@ -1178,8 +1180,20 @@ func (p BackupParams) CheckLocation() error {
 	if p.LocalKeep < 0 || p.LocalKeep > 100 {
 		return errors.New("local_keep must be 0..100")
 	}
+	if p.LocalMaxGB < 0 || p.LocalMaxGB > MaxLocalGB {
+		return fmt.Errorf("local_max_gb must be 0 (no cap) or 1..%d", MaxLocalGB)
+	}
 	return nil
 }
+
+// Caps of the local directories (0 means no cap).
+const (
+	MaxLocalGB = 1000000 // backups: 1 PB
+	MaxLocalMB = 1000000 // file copies: 1 TB
+)
+
+// LocalMaxBytes is the cap of the local backups in bytes (0 none).
+func (p BackupParams) LocalMaxBytes() int64 { return int64(p.LocalMaxGB) << 30 }
 
 // Labels are the kind, method, level and note a backup taken with these params records: a
 // job's backup is manual unless the params say auto.
@@ -1329,6 +1343,8 @@ type ConfigChange struct {
 	Storage   string          `json:"storage,omitempty"`
 	LocalPath string          `json:"local_path,omitempty"`
 	Copy      *ConfigSnapshot `json:"copy,omitempty"`
+	// Bytes is the size of the copy as written (0 from older agents).
+	Bytes int64 `json:"bytes,omitempty"`
 }
 
 // ConfigEntry is one row of a host's config history.
@@ -1425,15 +1441,18 @@ type ConfPolicy struct {
 	// Location is where the copies go (docs/conf-backup-redesign.md 8): s3 (default), local or
 	// both. Storage names the S3 storage ("" the agent's bucket), Resolved is that storage
 	// (filled in for the agent); LocalPath is the local directory (default /backup/conf) and
-	// LocalKeep how many automatic copies of each file stay there (default 10).
-	Location  string    `json:"location,omitempty"`
-	Storage   string    `json:"storage,omitempty"`
-	LocalPath string    `json:"local_path,omitempty"`
-	LocalKeep int       `json:"local_keep,omitempty"`
-	Resolved  *Storage  `json:"resolved,omitempty"`
-	UpdatedBy string    `json:"updated_by,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitempty"`
-	Builtin   bool      `json:"builtin,omitempty"` // never set: the default
+	// LocalKeep how many automatic copies of each file stay there (default 10). LocalMaxMB caps
+	// the server's copies there (0 none): past it the oldest automatic copies go, never a
+	// file's newest one nor a manual or backup copy still named.
+	Location   string    `json:"location,omitempty"`
+	Storage    string    `json:"storage,omitempty"`
+	LocalPath  string    `json:"local_path,omitempty"`
+	LocalKeep  int       `json:"local_keep,omitempty"`
+	LocalMaxMB int       `json:"local_max_mb,omitempty"`
+	Resolved   *Storage  `json:"resolved,omitempty"`
+	UpdatedBy  string    `json:"updated_by,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at,omitempty"`
+	Builtin    bool      `json:"builtin,omitempty"` // never set: the default
 }
 
 // ConfFileRule is the policy of one file (by absolute path) where it differs from the server's.
@@ -1534,6 +1553,9 @@ func (p ConfPolicy) CheckLocation() error {
 	if p.LocalKeep < 0 || p.LocalKeep > 1000 {
 		return errors.New("local_keep must be 0 (default 10) or 1..1000")
 	}
+	if p.LocalMaxMB < 0 || p.LocalMaxMB > MaxLocalMB {
+		return fmt.Errorf("local_max_mb must be 0 (no cap) or 1..%d", MaxLocalMB)
+	}
 	if p.Storage != "" && p.LocationOf() == LocationLocal {
 		return errors.New("storage names an S3 storage: location local has none")
 	}
@@ -1569,6 +1591,7 @@ type ConfCopy struct {
 	Location  string `json:"location"`
 	Storage   string `json:"storage,omitempty"`
 	LocalPath string `json:"local_path,omitempty"`
+	Bytes     int64  `json:"bytes,omitempty"` // the copy's size (0: recorded before sizes)
 	// Snapshot is the copy itself, kept for a copy with no S3 copy (local only).
 	Snapshot *ConfigSnapshot `json:"-"`
 }
@@ -1679,7 +1702,8 @@ type ConfBackupResult struct {
 }
 
 // ConfPolicyApply sets the named fields of Policy on several servers (POST /v1/conf-policies/apply).
-// Fields are enabled, interval_min, keep_days, keep_min, notify; empty means all of them.
+// Fields are enabled, interval_min, keep_days, keep_min, notify (empty: these), off, extra_paths,
+// extra_keys, files, location, storage, local_path, local_keep and local_max_mb.
 type ConfPolicyApply struct {
 	Hosts  []string   `json:"hosts"`
 	Policy ConfPolicy `json:"policy"`
@@ -1763,6 +1787,9 @@ type BackupPolicy struct {
 	Storage   string `json:"storage,omitempty"`
 	LocalPath string `json:"local_path,omitempty"`
 	LocalKeep int    `json:"local_keep,omitempty"`
+	// LocalMaxGB caps the engine's automatic backups in LocalPath (0 none): past it the agent
+	// deletes the oldest, never the newest full one with its incrementals.
+	LocalMaxGB int `json:"local_max_gb,omitempty"`
 	// IncrCron takes physical incremental backups between the full ones (mode incremental),
 	// at most IncrMax in a row before a full one.
 	IncrCron string `json:"incr_cron,omitempty"`

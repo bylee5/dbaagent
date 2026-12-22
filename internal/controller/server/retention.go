@@ -43,6 +43,24 @@ type retentionState struct {
 	mu     sync.Mutex
 	bucket *s3store.Store
 	last   RetentionStats
+	// overBackups and overConf are the local directories found over their cap (host, engine
+	// and path; host and path): each is alerted once until it is under again
+	overBackups, overConf map[string]bool
+}
+
+// overCap records the directories over their cap now in *seen and says which are new.
+func (r *retentionState) overCap(seen *map[string]bool, now map[string]bool) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var fresh []string
+	for k := range now {
+		if !(*seen)[k] {
+			fresh = append(fresh, k)
+		}
+	}
+	*seen = now
+	sort.Strings(fresh)
+	return fresh
 }
 
 // SetBucket sets the backup bucket (tests; normally opened from cfg.Backup).
@@ -136,6 +154,7 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 	if err != nil {
 		return err
 	}
+	s.localCapAlerts(ctx, all)
 	if bucket == nil { // no bucket: only the file copies kept elsewhere (named storages, local)
 		return s.configRetention(ctx, nil, all, st)
 	}
@@ -243,6 +262,61 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 	return nil
 }
 
+// localCapAlerts warns of the local backup directories still over their policy's local_max_gb:
+// the agent deletes the oldest automatic backups past it after each backup, but never the
+// newest full one with its incrementals nor a manual backup.
+func (s *Server) localCapAlerts(ctx context.Context, all []api.Backup) {
+	type group struct {
+		env   api.Env
+		bytes int64
+	}
+	groups := map[[3]string]*group{} // host, engine, local path
+	for _, b := range all {
+		if b.Status == api.BackupDeleted {
+			continue
+		}
+		m := b.Manifest
+		for _, c := range m.LiveCopies() {
+			if c.Location != api.LocationLocal {
+				continue
+			}
+			k := [3]string{m.Hostname, m.Engine, c.Path}
+			g := groups[k]
+			if g == nil {
+				g = &group{env: m.Env}
+				groups[k] = g
+			}
+			g.bytes += m.StoredBytes
+		}
+	}
+	now := map[string]bool{}
+	text := map[string]func(){}
+	for k, g := range groups {
+		host, engine, path := k[0], k[1], k[2]
+		pol, err := s.effectivePolicy(ctx, g.env, host, engine)
+		if err != nil || pol.LocalMaxGB <= 0 || pol.Location == api.LocationS3 {
+			continue
+		}
+		if p := pol.LocalPath; p != path && !(p == "" && path == api.DefaultLocalPath) {
+			continue
+		}
+		capBytes := int64(pol.LocalMaxGB) << 30
+		if g.bytes <= capBytes {
+			continue
+		}
+		key := host + " " + engine + " " + path
+		now[key] = true
+		env, bytes, maxGB := g.env, g.bytes, pol.LocalMaxGB
+		text[key] = func() {
+			s.alert(env, notify.Warning, "local %s backups on %s take %s in %s, over local_max_gb %d: only the newest full backup with its incrementals and manual backups are left",
+				engine, host, humanBytes(bytes), path, maxGB)
+		}
+	}
+	for _, k := range s.ret.overCap(&s.ret.overBackups, now) {
+		text[k]()
+	}
+}
+
 // retentionUser is who retention deletes as.
 const retentionUser = "dba-controller"
 
@@ -269,6 +343,8 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		return err
 	}
 	var errs []string
+	over := map[string]bool{}
+	text := map[string]func(){}
 	if err := s.dropEmptyConfSets(ctx); err != nil {
 		errs = append(errs, "empty file backups: "+err.Error())
 	}
@@ -336,7 +412,15 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		for _, ns := range stores {
 			errs = append(errs, s.confS3Retention(ctx, a, ns, rule, fileRule, referenced, special, st)...)
 		}
-		errs = append(errs, s.confLocalRetention(ctx, a, pol, rows, referenced, special)...)
+		e, o := s.confLocalRetention(ctx, a, pol, rows, referenced, special)
+		errs = append(errs, e...)
+		if o != "" {
+			key, env := a.Hostname+" "+pol.LocalPathOf(), a.Env
+			over[key], text[key] = true, func() { s.alert(env, notify.Warning, "%s", o) }
+		}
+	}
+	for _, k := range s.ret.overCap(&s.ret.overConf, over) {
+		text[k]()
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
@@ -424,41 +508,103 @@ func (s *Server) keepLocalContent(ctx context.Context, b *s3store.Store, keys []
 }
 
 // confLocalRetention asks the host to delete its local copies past local_keep (each file's
-// newest automatic copies stay) and the manual or backup ones nothing names any more, by one
-// conf_delete job unless one has not finished yet. The job's result marks them deleted.
-func (s *Server) confLocalRetention(ctx context.Context, a api.Agent, pol api.ConfPolicy, rows []api.ConfCopy, referenced, special map[string]bool) []string {
+// newest automatic copies stay), the oldest automatic ones past local_max_mb (never a file's
+// newest one), and the manual or backup ones nothing names any more, by one conf_delete job
+// unless one has not finished yet. The job's result marks them deleted. over is the alert of
+// a directory still over its cap ("" none).
+func (s *Server) confLocalRetention(ctx context.Context, a api.Agent, pol api.ConfPolicy, rows []api.ConfCopy, referenced, special map[string]bool) (errs []string, over string) {
 	byPath := map[string][]retention.Object{}
 	dir := map[string]string{}
+	var copies []retention.LocalCopy
+	sizes := confSizes(rows)
 	for _, c := range rows {
 		if c.HasLocal() {
 			byPath[c.Path] = append(byPath[c.Path], retention.Object{Key: c.Key, LastModified: c.DetectedAt})
 			dir[c.Key] = c.LocalPath
+			if c.LocalPath == pol.LocalPathOf() { // the cap is the policy's directory's
+				copies = append(copies, retention.LocalCopy{Key: c.Key, Path: c.Path, At: c.DetectedAt, Bytes: sizes[c.Key]})
+			}
 		}
 	}
 	var refs []api.ConfDeleteRef
+	doomed := map[string]bool{}
 	for _, p := range sortedKeys(byPath) {
-		doomed := retention.ConfigLocal(byPath[p], pol.LocalKeepOf(), s.now(), referenced, special)
-		sort.Strings(doomed) // oldest first
-		for _, k := range doomed {
+		keys := retention.ConfigLocal(byPath[p], pol.LocalKeepOf(), s.now(), referenced, special)
+		sort.Strings(keys) // oldest first
+		for _, k := range keys {
 			refs = append(refs, api.ConfDeleteRef{Key: k, Dir: dir[k]})
+			doomed[k] = true
 		}
 	}
+	byKeep := len(refs)
+	maxBytes := int64(pol.LocalMaxMB) << 20
+	more, left, isOver := retention.ConfigLocalCap(copies, doomed, maxBytes, referenced, special)
+	for _, k := range more {
+		refs = append(refs, api.ConfDeleteRef{Key: k, Dir: dir[k]})
+	}
+	if isOver {
+		over = fmt.Sprintf("local file copies on %s take %s in %s, over local_max_mb %d: only each file's newest copy and manual or backup copies are left",
+			a.Hostname, humanBytes(left), pol.LocalPathOf(), pol.LocalMaxMB)
+	}
 	if len(refs) == 0 {
-		return nil
+		return nil, over
 	}
 	if recent, err := s.store.ListJobs(ctx, store.JobFilter{AgentID: a.ID, Limit: 200}); err == nil {
 		for _, j := range recent {
 			if j.Type == policy.JobConfDelete && !j.State.Terminal() {
-				return nil // the last one has not finished yet
+				return nil, over // the last one has not finished yet
 			}
 		}
 	}
 	if _, err := s.confDeleteJob(ctx, a, refs, retentionUser); err != nil {
-		return []string{fmt.Sprintf("%s: local file copies: %v", a.Hostname, err)}
+		return []string{fmt.Sprintf("%s: local file copies: %v", a.Hostname, err)}, over
 	}
-	s.audit(ctx, retentionUser, "retention.config", a.Hostname, a.Env, map[string]any{"location": api.LocationLocal, "deleting": len(refs),
-		"local_keep": pol.LocalKeepOf(), "first": refs[0].Key, "last": refs[len(refs)-1].Key})
-	return nil
+	detail := map[string]any{"location": api.LocationLocal, "deleting": len(refs),
+		"local_keep": pol.LocalKeepOf(), "first": refs[0].Key, "last": refs[len(refs)-1].Key}
+	if len(more) > 0 {
+		detail["by_local_max_mb"], detail["local_max_mb"], detail["by_local_keep"] = len(more), pol.LocalMaxMB, byKeep
+	}
+	s.audit(ctx, retentionUser, "retention.config", a.Hostname, a.Env, detail)
+	return nil, over
+}
+
+// confSizes are the sizes of the local copies. A copy recorded before sizes has none: its own
+// content when the controller keeps it, else the average known size of the file's copies (of
+// the server's copies, without any of the file).
+func confSizes(rows []api.ConfCopy) map[string]int64 {
+	out := map[string]int64{}
+	type avg struct{ sum, n int64 }
+	byPath := map[string]*avg{}
+	var all avg
+	for _, c := range rows {
+		n := c.Bytes
+		if n <= 0 && c.Snapshot != nil {
+			raw, _ := json.MarshalIndent(c.Snapshot, "", "  ")
+			n = int64(len(raw))
+		}
+		if n <= 0 {
+			continue
+		}
+		out[c.Key] = n
+		if byPath[c.Path] == nil {
+			byPath[c.Path] = &avg{}
+		}
+		byPath[c.Path].sum += n
+		byPath[c.Path].n++
+		all.sum += n
+		all.n++
+	}
+	for _, c := range rows {
+		if _, ok := out[c.Key]; ok {
+			continue
+		}
+		if a := byPath[c.Path]; a != nil {
+			out[c.Key] = a.sum / a.n
+		} else if all.n > 0 {
+			out[c.Key] = all.sum / all.n
+		}
+	}
+	return out
 }
 
 // confDeleteJob asks a host to delete local copies (at most 1000 per job).

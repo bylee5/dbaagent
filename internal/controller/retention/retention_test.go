@@ -186,3 +186,41 @@ func TestConfigLocal(t *testing.T) {
 		t.Fatalf("the newest stays: %v", got)
 	}
 }
+
+func TestConfigLocalCap(t *testing.T) {
+	at := func(h int) time.Time { return time.Date(2026, 12, 20, h, 0, 0, 0, time.UTC) }
+	copies := []LocalCopy{
+		{Key: "a1", Path: "/etc/a", At: at(1), Bytes: 100},
+		{Key: "b1", Path: "/etc/b", At: at(2), Bytes: 100},
+		{Key: "a2", Path: "/etc/a", At: at(3), Bytes: 100},
+		{Key: "m1", Path: "/etc/a", At: at(4), Bytes: 100}, // manual
+		{Key: "b2", Path: "/etc/b", At: at(5), Bytes: 100},
+		{Key: "a3", Path: "/etc/a", At: at(6), Bytes: 100},
+		{Key: "r1", Path: "/etc/b", At: at(0), Bytes: 100}, // referenced by a backup
+	}
+	special := map[string]bool{"m1": true}
+	referenced := map[string]bool{"r1": true}
+	cases := []struct {
+		max    int64
+		doomed []string
+		want   string
+		left   int64
+		over   bool
+	}{
+		{0, nil, "", 700, false},
+		{700, nil, "", 700, false},
+		{500, nil, "a1,b1", 500, false},            // oldest first, whatever the file
+		{450, []string{"a1"}, "b1,a2", 400, false}, // a1 already going (local_keep)
+		{100, nil, "a1,b1,a2", 400, true},          // b2, a3 (newest of each file), m1 and r1 stay
+	}
+	for _, c := range cases {
+		doomed := map[string]bool{}
+		for _, k := range c.doomed {
+			doomed[k] = true
+		}
+		got, left, over := ConfigLocalCap(copies, doomed, c.max, referenced, special)
+		if strings.Join(got, ",") != c.want || left != c.left || over != c.over {
+			t.Errorf("max %d doomed %v: %v left %d over %v; want %q %d %v", c.max, c.doomed, got, left, over, c.want, c.left, c.over)
+		}
+	}
+}

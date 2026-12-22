@@ -250,6 +250,7 @@ needs admin.`,
 	sf.StringVar(&p.Storage, "storage", "", "named S3 storage (default bucket if empty)")
 	sf.StringVar(&p.LocalPath, "local-path", d.LocalPath, "local directory on the host")
 	sf.IntVar(&p.LocalKeep, "local-keep", d.LocalKeep, "full chains to keep locally (the agent prunes)")
+	sf.IntVar(&p.LocalMaxGB, "local-max-gb", 0, "cap of the engine's automatic backups in --local-path, GB: past it the oldest go, never the newest full chain (0 no cap)")
 	sf.BoolVar(&p.PITR, "pitr", false, "ship binary logs (oplogs) for point-in-time restores")
 	sf.StringVar(&p.Cron, "cron", d.Cron, "when, in --tz (5 or 6 fields, or @daily)")
 	sf.StringVar(&p.TZ, "tz", d.TZ, "time zone of --cron")
@@ -300,7 +301,11 @@ func printPolicies(ps []api.BackupPolicy) {
 			loc += ":" + orElse(p.Storage, api.DefaultStorage)
 		}
 		if loc != api.LocationS3+":"+api.DefaultStorage && p.LocalPath != "" {
-			loc += fmt.Sprintf(" %s(%d)", p.LocalPath, p.LocalKeep)
+			loc += fmt.Sprintf(" %s(%d", p.LocalPath, p.LocalKeep)
+			if p.LocalMaxGB > 0 {
+				loc += fmt.Sprintf(", max %dGB", p.LocalMaxGB)
+			}
+			loc += ")"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s/%s\t%s\t%s\t%d\t%d/%d/%d\t%s\t%s\t%d\t%s\n", p.Env, p.Hostname, p.Engine, yesNo(p.Enabled),
 			p.Method, p.Mode, cron, p.TZ, p.Threads, p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly, loc, yesNo(p.PITR), p.BinlogDays, by)

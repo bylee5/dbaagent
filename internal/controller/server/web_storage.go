@@ -257,9 +257,9 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 		case !p.Enabled:
 			su.Setting = "자동 DB백업 끔"
 		case p.Location == api.LocationLocal:
-			su.Setting = fmt.Sprintf("로컬 %s (%d개)", p.LocalPath, p.LocalKeep)
+			su.Setting = localSetting(p)
 		case p.Location == api.LocationBoth:
-			su.Setting = fmt.Sprintf("로컬 %s (%d개) + S3 %s", p.LocalPath, p.LocalKeep, orDefault(p.Storage, api.DefaultStorage))
+			su.Setting = fmt.Sprintf("%s + S3 %s", localSetting(p), orDefault(p.Storage, api.DefaultStorage))
 		default:
 			su.Setting = "S3 " + orDefault(p.Storage, api.DefaultStorage)
 		}
@@ -295,4 +295,12 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, http.StatusOK, "layout", "storage", s.appPage(r, "/storage", v))
+}
+
+// localSetting is a backup policy's local directory as the storage page shows it.
+func localSetting(p api.BackupPolicy) string {
+	if p.LocalMaxGB > 0 {
+		return fmt.Sprintf("로컬 %s (%d개, 최대 %dGB)", p.LocalPath, p.LocalKeep, p.LocalMaxGB)
+	}
+	return fmt.Sprintf("로컬 %s (%d개)", p.LocalPath, p.LocalKeep)
 }

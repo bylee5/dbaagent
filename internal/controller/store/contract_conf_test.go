@@ -19,7 +19,7 @@ func TestContractConfPolicies(t *testing.T) {
 		p := api.ConfPolicy{Env: api.EnvProd, Hostname: "db1", Enabled: true, IntervalMin: 10, KeepDays: 30, KeepMin: 3,
 			Notify: api.ConfNotifyOff, Off: []string{"datadog-agent"}, ExtraPaths: []string{"/etc/my.cnf.d/*.cnf"}, ExtraKeys: []string{"dsn"},
 			Files:    []api.ConfFileRule{{Path: "/etc/dba-agent/agent.yaml", Off: true}, {Path: "/etc/mysql/my.cnf", Notify: api.ConfNotifyWarning, KeepDays: 90, KeepMin: 20}},
-			Location: api.LocationBoth, Storage: "archive", LocalPath: "/data/conf", LocalKeep: 5,
+			Location: api.LocationBoth, Storage: "archive", LocalPath: "/data/conf", LocalKeep: 5, LocalMaxMB: 200,
 			UpdatedBy: "alice", UpdatedAt: t0}
 		if err := s.PutConfPolicy(ctx, p); err != nil {
 			t.Fatal(err)
@@ -46,7 +46,7 @@ func TestContractConfCopiesAndSets(t *testing.T) {
 		p := "backups/prod/db1/mysql/config/my.cnf/history/"
 		mk := func(key, kind, set string, at time.Time) api.ConfCopy {
 			return api.ConfCopy{Key: p + key, Env: api.EnvProd, Hostname: "db1", Engine: "mysql", Package: "mysql", Path: "/etc/mysql/my.cnf",
-				Kind: kind, SetID: set, Change: api.ConfigModified, SHA256: "ab", DetectedAt: at, Location: api.LocationS3}
+				Kind: kind, SetID: set, Change: api.ConfigModified, SHA256: "ab", DetectedAt: at, Location: api.LocationS3, Bytes: 1234}
 		}
 		for _, c := range []api.ConfCopy{mk("a.json", api.ConfAuto, "", t0), mk("b.json", api.ConfManual, "cb-1", t0.Add(time.Hour)),
 			mk("c.json", api.ConfAuto, "", t0.Add(2*time.Hour))} {

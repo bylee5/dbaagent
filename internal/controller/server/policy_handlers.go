@@ -57,7 +57,7 @@ func validPolicy(p api.BackupPolicy) error {
 	case p.IncrMax < 0 || p.IncrMax > 100:
 		return errors.New("incr_max must be 0..100")
 	}
-	bp := api.BackupParams{Location: p.Location, LocalPath: p.LocalPath, LocalKeep: p.LocalKeep}
+	bp := api.BackupParams{Location: p.Location, LocalPath: p.LocalPath, LocalKeep: p.LocalKeep, LocalMaxGB: p.LocalMaxGB}
 	if err := bp.CheckLocation(); err != nil {
 		return err
 	}

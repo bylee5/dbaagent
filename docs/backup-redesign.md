@@ -215,7 +215,7 @@ agent가 인벤토리로 보고하는 서버 설정을 화면에서 확인하고
 ### 8.3 보존
 
 - S3: 자동 DB백업에 사슬 단위 GFS(5.2).
-- 로컬: 자동 DB백업 최근 N개 사슬. "로컬 + S3"에서는 로컬 사본이 지워져도 S3 사본은 GFS로 남는다(DB백업 하나에 위치별 사본, 12장 `backup_copies`).
+- 로컬: 자동 DB백업 최근 N개 사슬. 용량 상한(`local_max_gb`, 엔진마다, 0=없음)을 두면 넘을 때 오래된 사슬부터 더 지운다(16장). "로컬 + S3"에서는 로컬 사본이 지워져도 S3 사본은 GFS로 남는다(DB백업 하나에 위치별 사본, 12장 `backup_copies`).
 - 수동 DB백업: 위치와 상관없이 보존 없음.
 - S3는 controller가 지우고, 로컬은 agent에 `backup_delete` Job을 보낸다.
 
@@ -277,7 +277,7 @@ agent가 인벤토리로 보고하는 서버 설정을 화면에서 확인하고
 |---|---|
 | `backups` | `kind`(auto·manual), `tool`(logical·physical, 도구 이름·버전은 manifest), `level`(full·incr), `parent_id`, `note`, `created_by`, `deleted_by` |
 | `backup_copies` (새) | `backup_id`, `location`(storage 이름 또는 `local`), `path`, `stored_bytes`, `created_at`, `deleted_at` |
-| `backup_policies` | 키 `(hostname, engine)`. `enabled`(기본 false), `tool`, `mode`(full·full_incr), `full_cron`, `incr_cron`, `incr_max`, `location`, `local_path`, `storage`, `local_keep`, `compression` |
+| `backup_policies` | 키 `(hostname, engine)`. `enabled`(기본 false), `tool`, `mode`(full·full_incr), `full_cron`, `incr_cron`, `incr_max`, `location`, `local_path`, `storage`, `local_keep`, `local_max_gb`, `compression` |
 | `pitr_policies` (새) | `(hostname, engine)`, `enabled`(기본 false), `days`, `location`, `local_path`, `storage`, `interval` |
 | `storages` (새) | `name`, `bucket`, `region`, `prefix`, `endpoint`, `sse`, `kms_key`, `note` |
 | `storage_usage` (새) | 일별 위치·서버·분류별 합계 |
@@ -326,6 +326,16 @@ agent가 인벤토리로 보고하는 서버 설정을 화면에서 확인하고
 - **binlog·oplog 위치**: 8.5와 달리 언제나 agent의 기본 버킷이다. DB백업 위치가 로컬이어도 PITR을 켜면 기본 버킷이 필요하다. `pitr_policies` 표는 만들지 않았다(1단계처럼 DB백업 설정의 `pitr` 스위치).
 - **둘 다(both)**: 로컬에 먼저 쓰고 S3로 복사한다(manifest는 마지막). 복사가 실패하면 DB백업은 성공(로컬 사본)으로 남고 Job 메시지에 경고가 붙는다. 이미 올라간 S3 조각은 남을 수 있다.
 - **로컬 보존**: 자동 DB백업의 최근 `local_keep`개 전체 사슬(기본 2)을 남기고 agent가 DB백업 뒤 지운다. 수동 DB백업은 남긴다. 실패한 DB백업의 로컬 사본은 보존 작업이 `backup_delete` Job으로 지운다.
+- **로컬 용량 상한 (`local_max_gb`, DESIGN v0.5.42)**: 백업정책 항목. 0(기본)은 상한 없음.
+  - agent가 DB백업 뒤 `local_keep` 규칙을 먼저 적용한다.
+  - 그다음 로컬 경로에서 이 서버·엔진의 DB백업이 차지하는 크기를 센다. 수동 DB백업도 센다.
+  - 상한을 넘으면 오래된 자동 사슬(전체와 그 증분)부터 통째로 지운다. 증분부터 지워서 중간에 실패해도 증분만 남지 않는다.
+  - 가장 최근 전체 DB백업과 그 증분, 수동 DB백업은 지우지 않는다.
+  - 상한은 백업이 성공한 뒤에만 계산한다. 지우기 전에 잠깐 "상한 + DB백업 1개"만큼 차지할 수 있다. 새 DB백업 전에 지우면 실패했을 때 남는 DB백업이 없을 수 있기 때문이다.
+  - 엔진마다 따로 센다. 같은 경로를 쓰는 두 엔진의 합은 보지 않는다.
+  - 자동 DB백업 설정에만 적용한다. 수동 DB백업 Job은 `local_keep`만 적용한다.
+  - 지운 것으로도 상한 아래로 내려가지 않으면 agent가 로그에 경고를 남긴다. controller는 보존 주기마다 기록(manifest `stored_bytes`)을 더해 넘은 서버를 한 번 알린다(prod Critical, 그 밖 Warning). 다시 내려갈 때까지 같은 알림을 반복하지 않는다.
+  - 화면: 백업정책 수정의 `로컬 용량 상한 (GB, 0=없음)`, 스토리지 화면 설정 열(`로컬 /backup (2개, 최대 500GB)`). dbactl `backup policy set --local-max-gb`. 메타DB `backup_policies.local_max_gb`(0024).
 - **S3 보존**: S3 사본이 있는 DB백업만 GFS에 든다. 남는 증분의 앞 사슬(전체·앞 증분)은 함께 남기고, 지울 때는 증분부터 지운다.
 - **저장소 등록 후 접근 확인**: 자동으로 모든 agent에 보내지 않는다. 스토리지 화면의 `접근 확인…`이나 `dbactl storage check --host`로 서버 하나씩 `storage_check` Job을 보낸다.
 - **로컬 여유 공간**: 접근 확인 결과에 나오고, DB백업 전 "직전 × 1.2" 확인은 아직 없다(8.4). 인벤토리에 로컬 DB백업 디렉터리 목록을 보내지 않아 "불일치"와 "기록 없는 로컬 디렉터리"는 없다.

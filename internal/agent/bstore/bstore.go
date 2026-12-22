@@ -209,8 +209,11 @@ func listLocal(ctx context.Context, local *s3store.Store, env api.Env, host, eng
 }
 
 // Pruned are the local backups beyond the newest keep full ones (with their incrementals),
-// manual backups excluded: they stay until someone deletes them.
-func pruned(all []localBackup, keep int) []localBackup {
+// manual backups excluded: they stay until someone deletes them. With maxBytes, the oldest
+// automatic full backups with their incrementals also go while the backups left (manual ones
+// counted) take more than maxBytes; the newest full one and its incrementals always stay.
+// over says the backups left still take more than maxBytes.
+func pruned(all []localBackup, keep int, maxBytes int64) (out []localBackup, left int64, over bool) {
 	if keep <= 0 {
 		keep = 2
 	}
@@ -226,36 +229,93 @@ func pruned(all []localBackup, keep int) []localBackup {
 			break
 		}
 	}
-	if fulls < keep {
-		return nil
+	doomed := map[string]bool{}
+	if fulls >= keep {
+		for _, b := range all {
+			if b.m.KindOf() != api.BackupManual && b.m.StartedAt.Before(cutoff) {
+				doomed[b.m.Prefix] = true
+			}
+		}
 	}
-	var out []localBackup
 	for _, b := range all {
-		if b.m.KindOf() != api.BackupManual && b.m.StartedAt.Before(cutoff) {
+		if !doomed[b.m.Prefix] {
+			left += b.bytes
+		}
+	}
+	if maxBytes > 0 && left > maxBytes {
+		// the automatic backups left as chains, oldest first: a full one and the incrementals
+		// after it (incrementals before the oldest full one go with it)
+		var chains [][]localBackup
+		var cur []localBackup
+		for i := len(all) - 1; i >= 0; i-- {
+			b := all[i]
+			if b.m.KindOf() == api.BackupManual || doomed[b.m.Prefix] {
+				continue
+			}
+			if b.m.LevelOf() == api.LevelFull && len(cur) > 0 && hasFull(cur) {
+				chains, cur = append(chains, cur), nil
+			}
+			cur = append(cur, b)
+		}
+		// cur is the newest chain: it stays
+		for _, c := range chains {
+			if left <= maxBytes {
+				break
+			}
+			for _, b := range c {
+				doomed[b.m.Prefix] = true
+				left -= b.bytes
+			}
+		}
+		over = left > maxBytes
+	}
+	for _, b := range all {
+		if doomed[b.m.Prefix] {
 			out = append(out, b)
 		}
 	}
-	return out
+	return out, left, over
 }
 
-// Prune deletes the local copies of host's automatic backups beyond the newest keep full ones
-// and records each one's local copy as deleted by dba-agent.
-func Prune(ctx context.Context, local *s3store.Store, env api.Env, host, engine string, keep int, now time.Time, record func(api.Backup)) (int, error) {
+// hasFull says whether a chain has its full backup yet.
+func hasFull(c []localBackup) bool {
+	for _, b := range c {
+		if b.m.LevelOf() == api.LevelFull {
+			return true
+		}
+	}
+	return false
+}
+
+// PruneResult reports a local prune.
+type PruneResult struct {
+	Deleted int
+	Left    int64 // bytes of the backups left
+	Over    bool  // they still take more than the cap: only the newest chain and manual ones are left
+}
+
+// Prune deletes the local copies of host's automatic backups beyond the newest keep full ones,
+// and the oldest ones past maxBytes (0 no cap), and records each one's local copy as deleted
+// by dba-agent.
+func Prune(ctx context.Context, local *s3store.Store, env api.Env, host, engine string, keep int, maxBytes int64, now time.Time, record func(api.Backup)) (PruneResult, error) {
+	var res PruneResult
 	all, err := listLocal(ctx, local, env, host, engine)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
-	n := 0
-	for _, b := range pruned(all, keep) {
+	doomed, left, over := pruned(all, keep, maxBytes)
+	res.Left, res.Over = left, over
+	// newest first: an incremental goes before the full backup it applies on
+	for _, b := range doomed {
 		if err := deleteLocal(ctx, local, b.m.Prefix); err != nil {
-			return n, err
+			return res, err
 		}
-		n++
+		res.Deleted++
 		if record != nil {
 			record(api.Backup{ID: b.m.BackupID, Status: api.BackupOK, Manifest: markDeleted(b.m, local.Dir(), now, AgentUser)})
 		}
 	}
-	return n, nil
+	return res, nil
 }
 
 // AgentUser is who the agent deletes local copies as.

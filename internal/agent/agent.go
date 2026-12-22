@@ -616,7 +616,7 @@ func (s *sourceOpener) open(ctx context.Context, jobID string) (*s3store.Store, 
 func scheduledParams(p api.BackupPolicy, level string) api.BackupParams {
 	return api.BackupParams{Engine: p.Engine, Threads: p.Threads, Kind: api.BackupAuto, Method: p.Method, Level: level,
 		Location: p.Location, Storage: p.Storage, Resolved: p.Resolved, LocalPath: p.LocalPath, LocalKeep: p.LocalKeep,
-		IncrMax: p.IncrMax}
+		LocalMaxGB: p.LocalMaxGB, IncrMax: p.IncrMax}
 }
 
 // bucketOpener connects to the backup bucket on first use and keeps the client.

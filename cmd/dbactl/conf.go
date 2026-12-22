@@ -64,6 +64,7 @@ func confPolicyCmd() *cobra.Command {
 		location, storage string
 		localPath         string
 		localKeep         int
+		localMaxMB        int
 	)
 	fields := func(cmd *cobra.Command) (api.ConfPolicy, []string, error) {
 		var p api.ConfPolicy
@@ -111,6 +112,9 @@ func confPolicyCmd() *cobra.Command {
 		if cmd.Flags().Changed("local-keep") {
 			p.LocalKeep, fs = localKeep, append(fs, "local_keep")
 		}
+		if cmd.Flags().Changed("local-max-mb") {
+			p.LocalMaxMB, fs = localMaxMB, append(fs, "local_max_mb")
+		}
 		return p, fs, nil
 	}
 	setFlags := func(cmd *cobra.Command) {
@@ -127,6 +131,7 @@ func confPolicyCmd() *cobra.Command {
 		cmd.Flags().StringVar(&storage, "storage", "", `the named S3 storage ("" or default: the agents' bucket)`)
 		cmd.Flags().StringVar(&localPath, "local-path", api.DefaultConfLocalPath, "the local directory of the copies")
 		cmd.Flags().IntVar(&localKeep, "local-keep", api.DefaultConfLocalKeep, "automatic copies of each file kept locally")
+		cmd.Flags().IntVar(&localMaxMB, "local-max-mb", 0, "cap of the server's copies in --local-path, MB: past it the oldest automatic copies go, never a file's newest (0 no cap)")
 	}
 
 	set := &cobra.Command{
@@ -139,7 +144,7 @@ func confPolicyCmd() *cobra.Command {
 				return err
 			}
 			if len(fs) == 0 {
-				return errors.New("nothing to change: give --on, --off, --every, --keep-days, --keep-min, --notify, --skip, --extra-path, --extra-key, --location, --storage, --local-path or --local-keep")
+				return errors.New("nothing to change: give --on, --off, --every, --keep-days, --keep-min, --notify, --skip, --extra-path, --extra-key, --location, --storage, --local-path, --local-keep or --local-max-mb")
 			}
 			got, err := cl().ApplyConfPolicy(cmd.Context(), api.ConfPolicyApply{Hosts: args, Policy: p, Fields: fs})
 			if err != nil {
@@ -185,7 +190,7 @@ func confPolicyCmd() *cobra.Command {
 				}
 				p = ps[0]
 				fs = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify", "off", "extra_keys", "files",
-					"location", "storage", "local_path", "local_keep"}
+					"location", "storage", "local_path", "local_keep", "local_max_mb"}
 				if withPaths {
 					fs = append(fs, "extra_paths")
 				}
@@ -295,6 +300,9 @@ func whereText(p api.ConfPolicy) string {
 		s3 = "s3:" + p.Storage
 	}
 	local := fmt.Sprintf("local:%s (keep %d)", p.LocalPathOf(), p.LocalKeepOf())
+	if p.LocalMaxMB > 0 {
+		local = fmt.Sprintf("local:%s (keep %d, max %dMB)", p.LocalPathOf(), p.LocalKeepOf(), p.LocalMaxMB)
+	}
 	switch p.LocationOf() {
 	case api.LocationLocal:
 		return local

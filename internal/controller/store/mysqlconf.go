@@ -14,13 +14,13 @@ import (
 
 // ---------- conf backup (docs/conf-backup-redesign.md) ----------
 
-const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, file_rules, location, storage, local_path, local_keep, updated_by, updated_at"
+const confPolicyCols = "hostname, env, enabled, interval_min, keep_days, keep_min, notify, off_packages, extra_paths, extra_keys, file_rules, location, storage, local_path, local_keep, local_max_mb, updated_by, updated_at"
 
 func scanConfPolicy(sc scanner) (api.ConfPolicy, error) {
 	var p api.ConfPolicy
 	var off, paths, keys, rules sql.NullString
 	err := sc.Scan(&p.Hostname, &p.Env, &p.Enabled, &p.IntervalMin, &p.KeepDays, &p.KeepMin, &p.Notify, &off, &paths, &keys, &rules,
-		&p.Location, &p.Storage, &p.LocalPath, &p.LocalKeep, &p.UpdatedBy, &p.UpdatedAt)
+		&p.Location, &p.Storage, &p.LocalPath, &p.LocalKeep, &p.LocalMaxMB, &p.UpdatedBy, &p.UpdatedAt)
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	p.Off, p.ExtraPaths, p.ExtraKeys = strList(off), strList(paths), strList(keys)
 	if rules.Valid && rules.String != "" {
@@ -62,15 +62,15 @@ func listStr(xs []string) any {
 }
 
 func (m *MySQL) PutConfPolicy(ctx context.Context, p api.ConfPolicy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_policies ("+confPolicyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE env=VALUES(env), enabled=VALUES(enabled), interval_min=VALUES(interval_min),
 		keep_days=VALUES(keep_days), keep_min=VALUES(keep_min), notify=VALUES(notify), off_packages=VALUES(off_packages),
 		extra_paths=VALUES(extra_paths), extra_keys=VALUES(extra_keys), file_rules=VALUES(file_rules),
-		location=VALUES(location), storage=VALUES(storage), local_path=VALUES(local_path), local_keep=VALUES(local_keep),
+		location=VALUES(location), storage=VALUES(storage), local_path=VALUES(local_path), local_keep=VALUES(local_keep), local_max_mb=VALUES(local_max_mb),
 		updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
 		p.Hostname, string(p.Env), p.Enabled, p.IntervalMin, p.KeepDays, p.KeepMin, p.Notify,
 		listStr(p.Off), listStr(p.ExtraPaths), listStr(p.ExtraKeys), rulesStr(p.Files),
-		p.LocationOf(), p.Storage, p.LocalPath, p.LocalKeep, p.UpdatedBy, ut(p.UpdatedAt))
+		p.LocationOf(), p.Storage, p.LocalPath, p.LocalKeep, p.LocalMaxMB, p.UpdatedBy, ut(p.UpdatedAt))
 	return mapErr(err)
 }
 
@@ -99,14 +99,14 @@ func (m *MySQL) ListConfPolicies(ctx context.Context) ([]api.ConfPolicy, error) 
 	return out, rows.Err()
 }
 
-const confCopyCols = "object_key, env, hostname, engine, package, path, kind, set_id, change_kind, job_id, sha256, detected_at, deleted_at, location, storage, local_path, local_copy"
+const confCopyCols = "object_key, env, hostname, engine, package, path, kind, set_id, change_kind, job_id, sha256, detected_at, deleted_at, location, storage, local_path, bytes, local_copy"
 
 func scanConfCopy(sc scanner) (api.ConfCopy, error) {
 	var c api.ConfCopy
 	var del sql.NullTime
 	var snap sql.NullString
 	err := sc.Scan(&c.Key, &c.Env, &c.Hostname, &c.Engine, &c.Package, &c.Path, &c.Kind, &c.SetID, &c.Change, &c.JobID, &c.SHA256, &c.DetectedAt, &del,
-		&c.Location, &c.Storage, &c.LocalPath, &snap)
+		&c.Location, &c.Storage, &c.LocalPath, &c.Bytes, &snap)
 	c.DetectedAt, c.DeletedAt = c.DetectedAt.UTC(), ptrTime(del)
 	if snap.Valid && snap.String != "" {
 		var s api.ConfigSnapshot
@@ -134,13 +134,13 @@ func locationOr(l string) string {
 }
 
 func (m *MySQL) PutConfCopy(ctx context.Context, c api.ConfCopy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_copies ("+confCopyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO conf_copies ("+confCopyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE env=VALUES(env), hostname=VALUES(hostname), engine=VALUES(engine), package=VALUES(package), path=VALUES(path),
 		kind=VALUES(kind), set_id=VALUES(set_id), change_kind=VALUES(change_kind), job_id=VALUES(job_id),
 		sha256=VALUES(sha256), detected_at=VALUES(detected_at), deleted_at=VALUES(deleted_at),
-		location=VALUES(location), storage=VALUES(storage), local_path=VALUES(local_path), local_copy=VALUES(local_copy)`,
+		location=VALUES(location), storage=VALUES(storage), local_path=VALUES(local_path), bytes=VALUES(bytes), local_copy=VALUES(local_copy)`,
 		c.Key, string(c.Env), c.Hostname, c.Engine, c.Package, c.Path, c.Kind, c.SetID, c.Change, c.JobID, c.SHA256, ut(c.DetectedAt), nullTime(c.DeletedAt),
-		locationOr(c.Location), c.Storage, c.LocalPath, snapStr(c.Snapshot))
+		locationOr(c.Location), c.Storage, c.LocalPath, c.Bytes, snapStr(c.Snapshot))
 	return mapErr(err)
 }
 

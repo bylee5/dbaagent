@@ -161,7 +161,12 @@ func (h Backup) Do(ctx context.Context, p api.BackupParams, jobID string, prog j
 			if rec == nil {
 				rec = h.Record
 			}
-			_, lerr = bstore.Prune(ctx, local, h.Env, h.Host, api.EngineMongoDB, p.LocalKeep, h.now(), rec)
+			var res bstore.PruneResult
+			res, lerr = bstore.Prune(ctx, local, h.Env, h.Host, api.EngineMongoDB, p.LocalKeep, p.LocalMaxBytes(), h.now(), rec)
+			if lerr == nil && res.Over && h.Log != nil {
+				h.Log.Warn("local backups over local_max_gb: only the newest chain and manual backups left", "dir", p.LocalPathOf(),
+					"bytes", res.Left, "local_max_gb", p.LocalMaxGB)
+			}
 		}
 		if lerr != nil && h.Log != nil {
 			h.Log.Warn("pruning local backups", "dir", p.LocalPathOf(), "err", lerr)

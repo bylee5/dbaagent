@@ -100,7 +100,7 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 	// the record first: a repeated report replaces it with the same values
 	if err := s.store.PutConfCopy(ctx, api.ConfCopy{Key: ch.NewKey, Env: a.Env, Hostname: a.Hostname, Engine: ch.Engine,
 		Package: ch.Package, Path: ch.Path, Kind: ch.Kind, SetID: ch.SetID, Change: ch.Change, JobID: ch.JobID, SHA256: ch.SHA256,
-		DetectedAt: ch.DetectedAt, Location: ch.Location, Storage: ch.Storage, LocalPath: ch.LocalPath, Snapshot: localCopy(ch)}); err != nil {
+		DetectedAt: ch.DetectedAt, Location: ch.Location, Storage: ch.Storage, LocalPath: ch.LocalPath, Bytes: ch.Bytes, Snapshot: localCopy(ch)}); err != nil {
 		s.storeErr(w, err)
 		return
 	}

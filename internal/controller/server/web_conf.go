@@ -101,6 +101,9 @@ func confWhereText(p api.ConfPolicy) string {
 		s3 = "S3 " + p.Storage
 	}
 	local := fmt.Sprintf("로컬 %s (%d개)", p.LocalPathOf(), p.LocalKeepOf())
+	if p.LocalMaxMB > 0 {
+		local = fmt.Sprintf("로컬 %s (%d개, 최대 %dMB)", p.LocalPathOf(), p.LocalKeepOf(), p.LocalMaxMB)
+	}
 	switch p.LocationOf() {
 	case api.LocationLocal:
 		return local

@@ -885,7 +885,7 @@ func TestContractBackupPolicies(t *testing.T) {
 		env := api.DefaultBackupPolicy(api.EnvProd, "mysql")
 		env.UpdatedBy, env.UpdatedAt = "alice", t0
 		host := env
-		host.Hostname, host.Cron, host.Enabled, host.Retention.Daily = "db1", "30 2 * * *", false, 3
+		host.Hostname, host.Cron, host.Enabled, host.Retention.Daily, host.LocalMaxGB = "db1", "30 2 * * *", false, 3, 500
 		dev := api.DefaultBackupPolicy(api.EnvDev, "mysql")
 		dev.UpdatedBy, dev.UpdatedAt = "bob", t0
 		for _, p := range []api.BackupPolicy{host, env, dev} {
@@ -895,7 +895,7 @@ func TestContractBackupPolicies(t *testing.T) {
 		}
 		got, err := s.GetBackupPolicy(ctx, api.EnvProd, "db1", "mysql")
 		if err != nil || got.Cron != "30 2 * * *" || got.Enabled || got.Retention != (api.Retention{Daily: 3, Weekly: 4, Monthly: 12}) ||
-			got.BinlogDays != 7 || !got.UpdatedAt.Equal(t0) || got.TZ != "Asia/Seoul" {
+			got.BinlogDays != 7 || !got.UpdatedAt.Equal(t0) || got.TZ != "Asia/Seoul" || got.LocalMaxGB != 500 {
 			t.Fatalf("get: %+v %v", got, err)
 		}
 		if _, err := s.GetBackupPolicy(ctx, api.EnvProd, "db2", "mysql"); !errors.Is(err, ErrNotFound) {

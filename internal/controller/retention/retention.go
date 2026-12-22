@@ -233,6 +233,58 @@ func ConfigLocal(objs []Object, keep int, now time.Time, referenced, special map
 	return out
 }
 
+// LocalCopy is one local copy of a file: its key, file, when it was taken and its size.
+type LocalCopy struct {
+	Key   string
+	Path  string
+	At    time.Time
+	Bytes int64
+}
+
+// ConfigLocalCap returns more local copies of a server to delete past maxBytes (0 no cap): the
+// oldest automatic copies first, never a file's newest automatic copy, a referenced copy or a
+// manual or backup one. doomed are the copies already going (ConfigLocal); left is what the
+// copies kept take, and over says it is still more than maxBytes.
+func ConfigLocalCap(copies []LocalCopy, doomed map[string]bool, maxBytes int64, referenced, special map[string]bool) (more []string, left int64, over bool) {
+	newest := map[string]LocalCopy{}
+	for _, c := range copies {
+		if doomed[c.Key] {
+			continue
+		}
+		left += c.Bytes
+		if special[c.Key] {
+			continue
+		}
+		if n, ok := newest[c.Path]; !ok || c.At.After(n.At) || (c.At.Equal(n.At) && c.Key > n.Key) {
+			newest[c.Path] = c
+		}
+	}
+	if maxBytes <= 0 || left <= maxBytes {
+		return nil, left, false
+	}
+	var cands []LocalCopy
+	for _, c := range copies {
+		if doomed[c.Key] || referenced[c.Key] || special[c.Key] || newest[c.Path].Key == c.Key {
+			continue
+		}
+		cands = append(cands, c)
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if !cands[i].At.Equal(cands[j].At) {
+			return cands[i].At.Before(cands[j].At)
+		}
+		return cands[i].Key < cands[j].Key
+	})
+	for _, c := range cands {
+		if left <= maxBytes {
+			break
+		}
+		more = append(more, c.Key)
+		left -= c.Bytes
+	}
+	return more, left, left > maxBytes
+}
+
 // WithChains adds to keep the backups the kept incremental ones apply on (their parents up to
 // the full backup, docs/backup-redesign.md 5): an incremental backup cannot be restored without
 // them.

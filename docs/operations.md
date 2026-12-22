@@ -122,6 +122,7 @@ dbactl conf backup list | show <id> | delete <id>             # 삭제: prod는 
 dbactl conf policy set db-prod-01 --skip datadog-agent        # 이 패키지 파일은 빼기 (prod는 admin)
 dbactl conf policy set db-prod-01 --extra-path /etc/logrotate.d/mysql --extra-key dsn   # 추가 경로·가릴 키 (주면 통째로 바꾼다)
 dbactl conf policy set db-dev-03 --location both --storage archive --local-path /backup/conf --local-keep 20   # 저장 위치
+dbactl conf policy set db-dev-03 --local-max-mb 200   # 로컬 사본 용량 상한(넘으면 오래된 자동 사본부터 지움, 0=없음)
 dbactl conf restore db-dev-03 --key <사본 키> --wait                       # 파일 복원 (파일만 쓰기)
 dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01 --wait   # 쓰고 서비스 재시작 (prod admin)
 ```

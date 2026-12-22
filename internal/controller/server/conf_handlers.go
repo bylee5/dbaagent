@@ -131,7 +131,7 @@ func normConfLocation(p api.ConfPolicy) api.ConfPolicy {
 	p.Location = p.LocationOf()
 	p.LocalPath = strings.TrimRight(strings.TrimSpace(p.LocalPath), "/")
 	if p.Location == api.LocationS3 {
-		p.LocalPath, p.LocalKeep = "", 0
+		p.LocalPath, p.LocalKeep, p.LocalMaxMB = "", 0, 0
 	}
 	p.Resolved = nil
 	return p
@@ -282,7 +282,7 @@ func (s *Server) handlePutConfPolicy(w http.ResponseWriter, r *http.Request) {
 var (
 	confPolicyFields    = []string{"enabled", "interval_min", "keep_days", "keep_min", "notify"}
 	confPolicyAllFields = append(slices.Clone(confPolicyFields), "off", "extra_paths", "extra_keys", "files",
-		"location", "storage", "local_path", "local_keep")
+		"location", "storage", "local_path", "local_keep", "local_max_mb")
 )
 
 // handleApplyConfPolicy: POST /v1/conf-policies/apply sets some fields on several servers. Every
@@ -349,6 +349,8 @@ func (s *Server) handleApplyConfPolicy(w http.ResponseWriter, r *http.Request) {
 				p.LocalPath = req.Policy.LocalPath
 			case "local_keep":
 				p.LocalKeep = req.Policy.LocalKeep
+			case "local_max_mb":
+				p.LocalMaxMB = req.Policy.LocalMaxMB
 			}
 		}
 		p.Files = normConfFileRules(p.Files)

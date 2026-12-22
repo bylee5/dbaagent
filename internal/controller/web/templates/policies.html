@@ -188,11 +188,12 @@
               </select>
             </label>
           </div>
-          <div class="row2">
+          <div class="row3">
             <label class="field"><span>로컬 경로</span><input class="input mono" name="local_path" value="{{.LocalPath}}" autocomplete="off"></label>
             <label class="field"><span>로컬에 남길 전체 DB백업 수</span><input class="input" type="number" min="1" max="100" name="local_keep" value="{{.LocalKeep}}"></label>
+            <label class="field"><span>로컬 용량 상한 (GB, 0=없음)</span><input class="input" type="number" min="0" max="1000000" name="local_max_gb" value="{{.LocalMaxGB}}"></label>
           </div>
-          <p class="muted small">로컬 사본은 agent가 지웁니다(남길 수를 넘는 오래된 자동 DB백업). S3 사본은 위 보존 규칙으로 controller가 지웁니다. binlog·oplog는 언제나 기본 버킷으로 갑니다.</p>
+          <p class="muted small">로컬 사본은 agent가 DB백업이 끝날 때마다 지웁니다. 남길 수를 넘는 오래된 자동 DB백업을 지우고, 용량 상한을 넘으면 오래된 자동 DB백업부터 더 지웁니다. 상한은 이 엔진의 DB백업(수동 포함)만 셉니다. 가장 최근 전체 DB백업과 그 증분, 수동 DB백업은 지우지 않으니 그래도 넘으면 경고만 보냅니다. S3 사본은 위 보존 규칙으로 controller가 지웁니다. binlog·oplog는 언제나 기본 버킷으로 갑니다.</p>
         </fieldset>
         <fieldset class="stack">
           <legend><label class="check"><input type="checkbox" name="pitr"{{if .PITR}} checked{{end}}> 시점 DB복구 (PITR)</label></legend>
@@ -300,6 +301,7 @@
           <select class="input" name="storage"><option value="">기본 버킷</option>{{range $p.Storages}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
         <label class="field" data-loc-local hidden><span>로컬 경로</span><input class="input mono" name="local_path" placeholder="/backup/conf"></label>
         <label class="field" data-loc-local hidden><span>로컬 보존 (파일마다 개수, 1~1000)</span><input class="input" type="number" min="1" max="1000" name="local_keep" placeholder="10"></label>
+        <label class="field" data-loc-local hidden><span>로컬 용량 상한 (서버마다 MB, 0=없음)</span><input class="input" type="number" min="0" max="1000000" name="local_max_mb" placeholder="0"></label>
       </div>
       <p class="muted small" data-loc-note hidden>위치를 바꾸면 파일마다 새 위치에 첫 사본을 남기고 이력을 거기서 다시 시작합니다. 예전 사본은 예전 위치에 남습니다. 로컬만 두면 서버를 잃을 때 사본도 함께 잃습니다.</p>
       <fieldset class="field"><legend>제외할 패키지 <select class="input sm" name="off_mode"><option value="">바꾸지 않음</option><option value="set">아래 것으로 바꿈</option></select></legend>

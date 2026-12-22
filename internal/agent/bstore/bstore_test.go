@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -66,9 +67,9 @@ func TestFinishMirrorAndPrune(t *testing.T) {
 		put(t, st, manifest(x.id, base.Add(time.Duration(i)*24*time.Hour), x.kind, x.level))
 	}
 	var recorded []api.Backup
-	n, err := Prune(ctx, st, api.EnvDev, "h1", api.EngineMySQL, 2, base.Add(30*24*time.Hour), func(b api.Backup) { recorded = append(recorded, b) })
-	if err != nil || n != 2 {
-		t.Fatalf("pruned %d %v", n, err)
+	res, err := Prune(ctx, st, api.EnvDev, "h1", api.EngineMySQL, 2, 0, base.Add(30*24*time.Hour), func(b api.Backup) { recorded = append(recorded, b) })
+	if err != nil || res.Deleted != 2 || res.Over {
+		t.Fatalf("pruned %+v %v", res, err)
 	}
 	left, _ := Manifests(ctx, st, api.EnvDev, "h1", api.EngineMySQL)
 	var got []string
@@ -80,6 +81,59 @@ func TestFinishMirrorAndPrune(t *testing.T) {
 	}
 	if len(recorded) != 2 || recorded[0].Manifest.HasLive(api.LocationLocal) || recorded[0].Manifest.Copies[0].DeletedBy != AgentUser {
 		t.Fatalf("recorded %+v", recorded)
+	}
+}
+
+// TestPrunedCap: past the size cap the oldest automatic chains go, never the newest chain nor
+// a manual backup; the keep rule still applies.
+func TestPrunedCap(t *testing.T) {
+	base := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	ids := []struct {
+		kind, level string
+		gb          int64
+	}{ // oldest first
+		{api.BackupAuto, api.LevelIncremental, 1}, // its full backup is gone: goes with the oldest chain
+		{api.BackupAuto, api.LevelFull, 10},
+		{api.BackupAuto, api.LevelIncremental, 1},
+		{api.BackupManual, api.LevelFull, 10},
+		{api.BackupAuto, api.LevelFull, 10},
+		{api.BackupAuto, api.LevelIncremental, 2},
+		{api.BackupAuto, api.LevelFull, 10},
+		{api.BackupAuto, api.LevelIncremental, 1},
+	}
+	var all []localBackup
+	for i := len(ids) - 1; i >= 0; i-- { // newest first, as listLocal
+		x := ids[i]
+		id := fmt.Sprintf("202612%02dT030000Z-%06d", i+1, i+1)
+		all = append(all, localBackup{m: manifest(id, base.Add(time.Duration(i)*24*time.Hour), x.kind, x.level), bytes: x.gb << 30})
+	}
+	names := func(bs []localBackup) string {
+		var out []string
+		for _, b := range bs {
+			out = append(out, b.m.BackupID[len(b.m.BackupID)-1:])
+		}
+		return strings.Join(out, ",")
+	}
+	cases := []struct {
+		keep  int
+		maxGB int64
+		want  string
+		left  int64
+		over  bool
+	}{
+		{10, 0, "", 45, false},           // no cap, keep all
+		{10, 100, "", 45, false},         // under the cap
+		{10, 40, "3,2,1", 33, false},     // the oldest chain (with the orphan incremental)
+		{10, 30, "6,5,3,2,1", 21, false}, // two chains
+		{10, 20, "6,5,3,2,1", 21, true},  // the newest chain and the manual backup stay: still over
+		{2, 0, "3,2,1", 33, false},       // the keep rule alone
+		{1, 25, "6,5,3,2,1", 21, false},  // both
+	}
+	for _, c := range cases {
+		got, left, over := pruned(all, c.keep, c.maxGB<<30)
+		if names(got) != c.want || left != c.left<<30 || over != c.over {
+			t.Errorf("keep %d cap %dGB: pruned %q left %dGB over %v; want %q %dGB %v", c.keep, c.maxGB, names(got), left>>30, over, c.want, c.left, c.over)
+		}
 	}
 }
 

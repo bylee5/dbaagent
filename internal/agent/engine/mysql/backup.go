@@ -169,7 +169,7 @@ func (h Backup) Do(ctx context.Context, p api.BackupParams, jobID string, prog j
 }
 
 // prune keeps the newest local_keep full backups (and their incrementals) in the local
-// directory after a backup that went there.
+// directory after a backup that went there, and the engine's backups there under local_max_gb.
 func (h Backup) prune(ctx context.Context, p api.BackupParams, m api.Manifest) {
 	if !m.HasLive(api.LocationLocal) {
 		return
@@ -180,7 +180,12 @@ func (h Backup) prune(ctx context.Context, p api.BackupParams, m api.Manifest) {
 		if h.Now != nil {
 			now = h.Now
 		}
-		_, err = bstore.Prune(ctx, local, h.Env, h.Host, api.EngineMySQL, p.LocalKeep, now(), h.recordCopy())
+		var res bstore.PruneResult
+		res, err = bstore.Prune(ctx, local, h.Env, h.Host, api.EngineMySQL, p.LocalKeep, p.LocalMaxBytes(), now(), h.recordCopy())
+		if err == nil && res.Over && h.Log != nil {
+			h.Log.Warn("local backups over local_max_gb: only the newest chain and manual backups left", "dir", p.LocalPathOf(),
+				"bytes", res.Left, "local_max_gb", p.LocalMaxGB)
+		}
 	}
 	if err != nil && h.Log != nil {
 		h.Log.Warn("pruning local backups", "dir", p.LocalPathOf(), "err", err)

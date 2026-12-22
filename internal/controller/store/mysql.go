@@ -1227,29 +1227,29 @@ func (m *MySQL) oneRow(ctx context.Context, q string, args ...any) error {
 
 // ---------- backup policies ----------
 
-const policyCols = "env, hostname, engine, enabled, method, mode, pitr_enabled, cron_expr, tz, threads, keep_daily, keep_weekly, keep_monthly, binlog_days, location, storage, local_path, local_keep, incr_cron, incr_max, updated_by, updated_at"
+const policyCols = "env, hostname, engine, enabled, method, mode, pitr_enabled, cron_expr, tz, threads, keep_daily, keep_weekly, keep_monthly, binlog_days, location, storage, local_path, local_keep, local_max_gb, incr_cron, incr_max, updated_by, updated_at"
 
 func scanPolicy(sc interface{ Scan(...any) error }) (api.BackupPolicy, error) {
 	var p api.BackupPolicy
 	err := sc.Scan(&p.Env, &p.Hostname, &p.Engine, &p.Enabled, &p.Method, &p.Mode, &p.PITR, &p.Cron, &p.TZ, &p.Threads,
 		&p.Retention.Daily, &p.Retention.Weekly, &p.Retention.Monthly, &p.BinlogDays,
-		&p.Location, &p.Storage, &p.LocalPath, &p.LocalKeep, &p.IncrCron, &p.IncrMax, &p.UpdatedBy, &p.UpdatedAt)
+		&p.Location, &p.Storage, &p.LocalPath, &p.LocalKeep, &p.LocalMaxGB, &p.IncrCron, &p.IncrMax, &p.UpdatedBy, &p.UpdatedAt)
 	p.UpdatedAt = p.UpdatedAt.UTC()
 	return p, err
 }
 
 func (m *MySQL) PutBackupPolicy(ctx context.Context, p api.BackupPolicy) error {
-	_, err := m.db.ExecContext(ctx, "INSERT INTO backup_policies ("+policyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := m.db.ExecContext(ctx, "INSERT INTO backup_policies ("+policyCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), method=VALUES(method), mode=VALUES(mode),
 		pitr_enabled=VALUES(pitr_enabled), cron_expr=VALUES(cron_expr), tz=VALUES(tz),
 		threads=VALUES(threads), keep_daily=VALUES(keep_daily), keep_weekly=VALUES(keep_weekly),
 		keep_monthly=VALUES(keep_monthly), binlog_days=VALUES(binlog_days), location=VALUES(location),
-		storage=VALUES(storage), local_path=VALUES(local_path), local_keep=VALUES(local_keep),
+		storage=VALUES(storage), local_path=VALUES(local_path), local_keep=VALUES(local_keep), local_max_gb=VALUES(local_max_gb),
 		incr_cron=VALUES(incr_cron), incr_max=VALUES(incr_max), updated_by=VALUES(updated_by),
 		updated_at=VALUES(updated_at)`,
 		string(p.Env), p.Hostname, p.Engine, p.Enabled, p.Method, p.Mode, p.PITR, p.Cron, p.TZ, p.Threads,
 		p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly, p.BinlogDays,
-		p.Location, p.Storage, p.LocalPath, p.LocalKeep, p.IncrCron, p.IncrMax, p.UpdatedBy, ut(p.UpdatedAt))
+		p.Location, p.Storage, p.LocalPath, p.LocalKeep, p.LocalMaxGB, p.IncrCron, p.IncrMax, p.UpdatedBy, ut(p.UpdatedAt))
 	return mapErr(err)
 }
 

@@ -239,6 +239,7 @@ func (w *Watcher) report(ch api.ConfigChange, sts []Store, snap api.ConfigSnapsh
 		return
 	}
 	ch.Location, ch.Storage, ch.LocalPath = where(sts)
+	ch.Bytes = int64(len(encode(snap)))
 	if ch.Location == api.LocationLocal {
 		ch.Copy = &snap
 	}
@@ -736,8 +737,13 @@ func (w *Watcher) read(ctx context.Context, b *s3store.Store, key string) (api.C
 }
 
 func put(ctx context.Context, b *s3store.Store, key string, s api.ConfigSnapshot) error {
+	return b.Put(ctx, key, bytes.NewReader(encode(s)))
+}
+
+// encode is a copy as it is written.
+func encode(s api.ConfigSnapshot) []byte {
 	raw, _ := json.MarshalIndent(s, "", "  ")
-	return b.Put(ctx, key, bytes.NewReader(raw))
+	return raw
 }
 
 // DefaultStateFile is the state file in the agent's state directory.

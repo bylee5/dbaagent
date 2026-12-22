@@ -420,7 +420,7 @@ document.addEventListener('DOMContentLoaded', function () {
         cron: pe.cron.value.trim(), tz: pe.tz.value, threads: num('threads'),
         retention: { daily: num('daily'), weekly: num('weekly'), monthly: num('monthly') }, binlog_days: num('binlog_days'),
         location: pe.location.value, storage: pe.location.value === 'local' ? '' : pe.storage.value,
-        local_path: pe.local_path.value.trim(), local_keep: num('local_keep'),
+        local_path: pe.local_path.value.trim(), local_keep: num('local_keep'), local_max_gb: num('local_max_gb'),
         incr_cron: pe.incr_cron.value.trim(), incr_max: num('incr_max') };
       api('PUT', '/v1/backup-policies', body).then(function () { location.href = '/policies'; })
         .catch(function (x) { showErr(perr, x.message); });
@@ -639,7 +639,8 @@ document.addEventListener('DOMContentLoaded', function () {
       if (loc !== 's3') {
         pol.local_path = pe.local_path.value.trim();
         pol.local_keep = parseInt(pe.local_keep.value, 10) || 0;
-        fields.push('local_path', 'local_keep');
+        pol.local_max_mb = parseInt(pe.local_max_mb.value, 10) || 0;
+        fields.push('local_path', 'local_keep', 'local_max_mb');
       }
       if (loc === 'local' && !confirm(hosts.length + '대의 파일 사본을 서버 디스크에만 둡니다. 서버를 잃으면 사본도 잃습니다. 계속할까요?')) return;
     }
