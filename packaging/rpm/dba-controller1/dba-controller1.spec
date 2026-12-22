@@ -20,9 +20,9 @@
 # 업데이트: 실행 중이면 재시작 (agent 는 재시도하므로 영향 없음, 메타DB 마이그레이션은 기동 시 자동)
 #
 # 빌드 (Source0 은 dbaagent 저장소의 packaging/dist.sh 결과):
-#   sh build-rpm.sh packages/dba/dba-controller1/dba-controller1.spec al2023 --define "app_ver 1.1.0"
+#   sh build-rpm.sh packages/dba/dba-controller1/dba-controller1.spec al2023 --define "app_ver 1.2.0"
 
-%{!?app_ver:%global app_ver 1.1.0}
+%{!?app_ver:%global app_ver 1.2.0}
 %{!?rel:%global rel 1}
 %global major      1
 # build-rpm.sh 가 Source0 옆의 <URL>.sha256 (packaging/dist.sh 가 만들어 릴리즈에 올림)을 받아 비교

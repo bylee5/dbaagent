@@ -16,6 +16,7 @@ MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일
 | DB백업·DB복구 | 논리 DB백업(MySQL Shell, mongodump). 자동·수동 DB백업, S3·로컬 저장, 보존 정리, binlog·oplog 수집과 시점 복구(PITR), 다른 서버로 복구, DB복구 시험(RTO 측정) |
 | 파일백업 | my.cnf, mongod.conf, exporter·agent 설정 파일의 변경을 감지해 사본을 남긴다. 비밀 값은 가린다. 옵션별 비교와 파일 diff |
 | 파일 복원 | 사본으로 파일을 되쓴다. 쓰기 전 형식 검사, 지금 파일을 "복원 전" 백업으로 남김, 재시작하고 실패하면 이전 파일로 되돌림 |
+| 진단 수집 | 서버·엔진별 트리거(Threads_running, 복제 지연, CPU, serverStatus 경로 등)가 연속으로 넘으면 그 순간의 DB·OS 상태(processlist·InnoDB·status·currentOp·/proc 등)를 몇 십 초 모아 controller 메타DB에 남긴다. 수동 수집, 그래프·1초 단위 보기·검색, prod 쿼리 원문은 operator 이상. RainGauge 대체([설계](docs/diag.md)) |
 | 웹 UI | ID·비밀번호 + TOTP 로그인, env별 역할(viewer·operator·admin), 서버·패키지·DB백업·파일백업·실행이력·감사 로그 화면 |
 | 모니터링 | Prometheus http_sd, agent `/metrics`, Alertmanager 규칙, Grafana 대시보드(`dba-fleet`) |
 
@@ -46,6 +47,10 @@ MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일
 **파일백업** — 설정 파일 변경 이력과 사본 사이 diff(비밀 값은 가림), 사본으로 복원
 
 ![파일백업](docs/images/config-diff.jpg)
+
+**진단** — 트리거로 모은 수집의 status 그래프(카운터는 초당 변화량). 요약, processlist, InnoDB, lock 대기, OS, 파일, 검색 탭
+
+![진단](docs/images/diag.jpg)
 
 ## 구성
 
@@ -110,7 +115,7 @@ sh test/linux/lab.sh down     # 모두 지움
 ## 릴리즈와 rpm
 
 ```sh
-VERSION=1.1.0 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
+VERSION=1.2.0 sh packaging/dist.sh   # dist/에 tar.gz 두 개와 SHA256SUMS
 ```
 
 GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/`의 spec이 그 주소를 Source0으로 받아 rpmbuilder에서 `dba-agent1`·`dba-controller1` rpm을 만듭니다.
@@ -128,9 +133,10 @@ GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/
 | [package-view.md](docs/package-view.md) | 패키지 화면과 여러 대 배포 |
 | [backup-redesign.md](docs/backup-redesign.md) | DB백업·DB복구·스토리지 |
 | [conf-backup-redesign.md](docs/conf-backup-redesign.md) | 파일백업과 파일 복원 |
+| [diag.md](docs/diag.md) | 진단 수집(트리거·수집 파일·보관·화면) |
 | [webui.md](docs/webui.md) | 웹 UI |
 
 ## 알려진 제한
 
 - MySQL 물리 DB백업(XtraBackup)은 XtraBackup rpm이 패키지 저장소에 아직 없어 고를 수 없습니다. 논리 DB백업(MySQL Shell)은 지금 씁니다.
-- Windows(MSSQL), PostgreSQL, 메이저 업그레이드, 로그 분석은 2차 로드맵입니다(DESIGN 11.2).
+- Windows(MSSQL), PostgreSQL, 다른 서버로 옮겨 올리는 메이저 업그레이드, 로그 분석은 2차 로드맵입니다(DESIGN 11.2).
