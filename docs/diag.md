@@ -362,6 +362,59 @@ agent (mTLS)
 - 정책 수정(`/diag/policy?host=&engine=`): 항목 입력, 트리거 표(지금 것 + 빈 줄, 10줄까지, 이름을 비우면 지움), 기본 트리거 안내. 이름 칸은 추천 트리거 목록(`api.DiagTriggerPresets`: 기본 트리거 + MySQL `threads_connected`·`row_lock_waits`·`qps`·`slow_queries`·`aborted_connects`·`tmp_disk_tables`, MongoDB `connections`·`queue_readers`·`queue_writers`·`qps`·`page_faults`)이 펼쳐지는 입력이고, 빈 줄에서 고르면 값·변수·초당·조건·기준·연속 횟수가 채워진다(기준은 예시). 변수 칸은 자주 쓰는 status 변수·serverStatus 경로 목록(`api.DiagVars`)이 펼쳐진다. 둘 다 목록에 없는 것을 직접 쓸 수 있다. 목록의 변수는 실측 샘플에 있는지 시험한다(`parse` `TestDiagPresetVars`). 권한이 없으면 읽기 전용. 검증은 API가 하고 오류를 폼에 적는다.
 - 시험: `web_diag_test.go`(샘플 묶음 두 개로 모든 탭을 그려 보고 오류 없음, prod viewer는 내용·삭제 없음, operator는 prod 삭제 없음·admin은 있음, 정책 수정 읽기 전용, 서버 카드), `web_perm_test.go`(진단 API 14줄: 웹과 소켓이 같은 답, 웹 `POST /v1/jobs` diag_capture는 403), 스크린샷 10장 × 두 역할 × 두 테마와 정책 저장·지금 수집 흐름(CSP·스크립트 오류 없음).
 
+### 9.6 분석 방법
+
+파일을 하나씩 열기보다 **trigger 파일 → 요약 → 원인 쪽 파일** 순서로 좁힌다. 상세 화면의 탭이 이 순서다.
+
+1. **무엇이 왜 발동했나**: `trigger-<이름>`(요약 탭)에 발동 직전 약 30초의 모든 트리거 값이 1초 단위로 있다. 갑자기 튀었는지 서서히 올랐는지, 다른 값(CPU, 연결 수)이 함께 움직였는지 본다. 요약 탭에는 주요 status의 처음→끝 값과 오래 걸린 쿼리 5개도 나온다.
+2. **누가 무엇을 하고 있었나**: 아래 표의 엔진 파일.
+3. **DB 밖이 원인인가**: OS 파일.
+
+MySQL
+
+| 파일 (탭) | 볼 것 |
+|---|---|
+| `processlist` (processlist) | 1초마다의 스냅숏. `Time`이 큰 쿼리, 같은 쿼리가 몰렸는지, `State`(`Waiting for table metadata lock`, `Sending data`, `Creating sort index` 등). Sleep은 기본으로 숨긴다 |
+| `mysqladmin` (status 그래프) | `SHOW GLOBAL STATUS` 1초 간격, 카운터는 초당 변화량. QPS·DML 급증, `Threads_running`, `Select_scan`·`Select_full_join`(인덱스 없는 쿼리), `Created_tmp_disk_tables`, `Innodb_row_lock_*` |
+| `lock-waits`·`innodb-trx` (lock 대기) | 막는 쪽 트랜잭션·thread id·쿼리와 대기 시간, 오래 열린 트랜잭션. 행 잠금 문제의 원인 세션 |
+| `innodbstatus1`·`2` (InnoDB) | 시작·끝 두 번. `TRANSACTIONS`(긴 트랜잭션, history list length), `LATEST DETECTED DEADLOCK`, `SEMAPHORES`(내부 경합), `BUFFER POOL`(hit rate, 여유 페이지) |
+| `mutex-status1`·`2` (mutex) | 두 시점의 차이로 대기가 늘어난 InnoDB 내부 잠금 |
+| `opentables1`·`2`, `variables`, `replica-status` (파일) | 열린 테이블·잠금, 그때의 설정값, 복제 상태(SQL 스레드 위치, 오류) |
+
+MongoDB
+
+| 파일 (탭) | 볼 것 |
+|---|---|
+| `currentop` (currentOp) | 1초마다의 진행 중 작업. `secs_running`이 큰 것, `planSummary: COLLSCAN`, `waitingForLock`, 한 컬렉션(`ns`)에 몰린 작업 |
+| `serverstatus` (serverStatus 그래프) | 연결 수, `globalLock.currentQueue`(대기열), opcounters, WiredTiger 캐시(dirty, eviction), `extra_info.page_faults` |
+| `mongotop` (top) | 컬렉션별 읽기·쓰기 시간. 부하가 몰린 컬렉션 |
+| `rs-status`, `hostinfo`, `cmdline`, `buildinfo` (파일) | 복제 상태·지연, 서버 사양, 실행 옵션, 버전 |
+
+OS (OS 탭)
+
+- CPU: `top`(시작 때 프로세스별), `procstat`. DB가 아닌 프로세스가 CPU를 쓰는지.
+- 메모리: `meminfo`, `procvmstat`, `vmstat`. swap in/out(`si`·`so`)이 있으면 메모리 부족.
+- 디스크: `diskstats`(I/O 시간·대기열), `vmstat`의 `wa`, `df`(남은 공간).
+- 네트워크: `netdev`, `netsnmp`(재전송, 연결 실패).
+- 그 밖: `loadavg`, `ps`, `interrupts`, 선택 수집 `lsof`(열린 파일 수)·`pmap`(메모리 맵).
+
+증상별로 먼저 볼 곳
+
+| 증상 | 순서 |
+|---|---|
+| Threads_running 높음 | processlist의 오래 걸리거나 몰린 쿼리 → lock 대기 → InnoDB `SEMAPHORES` |
+| CPU 높음 | status 그래프의 `Select_scan`·`Innodb_rows_read` 급증 → processlist의 그 쿼리 → OS `top`에서 mysqld인지 |
+| 복제 지연 | `replica-status` → 큰 트랜잭션(`innodb-trx`) → `diskstats` |
+| MongoDB 대기열 | currentOp의 `waitingForLock`·COLLSCAN → `mongotop`의 컬렉션 → WiredTiger 캐시 |
+| 연결 급증 | processlist·currentOp의 접속 호스트·사용자 → `Aborted_connects`·`netsnmp` |
+
+도구
+
+- 검색 탭, `dbactl diag search <id> '<문자열>'`: 쿼리, thread id, 테이블 이름이 어느 파일 어느 시각에 나오는지 한 번에 찾는다(대소문자 무시, 앞뒤 줄).
+- `dbactl diag show <id> --file <파일> --page N`: 1초 단위 페이지.
+- `dbactl diag download <id>`: 묶음을 받아 로컬 도구로 본다. 파일 이름·형식이 pt-stalk와 같다(pt-sift로 읽는 것은 확인하지 않았다).
+- 같은 서버의 다른 수집과 비교: 상세의 `← 이전`·`다음 →`. 평소 수집(수동 수집)을 하나 남겨 두면 기준으로 쓰기 좋다.
+
 ## 10. dbactl
 
 ```
