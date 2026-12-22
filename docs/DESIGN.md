@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.40 (2026-12-22)
+- 상태: 초안 v0.5.41 (2026-12-22)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.41 | 메타DB의 모든 테이블·컬럼에 한국어 comment(마이그레이션 `0023_comments.sql`, 28개 테이블·317개 컬럼). 컬럼 정의는 `SHOW CREATE TABLE` 그대로에 COMMENT만 붙이고 `ALGORITHM=INPLACE, LOCK=NONE`으로 적용(정의가 다르면 다시 만들지 않고 실패). 실습 메타DB에서 comment를 뺀 정의가 적용 전과 같음을 확인. MySQL에는 스키마 comment가 없다. 새 테이블·컬럼은 그 마이그레이션에서 comment를 붙인다(`TestMySQLComments`) |
 | v0.5.40 | **진단 수집(diag) 설계**([diag.md](diag.md), 계획 [diag-plan.md](diag-plan.md)). RainGauge(PHP + pt-stalk)를 dbaagent 기능으로 흡수(D23). agent가 서버·엔진별 정책(기본 꺼짐)의 트리거(MySQL global status·복제 지연·CPU, MongoDB serverStatus 경로)를 1초마다 확인하고, N회 연속 넘으면 DB·OS 상태를 Go로 직접 모아(pt-stalk와 같은 파일 이름·`TS` 형식) tar.gz로 묶어 보고에 실어 보내고, controller가 **메타DB**(`diag_blobs`)에 저장한다(8.3, 묶음 16MiB·전체 20GiB 상한). 1차 범위 MySQL + MongoDB. prod 수집 상세(쿼리 원문)는 operator 이상, 감사 `diag.view`. 기존 RainGauge 데이터 import 없음. 수동 수집 Job `diag_capture`, 메타DB `diag_policies`·`diag_captures`·`diag_blobs`(0022), agent API `diag-policy`·`diag-captures`. S3·IAM은 바꾸지 않는다(처음에 정한 S3 `diag/` prefix에서 바꿈). 원본 수집기를 실습에서 돌려 9.7·26.10 클라이언트의 `\G` 거부, 26.10 버전 판별 실패, `INNODB_LOCK_WAITS`·`SHOW SLAVE STATUS` 없음, AL2023의 netstat·iostat 등 없음을 확인했고, 그 출력을 파서 시험 샘플로 남겼다(`internal/diag/parse/testdata`). **D1 파서 구현**(`internal/diag/parse`: 묶음 읽기와 거부 규칙, 페이지·mysqladmin·세로 형식·mutex·lsof·검색·serverStatus·currentOp, 실측 샘플 골든·fuzz). **D2 agent 구현**(`internal/agent/diag`: 엔진별 트리거 루프, MySQL·MongoDB·`/proc` 수집기, 디스크·크기·횟수 안전장치, 16MiB 묶음, `outbox-diag`(10개·500MiB 넘으면 묶음 버림), `diag_capture` Job, `dba_diag_*` 지표. MySQL 8.4·9.7·26.10, MongoDB 9.0 실습 확인). **D3 controller 구현**(0022, store contract, agent 보고 확인(sha256·파일 목록·거부 규칙, 413), 운영자 API(목록·파일·페이지·보기 8종·검색·다운로드·삭제·수동 수집·정책), 묶음 캐시, 전체 상한 `diag.max_total_gib`, 보존(`keep_days`·failed 7일·deleted 30일), Slack 10분 묶음, 감사 `diag.view`·`diag.policy`·`diag.delete`, `dbactl diag`, e2e). **D4 웹 화면**(메뉴 진단: 목록·서버별 14일 막대·지금 수집, 상세 탭(요약·processlist/currentOp·status/serverStatus SVG 그래프·InnoDB·lock 대기·mutex·OS·파일·검색), 정책 목록·수정, 서버 상세 진단 카드, 웹 허용 목록에 진단 API, 권한 표·화면 시험·스크린샷). **D5 실습 검증**(MySQL 9.7·26.10, MongoDB 8.3·9.0에서 수동·트리거 수집, 화면, controller 멈춤 중 outbox 보존. 30초 수집 agent CPU 1~2%·DB 4% 이하, 묶음 MySQL 약 0.2MB·MongoDB 약 1MB. MongoDB `top` 명령 파일을 `mongotop`으로 바꿈(OS `top`과 섞임). 기본 트리거 그대로, diag.md 11.1). 로드맵 M8 |
 | v0.5.39 | **메이저 업그레이드 1차**([major-upgrade.md](major-upgrade.md)): 기존 서버에서 바로 올림. 엔진 경로 MySQL 8.4→9.7, 9.7→26.10, MongoDB 8.3→9.0(한 번에 한 단계), 도구·exporter는 같은 계열의 더 큰 메이저. Job `upgrade_check`(점검만, operator)·`major_upgrade`(변경 단계로만, operator+확인, prod admin)·`mongodb_fcv`. 변경 동작 `major`(`--item mysql:major@mysql97`), 엔진 메이저는 남은 시간 60분. 24시간 안 DB백업이 없으면 경고만. 변경 요청 `db_backup`(기본 끔, 켜면 "아직 지원하지 않습니다"로 막음). 새 서버가 데이터를 바꾼 뒤 실패하면 `restore: true`와 Critical 알림. 도구·exporter 업데이트는 설치된 메이저의 저장소에서. 실습에서 MySQL 8.4→9.7→26.10, MongoDB 8.3→9.0과 FCV, 없어진 옵션 실패 주입을 확인(`lab.sh majors`). **agent: bootstrap_token이 비어 있으면 종료 코드 78**(재시도 없이 끝냄). README에 웹 UI 화면 |
 | v0.5.38 | **rpm spec에 `major`와 소스 sha256 검증**(6.5): `%global major 1`(버전이 메이저와 다르면 spec 단계에서 거부), `%global source_checksum sha256`, `dist.sh`가 tarball마다 `.sha256`. 실습·컨테이너 시험의 agent 버전을 0.1.x → 1.0.x로 |
@@ -319,6 +320,8 @@ socket=/tmp/mysql.sock
 ---
 
 ## 4. 데이터 모델 (controller 메타DB)
+
+모든 테이블과 컬럼에 한국어 comment가 있다(`0023_comments.sql`). 새 테이블·컬럼을 더하는 마이그레이션은 comment도 함께 적는다(`internal/controller/store` `TestMySQLComments`가 빈 comment를 잡는다). 메타DB를 직접 볼 때는 `information_schema.columns.column_comment`나 `SHOW FULL COLUMNS FROM <테이블>`을 쓴다.
 
 ```
 agents(id, hostname, env[prod|stg|dev], os, arch, agent_version, last_seen, offline_since, cert_serial, cert_not_after, pending_serial, pending_not_after, labels JSON)
