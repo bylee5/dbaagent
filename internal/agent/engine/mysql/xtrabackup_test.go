@@ -1,6 +1,8 @@
 package mysql
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,5 +56,18 @@ func TestResetAccountsSQL(t *testing.T) {
 	}
 	if !strings.Contains(s, "IDENTIFIED BY 'a'") || !strings.Contains(s, "'exporter'@'localhost' IDENTIFIED BY 'e'") {
 		t.Fatal(s)
+	}
+}
+
+// TestParseBackupManualFull: a backup job is a manual backup and never incremental, whatever
+// an older controller sent.
+func TestParseBackupManualFull(t *testing.T) {
+	j := api.Job{Params: json.RawMessage(`{"engine":"mysql","method":"physical","level":"incremental","note":"x"}`)}
+	if _, err := parseBackup(j); !errors.Is(err, api.ErrManualIncremental) {
+		t.Fatalf("incremental job: %v", err)
+	}
+	j.Params = json.RawMessage(`{"engine":"mysql","method":"physical","level":"full","note":"x"}`)
+	if _, err := parseBackup(j); err != nil {
+		t.Fatalf("full job: %v", err)
 	}
 }

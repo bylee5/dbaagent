@@ -131,6 +131,7 @@ var webAPI = []string{
 	"POST /v1/conf/backups",
 	"GET /v1/conf/backups/{id}",
 	"DELETE /v1/conf/backups/{id}",
+	"POST /v1/conf/restores",
 	"GET /v1/audit",
 	"GET /v1/compat",
 }

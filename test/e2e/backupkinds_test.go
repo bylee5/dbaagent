@@ -55,6 +55,14 @@ func TestBackupKinds(t *testing.T) {
 		}
 	})
 
+	t.Run("a manual backup is always full", func(t *testing.T) {
+		_, err := e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-k", Type: "backup",
+			Params: json.RawMessage(`{"engine":"mysql","note":"x","method":"physical","level":"incremental"}`)})
+		if status(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "always full") {
+			t.Fatalf("incremental: %v", err)
+		}
+	})
+
 	t.Run("a manual backup needs a note", func(t *testing.T) {
 		_, err := e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-k", Type: "backup", Params: json.RawMessage(`{"engine":"mysql"}`)})
 		if status(err) != http.StatusBadRequest {

@@ -63,7 +63,7 @@ v0.2에서 바뀐 것 (검토 의견)
   | 메모 | 필수, 500자까지. 목록과 삭제 확인에 보인다 |
   | threads | 기본 4 |
 
-- 웹의 수동 DB백업은 **항상 전체**다. 증분은 자동 DB백업 사슬에 기대는데, 자동 사슬은 보존 정리로 지워지므로 수동 증분이 깨질 수 있기 때문이다.
+- 수동 DB백업은 **항상 전체**다(웹·dbactl·API 모두. controller가 `level: incremental`을 거부하고, agent도 Job의 증분을 거부한다). 증분은 자동 DB백업 사슬에 기대는데, 자동 사슬은 보존 정리로 지워지므로 수동 증분이 깨질 수 있기 때문이다.
 - 삭제: 목록에서 골라 `삭제`(`DELETE /v1/backups/{id}`, `dbactl backup delete`). 권한은 dev·stg operator, prod admin(D4). 감사 로그 `backup.delete`. S3 사본은 controller가 지우고, 로컬 사본은 `backup_delete` Job으로 agent가 지운다.
 - 90일 넘은 수동 DB백업은 스토리지 화면의 "정리할 만한 것"에 뜬다. 자동으로 지우지 않는다.
 
@@ -323,5 +323,4 @@ PITR은 DB백업 설정 안의 스위치다(따로 표를 두지 않았다).
 - 서버 수정의 "변경 전 수동 DB백업"(`ChangeRequest.db_backup`은 거부된다). 파일백업의 "변경 전 파일백업"은 있다.
 - 스토리지 화면의 구성 막대와 binlog·oplog 사용량.
 - MongoDB 물리 DB백업(D11).
-- dbactl `backup run --method physical --level incremental`은 받는다(웹은 전체만). 부모는 가장 최근 자동 물리 DB백업이다.
 - 아직 리눅스 실기 확인 전: XtraBackup DB백업·증분·DB복구, mysqlsh 로컬 덤프, 물리 DB복구의 init_file 계정 재설정.

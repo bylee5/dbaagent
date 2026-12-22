@@ -202,10 +202,10 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET/POST /v1/schedules`, `GET /v1/schedules/{key}`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용(`pkg_versions`는 뺀다) |
 | `GET /v1/config/history`, `/show`, `/diff` | ✅ | 파일백업 이력·비교 |
 | `GET/PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET /v1/conf/files`, `GET/POST /v1/conf/backups`, `GET/DELETE /v1/conf/backups/{id}` | ✅ | 파일백업 정책·수동 파일백업([conf-backup-redesign.md](conf-backup-redesign.md)) |
+| `POST /v1/conf/restores` | ✅ | 파일 복원(6.5 `사본으로 복원…`). 권한(operator 이상, prod admin)과 prod 서버 이름 확인은 핸들러가 한다. app.js가 부르는 API는 모두 이 목록에 있어야 한다(`TestWebJSRoutesAllowed`) |
 | `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../view/{kind}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
 | `GET /v1/audit` | ✅ | (7) |
 | `GET /v1/compat` | ✅ | 조회만 |
-| `POST /v1/conf/restores` | ❌ | 목록에 없다. 6.5의 `사본으로 복원…`이 이 경로를 부르므로 지금은 웹에서 404가 난다. dbactl `conf restore`는 된다 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
 | `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |

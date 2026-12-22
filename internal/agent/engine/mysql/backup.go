@@ -76,7 +76,11 @@ func parseBackup(j api.Job) (api.BackupParams, error) {
 	if p.Threads < 0 || p.Threads > 64 {
 		return p, errors.New("params.threads must be 1..64")
 	}
-	return p, p.CheckMethod()
+	if err := p.CheckMethod(); err != nil {
+		return p, err
+	}
+	// a job is a manual backup, whatever an older controller sent: never incremental
+	return p, p.CheckManual()
 }
 
 func (h Backup) check(p api.BackupParams) error {

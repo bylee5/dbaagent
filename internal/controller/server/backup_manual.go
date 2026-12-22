@@ -19,8 +19,8 @@ import (
 // errNoNote refuses a manual backup without a note.
 var errNoNote = errors.New("params.note is required for a manual backup: say why it is taken")
 
-// prepareBackup checks a backup job's params: always manual, logical unless physical is asked
-// for, a note of at most 500 characters.
+// prepareBackup checks a backup job's params: always manual and full, logical unless physical
+// is asked for, a note of at most 500 characters.
 func prepareBackup(params json.RawMessage) (json.RawMessage, api.BackupParams, error) {
 	var p api.BackupParams
 	if len(params) > 0 {
@@ -29,6 +29,9 @@ func prepareBackup(params json.RawMessage) (json.RawMessage, api.BackupParams, e
 		}
 	}
 	if err := p.CheckMethod(); err != nil {
+		return nil, p, err
+	}
+	if err := p.CheckManual(); err != nil {
 		return nil, p, err
 	}
 	p.Kind, p.Note = api.BackupManual, strings.TrimSpace(p.Note)

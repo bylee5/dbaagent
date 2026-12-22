@@ -67,7 +67,7 @@ func backupCmd() *cobra.Command {
 		},
 	}
 
-	var host, runEngine, note, method, level, location, storage, localPath string
+	var host, runEngine, note, method, location, storage, localPath string
 	var threads int
 	var inconsistent, wait bool
 	run := &cobra.Command{
@@ -75,12 +75,13 @@ func backupCmd() *cobra.Command {
 		Short: "Take a manual backup now (a backup job)",
 		Long: `Creates a backup job. The backup is manual: it has no retention and stays until
 "dbactl backup delete" removes it. Use it before risky changes; update jobs do not take one
-themselves. Works whether or not the host's automatic backups are on.
+themselves. Works whether or not the host's automatic backups are on. A manual backup is
+always full: incrementals are taken only by the automatic backups (policy --mode incremental).
 
 --location s3 (the default bucket, or --storage <name>), local (--local-path on the host) or
 both (local first, then a copy to S3). A local-only backup is lost with the host.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			params, _ := json.Marshal(api.BackupParams{Engine: runEngine, Threads: threads, Inconsistent: inconsistent, Method: method, Level: level,
+			params, _ := json.Marshal(api.BackupParams{Engine: runEngine, Threads: threads, Inconsistent: inconsistent, Method: method,
 				Note: note, Location: location, Storage: storage, LocalPath: localPath})
 			j, err := cl().CreateJob(cmd.Context(), api.CreateJobRequest{Hostname: host, Type: "backup", Params: params})
 			if err != nil {
@@ -113,7 +114,6 @@ both (local first, then a copy to S3). A local-only backup is lost with the host
 	run.Flags().BoolVar(&wait, "wait", false, "wait for the job and print the backup")
 	run.Flags().StringVar(&note, "note", "", "why the backup is taken (required)")
 	run.Flags().StringVar(&method, "method", api.MethodLogical, "logical (mysqlsh, mongodump) or physical (XtraBackup, MySQL)")
-	run.Flags().StringVar(&level, "level", "", "physical: full (default) or incremental")
 	run.Flags().StringVar(&location, "location", api.LocationS3, "s3, local or both")
 	run.Flags().StringVar(&storage, "storage", "", "named S3 storage (dbactl storage list; default bucket if empty)")
 	run.Flags().StringVar(&localPath, "local-path", "", "local directory on the host (default /backup)")

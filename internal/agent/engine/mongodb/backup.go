@@ -85,7 +85,11 @@ func parseBackup(j api.Job) (api.BackupParams, error) {
 	if p.Method == api.MethodPhysical {
 		return p, errors.New("MongoDB backups are logical (mongodump) in this version")
 	}
-	return p, p.CheckMethod()
+	if err := p.CheckMethod(); err != nil {
+		return p, err
+	}
+	// a job is a manual backup, whatever an older controller sent: never incremental
+	return p, p.CheckManual()
 }
 
 func (h Backup) check() error {

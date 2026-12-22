@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -179,5 +181,46 @@ func TestWebClientIP(t *testing.T) {
 	r.RemoteAddr = "192.0.2.50:5000" // not a proxy: its header is ignored
 	if got := s.clientIP(r); got != "192.0.2.50" {
 		t.Fatalf("direct: %s", got)
+	}
+}
+
+// TestWebJSRoutesAllowed: every operator API call in app.js is on the web allowlist, so no
+// button fails with 404 (the file restore once did). A call whose path is built (a literal
+// prefix + a value) must match a route whose next segment is a parameter.
+func TestWebJSRoutesAllowed(t *testing.T) {
+	raw, err := os.ReadFile("../web/static/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := regexp.MustCompile(`api\('(GET|POST|PUT|DELETE)',\s*'(/v1/[^'?]*)(\?[^']*)?'(\s*\+)?`).FindAllStringSubmatch(string(raw), -1)
+	if len(calls) < 30 {
+		t.Fatalf("found only %d calls: the pattern no longer matches app.js", len(calls))
+	}
+	segs := regexp.MustCompile(`\{[^}]*\}`)
+	for _, c := range calls {
+		method, path, built := c[1], c[2], c[4] != "" && c[3] == "" // a value after "?" is a query
+		ok := false
+		for _, r := range webAPI {
+			m, pat, _ := strings.Cut(r, " ")
+			if m != method {
+				continue
+			}
+			if built {
+				ok = ok || (strings.HasPrefix(pat, path) && strings.HasPrefix(pat[len(path):], "{"))
+			} else {
+				re := regexp.MustCompile("^" + segs.ReplaceAllString(regexp.QuoteMeta(pat), "[^/]+") + "$")
+				ok = ok || re.MatchString(path) || pat == path
+			}
+		}
+		if !ok {
+			t.Errorf("app.js calls %s %s (built %v): not on the web allowlist", method, path, built)
+		}
+	}
+	// the file restore reaches its handler: it answers for the (missing) host, not "no route"
+	s, h, _ := webTestServer(t)
+	c, sess := s.testSession(t, store.SessionFull)
+	rec := call(h, "POST", "/api/v1/conf/restores", c, map[string]string{"Origin": "https://example.com", "X-CSRF-Token": sess.CSRF})
+	if !strings.Contains(rec.Body.String(), "no agent registered") {
+		t.Fatalf("POST /api/v1/conf/restores: %d %s", rec.Code, rec.Body)
 	}
 }

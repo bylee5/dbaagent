@@ -1225,6 +1225,19 @@ func (p BackupParams) CheckMethod() error {
 	return fmt.Errorf("unknown method %q", p.Method)
 }
 
+// ErrManualIncremental refuses an incremental manual backup (docs/backup-redesign.md 3.2): it
+// would apply on the automatic chain, which retention deletes without looking at manual
+// backups, so it could no longer be restored while it is still listed.
+var ErrManualIncremental = errors.New("a manual backup is always full: incremental backups are taken only by the server's automatic backups (backup policy mode incremental)")
+
+// CheckManual refuses what a manual backup (a backup job) cannot be: incremental.
+func (p BackupParams) CheckManual() error {
+	if p.Level == LevelIncremental {
+		return ErrManualIncremental
+	}
+	return nil
+}
+
 // Restore modes (DESIGN 7.5).
 const (
 	RestoreNewHost = "new-host" // the target holds no application schemas
