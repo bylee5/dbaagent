@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.39 (2026-12-17)
-- 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
+- 상태: 초안 v0.5.40 (2026-12-22)
+- 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.40 | **진단 수집(diag) 설계**([diag.md](diag.md), 계획 [diag-plan.md](diag-plan.md)). RainGauge(PHP + pt-stalk)를 dbaagent 기능으로 흡수(D23). agent가 서버·엔진별 정책(기본 꺼짐)의 트리거(MySQL global status·복제 지연·CPU, MongoDB serverStatus 경로)를 1초마다 확인하고, N회 연속 넘으면 DB·OS 상태를 Go로 직접 모아(pt-stalk와 같은 파일 이름·`TS` 형식) tar.gz로 묶어 보고에 실어 보내고, controller가 **메타DB**(`diag_blobs`)에 저장한다(8.3, 묶음 16MiB·전체 20GiB 상한). 1차 범위 MySQL + MongoDB. prod 수집 상세(쿼리 원문)는 operator 이상, 감사 `diag.view`. 기존 RainGauge 데이터 import 없음. 수동 수집 Job `diag_capture`, 메타DB `diag_policies`·`diag_captures`·`diag_blobs`(0022), agent API `diag-policy`·`diag-captures`. S3·IAM은 바꾸지 않는다(처음에 정한 S3 `diag/` prefix에서 바꿈). 원본 수집기를 실습에서 돌려 9.7·26.10 클라이언트의 `\G` 거부, 26.10 버전 판별 실패, `INNODB_LOCK_WAITS`·`SHOW SLAVE STATUS` 없음, AL2023의 netstat·iostat 등 없음을 확인했고, 그 출력을 파서 시험 샘플로 남겼다(`internal/diag/parse/testdata`). **D1 파서 구현**(`internal/diag/parse`: 묶음 읽기와 거부 규칙, 페이지·mysqladmin·세로 형식·mutex·lsof·검색·serverStatus·currentOp, 실측 샘플 골든·fuzz). **D2 agent 구현**(`internal/agent/diag`: 엔진별 트리거 루프, MySQL·MongoDB·`/proc` 수집기, 디스크·크기·횟수 안전장치, 16MiB 묶음, `outbox-diag`(10개·500MiB 넘으면 묶음 버림), `diag_capture` Job, `dba_diag_*` 지표. MySQL 8.4·9.7·26.10, MongoDB 9.0 실습 확인). **D3 controller 구현**(0022, store contract, agent 보고 확인(sha256·파일 목록·거부 규칙, 413), 운영자 API(목록·파일·페이지·보기 8종·검색·다운로드·삭제·수동 수집·정책), 묶음 캐시, 전체 상한 `diag.max_total_gib`, 보존(`keep_days`·failed 7일·deleted 30일), Slack 10분 묶음, 감사 `diag.view`·`diag.policy`·`diag.delete`, `dbactl diag`, e2e). **D4 웹 화면**(메뉴 진단: 목록·서버별 14일 막대·지금 수집, 상세 탭(요약·processlist/currentOp·status/serverStatus SVG 그래프·InnoDB·lock 대기·mutex·OS·파일·검색), 정책 목록·수정, 서버 상세 진단 카드, 웹 허용 목록에 진단 API, 권한 표·화면 시험·스크린샷). **D5 실습 검증**(MySQL 9.7·26.10, MongoDB 8.3·9.0에서 수동·트리거 수집, 화면, controller 멈춤 중 outbox 보존. 30초 수집 agent CPU 1~2%·DB 4% 이하, 묶음 MySQL 약 0.2MB·MongoDB 약 1MB. MongoDB `top` 명령 파일을 `mongotop`으로 바꿈(OS `top`과 섞임). 기본 트리거 그대로, diag.md 11.1). 로드맵 M8 |
 | v0.5.39 | **메이저 업그레이드 1차**([major-upgrade.md](major-upgrade.md)): 기존 서버에서 바로 올림. 엔진 경로 MySQL 8.4→9.7, 9.7→26.10, MongoDB 8.3→9.0(한 번에 한 단계), 도구·exporter는 같은 계열의 더 큰 메이저. Job `upgrade_check`(점검만, operator)·`major_upgrade`(변경 단계로만, operator+확인, prod admin)·`mongodb_fcv`. 변경 동작 `major`(`--item mysql:major@mysql97`), 엔진 메이저는 남은 시간 60분. 24시간 안 DB백업이 없으면 경고만. 변경 요청 `db_backup`(기본 끔, 켜면 "아직 지원하지 않습니다"로 막음). 새 서버가 데이터를 바꾼 뒤 실패하면 `restore: true`와 Critical 알림. 도구·exporter 업데이트는 설치된 메이저의 저장소에서. 실습에서 MySQL 8.4→9.7→26.10, MongoDB 8.3→9.0과 FCV, 없어진 옵션 실패 주입을 확인(`lab.sh majors`). **agent: bootstrap_token이 비어 있으면 종료 코드 78**(재시도 없이 끝냄). README에 웹 UI 화면 |
 | v0.5.38 | **rpm spec에 `major`와 소스 sha256 검증**(6.5): `%global major 1`(버전이 메이저와 다르면 spec 단계에서 거부), `%global source_checksum sha256`, `dist.sh`가 tarball마다 `.sha256`. 실습·컨테이너 시험의 agent 버전을 0.1.x → 1.0.x로 |
 | v0.5.37 | **저장소 ID를 메이저 버전에 맞춤**(6.4·6.5): 1.0.0 릴리즈에 맞춰 `dba-agent0` → **`dba-agent1`**, `dba-controller0` → **`dba-controller1`**(사내 규칙: 저장소 ID 끝 숫자 = 메이저). spec은 `packaging/rpm/dba-agent1/`, `dba-controller1/`. 패키지 이름(`dba-agent`, `dba-controller`)은 그대로. 다음 메이저는 `dba-agent2`이고, 메이저를 넘는 agent 자체 업데이트는 그때 다룬다 |
@@ -80,6 +81,7 @@
 | D20 | 메이저 업그레이드는 **엔진 패키지를 지우고 새 메이저를 설치**한다. rpm `%pre`의 메이저 차단은 건드리지 않는다(11.2) | 실수로 메이저를 넘는 `dnf update`는 계속 막힘 |
 | D21 | **MSSQL만 예외로 `BACKUP DATABASE`(엔진 고유 형식)를 허용**한다(7.9) | MSSQL에는 실용적인 논리 DB백업 도구가 없음 |
 | D22 | 로그는 **별도 로그 분석 시스템(ClickHouse)**에 모으고 AI로 분석한다. 로그는 **마스킹 없이** 넘긴다. 모델은 **외부 API로 시작**해 이후 **자체 로컬 LLM**으로 바꾼다. 첫 기능은 **알림이 왔을 때 관련 로그 요약**(11.2) | 집계·SQL 조회에 유리, 운영자 결정 |
+| D23 | **진단 수집은 RainGauge를 흡수**해 agent·controller 기능으로 만든다. 수집은 agent 안의 Go 코드로 하고(mysql 클라이언트·pt-stalk 없음) 파일 형식은 pt-stalk와 같게, 저장은 controller 메타DB(상한 있음), 쿼리 원문은 가리지 않고 prod 상세를 operator 이상으로 제한한다([diag.md](diag.md)) | 인증·비밀·보존·알림 재사용, 클라이언트 버전 차이 회피 |
 
 ---
 
@@ -164,6 +166,8 @@
 | POST | `/v1/backups` | DB백업 완료 보고 (manifest 요약) |
 | POST | `/v1/backup-logs` | binlog·oplog 조각 업로드 보고 |
 | POST | `/v1/agents/{id}/config-changes` | 설정 파일 변경 보고 (M6, 8.2). outbox로 보낸다. 같은 사본(new_key)은 한 번만 알린다 |
+| GET | `/v1/agents/{id}/diag-policy?engine=` | 진단 수집 정책 (8.3) |
+| POST | `/v1/agents/{id}/diag-captures` | 진단 수집 보고와 묶음(tar.gz) (8.3). outbox로 보낸다. 같은 id는 한 번만 받는다 |
 | PUT | `/v1/agents/{id}/secrets/{name}` | 로컬에서 만든 비밀의 사본 보관(escrow) |
 | GET | `/v1/agents/{id}/secrets/{name}` | 비밀 받기. **해당 agent 소유 비밀, 또는 진행 중인 Job이 허가한 비밀만** |
 | POST | `/v1/agents/{id}/cert/renew` | 인증서 갱신 |
@@ -340,6 +344,11 @@ secrets(id, agent_id, name, version, key_id, wrapped_dek, ciphertext, created_by
 secret_grants(job_id, secret_id, expires_at)          -- DB복구·멤버 추가 Job에 임시 허가
 user_roles(user_id /* 관리 서버 OS 사용자 이름 */, env, role[viewer|operator|admin])
 audit_log(ts, actor, action, target, env, params JSON)
+diag_policies(env, hostname, engine, enabled, interval_sec, run_time_sec, cooldown_sec, max_per_hour, keep_days,
+              notify, triggers JSON, options JSON, updated_by, updated_at)            -- 8.3, PK(env, hostname, engine)
+diag_captures(id, agent_id, hostname, env, engine, trigger_name, trigger_values JSON, job_id, status[ok|failed|deleted],
+              message, size, sha256, files JSON, stopped, note, started_at, finished_at, recorded_at, deleted_at)  -- 8.3
+diag_blobs(capture_id, data LONGBLOB)                                     -- 8.3, 수집 묶음(tar.gz)
 ```
 
 - `cluster_id`와 `role`은 1차에서 standalone 고정이지만 **처음부터 둔다**(이중화 대비).
@@ -367,6 +376,7 @@ audit_log(ts, actor, action, target, env, params JSON)
 | `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
 | `credential_rotate` / `credential_reset` | 2차 | 비밀번호 교체 / 분실 시 재설정 |
 | `major_upgrade` | 2차 | 8.4→9.7, 8.3→9.0 |
+| `diag_capture` | M8 | params `{"engine", "run_time_sec", "note"}`. 진단 수집을 지금 한 번 한다(8.3). 정책이 꺼져 있어도 되고 횟수 제한을 받지 않는다. 인스턴스 잠금 없음. 모든 env operator, `confirm` 없음 |
 
 ### 5.2 상태 머신
 
@@ -767,6 +777,18 @@ backup_id = 20261208T030000Z-<short_uuid>
 - controller operator API(viewer): `GET /v1/config/history?host=&engine=&since=`, `GET /v1/config/show?host=&engine=[&at= 또는 &backup=]`, `GET /v1/config/diff?host=&engine=&from=&to=[&unified=1]`. 시각(`20261210T031500Z` 또는 RFC 3339)은 **그 시각에 유효했던 사본**을 뜻한다. `--backup`은 manifest의 `config_key`, 그것이 없는 옛 DB백업은 DB백업 시작 시각에 유효했던 사본을 보여 준다.
 - 보존은 일일 보존 주기(8)에서 함께 돈다. 보존 중인 DB백업의 manifest가 가리키는 사본도 지우지 않는다. 감사 로그 `retention.config`, 지표 `dba_controller_retention_deleted_total{kind="config"}`.
 
+### 8.3 진단 수집 (M8)
+
+상세 설계는 [diag.md](diag.md). RainGauge를 흡수한 기능이다(D23).
+
+- **트리거**: agent가 서버·엔진별 정책(`diag_policies`, 기본 꺼짐)을 1분마다 받아, `interval_sec`(기본 1초)마다 트리거 값을 읽는다. 값: MySQL `performance_schema.global_status`의 변수(초당 차이 가능), `SHOW REPLICA STATUS`의 지연, MongoDB `serverStatus` 점 경로, `/proc/stat` CPU. `cycles`번 연속 넘으면 수집하고 `cooldown_sec`(기본 300초) 쉰다. 시간당 최대 `max_per_hour`(기본 4).
+- **수집**: `run_time_sec`(기본 30초) 동안 1초마다 processlist·global status·lock 대기·InnoDB 트랜잭션(MySQL), serverStatus·currentOp·top(MongoDB), `/proc` 지표를 쓴다. 시작·끝에 variables, InnoDB status·mutex, replica status, buildInfo·hostInfo·replSetGetStatus 등. mysql·mongosh 클라이언트와 pt-stalk는 쓰지 않는다. 파일 이름과 `TS` 구분 형식은 pt-stalk와 같다.
+- **안전장치**: 동시 1개, 상태 디렉터리 여유 1GiB·10% 이상, 압축 전 200MiB 상한, 인스턴스 잠금 없음.
+- **저장**: tar.gz(sha256)를 보고에 실어 outbox로 보내고, controller가 메타DB `diag_blobs`에 둔다. S3는 쓰지 않는다. 묶음 하나는 압축 16MiB(넘으면 agent가 큰 반복 파일부터 뺌), 전체는 `diag.max_total_gib`(기본 20GiB, 넘으면 오래된 것부터 지움). controller가 멈춰 있으면 agent outbox에 최대 10개·500MiB까지 묶음을 둔다.
+- **보존**: controller 보존 주기가 `keep_days`(기본 14일)가 지난 묶음을 지운다. 메타DB 백업·binlog가 그만큼 커지며, 전체 상한이 그 크기도 묶는다.
+- **보기**: controller가 메타DB에서 읽어 검증한 뒤 캐시에 안전하게 풀고(링크·경로·크기 거부) Go 파서로 표·그래프를 만든다. 웹 메뉴 "진단", dbactl `diag`.
+- **권한**: 목록은 viewer. prod 상세(쿼리 원문)·검색·다운로드는 operator 이상, 처음 열 때 감사 `diag.view`. dev·stg 상세는 viewer. 수동 수집·정책은 operator, prod 수집 삭제는 admin.
+
 ---
 
 ## 9. 메트릭 (Prometheus 직접 운영)
@@ -786,6 +808,7 @@ backup_id = 20261208T030000Z-<short_uuid>
   - M3에 구현: `dba_backup_last_success_timestamp_seconds{engine}`, `dba_backup_duration_seconds{engine}`, `dba_backup_bytes{engine}`(마지막 성공 DB백업 기준, agent 재시작 후에도 유지), `dba_pitr_lag_seconds{engine}`(7.4, 7.8. M4에서 `engine` 라벨 추가).
   - M5에 구현: `dba_restore_duration_seconds{engine,source}`, `dba_restore_rto_target_seconds{engine,source}`, `dba_restore_last_success_timestamp_seconds{engine,source}`(시험 서버 agent, `source`는 DB복구한 DB백업의 원본 호스트, agent 재시작 후에도 유지).
   - M6: `dba_config_last_check_timestamp_seconds{engine}`(5분 비교가 성공한 시각), `dba_config_last_change_timestamp_seconds{engine}`(8.2).
+  - M8: `dba_diag_captures_total{engine,trigger,result}`, `dba_diag_last_capture_timestamp_seconds{engine}`, `dba_diag_trigger_up{engine}`(8.3).
   - 남은 것: `dba_s3_upload_bytes_total`.
   - 포트를 열지 못해도 agent는 멈추지 않는다(로그만 남김). Prometheus에서 대상이 down으로 보인다.
 - **controller Prometheus 리스너** (`prometheus.listen`, 예 `:9443`; 비어 있으면 꺼짐):
@@ -827,6 +850,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 | prod 데이터를 stg/dev로 DB복구하는 Job 생성 | warning |
 | vault rekey / 키 DB백업 | warning / info |
 | 엔진 설정 파일 변경 (M6, 8.2). 수동 변경은 prod에서 warning, Job 변경은 info | info / warning |
+| 진단 수집(트리거). 정책 `notify: info`일 때, 서버마다 10분 묶음 (M8, 8.3) | info |
 
 - 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
@@ -866,6 +890,7 @@ dbaagent/
 │  ├─ api/                      공용 DTO, 버전 (v1)
 │  ├─ catalog/                  rpmbuilder 저장소 ID·패키지·exporter 이름 (agent, controller, dbactl 공용)
 │  ├─ configfile/                설정 파일 비밀 가리기·옵션 평탄화·diff (agent, controller 공용, 8.2)
+│  ├─ diag/parse/               진단 수집 파일 파서 (controller가 씀, 8.3)
 │  ├─ agent/
 │  │  ├─ client/                controller 통신 (mTLS, long-poll, 재시도)
 │  │  ├─ jobrunner/             상태 머신, lock, bbolt 상태
@@ -877,6 +902,7 @@ dbaagent/
 │  │  ├─ backup/                S3 uploader(chunk/디렉터리), manifest, downloader
 │  │  ├─ pitr/                  binlog·oplog 상주 수집기
 │  │  ├─ configwatch/           설정 파일 5분 비교, S3 사본, 변경 보고 (M6, 8.2)
+│  │  ├─ diag/                  진단 수집 트리거·수집기·묶기 (M8, 8.3)
 │  │  ├─ exporter/
 │  │  ├─ localsecret/           로컬 비밀 파일 생성·권한·escrow 연동
 │  │  └─ metrics/
@@ -955,6 +981,7 @@ type SecretStore interface { // agent 쪽: 로컬 파일 + controller escrow
 | M5 운영 강화 | 2주 | restore_test와 RTO 측정, 장애 상황 테스트(controller 중단 시 DB백업 계속 도는지 등), master key DB복구 연습, 문서화 |
 | M6 설정 추적 | 1주 | `my.cnf`·`mongod.conf` 이력(8.2): agent configwatch(5분 비교, 하루 1회 `current.json`, 비밀 가리기), S3 `config/` 레이아웃, controller 변경 보고·옵션 diff·Slack·감사 로그, history 400일 보존, manifest `config_sha256`, dbactl `config history|show|diff`, 지표·알림, e2e(MinIO) |
 | M7 웹 UI | 3주 | controller HTTPS 리스너, 자체 계정(ID·비밀번호 + TOTP, D19)과 `dbactl web user`, 역할 매핑(3.3). 화면: agent·인벤토리, Job 목록·진행률·로그, DB백업 목록과 PITR 가능 범위, 설정 이력·diff(8.2), 백업정책·스케줄, 감사 로그. Job 생성(install·update·backup·restore·restore_test)은 dbactl과 같은 권한·`confirm` 규칙. 비밀 조회는 제외. **화면 스크린샷 테스트**(3.3): 모든 화면을 찍어 갤러리 페이지로 모아 본다 |
+| M8 진단 수집 | 6주 | [diag.md](diag.md) 12장: D1 파서(실측 샘플 골든·fuzz), D2 agent 트리거·수집기·묶기·outbox·`diag_capture`, D3 controller 메타DB·API·캐시·보존·Slack·dbactl, D4 웹 "진단" 화면·스크린샷, D5 실습 E2E와 수집 부하 측정 |
 
 ### 11.2 2차
 

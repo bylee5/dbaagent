@@ -1,0 +1,329 @@
+{
+  "buildinfo_pages": 1,
+  "cmdline_pages": 1,
+  "currentop": {
+    "client_ops_per_page": [
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "ops_per_page": [
+      17,
+      17,
+      17,
+      17,
+      17,
+      17,
+      17,
+      17,
+      17,
+      17
+    ],
+    "page1_first_ops": [
+      {
+        "opid": "13663372",
+        "desc": "conn1",
+        "type": "op",
+        "active": true,
+        "op": "command",
+        "ns": "admin.$cmd",
+        "client": "172.19.0.7:45562",
+        "user": "__system@local",
+        "secs": 9.594964,
+        "plan_summary": "",
+        "waiting_for_lock": false,
+        "num_yields": 0,
+        "background": true,
+        "command": "{\"hello\":1,\"internalClient\":{\"minWireVersion\":28,\"maxWireVersion\":29},\"maxAwaitTimeMS\":10000,\"maxTimeMSOpOnly\":20000,\"topologyVersion\":{\"processId\":{\"$oid\":\"6b239236e890c1cb75957053\"},\"counter\":7}}"
+      },
+      {
+        "opid": "13667461",
+        "desc": "conn22",
+        "type": "op",
+        "active": true,
+        "op": "command",
+        "ns": "admin.$cmd",
+        "client": "127.0.0.1:59964",
+        "user": "",
+        "secs": 8.076735,
+        "plan_summary": "",
+        "waiting_for_lock": false,
+        "num_yields": 0,
+        "background": true,
+        "command": "{\"hello\":1,\"helloOk\":true,\"maxAwaitTimeMS\":10000,\"topologyVersion\":{\"processId\":{\"$oid\":\"6b239236e890c1cb75957053\"},\"counter\":7}}"
+      },
+      {
+        "opid": "13713409",
+        "desc": "conn54",
+        "type": "op",
+        "active": true,
+        "op": "command",
+        "ns": "admin.$cmd",
+        "client": "127.0.0.1:48204",
+        "user": "",
+        "secs": 4.801142,
+        "plan_summary": "",
+        "waiting_for_lock": false,
+        "num_yields": 0,
+        "background": true,
+        "command": "{\"hello\":1,\"maxAwaitTimeMS\":10000,\"topologyVersion\":{\"processId\":{\"$oid\":\"6b239236e890c1cb75957053\"},\"counter\":7}}"
+      }
+    ],
+    "pages": 10
+  },
+  "files": [
+    "buildinfo",
+    "cmdline",
+    "currentop",
+    "hostinfo",
+    "rs-status",
+    "serverstatus",
+    "top"
+  ],
+  "hostinfo_pages": 1,
+  "rs-status_pages": 1,
+  "serverstatus": {
+    "first_ts": "2026-12-21T23:05:27.539999962Z",
+    "graphs": {
+      "Connections": {
+        "connections.active": [
+          13,
+          12,
+          13,
+          13,
+          13,
+          13,
+          13,
+          13,
+          13,
+          13
+        ],
+        "connections.current": [
+          16,
+          16,
+          16,
+          16,
+          16,
+          16,
+          20,
+          20,
+          20,
+          20
+        ]
+      },
+      "Network": {
+        "network.bytesIn": [
+          null,
+          10516,
+          11224,
+          9843,
+          11560,
+          10216,
+          13604,
+          9757,
+          10776,
+          10552
+        ],
+        "network.bytesOut": [
+          null,
+          218989,
+          218377,
+          218186,
+          218821,
+          217925,
+          224589,
+          218174,
+          218884,
+          218147
+        ]
+      },
+      "Opcounters": {
+        "opcounters.command": [
+          null,
+          4,
+          2,
+          3,
+          2,
+          2,
+          10,
+          3,
+          3,
+          2
+        ],
+        "opcounters.delete": [
+          null,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "opcounters.getmore": [
+          null,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "opcounters.insert": [
+          null,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "opcounters.query": [
+          null,
+          28,
+          31,
+          26,
+          32,
+          28,
+          31,
+          26,
+          29,
+          29
+        ],
+        "opcounters.update": [
+          null,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "Queue": {
+        "globalLock.activeClients.total": [
+          4,
+          3,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "globalLock.currentQueue.readers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "globalLock.currentQueue.total": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "globalLock.currentQueue.writers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "Tickets": {
+        "queues.execution.read.normalPriority.out": [
+          4,
+          3,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "queues.execution.write.normalPriority.out": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "WiredTiger_cache": {
+        "wiredTiger.cache.bytes currently in the cache": [
+          164850440,
+          164850440,
+          160377116,
+          160377116,
+          160377116,
+          160377116,
+          160377116,
+          160377116,
+          160377359,
+          160377359
+        ],
+        "wiredTiger.cache.tracked dirty bytes in the cache": [
+          64358214,
+          64358214,
+          188067,
+          188067,
+          188067,
+          188067,
+          34997,
+          34997,
+          8252132,
+          8252132
+        ]
+      }
+    },
+    "paths_over_1000": true,
+    "preset_paths_missing": {},
+    "samples": 10
+  },
+  "top_pages": 10
+}

@@ -35,6 +35,7 @@ type RetentionStats struct {
 	TotalBackups   int // backups deleted since the controller started
 	TotalBinlogs   int
 	TotalConfigs   int
+	TotalDiag      int // diag bundles and records deleted since the controller started (docs/diag.md 7.5)
 	CatalogBackups int // successful backups kept
 }
 
@@ -90,6 +91,14 @@ func (s *Server) runRetention(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		if ds, err := s.DiagRetention(ctx); err != nil {
+			s.log.Error("diag retention", "err", err)
+		} else if n := ds.Bundles + ds.Records; n > 0 {
+			s.ret.mu.Lock()
+			s.ret.last.TotalDiag += n
+			s.ret.mu.Unlock()
+			s.log.Info("diag retention", "bundles", ds.Bundles, "records", ds.Records)
+		}
 		st, err := s.RetentionPass(ctx)
 		if err != nil {
 			s.log.Error("retention", "err", err)
@@ -112,6 +121,7 @@ func (s *Server) RetentionPass(ctx context.Context) (RetentionStats, error) {
 	st.TotalBackups = s.ret.last.TotalBackups + st.Backups
 	st.TotalBinlogs = s.ret.last.TotalBinlogs + st.BinlogObjects
 	st.TotalConfigs = s.ret.last.TotalConfigs + st.ConfigObjects
+	st.TotalDiag = s.ret.last.TotalDiag
 	s.ret.last = st
 	s.ret.mu.Unlock()
 	return st, err

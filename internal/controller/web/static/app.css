@@ -275,3 +275,32 @@ tr:target>*{background:var(--chip-bg)}
 .file-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .file-list .chip { text-decoration: none; }
 .pre-wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+/* 진단 (docs/diag.md 9) */
+.diag-tabs{flex-wrap:wrap;margin:10px 0}
+.diag-pager{justify-content:flex-start;margin:8px 0}
+.diag-days{width:100%;max-width:760px;height:auto;display:block}
+.diag-days .bar{fill:var(--run)}
+.diag-days .axis,.chart .axis{stroke:var(--border)}
+.diag-days .lbl{font-size:10px;fill:var(--muted)}
+.diag-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:12px}
+.chart{width:100%;height:160px;display:block;background:var(--surface)}
+.chart .grid{stroke:var(--line);stroke-dasharray:3 3}
+.chart polyline{stroke-width:1.6;stroke-linejoin:round}
+.chart-axis{display:flex;justify-content:space-between}
+.chart-legend{list-style:none;padding:0;margin:6px 0 0;display:flex;flex-wrap:wrap;gap:4px 14px}
+.sw{display:inline-block;width:12px;height:3px;margin-right:5px;vertical-align:middle;border-radius:1px}
+.chart .ln0{stroke:#2F6FD6}.sw.ln0{background:#2F6FD6}
+.chart .ln1{stroke:#D9822B}.sw.ln1{background:#D9822B}
+.chart .ln2{stroke:#2E9E6A}.sw.ln2{background:#2E9E6A}
+.chart .ln3{stroke:#C4435A}.sw.ln3{background:#C4435A}
+.chart .ln4{stroke:#8A5CD1}.sw.ln4{background:#8A5CD1}
+.chart .ln5{stroke:#1F9FB3}.sw.ln5{background:#1F9FB3}
+.chart .ln6{stroke:#B58A1A}.sw.ln6{background:#B58A1A}
+.chart .ln7{stroke:#7A7F87}.sw.ln7{background:#7A7F87}
+.diag-text{max-height:70vh;overflow:auto;font-family:'Consolas','D2Coding',ui-monospace,monospace;font-size:12px;line-height:1.45;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:8px 10px;white-space:pre;margin:8px 0}
+.diag-text .ln{display:inline-block;min-width:4.5em;color:var(--muted);user-select:none}
+.diag-text mark{background:var(--warn-bg);color:var(--warn);font-weight:600}
+.diag-split{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:14px;align-items:start}
+.diag-files{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:3px}
+.diag-rows td{max-width:480px;overflow:hidden;text-overflow:ellipsis}
+.diag-hit .card-h a{text-decoration:none}

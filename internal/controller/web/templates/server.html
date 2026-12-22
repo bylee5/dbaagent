@@ -96,6 +96,15 @@
     </dl>
   </section>
   {{end}}
+  {{with .Diag}}
+  <section class="card pad-card" aria-labelledby="diag-h">
+    <h2 id="diag-h" class="card-h">진단</h2>
+    <dl class="kv">
+      {{range .Engines}}<dt>{{.Engine}} 트리거</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> <span class="small">{{.Triggers}}</span>{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>{{end}}
+      <dt>최근 수집</dt><dd>{{range .Recent}}<div><a href="/diag/{{.ID}}" class="mono small">{{.ID}}</a> <span class="small">{{if eq .Trigger "manual"}}수동{{else}}{{.TriggerText}}{{end}}</span>{{if ne .Status "ok"}} <span class="chip bad">{{.Status}}</span>{{end}}</div>{{else}}<span class="muted">없음</span>{{end}} <a href="/diag?host={{.Host}}" class="small">모두 보기</a>{{if .CanRun}} · <a href="/diag?host={{.Host}}#cap-h" class="small">지금 수집…</a>{{end}}</dd>
+    </dl>
+  </section>
+  {{end}}
   {{end}}
   <h2>프로그램</h2>
   <div class="table-card scroll">

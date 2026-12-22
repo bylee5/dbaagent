@@ -29,6 +29,9 @@ type Metrics struct {
 	restoreOK   *prometheus.GaugeVec
 	cfgChecked  *prometheus.GaugeVec
 	cfgChanged  *prometheus.GaugeVec
+	diagTotal   *prometheus.CounterVec
+	diagLast    *prometheus.GaugeVec
+	diagUp      *prometheus.GaugeVec
 }
 
 // New registers the agent metrics. certNotAfter reports the client certificate's expiry.
@@ -73,6 +76,15 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 	m.cfgChanged = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "dba_config_last_change_timestamp_seconds", Help: "When a change of the engine configuration file was last found.",
 	}, []string{"engine"})
+	m.diagTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "dba_diag_captures_total", Help: "Diagnostic captures, by trigger and result (ok, failed, skipped_disk, skipped_limit).",
+	}, []string{"engine", "trigger", "result"})
+	m.diagLast = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_diag_last_capture_timestamp_seconds", Help: "When the last successful diagnostic capture finished.",
+	}, []string{"engine"})
+	m.diagUp = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "dba_diag_trigger_up", Help: "1 while the diagnostic trigger check reads the engine; 0 when it cannot.",
+	}, []string{"engine"})
 	info := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "dba_agent_info", Help: "Agent build.",
 		ConstLabels: prometheus.Labels{"version": version},
@@ -83,6 +95,7 @@ func New(version string, certNotAfter func() time.Time) *Metrics {
 	}, func() float64 { return float64(certNotAfter().Unix()) })
 	reg.MustRegister(m.jobs, m.connected, m.lastContact, info, cert, m.backupOK, m.backupDur, m.backupBytes,
 		m.restoreDur, m.restoreRTO, m.restoreOK, m.cfgChecked, m.cfgChanged,
+		m.diagTotal, m.diagLast, m.diagUp,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
@@ -112,6 +125,28 @@ func (m *Metrics) ConfigOff(engine string) {
 // ConfigChanged records a config change.
 func (m *Metrics) ConfigChanged(engine string, at time.Time) {
 	m.cfgChanged.WithLabelValues(engine).Set(float64(at.Unix()))
+}
+
+// DiagCaptured counts a diagnostic capture.
+func (m *Metrics) DiagCaptured(engine, trigger, result string, at time.Time) {
+	m.diagTotal.WithLabelValues(engine, trigger, result).Inc()
+	if result == "ok" {
+		m.diagLast.WithLabelValues(engine).Set(float64(at.Unix()))
+	}
+}
+
+// DiagTriggerUp records whether the trigger check can read the engine; with the policy off
+// (on false) nothing is exported.
+func (m *Metrics) DiagTriggerUp(engine string, on, up bool) {
+	if !on {
+		m.diagUp.DeleteLabelValues(engine)
+		return
+	}
+	v := 0.0
+	if up {
+		v = 1
+	}
+	m.diagUp.WithLabelValues(engine).Set(v)
 }
 
 // RestoreTested records a successful restore_test of a backup of source.

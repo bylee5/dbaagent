@@ -154,7 +154,7 @@ var (
 	descUp     = prometheus.NewDesc("dba_controller_store_up", "1 if the metadata store answered this scrape.", nil, nil)
 	descRetAt  = prometheus.NewDesc("dba_controller_retention_last_run_timestamp_seconds", "When retention last ran.", nil, nil)
 	descRetOK  = prometheus.NewDesc("dba_controller_retention_last_run_success", "1 if the last retention run deleted everything it meant to.", nil, nil)
-	descRetDel = prometheus.NewDesc("dba_controller_retention_deleted_total", "Objects retention deleted since the controller started, by kind (backup, binlog).", []string{"kind"}, nil)
+	descRetDel = prometheus.NewDesc("dba_controller_retention_deleted_total", "Objects retention deleted since the controller started, by kind (backup, binlog, config, diag).", []string{"kind"}, nil)
 )
 
 func (c *ctrlCollector) Describe(ch chan<- *prometheus.Desc) {
@@ -183,6 +183,7 @@ func (c *ctrlCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalBackups), "backup")
 	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalBinlogs), "binlog")
 	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalConfigs), "config")
+	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalDiag), "diag")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	up := 1.0

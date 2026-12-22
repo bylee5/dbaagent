@@ -1,0 +1,52 @@
+{{define "title"}}진단 정책 {{.Data.P.Hostname}}{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+  <div class="head-row">
+    <h1>진단 정책 · <span class="mono">{{.P.Hostname}}</span> {{.P.Engine}}</h1>
+    <span class="chip env-{{.P.Env}}">{{.P.Env}}</span>
+    {{if .P.Builtin}}<span class="muted small">아직 정하지 않아 기본값(꺼짐)입니다</span>{{else if .P.UpdatedBy}}<span class="muted small">{{.P.UpdatedBy}} · <span title="{{utc .P.UpdatedAt}}">{{when .P.UpdatedAt}}</span></span>{{end}}
+    <span class="bar-right"><a href="/diag?tab=policy&host={{.P.Hostname}}">← 정책 목록</a></span>
+  </div>
+  <form class="stack card pad-card" data-diag-policy="{{.P.Hostname}}" data-engine="{{.P.Engine}}">
+    <fieldset{{if not .CanEdit}} disabled{{end}} class="plain stack">
+    <label class="check"><input type="checkbox" name="enabled"{{if .P.Enabled}} checked{{end}}> 트리거 감시 켜기 <span class="muted small">켜면 agent가 {{.P.IntervalSec}}초마다 값을 읽고, 트리거가 연속으로 넘으면 수집합니다</span></label>
+    <div class="row3">
+      <label class="field"><span>확인 간격(초, 1~60)</span><input class="input" type="number" name="interval_sec" min="1" max="60" value="{{.P.IntervalSec}}" required></label>
+      <label class="field"><span>수집 시간(초, 5~300)</span><input class="input" type="number" name="run_time_sec" min="5" max="300" value="{{.P.RunTimeSec}}" required></label>
+      <label class="field"><span>보존(일, 1~90)</span><input class="input" type="number" name="keep_days" min="1" max="90" value="{{.P.KeepDays}}" required></label>
+    </div>
+    <div class="row3">
+      <label class="field"><span>다음 수집까지 쉬는 시간(초, 60~86400)</span><input class="input" type="number" name="cooldown_sec" min="60" max="86400" value="{{.P.CooldownSec}}" required></label>
+      <label class="field"><span>시간당 최대(건, 1~60)</span><input class="input" type="number" name="max_per_hour" min="1" max="60" value="{{.P.MaxPerHour}}" required></label>
+      <label class="field"><span>Slack 알림</span><select class="input" name="notify"><option value="info"{{if eq .P.Notify "info"}} selected{{end}}>보냄 (10분씩 묶어서)</option><option value="off"{{if eq .P.Notify "off"}} selected{{end}}>보내지 않음</option></select></label>
+    </div>
+    <div class="row-form">
+      <label class="check"><input type="checkbox" name="lsof"{{if .P.Options.Lsof}} checked{{end}}> 열린 파일(lsof) 모으기</label>
+      <label class="check"><input type="checkbox" name="pmap"{{if .P.Options.Pmap}} checked{{end}}> 메모리 맵(pmap) 모으기</label>
+    </div>
+    <h2>트리거 <span class="muted small">빈 줄의 이름 칸에서 목록을 고르면 나머지가 채워집니다(기준은 예시이니 서버에 맞게) · 이름을 비우면 그 줄은 지웁니다 · 최대 10개</span></h2>
+    <datalist id="diag-presets">{{range .Presets}}<option value="{{.Name}}" label="{{.Text}}" data-source="{{.Source}}" data-var="{{.Var}}" data-op="{{.Op}}" data-value="{{.Value}}" data-cycles="{{.Cycles}}"{{if .Delta}} data-delta{{end}}></option>{{end}}</datalist>
+    <datalist id="diag-vars">{{range .Vars}}<option value="{{.}}"></option>{{end}}</datalist>
+    <div class="table-card scroll"><table class="t" data-trigger-rows>
+      <thead><tr><th scope="col">이름</th><th scope="col">값</th><th scope="col">변수</th><th scope="col">초당 변화</th><th scope="col">조건</th><th scope="col">기준</th><th scope="col">연속 횟수</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr data-trigger>
+          <td><input class="input sm-input mono" name="t_name" value="{{.Name}}" pattern="[a-z][a-z0-9_]{0,31}" aria-label="트리거 이름" autocomplete="off" list="diag-presets" placeholder="목록에서 고르기"></td>
+          <td><select class="input sm-input" name="t_source" aria-label="값을 읽는 곳">{{$src := .Source}}{{range $.Data.Sources}}<option value="{{.}}"{{if eq . $src}} selected{{end}}>{{.}}</option>{{end}}</select></td>
+          <td><input class="input sm-input mono" name="t_var" value="{{.Var}}" aria-label="변수" list="diag-vars" placeholder="{{if eq $.Data.P.Engine "mongodb"}}server_status 경로{{else}}status 변수{{end}}" autocomplete="off"></td>
+          <td><input type="checkbox" name="t_delta"{{if .Delta}} checked{{end}} aria-label="초당 변화로 비교"></td>
+          <td><select class="input sm-input" name="t_op" aria-label="조건"><option{{if ne .Op "<"}} selected{{end}}>&gt;</option><option{{if eq .Op "<"}} selected{{end}}>&lt;</option></select></td>
+          <td><input class="input sm-input" type="number" step="any" name="t_value" value="{{.Value}}" aria-label="기준 값"></td>
+          <td><input class="input sm-input" type="number" min="1" max="60" name="t_cycles" value="{{.Cycles}}" aria-label="연속 횟수"></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table></div>
+    <p class="muted small">기본 트리거: {{join .Builtin " · "}} · replica_lag와 cpu는 변수가 필요 없습니다</p>
+    </fieldset>
+    {{if .CanEdit}}<div class="row-form"><button type="submit" class="btn primary">저장</button><span class="t-bad small" data-err hidden></span></div>
+    {{else}}<p class="muted small">{{.P.Env}}에서 operator 이상만 바꿀 수 있습니다.</p>{{end}}
+  </form>
+</main>
+{{end}}{{end}}

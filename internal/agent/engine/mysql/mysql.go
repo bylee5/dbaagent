@@ -244,6 +244,9 @@ func loadClient(path string) (mycnf.Client, error) {
 	return c, nil
 }
 
+// OpenDB connects as dba_agent (diagnostic captures).
+func (e *Engine) OpenDB() (*sql.DB, error) { return e.open() }
+
 // open connects as dba_agent with the agent's account file.
 func (e *Engine) open() (*sql.DB, error) {
 	c, err := loadClient(e.Paths.Secrets)

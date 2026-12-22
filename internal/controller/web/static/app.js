@@ -1274,3 +1274,70 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+// ---------- 진단 (docs/diag.md 9) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var cap = $('form[data-diag-capture]');
+  if (cap) {
+    cap.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var err = $('[data-err]', cap), btn = $('button[type=submit]', cap);
+      var body = { hostname: cap.elements.hostname.value, engine: cap.elements.engine.value, note: cap.elements.note.value.trim() };
+      if (cap.elements.run_time_sec.value) body.run_time_sec = parseInt(cap.elements.run_time_sec.value, 10);
+      btn.disabled = true; showErr(err, '');
+      api('POST', '/v1/diag/captures', body).then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+        .catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+    });
+  }
+  $$('[data-diag-delete]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.dataset.diagDelete, host = b.dataset.host;
+      var typed = prompt('수집 ' + id + '의 묶음을 지웁니다. 기록은 30일 남습니다.\n확인하려면 서버 이름(' + host + ')을 입력하세요.');
+      if (typed === null) return;
+      if (typed.trim() !== host) { alert('서버 이름이 맞지 않습니다'); return; }
+      b.disabled = true;
+      api('DELETE', '/v1/diag/captures/' + encodeURIComponent(id)).then(function () { location.reload(); })
+        .catch(function (x) { alert(x.message); b.disabled = false; });
+    });
+  });
+  var pol = $('form[data-diag-policy]');
+  if (pol) {
+    // a preset picked in the name box of a new row fills the rest of the row
+    pol.addEventListener('input', function (ev) {
+      var el = ev.target;
+      if (el.name !== 't_name' || el.defaultValue) return;
+      var o = $$('#diag-presets option', pol).filter(function (x) { return x.value === el.value; })[0];
+      if (!o) return;
+      var tr = el.closest('tr'), g = function (n) { return $('[name=' + n + ']', tr); };
+      g('t_source').value = o.dataset.source;
+      g('t_var').value = o.dataset['var'];
+      g('t_op').value = o.dataset.op;
+      g('t_value').value = o.dataset.value;
+      g('t_cycles').value = o.dataset.cycles;
+      g('t_delta').checked = 'delta' in o.dataset;
+    });
+    pol.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var err = $('[data-err]', pol), btn = $('button[type=submit]', pol), f = pol.elements;
+      var num = function (n) { return parseInt(f[n].value, 10); };
+      var p = { enabled: f.enabled.checked, interval_sec: num('interval_sec'), run_time_sec: num('run_time_sec'),
+        cooldown_sec: num('cooldown_sec'), max_per_hour: num('max_per_hour'), keep_days: num('keep_days'),
+        notify: f.notify.value, options: { lsof: f.lsof.checked, pmap: f.pmap.checked }, triggers: [] };
+      $$('tr[data-trigger]', pol).forEach(function (tr) {
+        var g = function (n) { return $('[name=' + n + ']', tr); };
+        var name = g('t_name').value.trim();
+        if (!name) return;
+        var t = { name: name, source: g('t_source').value, op: g('t_op').value, value: parseFloat(g('t_value').value || '0'),
+          cycles: parseInt(g('t_cycles').value || '1', 10) };
+        var v = g('t_var').value.trim();
+        if (v) t['var'] = v;
+        if (g('t_delta').checked) t.delta = true;
+        p.triggers.push(t);
+      });
+      btn.disabled = true; showErr(err, '');
+      api('PUT', '/v1/diag/policies/' + encodeURIComponent(pol.dataset.diagPolicy) + '?engine=' + encodeURIComponent(pol.dataset.engine), p)
+        .then(function () { location.href = '/diag?tab=policy&host=' + encodeURIComponent(pol.dataset.diagPolicy); })
+        .catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+    });
+  }
+});

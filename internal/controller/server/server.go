@@ -48,6 +48,7 @@ type Server struct {
 	web          webState
 	pitr         pitrCache
 	autoSeen     autoState // automatic upgrade windows already looked at
+	diag         diagState // diagnostic captures (diag_store.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.

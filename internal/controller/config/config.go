@@ -88,6 +88,14 @@ type Config struct {
 	// Datadog is where datadog-agent sends data; its API key is in the vault
 	// (dbactl datadog key set, docs/package-view.md 2.2).
 	Datadog DatadogConfig `yaml:"datadog"`
+	// Diag bounds the diagnostic bundles kept in the metadata database (docs/diag.md 6.2).
+	Diag DiagConfig `yaml:"diag"`
+}
+
+// DiagConfig bounds diagnostic captures.
+type DiagConfig struct {
+	// MaxTotalGiB is the most bundle bytes kept; past it the oldest bundles go (default 20).
+	MaxTotalGiB int `yaml:"max_total_gib"`
 }
 
 var datadogSite = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
@@ -189,6 +197,7 @@ func Default() Config {
 		Web:               WebConfig{SessionMax: Duration(12 * time.Hour)},
 		Maintenance:       MaintenanceConfig{Default: change.DefaultWindow},
 		Datadog:           DatadogConfig{Site: "datadoghq.com"},
+		Diag:              DiagConfig{MaxTotalGiB: 20},
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -239,6 +248,8 @@ func (c Config) Validate() error {
 		return errors.New("master_key_file is required")
 	case c.OfflineAfter <= 0 || c.MonitorInterval <= 0:
 		return errors.New("offline_after and monitor_interval must be positive")
+	case c.Diag.MaxTotalGiB < 1 || c.Diag.MaxTotalGiB > 10000:
+		return errors.New("diag.max_total_gib must be 1..10000")
 	case c.SchedulerInterval <= 0:
 		return errors.New("scheduler_interval must be positive")
 	case c.Store.Type != "mysql" && c.Store.Type != "memory":

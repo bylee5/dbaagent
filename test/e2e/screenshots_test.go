@@ -51,6 +51,7 @@ func TestScreenshots(t *testing.T) {
 	}
 
 	type shot struct{ name, path, title string }
+	myDiag, mgDiag := diagShotID(t, e, "db-prod-01"), diagShotID(t, e, "db-prod-02")
 	pages := []shot{
 		{"servers", "/servers", "서버"},
 		{"servers-problems", "/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job", "서버 · 문제 있는 서버"},
@@ -81,6 +82,16 @@ func TestScreenshots(t *testing.T) {
 		{"restore", "/restore?backup=20261210T180000Z-a1", "DB복구 · DB백업 골라 둠"},
 		{"storage", "/storage", "스토리지"},
 		{"storage-new", "/storage?new=1", "스토리지 · S3 저장소 추가"},
+		{"diag", "/diag?host=db-prod-01", "진단 · 수집 목록"},
+		{"diag-policies", "/diag?tab=policy", "진단 · 정책"},
+		{"diag-policy", "/diag/policy?host=db-prod-01&engine=mysql", "진단 · 정책 수정"},
+		{"diag-summary", "/diag/" + myDiag, "진단 · MySQL 요약"},
+		{"diag-processlist", "/diag/" + myDiag + "?tab=processlist&page=2", "진단 · processlist"},
+		{"diag-status", "/diag/" + myDiag + "?tab=status", "진단 · status 그래프"},
+		{"diag-innodb", "/diag/" + myDiag + "?tab=innodb", "진단 · InnoDB"},
+		{"diag-search", "/diag/" + myDiag + "?tab=search&q=Threads_running&context=1", "진단 · 검색"},
+		{"diag-mongo", "/diag/" + mgDiag + "?tab=serverstatus", "진단 · MongoDB serverStatus 그래프"},
+		{"diag-currentop", "/diag/" + mgDiag + "?tab=currentop", "진단 · currentOp"},
 	}
 	type role struct{ user, label string }
 	roles := []role{{"alice", "admin (모든 env)"}, {"vic", "dev operator · prod viewer"}}
@@ -186,6 +197,25 @@ func TestScreenshots(t *testing.T) {
 					chromedp.Click(chromedp.CSS(`button[data-next]`)),
 					chromedp.WaitVisible(chromedp.CSS(`#confirm-dialog`))) {
 					add(file, "수동 DB백업 · prod 확인 창 · "+theme)
+				}
+				// the 진단 scripts: a policy saved, then a capture started
+				file = "diag-policy-saved-" + theme + ".jpg"
+				if shoot(ctx, file, "/diag/policy?host=db-stg-01&engine=mysql",
+					chromedp.Click(chromedp.CSS(`input[name=enabled]`)),
+					// a preset picked in the first blank row fills its variable and values
+					chromedp.SendKeys(chromedp.CSS(`tr[data-trigger]:nth-child(5) input[name=t_name]`), "row_lock_waits"),
+					chromedp.WaitVisible(chromedp.JSPath(`[...document.querySelectorAll('input[name=t_var]')].filter(e => e.value === 'Innodb_row_lock_current_waits')`)),
+					chromedp.Click(chromedp.CSS(`form[data-diag-policy] button[type=submit]`)),
+					chromedp.WaitVisible(chromedp.CSS(`a[aria-current=page][href^="/diag?tab=policy"]`)),
+					chromedp.WaitVisible(`//*[contains(text(), "Innodb_row_lock_current_waits")]`)) {
+					add(file, "진단 · 정책 저장 뒤 목록 · "+theme)
+				}
+				file = "diag-capture-job-" + theme + ".jpg"
+				if shoot(ctx, file, "/diag?host=db-stg-01",
+					chromedp.SendKeys(chromedp.CSS(`form[data-diag-capture] input[name=note]`), "화면 시험"),
+					chromedp.Click(chromedp.CSS(`form[data-diag-capture] button[type=submit]`)),
+					chromedp.WaitVisible(chromedp.CSS(`[data-events]`))) {
+					add(file, "진단 · 지금 수집 → 실행 · "+theme)
 				}
 			}
 			cancel()
@@ -551,4 +581,5 @@ func seedScreens(t *testing.T, e *env) {
 	} {
 		must(st.AppendAudit(ctx, a))
 	}
+	seedDiag(t, e)
 }

@@ -608,3 +608,102 @@ func (c *Client) SetMaintenance(ctx context.Context, host, window string) (map[s
 	var out map[string]string
 	return out, c.do(ctx, http.MethodPut, "/v1/agents/"+url.PathEscape(host)+"/maintenance", api.MaintenanceRequest{Window: window}, &out)
 }
+
+// ---------- diagnostic capture (docs/diag.md 7.2) ----------
+
+// DiagFilter narrows ListDiagCaptures; From and To are RFC3339.
+type DiagFilter struct {
+	Env, Host, Engine, Trigger, Status, From, To string
+	Limit                                        int
+}
+
+func (c *Client) ListDiagCaptures(ctx context.Context, f DiagFilter) ([]api.DiagCapture, error) {
+	q := url.Values{}
+	for k, v := range map[string]string{"env": f.Env, "host": f.Host, "engine": f.Engine, "trigger": f.Trigger, "status": f.Status, "from": f.From, "to": f.To} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	if f.Limit > 0 {
+		q.Set("limit", strconv.Itoa(f.Limit))
+	}
+	var out []api.DiagCapture
+	return out, c.do(ctx, http.MethodGet, "/v1/diag/captures?"+q.Encode(), nil, &out)
+}
+
+func (c *Client) GetDiagCapture(ctx context.Context, id string) (api.DiagCapture, error) {
+	var out api.DiagCapture
+	return out, c.do(ctx, http.MethodGet, "/v1/diag/captures/"+url.PathEscape(id), nil, &out)
+}
+
+func (c *Client) CreateDiagCapture(ctx context.Context, req api.DiagCaptureRequest) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/diag/captures", req, &out)
+}
+
+func (c *Client) DeleteDiagCapture(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/diag/captures/"+url.PathEscape(id), nil, nil)
+}
+
+func (c *Client) SearchDiagCapture(ctx context.Context, id, pattern, file string, context int) ([]api.DiagSearchFile, error) {
+	q := url.Values{"q": {pattern}, "context": {strconv.Itoa(context)}}
+	if file != "" {
+		q.Set("file", file)
+	}
+	var out []api.DiagSearchFile
+	return out, c.do(ctx, http.MethodGet, "/v1/diag/captures/"+url.PathEscape(id)+"/search?"+q.Encode(), nil, &out)
+}
+
+// DiagFile writes a file of a capture (page > 0: that TS page) to w.
+func (c *Client) DiagFile(ctx context.Context, id, name string, page int, w io.Writer) error {
+	p := "/v1/diag/captures/" + url.PathEscape(id) + "/files/" + url.PathEscape(name)
+	if page > 0 {
+		p += "?page=" + strconv.Itoa(page)
+	}
+	return c.stream(ctx, p, w)
+}
+
+// DiagDownload writes the capture's tar.gz to w.
+func (c *Client) DiagDownload(ctx context.Context, id string, w io.Writer) error {
+	return c.stream(ctx, "/v1/diag/captures/"+url.PathEscape(id)+"/download", w)
+}
+
+func (c *Client) ListDiagPolicies(ctx context.Context, host string) ([]api.DiagPolicy, error) {
+	var out []api.DiagPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/diag/policies?host="+url.QueryEscape(host), nil, &out)
+}
+
+func (c *Client) GetDiagPolicy(ctx context.Context, host, engine string) (api.DiagPolicy, error) {
+	var out api.DiagPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/diag/policies/"+url.PathEscape(host)+"?engine="+url.QueryEscape(engine), nil, &out)
+}
+
+func (c *Client) PutDiagPolicy(ctx context.Context, p api.DiagPolicy) (api.DiagPolicy, error) {
+	var out api.DiagPolicy
+	return out, c.do(ctx, http.MethodPut, "/v1/diag/policies/"+url.PathEscape(p.Hostname)+"?engine="+url.QueryEscape(p.Engine), p, &out)
+}
+
+// stream copies a GET answer to w without the client's whole-request timeout.
+func (c *Client) stream(ctx context.Context, path string, w io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://dba-controller"+path, nil)
+	if err != nil {
+		return err
+	}
+	hc := *c.hc
+	hc.Timeout = 0
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var e api.ErrorResponse
+		if json.Unmarshal(data, &e) != nil || e.Error == "" {
+			e.Error = strings.TrimSpace(string(data))
+		}
+		return &Error{Status: resp.StatusCode, Message: e.Error}
+	}
+	_, err = io.Copy(w, resp.Body)
+	return err
+}

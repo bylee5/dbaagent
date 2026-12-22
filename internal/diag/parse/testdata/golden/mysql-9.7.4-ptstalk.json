@@ -1,0 +1,329 @@
+{
+  "df_pages": 10,
+  "diskstats_pages": 10,
+  "files": [
+    "df",
+    "disk-space",
+    "diskstats",
+    "innodbstatus1",
+    "innodbstatus2",
+    "interrupts",
+    "lsof",
+    "meminfo",
+    "mutex-status1",
+    "mutex-status2",
+    "mysqladmin",
+    "opentables1",
+    "opentables2",
+    "output",
+    "pmap",
+    "processlist",
+    "procstat",
+    "procvmstat",
+    "ps",
+    "sysctl",
+    "top",
+    "trigger-threads_running",
+    "variables",
+    "vmstat",
+    "vmstat-overall"
+  ],
+  "grep": [
+    {
+      "line": 80,
+      "text": "   Time: 7",
+      "match": false
+    },
+    {
+      "line": 81,
+      "text": "  State: updating",
+      "match": false
+    },
+    {
+      "line": 82,
+      "text": "   Info: UPDATE /* diag_lab waiter */ diag_lab.t SET v=2 WHERE id=1",
+      "match": true
+    },
+    {
+      "line": 83,
+      "text": "*************************** 10. row ***************************",
+      "match": false
+    },
+    {
+      "line": 84,
+      "text": "     Id: 28118",
+      "match": false
+    },
+    {
+      "line": 0,
+      "text": "--",
+      "match": false
+    },
+    {
+      "line": 198,
+      "text": "   Time: 8",
+      "match": false
+    },
+    {
+      "line": 199,
+      "text": "  State: updating",
+      "match": false
+    },
+    {
+      "line": 200,
+      "text": "   Info: UPDATE /* diag_lab waiter */ diag_lab.t SET v=2 WHERE id=1",
+      "match": true
+    },
+    {
+      "line": 201,
+      "text": "*************************** 10. row ***************************",
+      "match": false
+    },
+    {
+      "line": 202,
+      "text": "     Id: 28118",
+      "match": false
+    }
+  ],
+  "innodbstatus1": {
+    "columns": [
+      "Type",
+      "Name",
+      "Status"
+    ],
+    "status_head": [
+      "",
+      "=====================================",
+      "2026-12-21 23:03:58 132585812375104 INNODB MONITOR OUTPUT"
+    ],
+    "status_lines": 260
+  },
+  "interrupts_pages": 10,
+  "lsof": {
+    "total": 45,
+    "deleted": 4,
+    "by_type": [
+      {
+        "key": "file",
+        "n": 28
+      },
+      {
+        "key": "socket",
+        "n": 14
+      },
+      {
+        "key": "anon_inode",
+        "n": 2
+      },
+      {
+        "key": "device",
+        "n": 1
+      }
+    ],
+    "by_dir": [
+      {
+        "key": "/data/mysql/data/#innodb_temp",
+        "n": 10
+      },
+      {
+        "key": "/data/mysql/data",
+        "n": 5
+      },
+      {
+        "key": "/data/mysql/tmp",
+        "n": 4
+      },
+      {
+        "key": "/data/mysql/logs",
+        "n": 3
+      },
+      {
+        "key": "/data/mysql/binlog",
+        "n": 2
+      },
+      {
+        "key": "/data/mysql/data/#innodb_redo",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/diag_lab",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/shop",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/sys",
+        "n": 1
+      }
+    ]
+  },
+  "meminfo_pages": 10,
+  "mutex": [
+    {
+      "name": "rwlock: fil0fil.cc:3250",
+      "start": 120,
+      "end": 120,
+      "delta": 0
+    },
+    {
+      "name": "sum rwlock: buf0buf.cc:853",
+      "start": 20,
+      "end": 20,
+      "delta": 0
+    }
+  ],
+  "mysqladmin": {
+    "Questions_delta": [
+      null,
+      633,
+      773,
+      676,
+      741,
+      717,
+      743,
+      707,
+      757,
+      725
+    ],
+    "Threads_running": [
+      11,
+      11,
+      11,
+      12,
+      12,
+      12,
+      10,
+      12,
+      12,
+      12
+    ],
+    "preset_vars_missing": {},
+    "samples": 10,
+    "variables": 510
+  },
+  "processlist": {
+    "first_ts": "2026-12-21T23:03:59.013615874Z",
+    "last_ts": "2026-12-21T23:04:08.004610146Z",
+    "page1_first_rows": [
+      [
+        {
+          "name": "Id",
+          "value": "7"
+        },
+        {
+          "name": "User",
+          "value": "event_scheduler"
+        },
+        {
+          "name": "Host",
+          "value": "localhost"
+        },
+        {
+          "name": "db",
+          "value": "NULL"
+        },
+        {
+          "name": "Command",
+          "value": "Daemon"
+        },
+        {
+          "name": "Time",
+          "value": "3079"
+        },
+        {
+          "name": "State",
+          "value": "Waiting on empty queue"
+        },
+        {
+          "name": "Info",
+          "value": "NULL"
+        }
+      ],
+      [
+        {
+          "name": "Id",
+          "value": "27096"
+        },
+        {
+          "name": "User",
+          "value": "dba_agent"
+        },
+        {
+          "name": "Host",
+          "value": "localhost"
+        },
+        {
+          "name": "db",
+          "value": "NULL"
+        },
+        {
+          "name": "Command",
+          "value": "Query"
+        },
+        {
+          "name": "Time",
+          "value": "8"
+        },
+        {
+          "name": "State",
+          "value": "User sleep"
+        },
+        {
+          "name": "Info",
+          "value": "SELECT /* diag_lab sleeper 3 */ SLEEP(45)"
+        }
+      ],
+      [
+        {
+          "name": "Id",
+          "value": "27097"
+        },
+        {
+          "name": "User",
+          "value": "dba_agent"
+        },
+        {
+          "name": "Host",
+          "value": "localhost"
+        },
+        {
+          "name": "db",
+          "value": "NULL"
+        },
+        {
+          "name": "Command",
+          "value": "Query"
+        },
+        {
+          "name": "Time",
+          "value": "8"
+        },
+        {
+          "name": "State",
+          "value": "User sleep"
+        },
+        {
+          "name": "Info",
+          "value": "SELECT /* diag_lab sleeper 2 */ SLEEP(45)"
+        }
+      ]
+    ],
+    "pages": 10,
+    "rows_per_page": [
+      13,
+      13,
+      13,
+      11,
+      13,
+      11,
+      13,
+      13,
+      12,
+      12
+    ]
+  },
+  "procstat_pages": 10,
+  "procvmstat_pages": 10
+}

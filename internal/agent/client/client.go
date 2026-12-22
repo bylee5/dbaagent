@@ -541,6 +541,21 @@ func (c *Client) ConfPolicy(ctx context.Context) (api.ConfPolicy, error) {
 	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/conf-policy", nil, &out)
 }
 
+// DiagPolicy fetches this host's diag capture policy of an engine (docs/diag.md 4.4).
+func (c *Client) DiagPolicy(ctx context.Context, engine string) (api.DiagPolicy, error) {
+	var out api.DiagPolicy
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/diag-policy?engine="+url.QueryEscape(engine), nil, &out)
+}
+
+// PostDiagCapture reports a diag capture with its bundle (docs/diag.md 5.5).
+func (c *Client) PostDiagCapture(ctx context.Context, d api.DiagCapture) error {
+	body, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/diag-captures", body, nil)
+}
+
 // BackupPolicy fetches the backup policy that applies to this host (D5).
 func (c *Client) BackupPolicy(ctx context.Context, engine string) (api.BackupPolicy, error) {
 	var out api.BackupPolicy

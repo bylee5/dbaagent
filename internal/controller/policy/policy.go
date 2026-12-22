@@ -41,6 +41,8 @@ const (
 	JobConfBackup  = "conf_backup"  // a manual conf backup; created by POST /v1/conf/backups
 	JobConfDelete  = "conf_delete"  // local file copies; created by retention and DELETE /v1/conf/backups/{id}
 	JobConfRestore = "conf_restore" // write a file back from a copy; created by POST /v1/conf/restores
+	// diagnostic capture (docs/diag.md 5.6)
+	JobDiagCapture = "diag_capture" // collect DB and OS state now; changes nothing
 )
 
 var knownTypes = map[string]bool{
@@ -51,6 +53,7 @@ var knownTypes = map[string]bool{
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
+	JobDiagCapture: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -149,6 +152,9 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 			r.MinRole, r.NeedConfirm = api.RoleAdmin, true
 		}
 		return r, nil
+
+	case JobDiagCapture:
+		return Requirement{MinRole: api.RoleOperator, Reason: "collects diagnostics (changes nothing)"}, nil
 
 	case JobRestoreCleanup:
 		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "deletes old data directories"}, nil

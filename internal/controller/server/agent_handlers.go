@@ -37,6 +37,8 @@ func (s *Server) AgentHandler() http.Handler {
 	mux.Handle("GET /v1/agents/{id}/jobs/{job_id}/source/url", s.requireAgent(s.handleAgentSourceURL))
 	mux.Handle("POST /v1/agents/{id}/config-changes", s.requireAgent(s.handleAgentConfigChange))
 	mux.Handle("GET /v1/agents/{id}/conf-policy", s.requireAgent(s.handleAgentConfPolicy))
+	mux.Handle("GET /v1/agents/{id}/diag-policy", s.requireAgent(s.handleAgentDiagPolicy))
+	mux.Handle("POST /v1/agents/{id}/diag-captures", s.requireAgent(s.handleAgentDiagCapture))
 	return mux
 }
 

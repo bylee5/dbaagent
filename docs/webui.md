@@ -191,6 +191,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`는 새 API(7) |
 | `DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `POST /v1/restores/plan` | ✅ | DB백업 삭제, S3로 복사, DB복구 사전 확인([backup-redesign.md](backup-redesign.md) 8·10) |
 | `GET/PUT /v1/storages`, `DELETE /v1/storages/{name}`, `GET /v1/storages/usage` | ✅ | 스토리지 화면. 쓰기는 모든 env admin |
+| `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../view/{kind}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만들고, `POST /v1/jobs`의 `diag_capture`는 웹에서 막는다 |
 | `GET/PUT/DELETE /v1/backup-policies`, `GET .../effective` | ✅ | |
 | `GET/POST /v1/schedules`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용 |
 | `GET /v1/config/history`, `/show`, `/diff` | ✅ | |
@@ -401,6 +402,10 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 - 저장소 표: 기본 버킷, 이름 붙인 S3 저장소, 로컬. DB백업 수, 크기, 30일 추세(`storage_usage`), `접근 확인…`(서버를 골라 storage_check Job). admin은 `S3 저장소 추가`·수정·삭제.
 - 서버별 표: 백업정책의 저장 위치, 남은 DB백업, S3·로컬 크기, 마지막 DB백업.
 - 정리할 만한 것: 90일 넘은 수동 DB백업, 실패한 DB백업, 옛 데이터 디렉터리(큰 것부터).
+
+### 6.12 진단 (`/diag`, [diag.md](diag.md) 9)
+
+- 수집 목록(필터, 서버별 14일 막대, `지금 수집`), 상세(`/diag/{id}`: 요약·processlist·그래프·InnoDB·lock 대기·mutex·OS·파일·검색), 정책 목록·수정(`/diag/policy`: 트리거 이름·변수 칸은 추천 목록이 펼쳐지는 입력, 고르면 줄이 채워짐), 서버 상세 "진단" 카드. prod 수집 내용은 operator 이상만 본다.
 
 ## 7. 새로 필요한 API
 

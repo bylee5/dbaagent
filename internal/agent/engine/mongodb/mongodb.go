@@ -239,6 +239,12 @@ func connect(port int, user, pass string) (*mongo.Client, error) {
 	return mongo.Connect(o)
 }
 
+// AdminClient connects as dba_admin (diagnostic captures).
+func (e *Engine) AdminClient() (*mongo.Client, error) {
+	cl, _, err := e.admin()
+	return cl, err
+}
+
 // admin connects as dba_admin.
 func (e *Engine) admin() (*mongo.Client, serverConf, error) {
 	c, err := e.conf()

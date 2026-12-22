@@ -1,0 +1,113 @@
+{{define "title"}}진단{{end}}
+{{define "content"}}{{with .Data}}
+<div class="split">
+  <aside class="facets" aria-label="필터">
+    <form method="get" action="/diag" class="filter-form">
+      {{if eq .Tab "policy"}}<input type="hidden" name="tab" value="policy">{{end}}
+      <label class="field"><span class="fh">서버</span><select class="input sm-input" name="host">
+        <option value=""{{if eq .Host ""}} selected{{end}}>전체</option>
+        {{range .Hosts}}<option value="{{.Host}}"{{if .On}} selected{{end}}>{{.Host}} ({{.Env}})</option>{{end}}</select></label>
+      {{if ne .Tab "policy"}}
+      <label class="field"><span class="fh">env</span><select class="input sm-input" name="env">
+        <option value=""{{if eq .Env ""}} selected{{end}}>전체</option>
+        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option></select></label>
+      <label class="field"><span class="fh">엔진</span><select class="input sm-input" name="engine">
+        <option value=""{{if eq .Engine ""}} selected{{end}}>전체</option>
+        <option{{if eq .Engine "mysql"}} selected{{end}}>mysql</option><option{{if eq .Engine "mongodb"}} selected{{end}}>mongodb</option></select></label>
+      <label class="field"><span class="fh">트리거</span><select class="input sm-input" name="trigger">
+        <option value=""{{if eq .Trigger ""}} selected{{end}}>전체</option>
+        {{range .Triggers}}<option value="{{.}}"{{if eq . $.Data.Trigger}} selected{{end}}>{{if eq . "manual"}}수동{{else}}{{.}}{{end}}</option>{{end}}</select></label>
+      <label class="field"><span class="fh">기간</span><select class="input sm-input" name="period">
+        <option value="24h"{{if eq .Per "24h"}} selected{{end}}>최근 24시간</option>
+        <option value="7d"{{if eq .Per "7d"}} selected{{end}}>최근 7일</option>
+        <option value="14d"{{if eq .Per "14d"}} selected{{end}}>최근 14일</option>
+        <option value="all"{{if eq .Per "all"}} selected{{end}}>전체</option></select></label>
+      {{end}}
+      <button class="btn primary">찾기</button>
+      <p class="small"><a href="/diag{{if eq .Tab "policy"}}?tab=policy{{end}}">필터 지우기</a></p>
+    </form>
+  </aside>
+  <main class="main">
+    {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+    <div class="head-row with-tabs">
+      <h1>진단</h1>
+      <nav class="seg" aria-label="진단 보기"><a href="/diag{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if ne .Tab "policy"}} primary{{end}}"{{if ne .Tab "policy"}} aria-current="page"{{end}}>수집 목록</a><a href="/diag?tab=policy{{if .Host}}&host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>
+      <span class="muted small">트리거가 넘으면 agent가 상태를 몇십 초 모아 묶음으로 보냅니다 (RainGauge)</span>
+    </div>
+
+    {{if eq .Tab "policy"}}
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">상태</th><th scope="col">트리거</th><th scope="col">수집</th><th scope="col">제한</th><th scope="col">보존</th><th scope="col">바꾼 사람</th><th scope="col"></th></tr></thead>
+        <tbody>
+        {{range .Policies}}
+          <tr>
+            <th scope="row"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+            <td>{{.Engine}}</td>
+            <td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}{{if .Builtin}} <span class="muted small">설정 안 함</span>{{end}}</td>
+            <td class="small">{{.Triggers}}</td>
+            <td class="small nowrap">{{.RunTimeSec}}초 · {{.IntervalSec}}초 간격</td>
+            <td class="small nowrap">쉬는 시간 {{.CooldownSec}}초 · 시간당 {{.MaxPerHour}}건</td>
+            <td class="small nowrap">{{.KeepDays}}일</td>
+            <td class="small">{{if .UpdatedBy}}{{.UpdatedBy}} <span class="muted" title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td class="nowrap"><a href="{{.Edit}}" class="btn sm">{{if .CanEdit}}수정{{else}}보기{{end}}</a></td>
+          </tr>
+        {{else}}
+          <tr><td colspan="9" class="muted">DB 엔진이 있는 서버가 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+
+    {{if .CanCapture}}
+    <section class="card pad-card" aria-labelledby="cap-h">
+      <form class="row-form" data-diag-capture>
+        <h2 id="cap-h" class="card-h">지금 수집</h2>
+        <label class="inline-field"><span class="muted small">서버</span><select class="input sm-input" name="hostname">
+          {{range .CaptureHosts}}<option value="{{.Host}}"{{if .On}} selected{{end}}>{{.Host}} ({{.Env}})</option>{{end}}</select></label>
+        <label class="inline-field"><span class="muted small">엔진</span><select class="input sm-input" name="engine"><option{{if ne .Engine "mongodb"}} selected{{end}}>mysql</option><option{{if eq .Engine "mongodb"}} selected{{end}}>mongodb</option></select></label>
+        <label class="inline-field"><span class="muted small">시간(초)</span><input class="input sm-input" type="number" name="run_time_sec" min="5" max="300" placeholder="기본"></label>
+        <label class="inline-field"><span class="muted small">메모</span><input class="input sm-input" name="note" maxlength="200" autocomplete="off"></label>
+        <button type="submit" class="btn primary sm">수집 시작</button>
+        <span class="t-bad small" data-err hidden></span>
+      </form>
+    </section>
+    {{end}}
+
+    {{if .Days}}
+    <section class="card detail" aria-labelledby="tl-h">
+      <div class="head-row"><h2 id="tl-h">{{.Host}} · 최근 14일 수집</h2><span class="muted small">하루 최대 {{.DaysMax}}건</span></div>
+      <svg class="diag-days" viewBox="0 0 570 90" role="img" aria-label="{{.Host}} 일별 수집 수">
+        <line x1="0" y1="70" x2="570" y2="70" class="axis"/>
+        {{range .Days}}<rect x="{{.X}}" y="{{.Y}}" width="28" height="{{.H}}" class="bar"><title>{{.Detail}}</title></rect>
+        <text x="{{.X}}" y="86" class="lbl">{{.Label}}</text>{{if .Count}}<text x="{{.X}}" y="{{.Y}}" dy="-3" class="lbl">{{.Count}}</text>{{end}}{{end}}
+      </svg>
+    </section>
+    {{end}}
+
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">수집 ID</th><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">트리거</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col">걸린 시간</th><th scope="col">크기</th></tr></thead>
+        <tbody>
+        {{range .Rows}}
+          <tr>
+            <th scope="row"><a href="/diag/{{.ID}}" class="mono">{{.ID}}</a>{{if .Note}}<div class="muted small">{{.Note}}</div>{{end}}</th>
+            <td><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+            <td>{{.Engine}}</td>
+            <td class="small">{{if eq .Trigger "manual"}}<span class="chip">수동</span>{{else}}{{.TriggerText}}{{end}}</td>
+            <td>{{if eq .Status "ok"}}<span class="chip ok">완료</span>{{if .Stopped}} <span class="chip warn" title="일찍 멈춤">{{.Stopped}}</span>{{end}}{{else if eq .Status "deleted"}}<span class="chip off" title="{{.Message}}">지움</span>{{else}}<span class="chip bad" title="{{.Message}}">실패</span>{{end}}</td>
+            <td><span title="{{utc .StartedAt}}">{{when .StartedAt}}</span></td>
+            <td class="small">{{dur .StartedAt .FinishedAt}}</td>
+            <td>{{if .Size}}{{bytes .Size}}{{else}}<span class="muted">—</span>{{end}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="8" class="muted">조건에 맞는 수집이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+  </main>
+</div>
+{{end}}{{end}}

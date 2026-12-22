@@ -33,6 +33,9 @@ func (s *Server) prepareParams(ctx context.Context, jobType string, env api.Env,
 	if jobType == policy.JobRestore {
 		return s.prepareRestore(ctx, params)
 	}
+	if jobType == policy.JobDiagCapture {
+		return prepareDiagParams(params)
+	}
 	if jobType != policy.JobRestoreTest {
 		return params, nil
 	}

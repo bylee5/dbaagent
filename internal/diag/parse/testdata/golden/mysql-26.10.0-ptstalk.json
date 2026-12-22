@@ -1,0 +1,317 @@
+{
+  "df_pages": 10,
+  "diskstats_pages": 10,
+  "files": [
+    "df",
+    "disk-space",
+    "diskstats",
+    "innodbstatus1",
+    "innodbstatus2",
+    "interrupts",
+    "lsof",
+    "meminfo",
+    "mysqladmin",
+    "opentables1",
+    "opentables2",
+    "output",
+    "pmap",
+    "processlist",
+    "procstat",
+    "procvmstat",
+    "ps",
+    "sysctl",
+    "top",
+    "trigger-threads_running",
+    "variables",
+    "vmstat",
+    "vmstat-overall"
+  ],
+  "grep": [
+    {
+      "line": 80,
+      "text": "   Time: 7",
+      "match": false
+    },
+    {
+      "line": 81,
+      "text": "  State: updating",
+      "match": false
+    },
+    {
+      "line": 82,
+      "text": "   Info: UPDATE /* diag_lab waiter */ diag_lab.t SET v=2 WHERE id=1",
+      "match": true
+    },
+    {
+      "line": 83,
+      "text": "*************************** 10. row ***************************",
+      "match": false
+    },
+    {
+      "line": 84,
+      "text": "     Id: 6985",
+      "match": false
+    },
+    {
+      "line": 0,
+      "text": "--",
+      "match": false
+    },
+    {
+      "line": 189,
+      "text": "   Time: 8",
+      "match": false
+    },
+    {
+      "line": 190,
+      "text": "  State: updating",
+      "match": false
+    },
+    {
+      "line": 191,
+      "text": "   Info: UPDATE /* diag_lab waiter */ diag_lab.t SET v=2 WHERE id=1",
+      "match": true
+    },
+    {
+      "line": 192,
+      "text": "*************************** 10. row ***************************",
+      "match": false
+    },
+    {
+      "line": 193,
+      "text": "     Id: 6985",
+      "match": false
+    }
+  ],
+  "innodbstatus1": {
+    "columns": [
+      "Type",
+      "Name",
+      "Status"
+    ],
+    "status_head": [
+      "",
+      "=====================================",
+      "2026-12-21 23:04:18 133506204161600 INNODB MONITOR OUTPUT"
+    ],
+    "status_lines": 260
+  },
+  "interrupts_pages": 10,
+  "lsof": {
+    "total": 45,
+    "deleted": 4,
+    "by_type": [
+      {
+        "key": "file",
+        "n": 29
+      },
+      {
+        "key": "socket",
+        "n": 13
+      },
+      {
+        "key": "anon_inode",
+        "n": 2
+      },
+      {
+        "key": "device",
+        "n": 1
+      }
+    ],
+    "by_dir": [
+      {
+        "key": "/data/mysql/data/#innodb_temp",
+        "n": 10
+      },
+      {
+        "key": "/data/mysql/data",
+        "n": 5
+      },
+      {
+        "key": "/data/mysql/tmp",
+        "n": 4
+      },
+      {
+        "key": "/data/mysql/logs",
+        "n": 3
+      },
+      {
+        "key": "/data/mysql/binlog",
+        "n": 2
+      },
+      {
+        "key": "/data/mysql/data/#innodb_redo",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/diag_lab",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/majortest",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/shop",
+        "n": 1
+      },
+      {
+        "key": "/data/mysql/data/sys",
+        "n": 1
+      }
+    ]
+  },
+  "meminfo_pages": 10,
+  "mysqladmin": {
+    "Questions_delta": [
+      null,
+      736,
+      641,
+      725,
+      685,
+      729,
+      665,
+      707,
+      697,
+      703
+    ],
+    "Threads_running": [
+      13,
+      10,
+      10,
+      10,
+      10,
+      10,
+      10,
+      12,
+      12,
+      10
+    ],
+    "preset_vars_missing": {},
+    "samples": 10,
+    "variables": 513
+  },
+  "processlist": {
+    "first_ts": "2026-12-21T23:04:20.009724272Z",
+    "last_ts": "2026-12-21T23:04:29.005571397Z",
+    "page1_first_rows": [
+      [
+        {
+          "name": "Id",
+          "value": "7"
+        },
+        {
+          "name": "User",
+          "value": "event_scheduler"
+        },
+        {
+          "name": "Host",
+          "value": "localhost"
+        },
+        {
+          "name": "db",
+          "value": "NULL"
+        },
+        {
+          "name": "Command",
+          "value": "Daemon"
+        },
+        {
+          "name": "Time",
+          "value": "401068"
+        },
+        {
+          "name": "State",
+          "value": "Waiting on empty queue"
+        },
+        {
+          "name": "Info",
+          "value": "NULL"
+        }
+      ],
+      [
+        {
+          "name": "Id",
+          "value": "5887"
+        },
+        {
+          "name": "User",
+          "value": "dba_agent"
+        },
+        {
+          "name": "Host",
+          "value": "localhost"
+        },
+        {
+          "name": "db",
+          "value": "NULL"
+        },
+        {
+          "name": "Command",
+          "value": "Query"
+        },
+        {
+          "name": "Time",
+          "value": "8"
+        },
+        {
+          "name": "State",
+          "value": "User sleep"
+        },
+        {
+          "name": "Info",
+          "value": "SELECT /* diag_lab sleeper 2 */ SLEEP(45)"
+        }
+      ],
+      [
+        {
+          "name": "Id",
+          "value": "5888"
+        },
+        {
+          "name": "User",
+          "value": "dba_agent"
+        },
+        {
+          "name": "Host",
+          "value": "localhost"
+        },
+        {
+          "name": "db",
+          "value": "NULL"
+        },
+        {
+          "name": "Command",
+          "value": "Query"
+        },
+        {
+          "name": "Time",
+          "value": "8"
+        },
+        {
+          "name": "State",
+          "value": "User sleep"
+        },
+        {
+          "name": "Info",
+          "value": "SELECT /* diag_lab sleeper 5 */ SLEEP(45)"
+        }
+      ]
+    ],
+    "pages": 10,
+    "rows_per_page": [
+      12,
+      12,
+      12,
+      12,
+      11,
+      12,
+      11,
+      13,
+      13,
+      10
+    ]
+  },
+  "procstat_pages": 10,
+  "procvmstat_pages": 10
+}

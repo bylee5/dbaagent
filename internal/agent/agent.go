@@ -18,6 +18,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
 	"github.com/bylee5/dbaagent/internal/agent/configwatch"
+	"github.com/bylee5/dbaagent/internal/agent/diag"
 	"github.com/bylee5/dbaagent/internal/agent/engine"
 	mongoeng "github.com/bylee5/dbaagent/internal/agent/engine/mongodb"
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
@@ -122,6 +123,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	var ship *mysqleng.Shipper
 	var oplogShip *mongoeng.Shipper
 	var scheds []*backupScheduler
+	var diagRuns []func(context.Context) // diag policy fetches and trigger watchers
 	for _, b := range loadLastBackups(cfg.StateDir) {
 		m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
 	}
@@ -284,6 +286,34 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		runner.Register("upgrade_check", mj)
 		runner.Register("mongodb_fcv", mongoeng.FCV{Engine: mg})
 
+		// diagnostic captures (docs/diag.md): bundles go to the controller through their outbox
+		diagDir := filepath.Join(cfg.StateDir, "outbox-diag")
+		diagBox, err := newOutbox(diagDir, func(d api.DiagCapture) string { return d.ID }, c.PostDiagCapture, log)
+		if err != nil {
+			return err
+		}
+		capt := &diag.Capturer{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Log: log, Done: m.DiagCaptured,
+			Report: func(d api.DiagCapture) { diagBox.Record(d); pruneDiagBox(diagDir, log) }}
+		ready := func(eng string, managed func() bool) func() bool {
+			return func() bool { return managed() && !stopped.Has(eng) }
+		}
+		diagEngines := map[string]*diag.Engine{
+			api.EngineMySQL: {Name: api.EngineMySQL, Process: "mysqld", Ready: ready(api.EngineMySQL, my.Managed),
+				Connect: diag.MySQL{Open: my.OpenDB}.Connect},
+			api.EngineMongoDB: {Name: api.EngineMongoDB, Process: "mongod", Ready: ready(api.EngineMongoDB, mg.Managed),
+				Connect: diag.Mongo{Open: mg.AdminClient}.Connect},
+		}
+		diagPolicies := map[string]*diag.Policy{}
+		for _, eng := range []string{api.EngineMySQL, api.EngineMongoDB} {
+			pol := &diag.Policy{Default: api.DefaultDiagPolicy(cfg.Env, cfg.Hostname, eng), File: diag.PolicyFile(cfg.StateDir, eng),
+				Fetch: func(ctx context.Context) (api.DiagPolicy, error) { return c.DiagPolicy(ctx, eng) }, Log: log}
+			diagPolicies[eng] = pol
+			w := &diag.Watcher{Engine: diagEngines[eng], Policy: pol, Cap: capt, Up: m.DiagTriggerUp, Log: log}
+			diagRuns = append(diagRuns, pol.Loop, w.Run)
+		}
+		diagRuns = append(diagRuns, func(ctx context.Context) { diagBox.loop(ctx, time.Minute) })
+		runner.Register("diag_capture", diag.Job{Cap: capt, Engines: diagEngines, Policies: diagPolicies})
+
 		// the jobs that hold the instance and may change its configuration file
 		runner.Register("install", install)
 		runner.Register("update", update)
@@ -365,6 +395,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	for _, sc := range scheds {
 		wg.Add(1)
 		go func() { defer wg.Done(); sc.loop(ctx) }()
+	}
+	for _, run := range diagRuns {
+		wg.Add(1)
+		go func() { defer wg.Done(); run(ctx) }()
 	}
 	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
 	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()

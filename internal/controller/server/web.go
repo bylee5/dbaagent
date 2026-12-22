@@ -69,6 +69,17 @@ var webScheduleTypes = func() map[string]bool {
 // under /api/ is 404: secrets, vault, roles, tokens, compat writes, retention, web accounts.
 var webAPI = []string{
 	"GET /v1/whoami",
+	"GET /v1/diag/captures",
+	"POST /v1/diag/captures",
+	"GET /v1/diag/captures/{id}",
+	"DELETE /v1/diag/captures/{id}",
+	"GET /v1/diag/captures/{id}/files/{name}",
+	"GET /v1/diag/captures/{id}/view/{kind}",
+	"GET /v1/diag/captures/{id}/search",
+	"GET /v1/diag/captures/{id}/download",
+	"GET /v1/diag/policies",
+	"GET /v1/diag/policies/{host}",
+	"PUT /v1/diag/policies/{host}",
 	"GET /v1/agents",
 	"GET /v1/jobs",
 	"GET /v1/jobs/{id}",

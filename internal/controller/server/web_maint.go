@@ -29,6 +29,7 @@ type maintView struct {
 	Scheduled   int
 	Backups     []*backupCard
 	Conf        *confCard
+	Diag        *diagCard
 }
 
 type pendingRow struct {
@@ -181,6 +182,7 @@ func (s *Server) maintCard(r *http.Request, a api.Agent, canOperate bool, errs *
 	v.Backups = s.backupCardsOf(r, a, v.Info, errs)
 	if len(v.Backups) > 0 { // conf backup covers the engines' files for now
 		v.Conf = s.confCardOf(r, a, errs)
+		v.Diag = s.diagCardOf(r, a, errs)
 	}
 	return v
 }
