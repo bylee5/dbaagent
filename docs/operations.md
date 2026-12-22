@@ -1,6 +1,6 @@
-# 운영 점검 (restore_test · 장애 시 동작 · 키 DB복구 연습 · 설정 이력 · 웹 UI)
+# 운영 절차 (restore_test · 장애 시 동작 · 키 복원 연습 · 파일백업 · 웹 UI)
 
-M5·M6에서 정한 정기 점검 절차다. 명령은 controller 서버에서 운영자 계정으로 실행한다(`sudo -iu <운영자> dbactl ...`). 설계 근거는 DESIGN 8(검증), 8.1(RTO), 3.1.2(통신 장애), 3.5.5(보관소)에 있다.
+정기 점검과 자주 하는 운영 작업의 절차다. 명령은 controller 서버에서 운영자 계정으로 실행한다(`sudo -iu <운영자> dbactl ...`). 설계 근거는 DESIGN 8(검증), 8.1(RTO), 3.1.2(통신 장애), 3.5.5(보관소)에 있다.
 
 ## 1. restore_test와 RTO 측정
 
@@ -63,20 +63,20 @@ RTO 목표는 DESIGN 8.1 표를 따른다(DB백업의 원본 데이터 크기 �
 | **Job 실행 중 agent 재시작** | 그 Job은 `FAILED: agent restarted while the job was in <단계>`로 보고된다(agent_update만 이어서 실행). in-place DB복구가 중간에 끊겼다면 기존 데이터는 `*.before-restore-<시각>`에 남아 있다 | `dbactl job get <id>` |
 | **S3 장애** | DB백업은 실패로 기록되고 Slack 경고가 간다. binlog/oplog 업로드는 재시도하고, 15분 넘게 밀리면 `DBAPITRLagHigh` | `dbactl backup list --status failed` |
 | **Slack 장애** | 알림은 큐(1000건)에 쌓여 3회 재시도 뒤 버려진다. controller 동작에는 영향이 없다 | controller 로그 |
-| **master key·CA 분실** | controller가 기동을 거부한다. 새 CA를 만들지 않는다. 3절 순서로 키 DB백업에서 복원한다 | `journalctl -u dba-controller` |
-| **controller 중단 중 설정 변경** | agent는 설정 사본을 계속 S3에 남긴다. 변경 보고는 outbox(`outbox-config/`)에 쌓였다가 돌아오면 전달되고, 그때 diff와 Slack이 나간다 | `dbactl conf history` |
+| **master key·CA 분실** | controller가 기동을 거부한다. 새 CA를 만들지 않는다. 3절 순서로 키 백업에서 복원한다 | `journalctl -u dba-controller` |
+| **controller 중단 중 설정 파일 변경** | agent는 파일백업 사본을 정책의 저장 위치에 계속 남긴다. 변경 보고는 outbox(`outbox-config/`)에 쌓였다가 돌아오면 전달되고, 그때 diff와 Slack이 나간다 | `dbactl conf history` |
 
 controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 실제 rpm 환경에서 확인한다. 정책 DB백업과 binlog 업로드가 이어지는지, controller가 돌아온 뒤 기록이 전달되는지, 실행 중인 Job이 agent 재시작에서 어떻게 보고되는지를 본다.
 
-## 3. master key DB복구 연습 (분기 1회)
+## 3. master key 복원 연습 (분기 1회)
 
-키 DB백업(`dbactl vault export`)이 없거나 오래되었거나 passphrase를 아무도 모르면, controller를 잃었을 때 **모든 escrow 비밀번호를 풀 수 없다.** 그래서 정기적으로 확인한다.
+키 백업(`dbactl vault export --out <파일>`)이 없거나 오래되었거나 passphrase를 아무도 모르면, controller를 잃었을 때 **모든 escrow 비밀번호를 풀 수 없다.** 그래서 정기적으로 확인한다.
 
 ### 운영 영향 없는 점검 (분기 1회)
 
 1. passphrase를 나눠 가진 두 사람이 모인다.
-2. S3의 `controller-keys/`에서 최신 키 DB백업을 controller 서버의 임시 디렉터리로 받는다.
-3. 다른 디렉터리에 풀어 현재 파일과 같은지 비교한다. 같으면 그 DB백업으로 지금 controller를 되살릴 수 있다.
+2. S3의 `controller-keys/`에서 최신 키 백업을 controller 서버의 임시 디렉터리로 받는다.
+3. 다른 디렉터리에 풀어 현재 파일과 같은지 비교한다. 같으면 그 키 백업으로 지금 controller를 되살릴 수 있다.
 
    ```bash
    d=$(mktemp -d)
@@ -94,7 +94,7 @@ controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 �
 
 실제로 controller를 새로 만드는 절차는 `docs/deploy-controller.md` 10절이다. `test/linux/run.sh ops`(`ops.sh keys`)가 같은 절차를 자동으로 돌린다.
 
-- 키 DB백업을 만든다.
+- 키 백업을 만든다.
 - master key, CA, 메타DB 접속 파일을 모두 없앤다.
 - 복원 전에 기동하면 아무것도 만들지 않고 멈추는지 본다.
 - 틀린 passphrase를 거부하는지 본다.
@@ -106,7 +106,7 @@ controller 중단 시나리오는 `test/linux/run.sh ops`(`ops.sh failure`)가 �
 
 ## 4. 파일백업 (웹 메뉴 "파일백업", `/config`)
 
-**서버별 파일백업 정책이 켜져 있어야** 자동 사본이 남는다. 새 서버는 기본 꺼짐이고, 0018 마이그레이션 전부터 엔진이 있던 서버는 켜짐으로 옮겨졌다.
+설계는 [conf-backup-redesign.md](conf-backup-redesign.md), DESIGN 8.2. **서버별 파일백업 정책이 켜져 있어야** 자동 사본이 남는다. 새 서버는 기본 꺼짐이고, 0018 마이그레이션 전부터 엔진이 있던 서버는 켜짐으로 옮겨졌다.
 
 ```bash
 dbactl conf policy show                                   # 서버별 정책
@@ -127,7 +127,7 @@ dbactl conf restore db-dev-03 --key <사본 키> --wait                       # 
 dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01 --wait   # 쓰고 서비스 재시작 (prod admin)
 ```
 
-**저장 위치**(conf-backup-redesign 14.4): 기본은 S3(agent 버킷)다. `--storage`로 이름 붙은 S3 저장소, `--location local`이면 서버 디스크(`/backup/conf` 아래)에만, `both`면 둘 다 남긴다. 로컬에는 파일마다 `--local-keep`개(기본 10)만 두고 나머지는 controller가 `conf_delete` 실행으로 지운다. 로컬만 두면 서버를 잃을 때 사본도 잃으니 prod는 `both`를 권한다. 위치를 바꾸면 그 파일의 이력이 새 위치에서 다시 시작한다.
+**저장 위치**(conf-backup-redesign 14.4): 기본은 S3(agent 버킷)다. `--storage`로 이름 붙은 S3 저장소, `--location local`이면 서버 디스크(`/backup/conf` 아래)에만, `both`면 둘 다 남긴다. 로컬에는 파일마다 `--local-keep`개(기본 10)만 두고, `--local-max-mb`를 주면 디렉터리 합계가 그 아래가 되게 오래된 자동 사본부터 지운다(파일마다 최신 사본과 수동·DB백업 사본은 남기고, 그래도 넘으면 Slack 경고). 지우는 것은 controller 보존 작업이 만드는 `conf_delete` Job이다. 로컬만 두면 서버를 잃을 때 사본도 잃으니 prod는 `both`를 권한다. 위치를 바꾸면 그 파일의 이력이 새 위치에서 다시 시작한다.
 
 **파일 복원**(14.5): `dbactl conf history`의 키나 파일백업 화면 이력 줄의 `복원…`(또는 비교 아래 `사본으로 복원…`)으로 한다. 가린 값(`***`)은 지금 파일의 같은 키 값으로 채우므로, 그 사이 비밀 옵션을 지운 파일에는 복원할 수 없다(거부 메시지에 키가 나온다. 그때는 손으로 맞춘다). 쓰기 전에 검사하고 지금 파일을 "복원 전: <키>" 수동 파일백업으로 남기므로, 되돌릴 때는 그 사본으로 다시 복원한다. `--restart`가 서비스를 띄우지 못하면 agent가 이전 파일로 되돌리고 다시 시작한다. 엔진 재시작은 즉시이므로 유지관리 시간에 하거나 파일만 쓰고 server-edit로 재시작한다.
 
@@ -138,7 +138,7 @@ dbactl conf files --host db-prod-01      # 이 서버에서 보관 중인 파일
 dbactl conf history --host db-prod-01 --path /etc/mysqld-exporter/my.cnf     # 엔진 파일이 아니면 --path
 ```
 
-켜져 있으면 agent가 엔진 설정 파일을 정책 주기(기본 5분)마다 비교해, 바뀌면 사본을 S3 `backups/<env>/<host>/<engine>/config/<파일>/`에 남기고 controller에 알린다(DESIGN 8.2). 이름에 `password`가 들어간 옵션의 값은 `***`로 가린 뒤 올린다(엔진 파일 기준. 그 밖의 파일은 `conf/<패키지>/<경로>/`에 남고, 기본으로 `password`·`secret`·`token`·`api_key`와 정책의 추가 키를 가린다). 비밀번호만 바뀐 것은 변경으로 치지 않는다.
+켜져 있으면 agent가 대상 파일을 정책 주기(`--every`, 기본 5분)마다 비교해, 바뀌면 사본을 저장 위치에 남기고 controller에 알린다. S3에서는 엔진 파일이 `backups/<env>/<host>/<engine>/config/<파일>/`, 그 밖의 파일은 `conf/<패키지>/<경로>/` 아래다. 비밀 값은 `***`로 가린 뒤 올린다: 엔진 파일은 이름에 `password`가 든 옵션, 그 밖의 파일은 패키지별 키(기본 `password`·`secret`·`token`·`api_key`)와 정책의 추가 키. 비밀 값만 바뀐 것은 변경으로 치지 않는다.
 
 ```bash
 dbactl conf history --host db-prod-01 --engine mysql   # 옛 이름 config도 된다
@@ -155,9 +155,9 @@ dbactl conf show --host db-prod-01 --engine mysql --backup <backup_id>        # 
 
 - **누가 바꿨나:** `BY`가 Job id면 그 Job(install·update·restore·restore_test)이 바꾼 것이다. `hand`는 Job 밖에서 바뀐 것, 즉 **수동 변경**이다. Slack은 **수동 변경만** 알린다(정책 `notify`, 기본 prod warning·그 밖 info). Job 변경을 포함해 모두 감사 로그 `config.changed`에 옵션 diff와 함께 남는다.
 - **DB복구할 때:** DB백업을 다른 서버에 DB복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 같은 서버의 파일은 `conf restore`로 되돌릴 수 있다. 다른 서버에 옮기는 복원은 없으니 이 사본을 보고 손으로 맞춘다.
-- **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 설정 이력을 남기지 않는다.
-- **보존:** 사본은 400일 보관한다. 파일마다 가장 최근 사본과 보존 중인 DB백업이 가리키는 사본은 지우지 않는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle(400일)이 지우지 않게 한다.
-- **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, exporter 설정, keyFile. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이도 보지 않는다.
+- **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 저장 위치가 `local`일 때만 사본을 남긴다.
+- **보존:** controller 보존 작업이 자동 사본을 `--keep-days`(기본 400일)가 지나면 지운다. 파일마다 최근 `--keep-min`개(기본 10), 보존 중인 DB백업이 가리키는 사본, 지우지 않은 수동 파일백업은 남는다. 파일별 규칙(`conf policy file`)이 서버 값을 덮는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle이 하나뿐인 사본을 지우지 않게 한다.
+- **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, keyFile 같은 비밀 파일. `/etc/` 아래 일반 파일은 `--extra-path`로 넣을 수 있다. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이는 보지 않는다.
 
 ## 5. 웹 UI
 
@@ -204,8 +204,8 @@ dbactl web user disable alice               # 퇴사·휴직. enable로 되돌�
 
 - 처음 로그인하면 새 비밀번호(비어 있지만 않으면 된다. ID 그대로도 된다)를 정하고, OTP 앱에 QR을 등록한다. QR을 찍을 수 없으면 화면의 Base32 문자열을 입력한다. 휴대폰을 쓸 수 없는 곳에서는 하드웨어 TOTP 토큰이나 PC용 OTP 프로그램을 쓴다.
 - `reset`·`disable`은 그 사람의 웹 세션을 바로 끊는다. 역할이 모두 없어진 계정은 다음 요청에서 세션이 끊긴다. 역할을 바꾸면 다음 요청부터 바뀐 역할로 동작한다.
-- 비밀번호와 OTP를 합쳐 5번 틀리면 15분 동안 잠긴다. prod 역할이 있는 계정이 잠기면 Slack Warning이 온다. 본인이 아니라면 그 IP를 감사 로그에서 확인한다. 기다리지 않고 풀려면 `reset`을 쓴다.
-- 30분 동안 아무것도 하지 않으면 로그아웃된다. 화면 자동 갱신은 시간을 늘리지 않는다. 로그인 뒤 12시간이 지나도 로그아웃된다.
+- 비밀번호나 OTP가 틀려도 계정을 잠그지 않는다. 실패는 감사 로그(`web.login_failed`)에 남고, 같은 IP의 로그인 시도는 1분에 10회로 제한된다. 본인이 아닌 시도가 보이면 그 IP를 감사 로그에서 확인한다.
+- 로그인 뒤 `session_max`(기본 12시간)가 지나면 로그아웃된다. 유휴 로그아웃은 기본으로 없고, `session_idle`을 주면 그 시간 동안 요청이 없을 때 로그아웃된다.
 
 ### 감사 로그
 
@@ -213,7 +213,7 @@ dbactl web user disable alice               # 퇴사·휴직. enable로 되돌�
 
 ```bash
 dbactl audit list --actor alice --since -24h
-dbactl audit list --action web.login_failed --since -7d
+dbactl audit list --action web.login_failed --since -168h   # -duration은 h·m·s 단위(-7d는 안 됨)
 dbactl audit list --env prod --action job.create --limit 200
 dbactl audit list --before <id>            # 더 오래된 쪽으로 넘기기
 ```
@@ -307,7 +307,7 @@ dbactl rollout cancel <id>                         # 끝나지 않은 서버를 
 - 유지관리 시간에 건 롤아웃은 서버마다 자기 시간에 시작한다. env 순서는 그대로 지켜지므로, dev가 끝나지 않으면 stg는 그날 시간을 놓쳐 만료될 수 있고, 만료도 실패로 보아 나머지를 멈춘다.
 - 끝나지 않은 변경이 있는 서버, 권한이 없는 서버, 할 일이 없거나 막힌 서버는 빠지고 이유가 남는다.
 - 엔진 설치·삭제·중지는 롤아웃으로 하지 않는다. 서버 수정에서 한 대씩 한다.
-- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 웹의 `새 Job`은 backup·restore·restore_test만 만든다. 반복 업데이트는 예약(백업정책)으로 한다.
+- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 옛 `새 Job` 화면(`/jobs/new`)은 없어졌다. 수동 DB백업은 `/backups/new`, DB복구·restore_test는 `/restore`에서 만든다(옛 주소는 그리로 넘긴다). 반복 업데이트는 예약(백업정책)으로 한다.
 - 감사: `rollout.create`, `rollout.cancel`, `rollout.succeeded`·`rollout.failed`(실패면 알림), 서버마다 `change.create`.
 
 ### datadog-agent
@@ -323,6 +323,22 @@ dbactl datadog status                                  # 키가 있는지(값은
 - site는 controller.yaml `datadog.site`(기본 `datadoghq.com`).
 - 설치·시작 뒤 `datadog-agent health`가 2분 안에 통과해야 성공이다. `unhealthy forwarder`면 키가 틀렸거나 Datadog에 닿지 않는 것이다(`journalctl -u datadog-agent`에 403).
 - MySQL·MongoDB 수집 설정(`conf.d`)은 관리하지 않는다.
+
+### 진단 수집 (웹 메뉴 "진단", `/diag`)
+
+설계와 파일 읽는 법은 [diag.md](diag.md)(분석 순서는 9.6). 정책은 서버·엔진별이고 기본 꺼짐이다. 꺼져 있어도 수동 수집은 된다.
+
+```bash
+dbactl diag policy set db-prod-01 --engine mysql --enable                       # 내장 기본 트리거로 감시 (operator)
+dbactl diag policy set db-prod-01 --engine mysql --trigger 'qps:status:Questions/s>20000x3'
+dbactl diag capture db-prod-01 --engine mysql --run-time 30 --note "느려짐 신고"   # 지금 수집 (Job)
+dbactl diag list --host db-prod-01 --since 24h
+dbactl diag search <capture-id> '<쿼리 일부>'
+dbactl diag download <capture-id>
+```
+
+- prod 수집의 내용(파일·그래프·검색·내려받기)은 operator 이상만 보고, 처음 열 때 감사 `diag.view`가 남는다. 삭제는 prod admin.
+- 묶음은 controller 메타DB에 있고 `keep_days`(기본 14일)와 전체 상한 `diag.max_total_gib`(기본 20GiB)로 지워진다.
 
 ### 화면 확인 (개발·배포 전)
 

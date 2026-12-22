@@ -12,9 +12,10 @@ dbactl로 하던 조회와 Job 생성을 브라우저에서도 할 수 있게 �
 
 | 하는 것 | 하지 않는 것 (dbactl로만) |
 |---|---|
-| agent·인벤토리, Job, DB백업·PITR 범위, 설정 이력·diff, 백업정책·예약, 감사 로그 조회 | 비밀 조회(`secret get`), vault `rekey`·`export` |
-| Job 생성: install·update·backup·restore·restore_test·agent_update, Job 취소, 여러 서버 업데이트 예약 | 역할 부여(`role set`), 웹 계정 관리(`web user`) |
-| 백업정책 추가·수정·삭제, 예약 만들기·켜기·끄기 | agent 등록 토큰 발급, 호환표(`pkg compat`) 수정, 보존 주기 수동 실행 |
+| agent·인벤토리, 실행(Job), DB백업·PITR 범위, 파일백업 이력·diff, 백업정책·예약, 스토리지, 진단, 감사 로그 조회 | 비밀 조회(`secret get`), vault `rekey`·`export` |
+| 서버 수정(change)·패키지 롤아웃, 권장 버전, 서버의 유지관리 시간·자동 마이너 업그레이드 | 역할 부여(`role set`), 웹 계정 관리(`web user`) |
+| 수동 DB백업, DB복구·DB복구 시험, DB백업 삭제·S3 복사, 수동 파일백업·파일 복원, 진단 수집, 실행 취소 | agent 등록 토큰 발급, 호환표(`pkg compat`) 수정, 보존 주기 수동 실행(`retention run`) |
+| 백업정책·파일백업 정책·진단 정책 바꾸기, 예약 만들기·켜기·끄기, S3 저장소 추가·수정·삭제 | Datadog API 키(`datadog key set`), env의 자동 업그레이드 기본값(`auto-upgrade env`) |
 | 로그인(ID·비밀번호 + TOTP), 내 비밀번호 변경, OTP 등록 | |
 
 dbactl만 할 수 있는 동작은 사고가 났을 때 피해가 크거나 자주 쓰지 않는 것이다. 필요해지면 하나씩 웹에 연다.
@@ -55,7 +56,7 @@ agent  ────mTLS────────▶ controller  agent API (기존
 | SPA(React 등) + JSON API | 화면 상호작용이 풍부하다 | npm·번들러가 필요하다. 폐쇄망 빌드 환경과 의존성 관리 부담이 크다 |
 
 - 페이지는 서버가 HTML로 만든다. 템플릿은 `internal/controller/web/templates/`에 두고 embed한다.
-- JS는 아래 일만 한다. 모두 `static/app.js` 한 파일(목표 800줄 이하)에 둔다.
+- JS는 아래 일만 한다. 모두 `static/app.js` 한 파일에 둔다(CSS는 `static/app.css`).
   - 실행 중인 Job의 진행률·로그 갱신(polling, 10장)
   - 목록 자동 새로고침
   - `confirm` 입력 창
@@ -182,39 +183,45 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 5.1 웹에 여는 API (allowlist)
 
+목록은 `internal/controller/server/web.go`의 `webAPI`다. 웹에서는 `/api` 뒤에 붙인다(`/api/v1/agents`).
+
 | 경로 | 웹 | 비고 |
 |---|---|---|
 | `GET /v1/whoami`, `GET /v1/agents` | ✅ | agent 목록에 인벤토리가 들어 있다 |
-| `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>` 추가(7) |
-| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup과 조회 전용 `pkg_versions`(버전 목록)만 허용. 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장) |
+| `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>`(7) |
+| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup·upgrade_check·mongodb_fcv와 조회 전용 `pkg_versions`(버전 목록)만 허용(`webJobTypes`). 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장). 진단 수집·파일백업은 아래 각자의 API로만 만든다 |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
-| `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`는 새 API(7) |
+| `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
+| `GET/POST /v1/rollouts`, `GET /v1/rollouts/{id}`, `POST /v1/rollouts/{id}/cancel` | ✅ | 롤아웃([package-view.md](package-view.md) 6장). `dry_run` 계획은 viewer도 된다 |
+| `GET/PUT /v1/agents/{host}/maintenance`, `GET /v1/agents/{host}/versions`, `PUT /v1/agents/{host}/auto-upgrade`, `GET /v1/auto-upgrade` | ✅ | 서버 유지관리([server-maintenance.md](server-maintenance.md)) |
+| `GET/PUT /v1/recommendations`, `DELETE /v1/recommendations/{program}/{repo}` | ✅ | 권장 버전. 쓰기는 모든 env admin |
+| `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`(7) |
 | `DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `POST /v1/restores/plan` | ✅ | DB백업 삭제, S3로 복사, DB복구 사전 확인([backup-redesign.md](backup-redesign.md) 8·10) |
 | `GET/PUT /v1/storages`, `DELETE /v1/storages/{name}`, `GET /v1/storages/usage` | ✅ | 스토리지 화면. 쓰기는 모든 env admin |
-| `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../view/{kind}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만들고, `POST /v1/jobs`의 `diag_capture`는 웹에서 막는다 |
 | `GET/PUT/DELETE /v1/backup-policies`, `GET .../effective` | ✅ | |
-| `GET/POST /v1/schedules`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용 |
-| `GET /v1/config/history`, `/show`, `/diff` | ✅ | |
-| `GET /v1/audit` | ✅ | 새 API(7) |
-| `GET /v1/compat` | ✅ | 조회만. 새 Job 화면이 버전 목록에 호환 여부를 표시할 때 쓴다 |
-| `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel`, `PUT /v1/agents/{host}/maintenance` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
-| `GET /v1/agents/{host}/maintenance`, `GET /v1/agents/{host}/versions`, `PUT /v1/agents/{host}/auto-upgrade`, `GET /v1/auto-upgrade` | ✅ | 서버 유지관리([server-maintenance.md](server-maintenance.md)) |
-| `GET/PUT /v1/recommendations`, `DELETE /v1/recommendations/{program}/{repo}` | ✅ | 권장 버전. 쓰기는 모든 env admin |
+| `GET/POST /v1/schedules`, `GET /v1/schedules/{key}`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용(`pkg_versions`는 뺀다) |
+| `GET /v1/config/history`, `/show`, `/diff` | ✅ | 파일백업 이력·비교 |
+| `GET/PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET /v1/conf/files`, `GET/POST /v1/conf/backups`, `GET/DELETE /v1/conf/backups/{id}` | ✅ | 파일백업 정책·수동 파일백업([conf-backup-redesign.md](conf-backup-redesign.md)) |
+| `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../view/{kind}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
+| `GET /v1/audit` | ✅ | (7) |
+| `GET /v1/compat` | ✅ | 조회만 |
+| `POST /v1/conf/restores` | ❌ | 목록에 없다. 6.5의 `사본으로 복원…`이 이 경로를 부르므로 지금은 웹에서 404가 난다. dbactl `conf restore`는 된다 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
-| `GET/POST /v1/rollouts`, `GET /v1/rollouts/{id}`, `POST /v1/rollouts/{id}/cancel` | ✅ | 롤아웃([package-view.md](package-view.md) 6장). `dry_run` 계획은 viewer도 된다 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
 | `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |
-| `POST /v1/vault/*`, `PUT /v1/roles`, `POST /v1/tokens` | ❌ | |
-| `PUT/DELETE /v1/compat`, `POST /v1/retention/run` | ❌ | |
+| `POST /v1/vault/rekey`, `POST /v1/vault/export`, `PUT /v1/roles`, `POST /v1/tokens`, `/v1/web/users…` | ❌ | |
+| `PUT /v1/compat`, `DELETE /v1/compat/{pkg}/{series}`, `POST /v1/retention/run` | ❌ | |
 
 ### 5.2 역할별 화면
 
 | | viewer | operator | admin |
 |---|---|---|---|
-| 모든 조회 화면 | ✅ | ✅ | ✅ |
-| 수동 DB백업, DB복구, Job 취소 | — | ✅ (3.6 규칙) | ✅ |
-| prod `restore in-place`, prod → 비prod DB복구 | — | — | ✅ |
-| 정책·예약 변경 | — | ✅ | ✅ |
+| 모든 조회 화면, 변경·롤아웃 계획 보기(`dry_run`) | ✅ | ✅ | ✅ |
+| 수동 DB백업, DB복구, 실행 취소 | — | ✅ (3.6 규칙) | ✅ |
+| 패키지 변경(서버 수정·롤아웃), 유지관리 시간 | — | ✅ (prod는 확인 입력) | ✅ |
+| 정책·예약 변경 | — | ✅ (prod에서 끄는 것은 admin) | ✅ |
+| prod `restore in-place`, prod → 비prod DB복구, prod 메이저 업그레이드·파일 복원, 자동 DB백업 삭제 | — | — | ✅ |
+| 엔진 삭제, 권장 버전, S3 저장소 쓰기 | — | — | ✅ (엔진 삭제는 그 env, 나머지는 모든 env의 admin) |
 
 - 역할은 env별로 다르다(DESIGN 3.3). 화면은 **그 행의 env에서 가진 역할**로 버튼을 보이거나 숨긴다. 예를 들어 dev operator·prod viewer인 사용자에게는 dev 서버에만 `DB백업 실행`이 보인다.
 - 권한이 없는 env의 행은 목록에 나오지 않는다. 기존 API가 이미 그렇게 거른다.
@@ -235,7 +242,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 공통 레이아웃
 
-- **상단**: 탭(서버, 패키지, 변경, Job, DB백업, 파일, 백업정책, 감사 로그), 실행 중인 Job 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
+- **상단**: 탭(서버, 패키지, DB백업, DB복구, 스토리지, 파일백업, 백업정책, 진단, 감사 로그. `web_pages.go`의 `webNav`), 실행 중인 실행 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
 - **목록 화면**(서버, 실행이력, DB백업, 파일백업, 감사 로그): 왼쪽에 필터를 두고, 항목마다 개수를 보여 준다. 필터 값은 URL 쿼리에 담는다. 그래서 링크로 공유할 수 있고, 서버가 걸러서 렌더링한다.
 - **시각**: Asia/Seoul로 보여 준다. 마우스를 올리면 UTC를 함께 보여 준다.
 - **버전**: 버전은 어디서나 고정폭 글꼴의 칩으로 보여 준다(`8.4.13`, 바뀌는 버전은 칩 하나에 `0.17.2 → 0.21.0`). 글 속의 버전(필터, 묶기 제목, 안내 카드, Job 설명)도 칩으로 바꾼다. 선택 상자(`<select>`) 안의 버전만 글자다.
@@ -261,7 +268,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 - **설치 가능 열**: 점선 테두리 칩(`node_exporter`, 버전은 툴팁)이다. 설치 가능 칩은 그 서버에 맞는 도구·exporter 가운데 설치되지 않았지만 저장소에 있는 것이다. node_exporter는 모든 서버, 엔진의 exporter와 도구는 그 엔진이 있는 서버가 대상이다. agent가 인벤토리 `available`로 보낸다(조회 주기는 업데이트 칩과 같은 6시간). 열 고르기로 숨길 수 있다.
 - **밀도**: 본문 12.5px, 줄 간격 1.35, 표 칸 여백 4px 8px. 서버 수십 대를 한 화면에서 본다.
 - **데이터**: 모두 `GET /v1/agents`(heartbeat·인벤토리)와 `/v1/backups`, `/v1/jobs?state=RUNNING`에서 온다. 필터 개수는 controller 메모리에서 센다. 서버 수백 대 규모에서는 새 테이블이 필요 없다.
-- **업데이트 대상 판단(agent 기능 추가)**: 지금은 저장소의 버전 목록을 보려면 그 서버에 `pkg_versions` Job을 띄워야 한다(`dbactl pkg versions`). 업데이트 칩을 위해 Job을 반복해서 만들지는 않는다. 대신 agent가 인벤토리를 보낼 때, 설치된 엔진·agent·도구·exporter 패키지의 저장소 최신 EVR을 함께 보내게 한다. 조회 방식은 `pkg_versions`와 같이 조회 전용 reposdir을 쓰고, 6시간마다 한 번 조회한다. 조회에 실패하면 이전 값을 두고 30분 뒤 다시 묻는다. 결과는 인벤토리 `packages[].latest`로 오고, 카드에 "mysql → 8.4.5", 칩에 `mysql 8.4.4 → 8.4.5`처럼 나온다.
+- **업데이트 대상 판단**: 업데이트 칩을 위해 `pkg_versions` Job을 반복해서 만들지 않는다. agent가 인벤토리를 보낼 때 설치된 엔진·agent·도구·exporter 패키지의 저장소 최신 EVR(`packages[].latest`)과 저장소의 모든 빌드(`versions`, [server-maintenance.md](server-maintenance.md) 5)를 함께 보낸다. 조회 방식은 `pkg_versions`와 같이 조회 전용 reposdir을 쓰고, 6시간마다 한 번 조회한다. 조회에 실패하면 이전 값을 두고 30분 뒤 다시 묻는다. 칩에는 `mysql 8.4.4 → 8.4.5`처럼 나온다.
 - **2차로 미룬 것**: agent가 없는 EC2 호스트 비율. controller 역할에 `ec2:DescribeInstances`가 필요해서 1차에는 넣지 않는다.
 
 ### 6.2 실행이력 (옛 Job 메뉴)
@@ -280,7 +287,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 6.3 수동 DB백업 (`/backups/new`, 옛 새 Job 화면)
 
-새 Job 화면은 없앴다(v0.5.30). Job은 기능 화면에서 만들어지고, Job 메뉴는 목록·상세·취소만 한다.
+새 Job 화면은 없앴다(v0.5.30). Job은 기능 화면에서 만들어지고, 실행이력은 목록·상세·취소만 한다.
 
 | 하던 일 | 지금 |
 |---|---|
@@ -342,11 +349,12 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 - **DB백업**(기본): 서버별 백업정책 표([backup-redesign.md](backup-redesign.md) 7): 엔진이 있는 서버마다(한 서버에 엔진이 둘이면 두 행) 자동 DB백업(켬·끔, 도구, 실행, 보존)과 PITR(켬·끔, 보관 일수)을 보여 준다. 설정한 적 없는 서버는 둘 다 꺼짐이다. env 기본 행은 없다.
   - 설정 폼에서 **cron 식 아래에 다음 실행 시각 3개**를 미리 보여 준다.
-  - 물리 DB백업과 전체+증분은 XtraBackup 패키지가 준비될 때까지 고를 수 없다.
+  - 물리 DB백업(XtraBackup)과 전체+증분은 MySQL만 고를 수 있다. 서버에 `percona-xtrabackup-84`가 없으면 목록에 `(도구 설치 필요)`가 붙고, 켜서 저장하면 거부된다(서버 수정으로 먼저 설치).
+  - 저장 위치(S3·로컬 디렉터리·로컬 + S3), S3 저장소, 로컬 경로, 로컬에 남길 전체 DB백업 수, 로컬 용량 상한(GB)도 같은 폼에서 정한다([backup-redesign.md](backup-redesign.md)).
   - prod에서 자동 DB백업이나 PITR을 끄는 것(설정 지우기 포함)은 admin만 할 수 있다.
   - 서버 상세의 DB백업 카드(엔진마다)에서도 설정으로 갈 수 있다.
 - **파일백업**(`tab=file`): 서버마다 켬·끔, 주기, 보존(일·최소 개수), 알림, 대상(빼는 패키지·뺀 파일·따로 정한 파일·추가 경로 수). 설정한 적 없는 서버는 꺼짐(기본값)으로 보인다. 여러 서버를 골라 바꿀 항목만 한 번에 적용한다(`-`는 그대로). 빼는 패키지·추가 경로(`/etc/` 아래, 한 줄에 하나)·추가로 가릴 키도 같은 폼에서 바꾼다. text 파일을 추가하면 가리지 않는다고 경고한다. prod를 끄거나 패키지를 빼는 것은 admin만.
-  - **저장 위치**(conf-backup-redesign 14.4): 표의 `위치` 열, 폼의 저장 위치(S3·로컬·로컬 + S3)·S3 저장소(기본 버킷 또는 이름 붙은 저장소)·로컬 경로·로컬 보존 개수. 위치를 바꾸면 파일마다 새 위치에서 이력을 다시 시작한다고 안내하고, 로컬만 고르면 한 번 더 확인한다.
+  - **저장 위치**(conf-backup-redesign 14.4): 표의 `위치` 열, 폼의 저장 위치(S3·로컬·로컬 + S3)·S3 저장소(기본 버킷 또는 이름 붙은 저장소)·로컬 경로·로컬 보존 개수(파일마다)·로컬 용량 상한(서버마다 MB). 위치를 바꾸면 파일마다 새 위치에서 이력을 다시 시작한다고 안내하고, 로컬만 고르면 한 번 더 확인한다.
   - **파일별 정책**(`tab=file&edit=<host>`, 서버 행의 `파일별…`): 그 서버에서 agent가 보고한 파일(사본이 없는 것도)을 패키지 순서로 보인다. 파일마다 **백업 체크**, 직접 수정 알림(서버 설정·끔·info·warning), 보존 일수, 파일마다 최소 개수를 정한다. 비워 두면 서버 정책을 따른다. 패키지를 통째로 뺀 파일은 체크를 바꿀 수 없다. prod에서 파일을 빼려면 admin이다(conf-backup-redesign 5.5).
 - **예약**(`tab=schedules`, DESIGN 5.3): 이름, env, Job, 실행, 동시 실행 수·실패 시 동작, 다음 실행, 마지막 결과, 켜기·끄기.
   - 예약 이름을 누르면 run 목록과 각 run의 Job을 볼 수 있다.
@@ -409,6 +417,8 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ## 7. 새로 필요한 API
 
+M7에서 운영자 API에 더한 것이다.
+
 | 경로 | 내용 |
 |---|---|
 | `GET /v1/audit?actor=&action=&target=&env=&since=&until=&before=<id>&limit=` | 감사 로그 조회. 최신순, 커서 방식 페이지. store에 `ListAudit`를 추가하고 `audit_log(ts)` 인덱스를 확인한다. dbactl에도 `audit list`를 추가한다 |
@@ -444,7 +454,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 | CSRF | `SameSite=Strict` 쿠키를 쓴다. 상태를 바꾸는 요청(GET 이외)은 세션별 CSRF 토큰 헤더(`X-CSRF-Token`)와 `Origin` 헤더를 확인한다 |
 | XSS | `html/template` 자동 이스케이프를 쓰고, `innerHTML`을 쓰지 않는다. CSP는 `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'`. 인라인 스크립트·스타일은 쓰지 않는다. 시안의 인라인 스타일은 구현할 때 CSS 파일로 옮긴다 |
 | 클릭재킹 | `frame-ancestors 'none'`, `X-Frame-Options: DENY` |
-| 세션 탈취 | `HttpOnly`·`Secure` 쿠키, 짧은 유휴 만료, 비밀번호 변경 시 모든 세션 끊기 |
+| 세션 탈취 | `HttpOnly`·`Secure` 쿠키, 최대 수명 12시간(`session_idle`을 주면 유휴 만료도), 비밀번호 변경 시 모든 세션 끊기 |
 | 무차별 대입 | IP별 속도 제한(1분 10회), TOTP, argon2id. 계정 잠금은 하지 않는다 |
 | 정보 노출 | 비밀 조회 API를 열지 않는다. 설정 diff는 agent가 가린 값만 받는다. 오류 응답에 내부 경로나 SQL을 넣지 않는다 |
 | 로그 | 요청 로그에 쿠키, 비밀번호, TOTP 코드를 남기지 않는다 |
@@ -457,11 +467,12 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 
   | 대상 | 주기 |
   |---|---|
-  | 실행 중인 Job 상세 | 2초 |
-  | Job 목록, 서버 목록 | 10초 |
+  | 실행 중인 실행 상세(새 로그만) | 2초 |
+  | 진행 중인 배포(`/changes/{id}`)·롤아웃(`/rollouts/{id}`) | 3초 |
+  | 실행이력, 배포 목록, 서버 목록 | 10초 |
   | 그 밖의 화면 | 수동 새로고침 |
-- 탭이 보이지 않으면(`document.hidden`) polling을 멈춘다.
-- polling 요청은 유휴 만료 시간을 늘리지 않는다(4.5). 그래서 화면을 켜 두고 자리를 비우면 30분 뒤에 로그아웃된다.
+- 탭이 보이지 않거나(`document.hidden`) 확인 창이 열려 있거나 목록에서 서버를 고르고 있으면 갱신하지 않는다.
+- polling 요청은 유휴 만료 시간을 늘리지 않는다(4.5, `X-Background: 1`). 그래서 `session_idle`을 주었으면 화면을 켜 두고 자리를 비워도 그 시간 뒤에 로그아웃된다.
 
 ## 11. 테스트
 
@@ -494,8 +505,8 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 | MongoDB | 8.3.16 → 8.3.17 | 엔진 업데이트 |
 | dba-agent | 1.0.0 → 1.0.1 | agent 업데이트 |
 | mongosh | 2.14.0 → 2.14.3 | 도구 업데이트 |
-| mysqld_exporter | 0.17.2 → 0.21.0 | 칩만 표시. 업데이트는 `dbactl job create --type exporter_update` |
-| node_exporter | 없음 → 1.9.1 | 설치 가능 열에만 표시. 설치는 `dbactl job create --type exporter_install` |
+| mysqld_exporter | 0.17.2 → 0.21.0 | exporter 업데이트(서버 수정 또는 패키지 화면) |
+| node_exporter | 없음 → 1.9.1 | 설치 가능 열에 표시. 설치는 서버 수정 또는 패키지 화면 |
 
 - 처음 `up`은 20~30분 걸린다. 끝나면 웹 주소와 alice의 임시 비밀번호(`alice`)를 출력한다. 처음 로그인하면 비밀번호를 바꾸고 OTP 앱에 QR을 등록한다.
 - `info`, `status`, `stop`·`start`(데이터 유지), `reset-login`(임시 비밀번호 다시 받기, OTP 지움), `shell <ctl|db1|db2|db3>`, `down`(모두 지움)을 쓴다.
@@ -505,12 +516,7 @@ AL2023 systemd 컨테이너에 controller, 서명 yum 저장소, DB 서버 세 �
 
 ## 12. 작업 순서 (M7, 4주)
 
-| 주 | 작업 |
-|---|---|
-| 1주 | `requireOperator` 분리(3.3), `web_users`·`web_sessions` 마이그레이션, argon2id·TOTP·세션, `dbactl web user`, 로그인·OTP 등록·비밀번호 변경 화면, web 리스너·TLS·보안 헤더 |
-| 2주 | 공통 레이아웃과 `app.js`, 서버·Job(polling)·DB백업·설정 이력 화면, `GET /v1/jobs/{id}?after`, `GET /v1/pitr` |
-| 3주 | 서버 화면의 필터·검색식·묶기·저장된 보기·여러 대 선택(예약 생성), CSV, 테마 두 가지, agent 인벤토리에 저장소 최신 EVR 추가 |
-| 4주 | 새 Job·확인 창, 정책·예약 화면, `GET /v1/audit`·감사 로그 화면, 권한 표 테스트, e2e, 스크린샷 갤러리(테마별), `docs/operations.md`(계정 관리·인증서)와 DESIGN 갱신 |
+M7(인증·세션 → 공통 레이아웃과 조회 화면 → 서버 화면 필터·테마 → Job 생성·정책·감사 로그·테스트)은 끝났다. 그 뒤 화면은 각 설계 문서(server-edit, package-view, server-maintenance, backup-redesign, conf-backup-redesign, diag)에서 더했다.
 
 ## 13. 개발 전에 정할 것
 

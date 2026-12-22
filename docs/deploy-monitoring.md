@@ -44,8 +44,8 @@ deploy/monitoring/
 | controller | 8443/tcp | 모니터링 EC2 | 이 서버의 dba-agent → controller |
 | 모든 DB 서버, controller, 모니터링 EC2 | 9900/tcp | 모니터링 EC2 | dba-agent `/metrics` |
 | 모든 DB 서버, controller, 모니터링 EC2 | 9100/tcp | 모니터링 EC2 | node_exporter |
-| MySQL 서버 | 9104/tcp | 모니터링 EC2 | mysqld_exporter (M3에서 설치) |
-| MongoDB 서버 | 9216/tcp | 모니터링 EC2 | mongodb_exporter (M4에서 설치) |
+| MySQL 서버 | 9104/tcp | 모니터링 EC2 | mysqld_exporter |
+| MongoDB 서버 | 9216/tcp | 모니터링 EC2 | mongodb_exporter |
 | 모니터링 EC2 | 3000/tcp | DBA 접속 대역 | Grafana |
 | 모니터링 EC2 | 22/tcp | 운영자 대역 | SSH. Prometheus(9090)·Alertmanager(9093) 화면은 SSH 터널로 본다 |
 
@@ -157,7 +157,7 @@ systemctl enable --now grafana-server
 ```
 
 - `http://<모니터링 EC2>:3000`에 `admin`/`admin`으로 들어가서 비밀번호를 바로 바꾼다.
-- 대시보드는 `DBA` 폴더의 `DBA fleet`이다. 화면에서 고친 내용은 저장되지 않는다(`allowUiUpdates: false`). 바꿀 때는 JSON을 이 저장소에서 고치고 다시 복사한다. Grafana가 30초 안에 다시 읽는다.
+- 대시보드는 `DBA` 폴더의 `DBA fleet`이다. 화면에서 고친 내용은 저장되지 않는다(`allowUiUpdates: false`). 바꿀 때는 JSON을 이 저장소에서 고치고 다시 복사한다. Grafana가 파일을 주기적으로(기본 10초) 다시 읽는다.
 
 ## 6. 이 서버에 dba-agent와 node_exporter
 
@@ -197,7 +197,7 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 
 ## 8. 알림 규칙
 
-`/etc/prometheus/rules/dba.yml` (DESIGN 9.3). 등급은 `env="prod"`이면 critical, 그 외 warning이다.
+`/etc/prometheus/rules/dba.yml` (DESIGN 9.3). 등급은 `env="prod"`이면 critical, 그 외 warning이다(표에 warning이라고 적은 것은 env와 관계없이 warning).
 
 | 알림 | 조건 | 지속 |
 |---|---|---|
@@ -209,10 +209,16 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 | DBAAgentCertExpiring | agent 인증서가 14일 안에 만료 (자동 갱신 실패) | 1시간 |
 | DBAExporterDown | 설치된 exporter 수집 실패 | 5분 |
 | DBADiskUsageHigh | 파일시스템 사용률 85% 초과 | 10분 |
+| DBABackupMissing | 마지막 성공 DB백업이 26시간보다 오래됨 | 즉시 |
+| DBABackupNever | binlog·oplog는 수집되는데 성공한 DB백업 기록이 없음 | 26시간 |
+| DBAPITRLagHigh | binlog·oplog 업로드가 15분 넘게 밀림 | 5분 |
+| DBARestoreRTOExceeded | DB복구 시험이 RTO 목표보다 오래 걸림 (warning) | 즉시 |
+| DBARestoreTestStale | DB복구 시험이 8일 넘게 성공하지 않음 (warning) | 즉시 |
+| DBAConfigCheckStale | 설정 파일 확인이 30분 넘게 멈춤 (warning) | 즉시 |
 
-- agent가 down이면 같은 호스트의 exporter down 알림은 억제한다(alertmanager.yml `inhibit_rules`).
+- agent가 down이면 같은 호스트의 exporter down 알림을, controller가 down이면 http_sd 실패 알림을 억제한다(alertmanager.yml `inhibit_rules`).
+- controller 알림(`DBAController*`)은 env 라벨이 없어 `slack-prod`로 간다.
 - agent 오프라인(heartbeat 없음)은 controller도 Slack으로 바로 알린다(DESIGN 9.6). 두 경로가 겹치는 것은 의도한 것이다. controller가 죽으면 controller 알림이 끊기기 때문이다.
-- DB백업·PITR 알림은 M3에서 agent 지표와 함께 추가한다(파일 끝의 주석).
 - 규칙을 고치면 단위 테스트를 같이 고친다: `cd deploy/monitoring/tests && promtool test rules dba_test.yml`.
 - 서버에 반영: 파일을 복사하고 `promtool check rules /etc/prometheus/rules/dba.yml && systemctl reload prometheus`.
 
@@ -220,7 +226,7 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 
 | 대상 | 방법 |
 |---|---|
-| dba-agent, node_exporter | controller에서 `agent_update`, `exporter_update` Job (DESIGN 6.6, 5.1) |
+| dba-agent, node_exporter | controller에서 서버 수정·롤아웃(`dbactl change`, `dbactl rollout`, 웹 패키지 화면). `docs/deploy-controller.md` 11장 |
 | prometheus, alertmanager, grafana | 이 서버에서 `dnf update <패키지>` 후 `systemctl restart <서비스>` (패키지는 실행 중인 서비스를 재시작하지 않는다) |
 | 설정 (`deploy/monitoring/`) | 파일 복사 후 `systemctl reload prometheus` / `systemctl reload alertmanager`. Grafana 대시보드는 자동으로 다시 읽음 |
 

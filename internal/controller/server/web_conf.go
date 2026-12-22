@@ -94,7 +94,7 @@ func confNotifyKo(n string) string {
 	return "기본"
 }
 
-// confWhereText says where a policy's copies go (docs/conf-backup-redesign.md 14.4).
+// confWhereText says where a policy's copies go (docs/conf-backup-redesign.md 8).
 func confWhereText(p api.ConfPolicy) string {
 	s3 := "S3 기본 버킷"
 	if p.Storage != "" {

@@ -8,14 +8,14 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 |---|---|---|
 | dba-controller (agent API, scheduler, CA, vault, Slack 알림) | `dba-controller` (저장소 `dba-controller1`) | systemd `dba-controller.service` |
 | dbactl (운영자 CLI) | 같은 rpm | 이 서버에서만 쓴다. 로컬 unix socket으로만 controller에 붙는다 |
-| 메타DB MySQL 8.4 | `mysql84` | 같은 EC2 |
+| 메타DB MySQL 8.4 | `mysql` (저장소 `mysql84`) | 같은 EC2. systemd `mysqld.service` |
 | dba-agent | `dba-agent` (저장소 `dba-agent1`) | 메타DB의 install·update·DB백업도 다른 서버와 똑같이 관리한다 |
 
 ## 1. EC2와 네트워크
 
 - AL2023 x86_64. 1차 권장 사양은 m7i.large, 루트 30GiB, 메타DB용 EBS gp3 100GiB(`/data`).
 - IMDSv2만 허용(`HttpTokens=required`).
-- Instance Role은 dba-agent와 같은 정책을 쓴다(DESIGN 3.4). controller 자체에는 AWS 권한이 필요 없다.
+- Instance Role은 dba-agent와 같은 정책을 쓴다(DESIGN 3.4). controller는 DB백업 버킷(`backup.bucket`, 5장)을 쓸 때만 그 버킷의 `s3:ListBucket`, `s3:GetObject`, `s3:DeleteObject`가 필요하다.
 - 보안 그룹 인바운드:
 
 | 포트 | 출발지 | 용도 |
@@ -23,27 +23,33 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 | 8443/tcp | agent가 있는 서브넷 대역 | agent → controller (mTLS) |
 | 22/tcp | 운영자 대역 | SSH. dbactl은 SSH로 접속해서 쓴다 |
 | 9443/tcp | 모니터링 EC2 | Prometheus 리스너(http_sd, controller `/metrics`). `docs/deploy-monitoring.md` 2장 |
+| 8444/tcp | 사무실·VPN 대역 | 웹 UI(켤 때만, 5장). `docs/webui.md` 3.1 |
 
-  운영자 API 포트는 **없다**. 네트워크로 열 포트를 만들지 않는다(DESIGN 3.3).
+  운영자 API(dbactl) 포트는 **없다**. dbactl은 로컬 unix socket으로만 붙는다(DESIGN 3.3). 웹 UI는 같은 API의 일부(allowlist)를 세션 인증으로 연다.
 - Route 53 private zone에 레코드를 만든다. 예: `dba-controller.<내부도메인>` → EC2 private IP. 이 이름이 서버 인증서에 들어가므로, **나중에 바꾸면 모든 agent의 `controller_url`을 바꿔야 한다**. EC2를 다시 만들 때는 IP가 아니라 레코드를 새 IP로 돌린다.
 
 ## 2. 패키지 설치
 
-사내 S3 yum 저장소(rpmbuilder)를 등록한 뒤:
+사내 S3 yum 저장소(rpmbuilder)의 저장소 파일을 받은 뒤 설치한다(서명 검증 `gpgcheck=1`). `BASE`는 사내 저장소 주소다.
 
 ```bash
-dnf install -y mysql84 dba-controller dba-agent
+BASE=https://dba-repo.s3.ap-northeast-2.amazonaws.com
+for r in mysql84 dba-controller1 dba-agent1; do
+  curl -sfo /etc/yum.repos.d/$r.repo $BASE/repos/$r.repo
+done
+dnf install -y mysql dba-controller dba-agent
 ```
 
 `dba-controller` rpm이 하는 일:
 
 - 그룹 `dba-operators`, `dba-controller`와 서비스 계정 `dba-controller`를 만든다.
-- `/etc/dba-controller/controller.yaml`(root:dba-controller 0640), `secrets/`·`keys/`(dba-controller 0700)를 만든다.
+- 바이너리 `/opt/dba-controller/{dba-controller,dbactl}`, 명령 `/usr/local/bin/dba-controller`·`/usr/local/bin/dbactl`, systemd `dba-controller.service`를 둔다.
+- `/etc/dba-controller/controller.yaml`(root:dba-controller 0640, 업데이트해도 보존), `secrets/`·`keys/`(dba-controller 0700)를 만든다.
 - 서비스는 **켜지 않는다**. 아래 설정을 마친 뒤 직접 켠다.
 
 ## 3. 메타DB (MySQL 8.4)
 
-`mysql84` 기본 설정으로 mysqld를 띄운 뒤 root로 접속해서:
+`mysql` 패키지 기본 설정으로 `mysqld`를 띄운 뒤 root로 접속해서:
 
 ```sql
 CREATE DATABASE dba_controller CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -66,7 +72,7 @@ install -o dba-controller -g dba-controller -m 0600 /dev/null /etc/dba-controlle
 vi /etc/dba-controller/secrets/mysql.cnf
 ```
 
-  socket 경로는 `mysql84` 설정(`/etc/my.cnf`)의 `socket` 값을 따른다. TCP를 쓰려면 `socket` 대신 `host=127.0.0.1`, `port=3306`을 쓴다.
+  socket 경로는 `mysql` 패키지 설정(`/etc/mysql/my.cnf`)의 `socket` 값을 따른다. TCP를 쓰려면 `socket` 대신 `host=127.0.0.1`, `port=3306`을 쓴다.
 
 ## 4. Slack (선택)
 
@@ -89,6 +95,12 @@ prod:    https://hooks.slack.com/services/...
 | `controller_url` | `https://<레코드>:8443`. 발급하는 토큰 안내문에 그대로 들어간다 |
 | `admins` | prod·stg·dev 모두에서 admin이 될 이 서버의 OS 계정. 기동할 때마다 다시 부여한다 |
 | `offline_after` | heartbeat가 이 시간 동안 없으면 offline 알림 (기본 5m) |
+| `backup.bucket`, `backup.region` | agent와 같은 DB백업 S3 버킷. controller는 이 버킷으로 보존 정리(`retention_interval`, 기본 24h), PITR 범위, 파일백업 내용 보기, DB복구 사전 확인을 한다. 비우면 보존 정리를 하지 않고 이 기능들이 비거나 실패한다. controller Role에 `s3:ListBucket`, `s3:GetObject`, `s3:DeleteObject`가 필요하다 |
+| `web:` | 웹 UI. 기본 꺼짐. 켤 때는 `docs/webui.md` 3.4, 계정은 `dbactl web user add` |
+| `maintenance.default` | 서버 유지관리 시간 기본값 (기본 `03:00-06:00`, `docs/server-edit.md` 4.2) |
+| `datadog.site` | datadog-agent가 보낼 Datadog site (기본 `datadoghq.com`, `docs/package-view.md` 2.2) |
+
+`prometheus:`는 모니터링 EC2를 만들 때 켠다(`docs/deploy-monitoring.md` 3장).
 
 ## 6. 운영자 OS 계정
 
@@ -194,12 +206,13 @@ dnf update dba-controller
 
 controller가 돌고 있으면 rpm이 재시작한다. 메타DB 마이그레이션은 기동 시 자동으로 적용된다. 재시작하는 동안 agent는 재시도하고, agent의 반복 DB백업은 계속 돈다. `controller.yaml`은 업데이트해도 보존된다(`%config(noreplace)`).
 
-dba-agent는 서버에 접속하지 않고 controller에서 올린다(DESIGN 6.6). agent_update 기능이 없는 이전 빌드는 처음 한 번만 그 서버에서 `dnf install dba-agent-<버전>`으로 올린다.
+dba-agent는 서버에 접속하지 않고 controller에서 올린다(DESIGN 6.6). 웹에서는 패키지 화면의 롤아웃이나 서버 수정으로 한다. agent_update 기능이 없는 이전 빌드는 처음 한 번만 그 서버에서 `dnf install dba-agent-<버전>`으로 올린다.
 
 ```bash
 dbactl pkg versions --host db-dev-01 --repo dba-agent1                  # 올릴 수 있는 빌드
-dbactl job create --host db-dev-01 --type agent_update --wait           # 최신으로
-dbactl schedule create agent-rollout-dev --at +5m --type agent_update --env dev --max-parallel 2   # env 전체
+dbactl change apply --host db-dev-01 --at now --item dba-agent:update   # 한 대, 최신으로
+dbactl rollout apply --program dba-agent --action update --env dev,stg,prod --at maintenance --confirm prod   # 여러 대, dev → stg → prod
+dbactl schedule create agent-update-dev --cron '0 4 * * 6' --type agent_update --env dev   # 반복
 ```
 
 ## 12. 문제 해결

@@ -1,6 +1,6 @@
 # 메이저 업그레이드 (1차 설계)
 
-- 상태: 1차 구현 (2026-12-17). 구현과 다른 점·남은 일은 10장
+- 상태: 1차 구현 완료 (2026-12-17). 코드 위치와 실습 결과는 10장, 하지 않은 것은 9장
 - 관련: DESIGN D15(DB백업 도구 호환)·D20(패키지를 지우고 새 메이저 설치)·5.1·6.1·11.2 4번, [server-edit.md](server-edit.md), [conf-backup-redesign.md](conf-backup-redesign.md)
 
 ## 1. 결정 사항 (1차)
@@ -34,16 +34,17 @@
 - 같은 계열이고 끝 숫자가 지금보다 큰 저장소면 갈 수 있다(`mongosh2` → `mongosh3`, `mysqld-exporter0` → `mysqld-exporter1`). 데이터가 없어서 엔진처럼 경로를 좁히지 않는다.
 - 갈 저장소는 운영자가 고른다. 화면에는 끝 숫자를 하나 올린 저장소를 기본으로 보여 주고, 저장소에 없으면 사전 점검이 막는다.
 - `mysqlsh`처럼 끝 숫자가 없는 저장소는 메이저 교체 대상이 아니다. 엔진을 올릴 때 D15 규칙으로 함께 올라간다.
+- 메이저 업그레이드 뒤의 일반 업데이트·인벤토리는 **설치된 메이저의 저장소**를 본다(`catalog.RepoOfInstalled`: `mongosh` 3.x는 `mongosh3`에서 업데이트).
 
 ### 2.3 저장소 교체
 
 같은 계열 저장소는 서버에 하나만 둔다(DESIGN 6.1). 그래서 메이저 업그레이드는 다음 순서로 저장소를 바꾼다.
 
-1. 지금 저장소 파일(`/etc/yum.repos.d/mysql84.repo`)을 상태 디렉터리에 옮겨 둔다.
+1. 지금 저장소 파일(`/etc/yum.repos.d/mysql84.repo`)을 같은 디렉터리의 `mysql84.repo.major`로 이름을 바꿔 둔다(dnf가 읽지 않는 이름).
 2. 새 저장소 파일(`mysql97.repo`)을 받는다.
-3. 성공하면 옮겨 둔 파일을 지운다. 되돌릴 때는 새 파일을 지우고 옮겨 둔 파일을 다시 놓는다.
+3. 성공하면 `.major` 파일을 지운다. 되돌릴 때는 새 파일을 지우고 `.major`를 원래 이름으로 되돌린다.
 
-`pkgmgr`에 `SwitchRepo(from, to)`를 둔다. 일반 `EnsureRepo`가 계열 충돌을 거부하는 동작은 그대로 둔다(실수로 메이저를 넘는 `dnf update` 방지).
+`pkgmgr`의 `SwitchRepo(from, to)`가 한다. 일반 `EnsureRepo`가 계열 충돌을 거부하는 동작은 그대로 둔다(실수로 메이저를 넘는 `dnf update` 방지).
 
 ## 3. 작업 (Job)
 
@@ -76,7 +77,7 @@
 
 ## 4. 사전 점검 항목
 
-서버를 바꾸지 않는다. 새 버전 프로그램이 필요한 점검은 대상 rpm을 **내려받아 임시 디렉터리에 풀어서** 실행하고 설치하지 않는다(`dnf download` + `rpm2cpio`). 풀어서 실행할 수 없으면 `warn`으로 남기고, `major_upgrade`는 새 버전을 설치한 직후 같은 점검을 다시 한다.
+서버를 바꾸지 않는다. 새 버전 프로그램이 필요한 점검은 대상 rpm을 **내려받아 임시 디렉터리에 풀어서** 실행하고 설치하지 않는다(`pkgmgr` `Extract`: `dnf install --downloadonly --downloaddir`(AL2023 dnf에는 `download` 명령이 없음) → `rpm -K`로 서명 확인 → `rpm -qlp`로 디렉터리를 먼저 만들고 `rpm2cpio | cpio`). 풀어서 실행할 수 없으면 `warn`으로 남기고, `major_upgrade`는 새 버전을 설치한 직후 같은 점검을 다시 한다.
 
 ### 4.1 공통
 
@@ -99,6 +100,7 @@
 |---|---|---|
 | `upgrade_checker` | MySQL Shell `util check-for-server-upgrade --target-version=<대상> --output-format=JSON --config-path=my.cnf`(dba_agent 계정). 오류가 있는 검사는 block, 경고는 warn. 설치된 Shell이 대상보다 낮으면(D15로 새 Shell을 먼저 설치해야 하면) warn으로 남기고, `major_upgrade`가 새 Shell을 설치한 직후 다시 돌려 오류가 있으면 서버를 바꾸지 않고 멈춘다. Shell이 없으면 warn | block / warn |
 | `config` | 대상 mysqld로 지금 `my.cnf`를 `--validate-config` 검사. 새 메이저에서 없어진 옵션을 기동 전에 찾는다 | block |
+| `managed` | agent가 관리하는 엔진인가(비밀 파일이 있는가) | block |
 | `running` | mysqld가 돌고 있고 agent 계정으로 접속되는가 | block |
 
 ### 4.3 MongoDB
@@ -107,13 +109,14 @@
 |---|---|---|
 | `fcv` | featureCompatibilityVersion이 지금 메이저와 같은가(8.3). 낮으면 먼저 `mongodb_fcv` | block |
 | `replset` | replica set이 정상이고 이 서버가 PRIMARY인가(1차는 단일 멤버) | block |
+| `managed`·`running` | agent가 관리하는 엔진인가, mongod가 돌고 있고 접속되는가 | block |
 | `config` | 지금 `mongod.conf`가 읽히는가. mongod에는 설정만 검사하는 옵션이 없어 대상 버전이 아는 옵션인지는 기동해 봐야 안다. 기동에 실패하면 FCV가 그대로라 이전 버전으로 되돌린다 | block |
 
 ### 4.4 도구·exporter
 
 | 코드 | 확인 | 수준 |
 |---|---|---|
-| `tool_compat` | DB백업 도구(mysql-shell, mongodb-tools)를 올린 버전이 설치된 서버와 맞는가(D15) | block |
+| `tool_compat` | DB백업 도구(mysql-shell, mongodb-tools)를 올린 버전이 설치된 서버와 맞는가(D15). 그 서버 버전의 호환 규칙이 없으면 warn | block / warn |
 | `service` | (exporter) 지금 서비스 상태. 돌고 있으면 업그레이드 뒤 다시 띄우고 응답을 확인한다 | ok |
 
 ## 5. 절차
@@ -174,9 +177,9 @@ MySQL과 같은 순서다. 차이는 다음과 같다.
 
 ### 6.3 화면
 
-- 서버 수정 화면의 엔진·도구 줄에 **`메이저 업그레이드`** 동작을 둔다. 고르면 갈 저장소(2장)와 버전을 고른다.
-- 서버 상세에 **`메이저 업그레이드 점검…`**을 둔다. `upgrade_check`를 만들고 결과를 실행 화면에서 block·warn·ok로 보여 준다.
-- 서버 수정의 버전 칸은 고른 저장소의 버전 목록이다(엔진은 미리 조회, 도구·exporter는 비우면 그 저장소 최신).
+- 서버 수정 화면의 엔진·도구 줄에 **`메이저 업그레이드`** 동작을 둔다. 엔진은 `MajorPaths`에 다음 저장소가 있을 때, 도구·exporter는 저장소 이름에 끝 숫자가 있을 때 보인다(다음 메이저 rpm이 실제로 있는지는 사전 점검이 본다). 고르면 갈 저장소(2장)와 버전을 고른다.
+- 서버 상세에 **`메이저 업그레이드 점검…`**을 둔다. `upgrade_check`를 만들고 결과를 실행 화면에서 block·warn·ok 표로 보여 준다. 변경 확인 화면에는 최근 점검 결과를 함께 보여 주지 않는다.
+- 서버 수정의 버전 칸은 고른 저장소의 버전 목록이다(엔진은 미리 조회, 도구·exporter는 비우면 그 저장소 최신). 첫 항목은 "저장소 최신"이다.
 - MongoDB가 설치된 서버 상세에 **`FCV 올리기…`**를 둔다. 서버 이름을 입력받아 `mongodb_fcv`를 만든다(이미 같으면 PRECHECK가 거부). 인벤토리가 FCV를 보고하지 않아 낮을 때만 보이게 하지는 못했다.
 
 ### 6.4 dbactl
@@ -210,21 +213,18 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01 [--version 9.0]
 - 복제·다중 멤버 replica set 순차 업그레이드(이중화 2차)
 - 데이터가 바뀐 뒤의 자동 되돌리기(DB복구로 대신)
 - dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`)
+- 변경 확인 화면에 최근 `upgrade_check` 결과 보이기, 인벤토리의 FCV 보고
 
-## 10. 구현 (2026-12-17)
+## 10. 코드 위치
 
 | 부분 | 위치 |
 |---|---|
 | 경로·저장소 규칙 | `internal/catalog/major.go` (`MajorPaths`, `RepoForVersion`, `CheckMajorPath`, `RepoOfInstalled`) |
-| 저장소 교체, 풀어 보기 | `internal/agent/pkgmgr/major.go` (`SwitchRepo`: `<from>.repo`를 `<from>.repo.major`로 옮겨 둠, `Extract`: `dnf download` + `rpm -K` + `rpm2cpio`) |
+| 저장소 교체, 풀어 보기 | `internal/agent/pkgmgr/major.go` (`SwitchRepo`, `Extract`) |
 | 공통 점검·도구 교체 | `internal/agent/major/` (`Handler`: `upgrade_check`·`major_upgrade`, `Replace`: 설정 보관 → 제거 → 저장소 교체 → 설치 → 설정 복원) |
 | 엔진 | `internal/agent/engine/mysql/major.go`, `internal/agent/engine/mongodb/major.go` (`mongodb_fcv` 포함) |
-| 계획·화면 | `internal/controller/change/plan.go` (`major` 동작, `MajorRepos`), 서버 수정·확인·상세, 실행이력의 점검 결과 표 |
+| 계획·화면 | `internal/controller/change/plan.go` (`major` 동작, `MajorRepos`, `MajorMinLeft`), 서버 수정·확인·상세, 실행이력의 점검 결과 표 |
 | dbactl | `dbactl upgrade check`, `dbactl upgrade fcv`, `change --db-backup` |
-
-- 도구·exporter를 설치된 메이저의 저장소에서 업데이트한다(`mongosh` 3.x는 `mongosh3`에서). 업데이트·인벤토리 모두 `RepoOfInstalled`를 쓴다.
-- `major` 동작은 엔진은 `MajorPaths`에 다음 저장소가 있을 때, 도구·exporter는 끝 숫자가 있는 저장소일 때 보인다(다음 메이저 rpm이 실제로 있는지는 점검이 본다).
-- 남은 일: 확인 화면에 최근 `upgrade_check` 결과 함께 보이기, 인벤토리에 FCV 보고.
 
 ### 10.1 실습 결과 (2026-12-17, `lab.sh up` + `lab.sh majors`)
 

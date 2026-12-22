@@ -1,4 +1,4 @@
--- local size caps (docs/backup-redesign.md 8.1, docs/conf-backup-redesign.md 8.1): past a cap
+-- local size caps (docs/backup-redesign.md 8.3, docs/conf-backup-redesign.md 9): past a cap
 -- the oldest automatic backups (copies) in the local directory go. 0 is no cap. Each copy of a
 -- file records its size so the controller can add them up.
 

@@ -1,7 +1,7 @@
 # 진단 수집(diag) 상세 설계
 
-- 상태: 설계 v1.1 (2026-12-22). v1.1: 저장을 S3에서 **메타DB**로 바꿈(Q2 변경). DESIGN v0.5.40.
-- 계획: [diag-plan.md](diag-plan.md). 원본: https://github.com/bylee5/RainGauge (`develop`).
+- 상태: 설계 v1.1, **구현 완료**(D0~D5, 2026-12-22). v1.1: 저장을 S3에서 **메타DB**로 바꿈(Q2 변경). DESIGN v0.5.40.
+- 원본: https://github.com/bylee5/RainGauge (`develop`, Box RainGauge 포크). 원본 구조, 옮긴 함수, 옮기지 않은 보안 문제는 12장.
 - 관련: DESIGN 3.2(agent API), 4(메타DB), 5.1(Job), 8.3(진단 수집 저장), 9.2·9.6(지표·알림), [conf-backup-redesign.md](conf-backup-redesign.md)(정책·outbox 패턴), [webui.md](webui.md)
 
 진단 수집은 DB 서버에 조건(트리거)이 맞으면 그 순간의 DB·OS 상태를 일정 시간 모아 controller 메타DB에 남기고, controller 웹 UI에서 보는 기능이다. RainGauge(PHP 웹 + Bash/pt-stalk)를 dbaagent 기능으로 다시 만든 것이다.
@@ -19,7 +19,7 @@
 | E2 | 수집 파일의 **이름과 형식은 pt-stalk와 같게** 둔다: `<YYYY_MM_DD_HH_MM_SS>-<이름>`, 반복 수집은 `TS <epoch.ns> <날짜 시각>` 줄로 나눈다. MongoDB는 같은 규칙에 `TS` 줄 다음 relaxed Extended JSON 한 줄 | 원본 파서·pt-sift·사람이 익숙한 형식을 그대로 씀 |
 | E3 | 묶음은 agent가 **보고에 실어** controller로 보낸다(outbox, mTLS). 묶음 하나는 압축 16MiB, 전체는 controller 설정 `diag.max_total_gib`(기본 20GiB)로 묶는다 | 실측 묶음은 30초에 약 0.4~1MB. 파일백업의 로컬 사본도 같은 방식으로 보낸다(v0.5.35) |
 | E4 | 정책은 **서버·엔진별, 기본 꺼짐**. 정책이 없는 서버는 내장 기본값(4.3)으로 보이되 꺼져 있다 | 파일백업 정책과 같은 방식 |
-| E5 | 쿼리 원문은 **가리지 않는다**. 대신 Q4 권한과 감사 로그(`diag.view`)로 막는다. 비밀번호가 나올 수 있는 값(설정 출력의 password·secret·token·key)은 `internal/configfile`의 가리기를 거친다 | 진단에는 쿼리 원문이 필요함. D22와 같은 판단 |
+| E5 | 쿼리 원문은 **가리지 않는다**. 대신 Q4 권한과 감사 로그(`diag.view`)로 막는다. 비밀번호가 나올 수 있는 MongoDB 실행 옵션(`cmdline`)은 이름에 password·passwd·secret·token이 든 값을 `***`로 가린다(5.3) | 진단에는 쿼리 원문이 필요함. D22와 같은 판단 |
 | E6 | 수집은 **인스턴스 잠금을 잡지 않는다**. DB백업·Job과 함께 돌 수 있다. 엔진이 멈춰 있거나(`stopped`) 접속이 안 되면 트리거를 확인하지 않는다 | 장애 순간이 백업 중일 수 있음 |
 
 ## 2. 실습에서 확인한 원본의 문제 (2026-12-22)
@@ -82,7 +82,7 @@ agent                                                     controller
 |---|---|---|
 | `status` | MySQL | `performance_schema.global_status`의 `var`. 확인할 변수만 `WHERE VARIABLE_NAME IN (...)`로 읽는다 |
 | `replica_lag` | MySQL | `SHOW REPLICA STATUS`의 `Seconds_Behind_Source`. 복제가 없거나 NULL이면 넘지 않은 것으로 본다 |
-| `server_status` | MongoDB | `serverStatus`의 점 경로(`var`, 예: `connections.active`). 트리거가 쓰는 최상위 section만 받는다 |
+| `server_status` | MongoDB | `serverStatus`의 점 경로(`var`, 예: `connections.active`). 무거운 section(`wiredTiger`·`metrics`·`locks`·`repl` 등)은 빼고 받되, 트리거가 그 section의 경로를 쓰면 넣는다. 키에 공백·점이 있으면 가장 긴 키를 먼저 맞춘다(`wiredTiger.cache.bytes currently in the cache`) |
 | `cpu` | 공통 | `/proc/stat`으로 계산한 전체 CPU 사용률(%) |
 
 - `op`는 `>`·`<`. `delta: true`면 직전 확인과의 차이를 초당 값으로 바꿔 비교한다(원본 `get_delta`). 첫 확인과 값이 줄어든 경우(재시작)는 넘지 않은 것으로 본다.
@@ -143,7 +143,7 @@ MongoDB
 | 파일 | 언제 | 내용 |
 |---|---|---|
 | `buildinfo`·`hostinfo` | 시작 | `buildInfo`, `hostInfo` |
-| `cmdline` | 시작 | `getCmdLineOpts`. 비밀 키 이름의 값은 가린다(E5) |
+| `cmdline` | 시작 | `getCmdLineOpts`. `parsed`에서 이름에 password·passwd·secret·token이 든 값, `argv`의 `--x=값`과 `--xPassword 값`을 `***`로 가린다(E5) |
 | `rs-status` | 시작·끝 | `replSetGetStatus` |
 | `serverstatus` | 1초 | `serverStatus` 전체 |
 | `currentop` | 1초 | `$currentOp`(`allUsers: true`, `idleConnections: false`) 배열 |
@@ -188,18 +188,12 @@ OS (공통, `/proc`를 직접 읽음)
 - `dba_diag_last_capture_timestamp_seconds{engine}`
 - `dba_diag_trigger_up{engine}`: 마지막 트리거 확인이 성공했으면 1
 
-### 5.8 구현 (D2)
+### 5.8 코드와 시험
 
-- 파일: `internal/agent/diag/` — `writer.go`(파일 쓰기·`TS` 줄·세로/표 형식), `checker.go`(트리거 판정·trigger 파일), `mysql.go`·`mongo.go`(엔진 수집기와 트리거 값), `os.go`(`/proc`·`statfs`·명령), `capture.go`(안전장치·반복·묶음), `watch.go`(정책·트리거 루프·Job). agent 쪽 `internal/agent/diagbox.go`(outbox 상한), 엔진 접속은 `mysqleng.Engine.OpenDB`·`mongoeng.Engine.AdminClient`.
-- MongoDB 트리거 값은 `serverStatus`에서 무거운 절(`wiredTiger`·`metrics`·`locks` 등)을 빼고 읽고, 트리거가 그 절의 경로를 쓰면 그 절만 넣는다. 경로는 점으로 나누되 키에 공백·점이 있으면 가장 긴 키를 먼저 맞춘다(`wiredTiger.cache.bytes currently in the cache`).
-- `cmdline` 가리기: `parsed`에서 이름에 password·passwd·secret·token이 든 값, `argv`의 `--x=값`과 `--xPassword 값`.
-- 시험:
-  - 단위(`diag_test.go`): 트리거 판정, 묶음 만들기와 `parse.ReadBundle` 왕복, 16MiB 넘으면 큰 파일 빼기, 200MiB에서 멈춤, 디스크·동시 수집 거부, 트리거 루프의 발동과 cooldown, 정책 보관, MongoDB 경로·가리기, EJSON·세로 형식 왕복, `/proc` pid·CPU. outbox 상한은 `diagbox_test.go`.
-  - MySQL 8.4(`DBA_TEST_MYSQL_DSN`, `mysql_test.go`): 트리거 값, 시작·반복·끝 파일, 파서로 다시 읽기.
-  - 실습(2026-12-22, `GOOS=linux go test -c`로 만든 시험 파일을 lab에서 실행):
-    - db1 MySQL 9.7.4, db2 26.10.0: `dba_agent` 계정으로 MySQL 수집기 시험 통과(오류 0).
-    - db3 MongoDB 9.0.8: `dba_admin`으로 MongoDB 수집기 시험 통과. serverStatus 4430개 계열, currentOp 9개, `rs-status` 있음.
-    - db1·db3 실제 `/proc`(3초, lsof·pmap 켬): OS 파일 모두 생김. AL2023 컨테이너의 `top`·`vmstat`·`pmap` 사용, 오류 0. lsof 45·83개, 묶음 15~17KB.
+- 코드: `internal/agent/diag/` — `writer.go`(파일 쓰기·`TS` 줄·세로/표 형식), `checker.go`(트리거 판정·trigger 파일), `mysql.go`·`mongo.go`(엔진 수집기와 트리거 값), `os.go`(`/proc`·`statfs`·명령), `capture.go`(안전장치·반복·묶음), `watch.go`(정책·트리거 루프·Job). outbox 상한은 `internal/agent/diagbox.go`. 엔진 접속은 `mysqleng.Engine.OpenDB`·`mongoeng.Engine.AdminClient`.
+- 단위(`diag_test.go`): 트리거 판정, 묶음 만들기와 `parse.ReadBundle` 왕복, 16MiB 넘으면 큰 파일 빼기, 200MiB에서 멈춤, 디스크·동시 수집 거부, 트리거 루프의 발동과 cooldown, 정책 보관, MongoDB 경로·가리기, EJSON·세로 형식 왕복, `/proc` pid·CPU. outbox 상한은 `diagbox_test.go`.
+- MySQL 8.4(`DBA_TEST_MYSQL_DSN`, `mysql_test.go`): 트리거 값, 시작·반복·끝 파일, 파서로 다시 읽기.
+- 실습 수집기 시험(`lab_test.go`, `GOOS=linux go test -c`로 만든 시험 파일을 lab에서 실행, 2026-12-22): MySQL 9.7.4·26.10.0(`dba_agent`), MongoDB 9.0.8(`dba_admin`), 실제 `/proc`(lsof·pmap 켬)에서 오류 0. 부하 측정은 11.1.
 
 ## 6. 저장
 
@@ -214,7 +208,7 @@ OS (공통, `/proc`를 직접 읽음)
 | 항목 | 기본 | 넘으면 |
 |---|---|---|
 | 묶음 하나(압축) | 16MiB | agent가 큰 반복 파일부터 빼고 다시 묶음(5.4). controller는 넘는 보고를 413으로 거부 |
-| 전체(`diag.max_total_gib`) | 20GiB | 받을 때 확인해 가장 오래된 수집부터 묶음을 지우고(`deleted`, `message: "전체 상한"`) Slack warning(하루 1회) |
+| 전체(controller 설정 `diag.max_total_gib`, 1~10000) | 20GiB | 받을 때 확인해 가장 오래된 수집부터 묶음을 지우고(`deleted`, `message: "전체 상한"`) Slack warning(하루 1회) |
 | 보존 | 서버·엔진 정책 `keep_days`(14일) | 보존 작업이 지움(7.5) |
 
 크기 추정(실측 묶음 기준): 서버 100대가 하루 2번, 14일이면 약 2.8GB. 모든 서버가 시간당 4번 상한까지 수집하면 약 134GB라서 전체 상한이 필요하다.
@@ -232,10 +226,10 @@ OS (공통, `/proc`를 직접 읽음)
 diag_policies(env, hostname, engine, enabled, interval_sec, run_time_sec, cooldown_sec, max_per_hour,
               keep_days, notify, triggers JSON, options JSON, updated_by, updated_at)  -- PK(env, hostname, engine)
 diag_captures(id PK, agent_id, hostname, env, engine, trigger_name, trigger_values JSON, job_id,
-              status[ok|failed|deleted], message, size, sha256, files JSON, stopped, note,
-              started_at, finished_at, recorded_at, deleted_at)
-diag_blobs(capture_id PK, data LONGBLOB)   -- 묶음. 지우면 diag_captures는 deleted
+              status[ok|failed|deleted], message, size, sha256, files JSON, dropped JSON, errors JSON,
+              stopped, note, started_at, finished_at, recorded_at, deleted_at)
               -- INDEX(env, hostname, started_at), INDEX(started_at)
+diag_blobs(capture_id PK, data LONGBLOB)   -- 묶음. 지우면 diag_captures는 deleted
 ```
 
 memstore와 MySQL store를 같은 contract test로 확인한다.
@@ -267,12 +261,12 @@ agent (mTLS)
 ### 7.3 읽기 (메타DB → 캐시)
 
 - 상세를 처음 열 때 controller가 `diag_blobs`에서 읽어 sha256을 확인하고 `<state_dir>/diag-cache/<capture_id>/`(0700)에 푼다. 셸 명령을 쓰지 않는다(`archive/tar` + `compress/gzip`).
-- 풀 때 거부: 일반 파일이 아닌 것(링크·디렉터리·장치), 이름이 `^\d{4}(_\d\d){5}-[A-Za-z0-9_.-]+$`가 아닌 것, 파일 200개 초과, 파일 하나 512MiB 초과, 합계 1GiB 초과. 요청의 `name`도 같은 규칙과 그 묶음의 파일 목록으로 확인한다(원본의 경로 조작 문제, diag-plan 2.2).
+- 풀 때 거부: 일반 파일이 아닌 것(링크·디렉터리·장치), 이름이 `^\d{4}(_\d\d){5}-[A-Za-z0-9_.-]+$`가 아닌 것, 파일 200개 초과, 파일 하나 512MiB 초과, 합계 1GiB 초과. 요청의 `name`도 같은 규칙과 그 묶음의 파일 목록으로 확인한다(원본의 경로 조작 문제, 12.2).
 - 캐시는 최대 2GiB, 마지막 사용 뒤 24시간에 지운다. 풀 때와 보존 작업 때 정리한다(오래 안 쓴 것부터). 풀기는 한 번에 하나, 임시 디렉터리에 다 푼 뒤 이름을 바꾼다. 묶음을 지우면 그 캐시도 지운다.
 
 ### 7.4 파서 (`internal/diag/parse`)
 
-입력은 `io.Reader`, 셸 실행 없음. diag-plan 2.1의 함수를 옮겼다(D1 구현).
+입력은 `io.Reader`, 셸 실행 없음. 원본 모델의 함수(12.1)를 옮겼다. 결과 타입은 JSON 이름(snake_case)을 붙여 운영자 API의 `view` 응답으로 그대로 쓴다.
 
 | 함수 | 입력 | 결과 |
 |---|---|---|
@@ -301,16 +295,12 @@ agent (mTLS)
 - Slack(`notify: info`): 트리거 수집이 기록되면 info(prod는 warning). 같은 서버는 첫 수집부터 10분 동안 모아 한 메시지로 보낸다(“db-prod-01 진단 수집 3건: mysql threads_running 182 (<id>), …”, 파일백업 알림과 같은 방식). 수동 수집은 알리지 않는다.
 - 감사 로그: `diag.policy`(정책 변경), `job.create`(수동 수집), `diag.delete`, **`diag.view`**(prod 수집의 상세·검색·다운로드를 처음 열 때, 사람·수집마다 하루 1번).
 
-### 7.7 구현 (D3)
+### 7.7 코드와 시험
 
-- 파일: `internal/controller/store/diag.go`·`memdiag.go`·`mysqldiag.go`(마이그레이션 `0022_diag.sql`), `internal/controller/server/diag_handlers.go`(API)·`diag_store.go`(받기 확인, 전체 상한, Slack, 캐시, 보존), `internal/opclient`, `cmd/dbactl/diag.go`. Job 권한은 `policy.JobDiagCapture`(operator, confirm 없음, 예약 가능).
-- 파서 결과 형식: `internal/diag/parse`의 결과 타입에 JSON 이름(snake_case)을 붙였다. 골든 파일은 키 이름만 바뀌었다(값 비교로 확인).
-- 설정: controller `diag.max_total_gib`(기본 20, 1~10000).
-- 지표: `dba_controller_retention_deleted_total{kind="diag"}`(보존이 지운 묶음과 기록 수).
-- 시험:
-  - store contract(메모리·MySQL 8.4): 정책, 수집 기록·묶음·필터·정렬, 묶음 지우기, 16MiB 묶음 저장(`max_allowed_packet`).
-  - server(`diag_test.go`): 실측 샘플 묶음으로 보고, 재전송, 다른 agent, sha256·파일 목록 불일치, 413, 잘못된 값 거부. 권한(prod viewer 상세 403, dev viewer 허용, 다른 env 404), `diag.view` 하루 1번, 페이지·보기 8종·검색·다운로드, 삭제 권한(prod admin)과 캐시 정리, 정책 목록·검증·감사·agent 조회, 수동 수집 Job, 전체 상한과 Slack 경고·묶음 알림, 수동·failed는 알리지 않음, 보존(keep_days·7일·30일).
-  - e2e(`test/e2e/diag_test.go`): 실제 controller에 agent의 `diag.Capturer`가 mTLS로 보고 → opclient로 목록·다운로드·페이지·검색 → 수동 수집 Job 처리기 실행 → 삭제와 감사.
+- 코드: `internal/controller/store/diag.go`·`memdiag.go`·`mysqldiag.go`(마이그레이션 `0022_diag.sql`), `internal/controller/server/diag_handlers.go`(API)·`diag_store.go`(받기 확인, 전체 상한, Slack, 캐시, 보존), `internal/opclient`, `cmd/dbactl/diag.go`. Job 권한은 `policy.JobDiagCapture`(5.6).
+- store contract(메모리·MySQL 8.4): 정책, 수집 기록·묶음·필터·정렬, 묶음 지우기, 16MiB 묶음 저장(`max_allowed_packet`).
+- server(`diag_test.go`): 실측 샘플 묶음으로 보고, 재전송, 다른 agent, sha256·파일 목록 불일치, 413, 잘못된 값 거부. 권한(prod viewer 상세 403, dev viewer 허용, 다른 env 404), `diag.view` 하루 1번, 페이지·보기 8종·검색·다운로드, 삭제 권한(prod admin)과 캐시 정리, 정책 목록·검증·감사·agent 조회, 수동 수집 Job, 전체 상한과 Slack 경고·묶음 알림, 수동·failed는 알리지 않음, 보존(keep_days·7일·30일).
+- e2e(`test/e2e/diag_test.go`): 실제 controller에 agent의 `diag.Capturer`가 mTLS로 보고 → opclient로 목록·다운로드·페이지·검색 → 수동 수집 Job 처리기 실행 → 삭제와 감사.
 
 ## 8. 권한
 
@@ -326,41 +316,40 @@ agent (mTLS)
 
 ### 9.1 메뉴
 
-상단 메뉴에 **진단**(`/diag`)을 더한다. 위 버튼 `수집` · `정책`. 기존 `layout.html`·`app.css`·`app.js`를 쓰고 Bootstrap 2·jQuery·Flot은 가져오지 않는다. 그래프는 서버에서 SVG로 그린다(CSP `style-src 'self'`라 style 속성 없이 SVG 속성만).
+상단 메뉴 **진단**(`/diag`). 위 버튼 `수집 목록` · `정책`. 기존 `layout.html`·`app.css`·`app.js`를 쓰고 Bootstrap 2·jQuery·Flot은 가져오지 않는다. 그래프는 서버에서 SVG로 그린다(CSP `style-src 'self'`라 style 속성 없이 SVG 속성만).
+
+화면은 다른 화면처럼 운영자 API를 같은 사람으로 호출해 읽는다(웹 허용 목록 `webAPI`에 진단 API 11개). 웹에서 수동 수집은 `POST /v1/diag/captures`로만 만들고 일반 `POST /v1/jobs`의 `diag_capture`는 막는다. dbactl은 둘 다 쓸 수 있다.
 
 ### 9.2 목록 (`/diag`)
 
-- 왼쪽 필터: env, 서버, 엔진, 트리거, 기간. 표: 시각, 서버, 엔진, 트리거(값), 크기, 상태, 메모.
-- 서버를 고르면 위에 그 서버의 수집 타임라인(일별 막대, 원본 `get_collection_graph`).
+- 왼쪽 필터: env, 서버, 엔진, 트리거, 기간(24시간·7일·**14일**(기본)·전체), 최대 500건. 표: 시각, 서버, 엔진, 트리거(값), 크기, 상태, 메모.
+- 서버를 고르면 위에 그 서버의 수집 타임라인(KST 일별 14일 막대, 원본 `get_collection_graph`).
+- operator 이상인 서버가 있으면 `지금 수집`(서버·엔진·시간·메모) → 만든 Job 화면으로 간다.
 
 ### 9.3 상세 (`/diag/{id}`)
 
-- 위: 서버·엔진·트리거·값·시각·크기, `이전`·`다음`(같은 서버), `다운로드`, `삭제`.
-- 탭(MySQL): `요약`(트리거 값, 주요 status 첫·끝, 오래 걸린 쿼리 5개) · `processlist`(페이지=초, Sleep 숨김 기본) · `status 그래프` · `InnoDB` · `lock 대기` · `mutex` · `OS` · `파일` · `검색`.
-- 탭(MongoDB): `요약` · `currentOp` · `serverStatus 그래프` · `top` · `OS` · `파일` · `검색`.
+- 위: 서버·엔진·트리거·값·시각·크기, `← 이전`·`다음 →`(같은 서버·엔진의 수집), `내려받기 (.tar.gz)`(`/api/v1/diag/captures/{id}/download`), `삭제…`(서버 이름을 입력해야 함, prod는 admin에게만 보임).
+- 탭(MySQL): `요약`(트리거 값, 주요 status 처음→끝, 오래 걸린 쿼리 5개) · `processlist` · `status 그래프` · `InnoDB`(시작·끝) · `lock 대기` · `mutex` · `OS` · `파일` · `검색`.
+- 탭(MongoDB): `요약` · `currentOp` · `serverStatus 그래프` · `top`(`mongotop`, 없으면 2장 샘플의 `top`) · `OS` · `파일` · `검색`.
+- processlist·currentOp는 한 페이지가 한 번(초)의 수집이고 시각·앞뒤·고르기로 넘긴다. Sleep(과 event_scheduler)·MongoDB 내부 작업은 숨기고 개수를 적는다(`모두 보기`).
+- 그래프는 프리셋마다 한 장(600×140 viewBox, 선 8개까지). 카운터는 두 표본 사이 초당 변화량으로 그리고, 줄어든 곳(재시작)은 비운다. 범례에 끝 값과 최대를 적는다.
+- OS 탭은 있는 파일만 고른다(loadavg·meminfo·top·vmstat·df·ps·diskstats…, lsof는 요약 표도). OS·파일 탭은 원문을 보여 주고 2MiB에서 자른다. 페이지가 여러 개인 파일은 페이지로 본다.
+- 묶음에 없는 파일(예: 대기가 없어 `lock-waits`가 없음)은 오류가 아니라 안내로 적는다.
 - status 프리셋(원본 `status_presets`를 지금 변수로): Bandwidth(`Bytes_sent`, `Bytes_received`), Threads(`Threads_connected`, `Threads_running`), DML(`Questions`, `Com_select`, `Com_insert`, `Com_update`, `Com_delete`, `Com_replace`), Select_Types(그대로), Row_Lock(`Innodb_row_lock_current_waits`, `Innodb_row_lock_waits`, `Innodb_row_lock_time`), LSN(`Innodb_redo_log_current_lsn`, `Innodb_redo_log_flushed_to_disk_lsn`, `Innodb_redo_log_checkpoint_lsn`), Log(`Innodb_log_writes`, `Innodb_log_write_requests`, `Innodb_log_waits`), Pages, Rows, Pending(그대로), Binlog(`Binlog_cache_use`, `Binlog_cache_disk_use`). 차이를 내지 않는 변수(`non_delta`): 원본 목록 + `Threads_connected`, `Innodb_row_lock_current_waits`, `Innodb_redo_log_*_lsn`.
-- MongoDB 그래프 프리셋: Connections(`connections.current`·`active`), Opcounters(`opcounters.*`), Queue(`globalLock.currentQueue.*`, `globalLock.activeClients.*`), Tickets(`queues.execution.read·write.normalPriority.out`), WiredTiger cache(`wiredTiger.cache.bytes currently in the cache`, `tracked dirty bytes in the cache`), Network(`network.bytesIn`·`bytesOut`). 경로는 9.0.8 샘플로 확인했다. 버전마다 경로가 다를 수 있으므로(예: `queues.execution`) 없는 경로는 그래프에서 빼고 화면에 "이 버전에 없음"으로 적는다.
-- 상세 권한이 없으면(prod viewer) 요약의 트리거 값과 파일 목록만 보이고 "operator 이상만 볼 수 있습니다"를 띄운다.
+- MongoDB 그래프 프리셋: Connections(`connections.current`·`active`), Opcounters(`opcounters.*`), Queue(`globalLock.currentQueue.*`, `globalLock.activeClients.*`), Tickets(`queues.execution.read·write.normalPriority.out`), WiredTiger cache(`wiredTiger.cache.bytes currently in the cache`, `tracked dirty bytes in the cache`), Network(`network.bytesIn`·`bytesOut`). 경로는 9.0.8 샘플로 확인했다. 버전마다 경로가 다를 수 있으므로(예: `queues.execution`) 없는 항목은 그래프에서 빼고 "이 수집에 없는 항목: …"으로 적는다.
+- 상세 권한이 없으면(prod viewer) 트리거 값과 파일 목록, "operator 이상만 볼 수 있습니다" 안내만 보이고 탭·내려받기는 없다(탭을 주소에 적어도 요약만).
 
-### 9.4 정책 (`/diag?tab=policy`, 서버 상세 "진단" 카드)
+### 9.4 정책 (`/diag?tab=policy`, `/diag/policy?host=&engine=`, 서버 상세 "진단" 카드)
 
-- 서버·엔진별 켬·끔, 수집 시간, 쉬는 시간, 시간당 최대, 보존, 알림, 트리거 표(추가·삭제·이름·출처·변수·조건·값·초당·연속 횟수), 선택 수집.
-- 서버 상세 "진단" 카드: 정책 상태, 최근 수집 3건, `지금 수집`.
+- 목록: 서버·엔진별 상태, 트리거, 수집, 제한, 보존, 바꾼 사람.
+- 수정: 켬·끔, 수집 시간, 쉬는 시간, 시간당 최대, 보존, 알림, 선택 수집, 트리거 표(지금 것 + 빈 줄, 10줄까지, 이름을 비우면 지움: 이름·출처·변수·조건·값·초당·연속 횟수). 권한이 없으면 읽기 전용. 검증은 API(`api.DiagPolicy.Validate`)가 하고 오류를 폼에 적는다.
+- 이름 칸은 추천 트리거 목록(`api.DiagTriggerPresets`: 기본 트리거 + MySQL `threads_connected`·`row_lock_waits`·`qps`·`slow_queries`·`aborted_connects`·`tmp_disk_tables`, MongoDB `connections`·`queue_readers`·`queue_writers`·`qps`·`page_faults`)이 펼쳐지는 입력이고, 빈 줄에서 고르면 변수·초당·조건·기준·연속 횟수가 채워진다(기준은 예시). 변수 칸은 자주 쓰는 status 변수·serverStatus 경로 목록(`api.DiagVars`)이 펼쳐진다. 둘 다 목록에 없는 것을 직접 쓸 수 있다. 목록의 변수는 실측 샘플에 있는지 시험한다(`parse` `TestDiagPresetVars`).
+- 서버 상세 "진단" 카드(DB 엔진이 있는 서버만): 정책 상태, 최근 수집 3건, `지금 수집`.
 
-### 9.5 구현 (D4)
+### 9.5 코드와 시험
 
-- 파일: `internal/controller/server/web_diag.go`(목록·상세·정책 화면, SVG 그래프, 서버 카드), 템플릿 `diag.html`·`diagcapture.html`·`diagpolicy.html`, 서버 상세 `server.html`의 "진단" 카드(DB 엔진이 있는 서버만), `app.js`의 수집·삭제·정책 저장, `app.css`의 그래프 색(`ln0`~`ln7`).
-- 화면은 다른 화면처럼 운영자 API를 같은 사람으로 호출해 읽는다. 웹 허용 목록(`webAPI`)에 진단 API 11개를 더했다. 일반 `POST /v1/jobs`의 `diag_capture`는 웹에서 막고(웹은 `POST /v1/diag/captures`를 쓴다), dbactl은 둘 다 쓸 수 있다.
-- 목록: 기간 기본 14일(24시간·7일·14일·전체), 최대 500건. 서버를 고르면 KST 일별 14일 막대. operator 이상인 서버가 있으면 `지금 수집`(서버·엔진·시간·메모) → 만든 Job 화면으로 간다.
-- 상세:
-  - `이전`·`다음`은 같은 서버·엔진의 수집. `내려받기`는 `/api/v1/diag/captures/{id}/download`. `삭제…`는 서버 이름을 입력해야 하고, prod는 admin만 보인다.
-  - processlist·currentOp는 한 페이지가 한 번(초)의 수집이고, 시각·앞뒤·고르기로 넘긴다. Sleep(과 event_scheduler)·MongoDB 내부 작업은 숨기고 개수를 적는다(`모두 보기`).
-  - 그래프는 프리셋마다 한 장(600×140 viewBox, 선 8개까지). 카운터는 두 표본 사이 초당 변화량으로 그리고, 줄어든 곳(재시작)은 비운다. 범례에 끝 값과 최대를 적는다.
-  - InnoDB(시작·끝), OS(있는 파일만: loadavg·meminfo·top·vmstat·df·ps·diskstats…, lsof는 요약 표도), 파일 탭은 원문을 보여 주고 2MiB에서 자른다. 페이지가 여러 개인 파일은 페이지로 본다.
-  - 묶음에 없는 파일(예: 대기가 없어 `lock-waits`가 없음)은 오류가 아니라 안내로 적는다.
-  - 상세 권한이 없으면 트리거 값과 파일 목록, "operator 이상만" 안내만 보이고 탭·내려받기는 없다(탭을 주소에 적어도 요약만).
-- 정책 수정(`/diag/policy?host=&engine=`): 항목 입력, 트리거 표(지금 것 + 빈 줄, 10줄까지, 이름을 비우면 지움), 기본 트리거 안내. 이름 칸은 추천 트리거 목록(`api.DiagTriggerPresets`: 기본 트리거 + MySQL `threads_connected`·`row_lock_waits`·`qps`·`slow_queries`·`aborted_connects`·`tmp_disk_tables`, MongoDB `connections`·`queue_readers`·`queue_writers`·`qps`·`page_faults`)이 펼쳐지는 입력이고, 빈 줄에서 고르면 값·변수·초당·조건·기준·연속 횟수가 채워진다(기준은 예시). 변수 칸은 자주 쓰는 status 변수·serverStatus 경로 목록(`api.DiagVars`)이 펼쳐진다. 둘 다 목록에 없는 것을 직접 쓸 수 있다. 목록의 변수는 실측 샘플에 있는지 시험한다(`parse` `TestDiagPresetVars`). 권한이 없으면 읽기 전용. 검증은 API가 하고 오류를 폼에 적는다.
-- 시험: `web_diag_test.go`(샘플 묶음 두 개로 모든 탭을 그려 보고 오류 없음, prod viewer는 내용·삭제 없음, operator는 prod 삭제 없음·admin은 있음, 정책 수정 읽기 전용, 서버 카드), `web_perm_test.go`(진단 API 14줄: 웹과 소켓이 같은 답, 웹 `POST /v1/jobs` diag_capture는 403), 스크린샷 10장 × 두 역할 × 두 테마와 정책 저장·지금 수집 흐름(CSP·스크립트 오류 없음).
+- 코드: `internal/controller/server/web_diag.go`(목록·상세·정책 화면, SVG 그래프, 서버 카드), 템플릿 `diag.html`·`diagcapture.html`·`diagpolicy.html`·`server.html`("진단" 카드), `app.js`(수집·삭제·정책 저장), `app.css`(그래프 색 `ln0`~`ln7`).
+- `web_diag_test.go`(샘플 묶음 두 개로 모든 탭을 그려 보고 오류 없음, prod viewer는 내용·삭제 없음, operator는 prod 삭제 없음·admin은 있음, 정책 수정 읽기 전용, 서버 카드), `web_perm_test.go`(진단 API: 웹과 소켓이 같은 답, 웹 `POST /v1/jobs` diag_capture는 403), 스크린샷(두 역할 × 두 테마, 정책 저장·지금 수집 흐름, CSP·스크립트 오류 없음).
 
 ### 9.6 분석 방법
 
@@ -439,7 +428,7 @@ dbactl diag policy set <host> --engine mysql [--enable|--disable] [--run-time] [
 - store contract test, 권한 표(8장)를 `web_perm_test.go`에.
 - e2e: 수동 수집 Job → 보고 → 기록·묶음 → 상세·검색·다운로드, prod viewer 거부, 보존 삭제, 전체 상한.
 - 스크린샷: 목록, MySQL 상세(요약·processlist·그래프·InnoDB·검색), MongoDB 상세(그래프·currentOp), 정책 목록·수정, prod viewer 화면, 정책 저장·지금 수집 흐름.
-- 실습(D5): MySQL 8.4·9.7·26.10, MongoDB 8.3·9.0에서 부하로 트리거 → 수집 → 화면. 수집 부하(CPU, 쿼리 시간, 묶음 크기) 측정.
+- 실습(D5): MySQL 9.7·26.10, MongoDB 8.3·9.0에서 부하로 트리거 → 수집 → 화면, 수집 부하(CPU, 묶음 크기) 측정(11.1). MySQL 8.4는 Go 시험(`mysql_test.go`)으로 확인한다.
 
 ### 11.1 실습 결과 (D5, 2026-12-22)
 
@@ -467,15 +456,42 @@ dbactl diag policy set <host> --engine mysql [--enable|--disable] [--run-time] [
 - 부하를 만들 때 주의: MongoDB 연결을 늘리려고 `mongosh` 15개(각각 Node 프로세스)를 띄우자 6GB Docker VM의 메모리와 swap이 바닥나 Docker 엔진이 응답하지 않았고, Docker Desktop을 재시작했다(VM 메모리 10GB로 늘림). agent 수집이 아니라 부하 도구 문제다. 연결 부하는 mongosh 하나에서 `new Mongo(uri)`로 여러 연결을 여는 방식으로 만들었다.
 - 기본값(4.3): 바꾸지 않는다. 트리거 루프는 재지 못할 만큼 가볍고(1초 확인, 연결 1개), 30초 수집은 agent 2% 이하·DB 4% 이하, 묶음은 MySQL 약 0.2MB·MongoDB 약 1MB로 6.2의 추정(0.4~1MB)과 전체 상한 20GiB 안이다. MongoDB 묶음의 대부분은 1초마다 `serverStatus` 전체(약 155KB/초, 압축 전)라서, `run_time_sec` 300초면 압축 약 10MB로 묶음 상한 16MiB 아래다.
 
-## 12. 단계별 완료 기준
+## 12. 원본 RainGauge
 
-| 단계 | 완료 기준 |
-|---|---|
-| D1 파서 | 7.4 함수, `testdata` 샘플 3개 골든 테스트, fuzz. **완료**(2026-12-22) |
-| D2 agent | 트리거 루프, 5.3 수집기(MySQL·MongoDB·OS), 안전장치, tar.gz·outbox, `diag_capture` Job, 지표. **완료**(2026-12-22, 5.8) |
-| D3 controller | 0022, store, agent·운영자 API, 캐시, 보존, Slack, 감사, dbactl. **완료**(2026-12-22, 7.7) |
-| D4 웹 UI | 9장 화면, 스크린샷. **완료**(2026-12-22, 9.5) |
-| D5 검증 | 11장 실습, 부하 측정을 이 문서와 DESIGN에 기록, 4.3 기본값 조정. **완료**(2026-12-22, 11.1: 기본값은 그대로) |
+RainGauge 서버(PHP)의 역할은 controller가, 에이전트(Bash + pt-stalk)의 역할은 agent가 맡는다. 인증·비밀·배포·보존·알림은 dbaagent에 있던 것을 쓰고, 트리거·수집기·파서·화면만 새로 만들었다.
+
+| 원본 구성요소 | 파일 | 하는 일 | dbaagent |
+|---|---|---|---|
+| 웹 컨트롤러 | `index.php`, `lib/RainGauge.php` | action: index, server, sample, prevtime/nexttime, search_sample, download, upload, api(list_samples) | 운영자 API(7.2), 웹 진단 메뉴(9장) |
+| 모델 | `lib/RainGaugeModel.php` | `collected/<host>:<port>/`의 tar.gz 목록·압축 해제·파싱 | 메타DB `diag_captures`·`diag_blobs`, 파서(7.4) |
+| 설정 | `conf/config.inc.php` | `non_delta_status_vars`, `status_presets` | 그래프 프리셋(9.3) |
+| 화면 | `views/*.php` | Bootstrap 2, jQuery 1.7, Flot | 기존 웹 스타일, 서버 SVG 그래프 |
+| 데몬 | `scripts/raingauge_service`, `raingauge_rc` | init.d로 `pt-stalk-raingauge --daemonize`. 비밀번호가 rc 파일 평문과 `-p` 인자에 있음 | agent 안의 루프(5.1), `dba_agent`·`dba_admin` 계정 비밀 파일 |
+| 트리거 | `scripts/raingauge_triggers.sh` | `trg_plugin`이 `triggered\|threshold\|name` 줄 출력. 델타는 파일 `saved_trigger_values`에 보관 | 서버·엔진별 정책(4장), 델타는 메모리 |
+| 수집 | `scripts/pt-stalk-raingauge` | pt-stalk 수정본(`--exec-after-sleep`, 트리거별 연속 횟수) | Go 수집기(5.3) |
+| 전송 | `scripts/raingauge_package_and_send.sh` | tar.gz로 묶어 `curl -F file=@... index.php?action=upload` | outbox + mTLS(5.5) |
+| cron 정리 | | | controller 보존 작업(7.5) |
+
+### 12.1 옮긴 모델 함수
+
+| PHP | 내용 | dbaagent |
+|---|---|---|
+| `list_samples`, `get_collection_graph`, `get_server_list` | 파일 이름 `YYYY_MM_DD_HH_MM_SS`에서 시각, `-trigger-` 파일에서 트리거 이유 | 메타DB 조회(`diag_captures`), 서버별 타임라인(9.2) |
+| `get_sample` | `tar -zxf`로 /tmp에 풀고 파일 목록 | `ReadBundle`(`archive/tar` + `compress/gzip`, 이름 검증, 크기 제한), 캐시(7.3) |
+| `get_file_pages` | `^\s*TS\s*\d+\.\d+` 줄로 페이지 분할 | `SplitPages` |
+| `parse_mysqladmin` | `\| name \| value \|` 표 파싱, `non_delta_status_vars` 외에는 델타 | `Mysqladmin`, `Delta` |
+| `parse_rows_to_result_set` | `\G` 형식(processlist) → 행, 화면에서 Sleep 제외 | `Vertical` |
+| `get_mutex_deltas` | mutex-status1/2 차이, 큰 순 | `MutexDeltas` |
+| lsof 요약 | 1열·5열별 개수 | `Lsof` |
+| `search_sample` | `grep -h -ri -C<n>` | `Grep` |
+| `pmp_summary`, `sift` | awk로 스택 묶기, 외부 `pt-sift` | 옮기지 않음(13장). 파일 형식을 pt-stalk와 같게 두어 나중에 쓸 수 있게 했다 |
+
+### 12.2 옮기지 않은 원본의 보안 문제
+
+- `download`·`get_file`·`get_sample`: 파라미터로 경로 조작이 된다(코드 주석에도 "horribly insecure"). → 이름 규칙과 그 묶음의 파일 목록으로 확인(7.3).
+- `search_sample`(grep), `get_sample`·`extract_trigger`(tar), `pmp_summary`(awk): 사용자 입력이 셸 명령에 그대로 들어간다. → 셸을 실행하지 않는다(7.3, 7.4).
+- `upload`: 인증이 없고 `hostname`으로 저장 경로를 바꿀 수 있다. → agent mTLS, 기록의 서버는 인증서의 agent로 정한다(7.2).
+- 비밀번호가 rc 파일 평문과 프로세스 인자에 보인다. → agent의 비밀 파일(0600)과 Go 드라이버 접속.
 
 ## 13. 2차로 미룬 것
 

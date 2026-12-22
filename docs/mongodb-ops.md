@@ -1,7 +1,7 @@
 # MongoDB 운영 (install · update · DB백업 · DB복구)
 
 dbactl로 MongoDB 서버(단일 멤버 replica set `rs0`)를 설치하고, 업데이트하고, DB백업하고, DB복구하는 절차다. 설계 근거는 [DESIGN.md](DESIGN.md) 7.6~7.8, 8에 있다.
-모든 명령은 운영자 계정으로 관리 서버에서 실행한다. 준비(agent 등록, DB백업 버킷)는 [mysql-ops.md](mysql-ops.md) 0장과 같다.
+모든 명령은 운영자 계정으로 관리 서버에서 실행한다. 준비(agent 등록, DB백업 버킷)는 [mysql-ops.md](mysql-ops.md) 0장과 같다. 자동·수동 DB백업, 저장 위치, PITR 설정은 [backup-redesign.md](backup-redesign.md).
 
 ## 0. DB백업 도구 호환 규칙 (처음 한 번)
 
@@ -30,7 +30,7 @@ dbactl job create --host db1 --type install --wait \
 ## 2. 업데이트 (같은 메이저)
 
 ```sh
-dbactl backup run --host db1 --engine mongodb --wait      # 먼저 DB백업(자동으로 받지 않는다)
+dbactl backup run --host db1 --engine mongodb --note "업데이트 전" --wait   # 먼저 수동 DB백업(update는 받지 않는다)
 dbactl job create --host db1 --type update --wait --params '{"engine":"mongodb"}'
 ```
 
@@ -51,16 +51,19 @@ dbactl job create --host db1 --type tool_update --wait --params '{"tool":"mongod
 ## 3. DB백업
 
 ```sh
-dbactl backup run --host db1 --engine mongodb --wait
+dbactl backup run --host db1 --engine mongodb --note "이관 전" --wait     # 수동 DB백업
 dbactl backup list --host db1
 dbactl backup get <backup-id>          # manifest: oplog_ts, replica_set_id, parts(sha256)
-dbactl backup policy set --env prod --engine mongodb --cron '0 3 * * *' --keep-daily 7 --keep-weekly 4 --keep-monthly 12
+dbactl backup policy show db1 --engine mongodb
+dbactl backup policy set --env prod --host db1 --engine mongodb --cron '0 3 * * *' \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --pitr          # 자동 DB백업 + oplog 올리기
 ```
 
-- `mongodump --archive --gzip --oplog`를 로컬에 남기지 않고 S3에 10GiB 단위로 올린다: `backups/<env>/<host>/mongodb/full/<id>/data/part-000000.archive.gz`. 각 조각의 sha256이 manifest에 남는다.
-- oplog는 agent가 5분마다 올린다(`oplog_every`): `backups/<env>/<host>/mongodb/oplog/<replicaSetId>/<after>-<last>.bson.gz`. 조각 이름이 다음 조각의 시작과 이어지므로 빠진 구간이 드러난다. 지연은 `dba_pitr_lag_seconds{engine="mongodb"}`로 본다.
+- 도구는 논리(mongodump)뿐이다. `--method physical`은 거부된다.
+- `mongodump --archive --gzip --oplog`를 10GiB 조각으로 저장 위치에 쓴다(`--location s3|local|both`, MySQL과 같다): `backups/<env>/<host>/mongodb/full/<id>/data/part-000000.archive.gz`. 각 조각의 sha256이 manifest에 남는다.
+- PITR(`--pitr`)이 켜져 있으면 agent가 oplog를 `oplog_every`(agent.yaml, 기본 5분)마다 기본 버킷에 올린다: `backups/<env>/<host>/mongodb/oplog/<replicaSetId>/<after>-<last>.bson.gz`. 조각 이름이 다음 조각의 시작과 이어지므로 빠진 구간이 드러난다. 지연은 `dba_pitr_lag_seconds{engine="mongodb"}`로 본다.
 - oplog가 올라가기 전에 덮어써지면 agent 로그에 `oplog rolled over before it was shipped`가 남고, 그 구간을 지나는 PITR은 거부된다. oplog 크기를 늘린다.
-- 정책과 보존 주기는 MySQL과 같다(`--engine mongodb`). oplog도 `binlog_days` 동안 남고, 남은 가장 오래된 DB백업이 쓰는 조각은 지우지 않는다.
+- 설정·보존 주기는 MySQL과 같다([mysql-ops.md](mysql-ops.md) 3장, `--engine mongodb`). oplog도 `--binlog-days` 동안 남고, 보존 중인 자동 DB백업이 쓰는 조각은 지우지 않는다.
 
 ## 4. DB복구
 

@@ -11,8 +11,8 @@ import (
 	"github.com/bylee5/dbaagent/internal/configfile"
 )
 
-// TestLocalCap drives the local size caps through a real controller (docs/backup-redesign.md 16,
-// docs/conf-backup-redesign.md 14.7): the policy fields, the alert of local backups over
+// TestLocalCap drives the local size caps through a real controller (docs/backup-redesign.md 8.3,
+// docs/conf-backup-redesign.md 9): the policy fields, the alert of local backups over
 // local_max_gb, and the file copies past local_max_mb going by a conf_delete job.
 func TestLocalCap(t *testing.T) {
 	e := startController(t)
