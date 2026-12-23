@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.44 (2026-12-23)
+- 상태: 초안 v0.5.46 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.46 | **로그 분석 설계 v0.3**([log-analysis.md](log-analysis.md)). ClickHouse는 DBA팀이 최신 버전으로 운영. 보존·slow 기준·general·audit은 제안대로. RDS(MySQL·PostgreSQL·MSSQL)·Aurora(MySQL·PostgreSQL) 로그는 RDS API로 인스턴스를 찾아 경로 규칙으로 CloudWatch·S3에서 찾고, 없으면 수집하지 않음. 수집 주기(CloudWatch 30초, S3 1분, 발견 10분, CloudWatch API 할당량을 나눠 씀). v0.4: env마다 ClickHouse 데이터베이스, OS 로그는 커널·warning 이상·유닛 상태·인증만, 수집 담당은 env마다 전용 EC2, 같은 계정만, CloudWatch 끌어오기만, binlog·oplog 요약만, RDS MSSQL은 error·agent만. v0.5: RDS MSSQL audit은 옵션 `SQLSERVER_AUDIT`로 S3에 감(읽는 방법은 미정), EC2 서버의 S3 업로드 반영, Vector는 원격·관리 서버에 쓰지 않음(S3는 SQS 알림, CloudWatch는 Firehose가 필요). v0.6: RDS MSSQL audit은 수집 담당 agent가 `rds_fn_get_audit_file`로 읽음, Vector는 지금 쓰지 않음 |
+| v0.5.45 | **로그 분석 설계 v0.2**([log-analysis.md](log-analysis.md)). Prometheus exporter(mysqld·mongodb·node·windows·sql)는 로그 파일을 읽는 기능이 없음을 확인. 수집 대상을 MySQL general·audit(server_audit)·binlog, MongoDB oplog, OS journal, Windows(MSSQL·이벤트 로그, Windows dba-agent 뒤), RDS·Aurora의 slow·error·general·audit(CloudWatch), 서버가 aws cli로 올린 파일(S3·CloudWatch)로 넓힘. binlog·oplog는 행 내용 없이 변경 요약만 |
 | v0.5.44 | **로그 분석 설계 초안**([log-analysis.md](log-analysis.md), 구현 전). dba-agent가 로컬 로그(MySQL error·slow, mongod, journal)를 직접 읽고, S3·CloudWatch 출처는 출처마다 정한 수집 담당 agent가 읽어 ClickHouse(`dba_logs.logs`·`slow_queries`·`events`)에 넣는다(D24, D22의 수집기 배포 방식을 바꿈). controller는 Job·감사·파일 변경·알림·진단 이벤트를 넣는다. 정할 것은 log-analysis.md 14장 |
 | v0.5.43 | **알림 이력**.<br>- controller가 Slack으로 보내는 알림(9.6)마다 메타DB `alert_log`에 1행을 남긴다(0025): 시각, env, 등급, 내용, 결과(보냄·실패·버림·채널 없음·기록만), 채널, 시도 수, 오류.<br>- 웹 '알림 이력' 화면, `dbactl alert list`, `GET /v1/alerts`. 90일 보관(보존 주기가 지움).<br>- Prometheus(Alertmanager) 알림은 기록하지 않는다 |
 | v0.5.42 | **로컬 용량 상한**.<br>- DB백업 정책 `local_max_gb`(엔진마다): agent가 DB백업 뒤 `local_keep`에 더해 오래된 자동 사슬부터 지운다.<br>- 파일백업 정책 `local_max_mb`(서버마다): controller가 `conf_delete` Job으로 오래된 자동 사본부터 지운다.<br>- 0은 상한 없음이다.<br>- 가장 최근 전체 사슬, 파일마다 가장 최근 사본, 수동 사본은 지우지 않는다. 그래도 넘으면 보존 주기에서 한 번 알린다.<br>- 메타DB `backup_policies.local_max_gb`, `conf_policies.local_max_mb`, `conf_copies.bytes`(0024). agent가 파일 사본 크기를 보고한다.<br>- 자세한 것은 [backup-redesign.md](backup-redesign.md) 16장, [conf-backup-redesign.md](conf-backup-redesign.md) 14.7 |
@@ -1048,7 +1050,7 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 설계는 [log-analysis.md](log-analysis.md)(초안). dba-agent가 로컬 로그를 직접 읽고, S3·CloudWatch 출처는 수집 담당 agent가 읽어 넣는다(D24). controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로컬 대상은 MySQL error·slow log, mongod log, dba-agent journal. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
+| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 설계는 [log-analysis.md](log-analysis.md)(초안). dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호·vault | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
 | 4 | 메이저 업그레이드 2차 | 1차(기존 서버에서 바로 올림)는 구현됨([major-upgrade.md](major-upgrade.md)). 남은 것: 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용), 변경 전 수동 DB백업(지금은 선택 항목만 두고 켜면 막음), 복제·다중 멤버 순차 업그레이드, dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`) | D20, [major-upgrade.md](major-upgrade.md) 9 |
