@@ -1,0 +1,36 @@
+/opt/mysql/bin/mysqld, Version: 9.7.4 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+2026-12-23T04:45:13.196667-00:00	   14 Quit	
+2026-12-23T04:45:13.202996-00:00	   15 Connect	dba_agent@localhost on  using Socket
+2026-12-23T04:45:13.203619-00:00	   15 Query	select @@version_comment limit 1
+2026-12-23T04:45:13.204783-00:00	   15 Query	CREATE DATABASE IF NOT EXISTS la_sample
+2026-12-23T04:45:13.821429-00:00	   15 Query	CREATE TABLE la_sample.t1 (id INT PRIMARY KEY, v VARCHAR(20))
+2026-12-23T04:45:16.222472-00:00	   15 Query	INSERT INTO la_sample.t1 VALUES (1,"a"),(2,"b")
+2026-12-23T04:45:16.437411-00:00	   15 Query	UPDATE la_sample.t1 SET v="c" WHERE id=1
+2026-12-23T04:45:16.852743-00:00	   15 Query	SELECT * FROM la_sample.t1 WHERE id IN (1,2)
+2026-12-23T04:45:16.853447-00:00	   15 Query	DELETE FROM la_sample.t1 WHERE id=2
+2026-12-23T04:45:16.963625-00:00	   15 Query	CREATE USER 'la_sample_u'@'%' IDENTIFIED BY <secret>
+2026-12-23T04:45:17.114481-00:00	   15 Query	GRANT SELECT ON la_sample.* TO la_sample_u@"%"
+2026-12-23T04:45:17.247449-00:00	   15 Query	ALTER USER 'la_sample_u'@'%' IDENTIFIED BY <secret>
+2026-12-23T04:45:17.390765-00:00	   15 Query	CREATE TRIGGER la_sample.tr1 BEFORE INSERT ON la_sample.t1 FOR EACH ROW SET NEW.v = UPPER(NEW.v)
+2026-12-23T04:45:17.573278-00:00	   15 Query	TRUNCATE TABLE la_sample.t1
+2026-12-23T04:45:18.634208-00:00	   15 Quit	
+2026-12-23T04:45:18.696056-00:00	   16 Connect	la_sample_u@localhost on  using SSL/TLS
+2026-12-23T04:45:18.696799-00:00	   16 Connect	'la_sample_u'@'localhost' 사용자는 접근이 거부 되었습니다. (using password: 예)
+2026-12-23T04:45:18.712624-00:00	   17 Connect	la_sample_u@localhost on  using SSL/TLS
+2026-12-23T04:45:18.713120-00:00	   17 Connect	'la_sample_u'@'localhost' 사용자는 접근이 거부 되었습니다. (using password: 예)
+2026-12-23T04:45:18.732415-00:00	   18 Connect	la_sample_u@localhost on  using SSL/TLS
+2026-12-23T04:45:18.732835-00:00	   18 Connect	'la_sample_u'@'localhost' 사용자는 접근이 거부 되었습니다. (using password: 예)
+2026-12-23T04:45:18.748783-00:00	   19 Connect	nobody_here@localhost on  using SSL/TLS
+2026-12-23T04:45:18.749432-00:00	   19 Connect	'nobody_here'@'localhost' 사용자는 접근이 거부 되었습니다. (using password: 예)
+2026-12-23T04:45:18.765710-00:00	   20 Connect	la_sample_u@localhost on  using SSL/TLS
+2026-12-23T04:45:18.766962-00:00	   20 Query	select @@version_comment limit 1
+2026-12-23T04:45:18.767799-00:00	   20 Query	select count(*) from la_sample.t1
+2026-12-23T04:45:18.769590-00:00	   20 Quit	
+2026-12-23T04:45:18.779035-00:00	   21 Connect	dba_agent@localhost on  using Socket
+2026-12-23T04:45:18.779562-00:00	   21 Query	select @@version_comment limit 1
+2026-12-23T04:45:18.780253-00:00	   21 Query	DROP USER la_sample_u@"%"
+2026-12-23T04:45:18.864359-00:00	   21 Query	DROP DATABASE la_sample
+2026-12-23T04:45:19.251207-00:00	   21 Query	SELECT DATABASE()
+2026-12-23T04:45:19.251445-00:00	   21 Query	SET GLOBAL general_log=OFF

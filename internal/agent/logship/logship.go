@@ -1,0 +1,361 @@
+// Package logship reads the server's logs and sends them to ClickHouse, through the controller's
+// relay or directly (docs/log-analysis.md 4).
+package logship
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/clickhouse"
+	"github.com/bylee5/dbaagent/internal/logparse"
+)
+
+// ErrNoEngine means the server has no such engine: its sources are not read.
+var ErrNoEngine = errors.New("engine not on this server")
+
+// Client is the part of the controller client logship uses.
+type Client interface {
+	LogPlan(ctx context.Context) (api.LogPlan, error)
+	PostLogStatus(ctx context.Context, rep api.LogStatusReport) error
+	RelayClient
+}
+
+// Options configure a Manager.
+type Options struct {
+	Env      api.Env
+	Host     string
+	StateDir string
+	Client   Client
+	// Files resolves a local file source to its path (from the engine's configuration file,
+	// 3.2). ErrNoEngine when the engine is not on the server.
+	Files func(source string) (string, error)
+	// Journal says whether systemd's journalctl is there.
+	Journal bool
+	Log     *slog.Logger
+	// Register adds the log metrics to the agent's /metrics.
+	Register func(...prometheus.Collector)
+
+	now        func() time.Time
+	journalCmd journalCmd
+	poll       time.Duration
+	retry      time.Duration
+}
+
+// Manager runs one reader per source the plan turns on.
+type Manager struct {
+	o     Options
+	store *posStore
+	met   *metrics
+
+	mu      sync.Mutex
+	plan    *api.LogPlan
+	sink    Sink
+	sinkKey string
+	running map[string]*running
+}
+
+type running struct {
+	key    string // what the reader was started with; a change restarts it
+	cancel context.CancelFunc
+	done   chan struct{}
+	ship   *shipper
+}
+
+// New opens logship.db in the state directory.
+func New(o Options) (*Manager, error) {
+	if o.now == nil {
+		o.now = time.Now
+	}
+	if o.journalCmd == nil {
+		o.journalCmd = execJournal
+	}
+	if o.poll == 0 {
+		o.poll = 500 * time.Millisecond
+	}
+	if o.retry == 0 {
+		o.retry = 30 * time.Second
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	st, err := openPosStore(filepath.Join(o.StateDir, "logship.db"))
+	if err != nil {
+		return nil, err
+	}
+	m := &Manager{o: o, store: st, met: newMetrics(), running: map[string]*running{}}
+	if o.Register != nil {
+		o.Register(m.met.collectors()...)
+	}
+	return m, nil
+}
+
+// planFile keeps the last plan, without the password, for when the controller is away (4.1).
+func (m *Manager) planFile() string { return filepath.Join(m.o.StateDir, "log-plan.json") }
+
+// Run fetches the plan and reports states every minute until ctx ends.
+func (m *Manager) Run(ctx context.Context) {
+	defer m.store.close()
+	m.refresh(ctx)
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			m.stopAll()
+			return
+		case <-t.C:
+			m.refresh(ctx)
+			m.report(ctx)
+		}
+	}
+}
+
+func (m *Manager) refresh(ctx context.Context) {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	plan, err := m.o.Client.LogPlan(cctx)
+	cancel()
+	if err != nil {
+		m.mu.Lock()
+		have := m.plan != nil
+		m.mu.Unlock()
+		if have {
+			return // keep reading with the plan in hand (LA5)
+		}
+		b, rerr := os.ReadFile(m.planFile())
+		if rerr != nil || json.Unmarshal(b, &plan) != nil {
+			return
+		}
+		m.o.Log.Info("log plan: controller unreachable, using the saved plan", "err", err)
+	} else {
+		saved := plan
+		saved.Sink.Password = ""
+		if b, err := json.Marshal(saved); err == nil {
+			_ = writeFileAtomic(m.planFile(), b)
+		}
+	}
+	m.apply(ctx, plan)
+}
+
+// apply starts, restarts and stops readers to match plan.
+func (m *Manager) apply(ctx context.Context, plan api.LogPlan) {
+	m.mu.Lock()
+	m.plan = &plan
+	m.setSink(plan.Sink)
+	want := map[string]string{}
+	if plan.Enabled {
+		for _, src := range plan.Sources {
+			if !m.available(src) {
+				continue
+			}
+			want[src] = startKey(src, plan)
+		}
+	}
+	var stop []*running
+	for name, r := range m.running {
+		if want[name] != r.key {
+			stop = append(stop, r)
+			delete(m.running, name)
+		}
+	}
+	m.mu.Unlock()
+	for _, r := range stop {
+		r.cancel()
+		<-r.done
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for name, key := range want {
+		if _, ok := m.running[name]; ok {
+			continue
+		}
+		r, err := m.start(ctx, name, key, plan)
+		if err != nil {
+			m.o.Log.Error("log source", "source", name, "err", err)
+			continue
+		}
+		m.running[name] = r
+	}
+}
+
+// startKey holds what a reader is built from.
+func startKey(src string, p api.LogPlan) string {
+	b, _ := json.Marshal([]int{p.BackfillHours, p.MaxLinesPerSec})
+	return src + string(b)
+}
+
+func (m *Manager) available(src string) bool {
+	switch src {
+	case api.LogSrcJournalSystem, api.LogSrcJournalAgent:
+		return m.o.Journal
+	}
+	if m.o.Files == nil {
+		return false
+	}
+	_, err := m.o.Files(src)
+	return !errors.Is(err, ErrNoEngine)
+}
+
+// limit is the rows per second of a source (4.5): general 2000, others 5000, lower if the policy
+// says so.
+func limit(src string, policy int) int {
+	l := 5000
+	if src == api.LogSrcMySQLGeneral {
+		l = 2000
+	}
+	if policy > 0 && policy < l {
+		l = policy
+	}
+	return l
+}
+
+func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan) (*running, error) {
+	engine := api.LogSourceEngine(name)
+	if engine == "" {
+		engine = "os"
+	}
+	src := logparse.Source{Env: string(m.o.Env), Host: m.o.Host, Engine: engine, Name: name, Format: logparse.FormatOf(name),
+		Managed: true, Loc: time.Local}
+	p, err := logparse.NewParser(src)
+	if err != nil {
+		return nil, err
+	}
+	sh := newShipper(name, p, m.currentSink, m.met, m.o.Log, m.o.now, limit(name, plan.MaxLinesPerSec))
+	backfill := time.Duration(plan.BackfillHours) * time.Hour
+	var run func(context.Context)
+	switch name {
+	case api.LogSrcJournalSystem, api.LogSrcJournalAgent:
+		unit := ""
+		if name == api.LogSrcJournalAgent {
+			unit = "dba-agent.service"
+		}
+		j := &journalSource{shipper: sh, store: m.store, unit: unit, backfill: backfill, every: 5 * time.Second, cmd: m.o.journalCmd}
+		run = j.run
+	default:
+		f := &fileSource{shipper: sh, store: m.store, framer: logparse.NewFramer(src.Format), backfill: backfill,
+			poll: m.o.poll, retry: m.o.retry, path: func() (string, error) { return m.o.Files(name) }}
+		run = f.run
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	r := &running{key: key, cancel: cancel, done: make(chan struct{}), ship: sh}
+	go func() {
+		defer close(r.done)
+		run(rctx)
+	}()
+	return r, nil
+}
+
+func (m *Manager) stopAll() {
+	m.mu.Lock()
+	rs := make([]*running, 0, len(m.running))
+	for _, r := range m.running {
+		rs = append(rs, r)
+	}
+	m.running = map[string]*running{}
+	m.mu.Unlock()
+	for _, r := range rs {
+		r.cancel()
+		<-r.done
+	}
+}
+
+// setSink builds the sink of the plan; m.mu is held. A batch being sent keeps the old one (5.1).
+func (m *Manager) setSink(s api.LogSink) {
+	key, _ := json.Marshal(s)
+	if string(key) == m.sinkKey && m.sink != nil {
+		return
+	}
+	m.sinkKey = string(key)
+	switch {
+	case s.Kind == api.LogSinkDirect && s.Password == "":
+		why := s.Note
+		if why == "" {
+			why = "direct sink without a password: waiting for the controller"
+		}
+		m.sink = noSink{why: why}
+	case s.Kind == api.LogSinkDirect:
+		ch, err := clickhouse.New(s.URL, s.User, s.Password, s.CAPEM)
+		if err != nil {
+			m.sink = noSink{why: err.Error()}
+			return
+		}
+		m.sink = DirectSink{CH: ch, Database: s.Database}
+	default:
+		m.sink = RelaySink{C: m.o.Client}
+	}
+}
+
+func (m *Manager) currentSink() Sink {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sink == nil {
+		return noSink{why: "no plan yet"}
+	}
+	return m.sink
+}
+
+// Status is the state of every running source, by name.
+func (m *Manager) Status() []api.LogSourceStatus {
+	m.mu.Lock()
+	names := make([]string, 0, len(m.running))
+	for n := range m.running {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := make([]api.LogSourceStatus, 0, len(names))
+	for _, n := range names {
+		out = append(out, m.running[n].ship.status())
+	}
+	m.mu.Unlock()
+	return out
+}
+
+func (m *Manager) report(ctx context.Context) {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.o.Client.PostLogStatus(cctx, api.LogStatusReport{Sources: m.Status()}); err != nil {
+		m.o.Log.Debug("log status report", "err", err)
+	}
+}
+
+func writeFileAtomic(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// metrics are the agent's log metrics (4.6).
+type metrics struct {
+	lines      *prometheus.CounterVec
+	lag        *prometheus.GaugeVec
+	sendErrors *prometheus.CounterVec
+	gaps       *prometheus.CounterVec
+}
+
+func newMetrics() *metrics {
+	return &metrics{
+		lines: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dba_log_lines_total",
+			Help: "Log rows by source and result (sent, truncated, parse_failed, dropped_oversize)."}, []string{"source", "result"}),
+		lag: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "dba_log_lag_seconds",
+			Help: "Seconds between now and the newest row sent; 0 when the source has nothing waiting."}, []string{"source"}),
+		sendErrors: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dba_log_send_errors_total",
+			Help: "Failed batch sends by source and code."}, []string{"source", "code"}),
+		gaps: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dba_log_gap_total",
+			Help: "Rotated files not read to the end."}, []string{"source"}),
+	}
+}
+
+func (m *metrics) collectors() []prometheus.Collector {
+	return []prometheus.Collector{m.lines, m.lag, m.sendErrors, m.gaps}
+}

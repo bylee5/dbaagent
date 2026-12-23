@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,8 @@ var (
 type StatusError struct {
 	Code int
 	Msg  string
+	// RetryAfter is the controller's Retry-After (log relay 503), 0 if it sent none.
+	RetryAfter time.Duration
 }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("controller: %d %s", e.Code, e.Msg) }
@@ -554,6 +557,52 @@ func (c *Client) PostDiagCapture(ctx context.Context, d api.DiagCapture) error {
 		return err
 	}
 	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/diag-captures", body, nil)
+}
+
+// LogPlan fetches what to collect and where to send it (docs/log-analysis.md 4.1).
+func (c *Client) LogPlan(ctx context.Context) (api.LogPlan, error) {
+	var out api.LogPlan
+	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/log-plan", nil, &out)
+}
+
+// PostLogStatus reports the state of every log source (4.7).
+func (c *Client) PostLogStatus(ctx context.Context, rep api.LogStatusReport) error {
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return err
+	}
+	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/log-status", body, nil)
+}
+
+// PostLogs sends one gzip JSONEachRow batch to the controller's log relay (5.5). A refusal is a
+// *StatusError carrying the relay's Retry-After.
+func (c *Client) PostLogs(ctx context.Context, table string, gz []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/logs/"+url.PathEscape(table), bytes.NewReader(gz))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Content-Type", "application/x-ndjson")
+	req.Header.Set("Content-Encoding", "gzip")
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return nil
+	case resp.StatusCode == http.StatusUnauthorized:
+		return fmt.Errorf("%w: %s", ErrUnauthorized, apiErr(data))
+	}
+	se := &StatusError{Code: resp.StatusCode, Msg: apiErr(data)}
+	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
+		se.RetryAfter = time.Duration(n) * time.Second
+	}
+	return se
 }
 
 // BackupPolicy fetches the backup policy that applies to this host (D5).

@@ -1,0 +1,35 @@
+20261223 04:45:13,db-prod-01,dba_agent,localhost,14,1,QUERY,,'SET GLOBAL server_audit_events="CONNECT,QUERY,TABLE"',0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,14,2,QUERY,,'SET GLOBAL server_audit_logging=ON',0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,14,3,QUERY,,'SET GLOBAL general_log=ON',0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,14,0,DISCONNECT,,,0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,15,0,CONNECT,,,0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,15,4,QUERY,,'select @@version_comment limit 1',0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,15,5,QUERY,,'select $$',1064
+20261223 04:45:13,db-prod-01,dba_agent,localhost,15,6,QUERY,,'CREATE DATABASE IF NOT EXISTS la_sample',0
+20261223 04:45:13,db-prod-01,dba_agent,localhost,15,7,QUERY,,'CREATE TABLE la_sample.t1 (id INT PRIMARY KEY, v VARCHAR(20))',0
+20261223 04:45:16,db-prod-01,dba_agent,localhost,15,8,QUERY,,'INSERT INTO la_sample.t1 VALUES (1,"a"),(2,"b")',0
+20261223 04:45:16,db-prod-01,dba_agent,localhost,15,9,QUERY,,'UPDATE la_sample.t1 SET v="c" WHERE id=1',0
+20261223 04:45:16,db-prod-01,dba_agent,localhost,15,10,QUERY,,'SELECT * FROM la_sample.t1 WHERE id IN (1,2)',0
+20261223 04:45:16,db-prod-01,dba_agent,localhost,15,11,QUERY,,'DELETE FROM la_sample.t1 WHERE id=2',0
+20261223 04:45:16,db-prod-01,dba_agent,localhost,15,12,QUERY,,'CREATE USER \'la_sample_u\'@\'%\' IDENTIFIED BY *****',0
+20261223 04:45:17,db-prod-01,dba_agent,localhost,15,13,QUERY,,'GRANT SELECT ON `la_sample`.* TO \'la_sample_u\'@\'%\'',0
+20261223 04:45:17,db-prod-01,dba_agent,localhost,15,14,QUERY,,'ALTER USER \'la_sample_u\'@\'%\' IDENTIFIED BY *****',0
+20261223 04:45:17,db-prod-01,dba_agent,localhost,15,15,QUERY,,'CREATE TRIGGER la_sample.tr1 BEFORE INSERT ON la_sample.t1 FOR EACH ROW SET NEW.v = UPPER(NEW.v)',0
+20261223 04:45:17,db-prod-01,dba_agent,localhost,15,16,QUERY,,'TRUNCATE TABLE la_sample.t1',0
+20261223 04:45:18,db-prod-01,dba_agent,localhost,15,0,DISCONNECT,,,0
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,16,0,FAILED_CONNECT,,,1045
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,17,0,FAILED_CONNECT,,,1045
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,18,0,FAILED_CONNECT,,,1045
+20261223 04:45:18,db-prod-01,nobody_here,localhost,19,0,FAILED_CONNECT,,,1045
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,20,0,CONNECT,,,0
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,20,17,QUERY,,'select @@version_comment limit 1',0
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,20,18,QUERY,,'select $$',1064
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,20,19,QUERY,,'select count(*) from la_sample.t1',0
+20261223 04:45:18,db-prod-01,la_sample_u,localhost,20,0,DISCONNECT,,,0
+20261223 04:45:18,db-prod-01,dba_agent,localhost,21,0,CONNECT,,,0
+20261223 04:45:18,db-prod-01,dba_agent,localhost,21,20,QUERY,,'select @@version_comment limit 1',0
+20261223 04:45:18,db-prod-01,dba_agent,localhost,21,21,QUERY,,'select $$',1064
+20261223 04:45:18,db-prod-01,dba_agent,localhost,21,22,QUERY,,'DROP USER la_sample_u@"%"',0
+20261223 04:45:18,db-prod-01,dba_agent,localhost,21,23,QUERY,,'DROP DATABASE la_sample',0
+20261223 04:45:19,db-prod-01,dba_agent,localhost,21,24,QUERY,,'SELECT DATABASE()',0
+20261223 04:45:19,db-prod-01,dba_agent,localhost,21,25,QUERY,,'SET GLOBAL general_log=OFF',0

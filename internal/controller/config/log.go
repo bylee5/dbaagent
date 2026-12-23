@@ -1,0 +1,114 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// LogConfig is log analysis (docs/log-analysis.md 5.1). An empty ClickHouseURL turns it off.
+type LogConfig struct {
+	ClickHouseURL  string            `yaml:"clickhouse_url"`
+	DatabasePrefix string            `yaml:"database_prefix"` // dba_logs → dba_logs_prod … (LA19)
+	CAFile         string            `yaml:"ca_file"`         // private CA of ClickHouse
+	Sink           string            `yaml:"sink"`            // DB server agents: relay (default) | direct
+	SinkEnv        map[string]string `yaml:"sink_env"`        // per env, e.g. {dev: direct}
+	CollectorSink  string            `yaml:"collector_sink"`  // collector agent: direct (default) | relay
+	Relay          LogRelayConfig    `yaml:"relay"`
+}
+
+// LogRelayConfig bounds the relay so logs cannot crowd out the rest of the controller (5.5).
+type LogRelayConfig struct {
+	MaxInflight      int  `yaml:"max_inflight"`       // batches at once (32)
+	MaxInflightBytes Size `yaml:"max_inflight_bytes"` // bodies being handled (256MiB)
+}
+
+// Size is a byte count written as 256MiB, 1GiB, 512KiB or a plain number.
+type Size int64
+
+func (s *Size) UnmarshalYAML(n *yaml.Node) error {
+	v, err := ParseSize(n.Value)
+	if err != nil {
+		return err
+	}
+	*s = Size(v)
+	return nil
+}
+
+var reSize = regexp.MustCompile(`^(\d+)\s*(KiB|MiB|GiB)?$`)
+
+// ParseSize reads a Size.
+func ParseSize(s string) (int64, error) {
+	m := reSize.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, fmt.Errorf("size %q: a number with KiB, MiB or GiB", s)
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	switch m[2] {
+	case "KiB":
+		n <<= 10
+	case "MiB":
+		n <<= 20
+	case "GiB":
+		n <<= 30
+	}
+	return n, nil
+}
+
+func defaultLog() LogConfig {
+	return LogConfig{DatabasePrefix: "dba_logs", Sink: "relay", CollectorSink: "direct",
+		Relay: LogRelayConfig{MaxInflight: 32, MaxInflightBytes: 256 << 20}}
+}
+
+var reDBPrefix = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
+
+func (c LogConfig) validate() error {
+	if c.ClickHouseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(c.ClickHouseURL)
+	if err != nil || u.Host == "" || u.User != nil {
+		return fmt.Errorf("log.clickhouse_url %q: a URL without user or password", c.ClickHouseURL)
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
+		return fmt.Errorf("log.clickhouse_url %q: https only (http on loopback, for tests)", c.ClickHouseURL)
+	}
+	if !reDBPrefix.MatchString(c.DatabasePrefix) {
+		return fmt.Errorf("log.database_prefix %q: lower-case letters, digits and _", c.DatabasePrefix)
+	}
+	okSink := func(s string) bool { return s == "relay" || s == "direct" }
+	if !okSink(c.Sink) || !okSink(c.CollectorSink) {
+		return errors.New("log.sink and log.collector_sink: relay or direct")
+	}
+	for env, s := range c.SinkEnv {
+		if env != "prod" && env != "stg" && env != "dev" {
+			return fmt.Errorf("log.sink_env: unknown env %q", env)
+		}
+		if !okSink(s) {
+			return fmt.Errorf("log.sink_env.%s: relay or direct", env)
+		}
+	}
+	if c.Relay.MaxInflight < 1 || c.Relay.MaxInflight > 1024 {
+		return errors.New("log.relay.max_inflight: 1..1024")
+	}
+	if c.Relay.MaxInflightBytes < 16<<20 || c.Relay.MaxInflightBytes > 8<<30 {
+		return errors.New("log.relay.max_inflight_bytes: 16MiB..8GiB")
+	}
+	return nil
+}
+
+// SinkOf is the sink of DB server agents in env.
+func (c LogConfig) SinkOf(env string) string {
+	if s, ok := c.SinkEnv[env]; ok {
+		return s
+	}
+	return c.Sink
+}

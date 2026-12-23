@@ -191,3 +191,31 @@ tests:
             exp_annotations:
               summary: "db1: mysql 설정 파일 확인이 멈춤"
               description: "db1의 agent가 40m 0s 동안 mysql 설정 파일을 비교·기록하지 못했습니다(5분 주기, DESIGN 8.2). journalctl -u dba-agent 에서 config check 오류(S3 권한, 파일 읽기)를 확인하세요."
+  - interval: 1m
+    input_series:
+      - series: 'dba_controller_log_relay_clickhouse_errors_total{job="dba-controller",instance="dba-controller"}'
+        values: '0+3x20'
+      - series: 'dba_controller_log_relay_batches_total{job="dba-controller",instance="dba-controller"}'
+        values: '5x20'
+      - series: 'dba_controller_log_relay_rejected_total{job="dba-controller",instance="dba-controller",reason="403"}'
+        values: '0+1x20'
+      - series: 'dba_controller_log_relay_busy_total{job="dba-controller",instance="dba-controller"}'
+        values: '0+2x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DBALogRelayFailing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: DBALogRelayFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dba-controller, instance: dba-controller}
+            exp_annotations:
+              summary: "로그 중계가 ClickHouse에 넣지 못함"
+              description: "5분 넘게 controller의 로그 중계가 ClickHouse 넣기에 실패하고 성공한 묶음이 없습니다. agent는 위치를 옮기지 않고 기다립니다. ClickHouse 상태와 vault clickhouse.relay를 확인하세요 (docs/log-analysis.md 5.5)."
+      - eval_time: 20m
+        alertname: DBALogRelayRejecting
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "로그 중계가 묶음을 많이 거부함"
+              description: "10분 동안 로그 중계가 거부하거나(env·서버 불일치, 형식 오류) 꽉 차서 돌려보낸(503) 묶음이 20개를 넘었습니다. 양이 많으면 그 env를 log.sink_env로 direct로 바꾸세요 (docs/log-analysis.md 5.5)."

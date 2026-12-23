@@ -1,0 +1,20 @@
+{
+ "events": [
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987605000,
+   "message": "# Time: 2026-12-23T00:00:05.000312Z\n# User@Host: app[app] @  [10.1.2.3]  Id:   812\n# Query_time: 3.501234  Lock_time: 0.000105 Rows_sent: 10  Rows_examined: 1204331\nuse shop;\nSET timestamp=1797987601;\nSELECT * FROM orders WHERE customer_id = 1042 ORDER BY created_at DESC LIMIT 10;",
+   "ingestionTime": 1797987605900,
+   "eventId": "0000000000000000000000000000000000001"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987606000,
+   "message": "# Time: 2026-12-23T00:00:06.100000Z\n# User@Host: batch[batch] @  [10.1.2.9]  Id:   815\n# Query_time: 12.000001  Lock_time: 0.000200 Rows_sent: 0  Rows_examined: 5000000\nSET timestamp=1797987594;\nDELETE FROM cart WHERE updated_at < '2026-11-23';",
+   "ingestionTime": 1797987606900,
+   "eventId": "0000000000000000000000000000000000002"
+  }
+ ],
+ "searchedLogStreams": [],
+ "nextToken": null
+}

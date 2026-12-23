@@ -1,0 +1,1040 @@
+2026-12-17T07:04:08.137227-00:00 0 [System] [MY-015017] [Server] MySQL Server Initialization - start.
+2026-12-17T07:04:08.138190-00:00 0 [Note] [MY-010096] [Server] Ignoring --secure-file-priv value as server is running with --initialize(-insecure).
+2026-12-17T07:04:08.138208-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=88b16db38c722df0b0cc58e9063daecfb09b6311
+2026-12-17T07:04:08.138213-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-17T07:04:08.138220-00:00 0 [System] [MY-013169] [Server] /opt/mysql/bin/mysqld (mysqld 8.4.13) initializing of server in progress as process 1083
+2026-12-17T07:04:08.138222-00:00 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.0'
+2026-12-17T07:04:08.139529-00:00 0 [Note] [MY-010458] [Server] --initialize specified on an existing data directory.
+2026-12-17T07:04:08.210174-00:00 0 [Note] [MY-010938] [Server] Generating a new UUID: 0da8f4db-f9e8-11f1-aba1-aa567b986586.
+2026-12-17T07:04:08.285148-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-17T07:04:08.285273-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-17T07:04:08.285322-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-17T07:04:08.285337-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-17T07:04:08.285343-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-17T07:04:08.285391-00:00 0 [Note] [MY-010747] [Server] Plugin 'mysql_native_password' is disabled.
+2026-12-17T07:04:08.286042-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-17T07:04:08.286071-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-17T07:04:08.286092-00:00 1 [Note] [MY-012274] [InnoDB] The first innodb_system data file 'ibdata1' did not exist. A new tablespace will be created!
+2026-12-17T07:04:08.286098-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-17T07:04:08.286103-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-17T07:04:08.286108-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-17T07:04:08.286113-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-17T07:04:08.288360-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-17T07:04:08.288624-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-17T07:04:08.288671-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-17T07:04:08.288717-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 0 files.
+2026-12-17T07:04:08.290422-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 4.000000G, instances = 8, chunk size =128.000000M 
+2026-12-17T07:04:08.290437-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-17T07:04:08.495381-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-17T07:04:08.495435-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-17T07:04:08.527464-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-17T07:04:08.750003-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibdata1' size to 12 MB. Physically writing the file full; Please wait ...
+2026-12-17T07:04:08.825149-00:00 1 [Note] [MY-012266] [InnoDB] File './ibdata1' size is now 12 MB.
+2026-12-17T07:04:09.443237-00:00 1 [Note] [MY-012893] [InnoDB] New redo log files created, LSN=8204
+2026-12-17T07:04:09.443405-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-17T07:04:09.718265-00:00 1 [Note] [MY-012896] [InnoDB] Creating UNDO Tablespace ./undo_001
+2026-12-17T07:04:09.718314-00:00 1 [Note] [MY-012897] [InnoDB] Setting file ./undo_001 size to 16 MB
+2026-12-17T07:04:09.718325-00:00 1 [Note] [MY-012898] [InnoDB] Physically writing the file full
+2026-12-17T07:04:10.798636-00:00 1 [Note] [MY-012896] [InnoDB] Creating UNDO Tablespace ./undo_002
+2026-12-17T07:04:10.798678-00:00 1 [Note] [MY-012897] [InnoDB] Setting file ./undo_002 size to 16 MB
+2026-12-17T07:04:10.798684-00:00 1 [Note] [MY-012898] [InnoDB] Physically writing the file full
+2026-12-17T07:04:11.061495-00:00 1 [Note] [MY-012915] [InnoDB] Created 2 undo tablespaces.
+2026-12-17T07:04:11.061710-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 0
+2026-12-17T07:04:11.062038-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-17T07:04:11.062054-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 0 ms.
+2026-12-17T07:04:11.069730-00:00 1 [Note] [MY-011920] [InnoDB] Legacy doublewrite buffer not found: creating new
+2026-12-17T07:04:11.727487-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=143] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727603-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=142] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727618-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=141] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727662-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=140] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727678-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=139] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727687-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=138] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727695-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=137] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727704-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=136] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727711-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=135] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727719-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=134] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727727-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=133] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727735-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=132] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727743-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=131] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727793-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=130] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727804-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=129] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727813-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=128] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727823-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=159] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727832-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=158] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727840-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=157] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727885-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=156] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727916-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=155] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727928-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=154] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727944-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=153] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727953-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=152] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727962-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=151] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727970-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=150] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727977-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=149] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727985-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=148] type 20 to 13 when flushing.
+2026-12-17T07:04:11.727994-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=147] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728003-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=146] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728012-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=145] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728019-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=144] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728027-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=175] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728036-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=174] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728044-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=173] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728052-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=172] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728060-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=171] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728068-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=170] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728075-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=169] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728083-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=168] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728091-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=167] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728098-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=166] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728106-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=165] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728117-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=164] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728126-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=163] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728134-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=162] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728141-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=161] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728149-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=160] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728158-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=191] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728171-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=190] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728179-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=189] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728188-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=188] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728196-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=187] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728204-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=186] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728212-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=185] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728220-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=184] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728230-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=183] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728239-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=182] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728247-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=181] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728255-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=180] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728262-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=179] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728270-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=178] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728278-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=177] type 20 to 13 when flushing.
+2026-12-17T07:04:11.728286-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=176] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915339-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=79] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915434-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=78] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915459-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=77] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915475-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=76] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915488-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=75] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915499-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=74] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915511-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=73] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915522-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=72] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915536-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=71] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915549-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=70] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915563-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=69] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915579-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=68] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915593-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=67] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915631-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=66] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915644-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=65] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915659-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=64] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915671-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=95] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915684-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=94] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915696-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=93] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915711-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=92] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915723-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=91] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915735-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=90] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915748-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=89] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915760-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=88] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915788-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=87] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915808-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=86] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915822-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=85] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915838-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=84] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915929-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=83] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915961-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=82] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915982-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=81] type 20 to 13 when flushing.
+2026-12-17T07:04:11.915999-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=80] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916019-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=111] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916035-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=110] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916052-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=109] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916067-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=108] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916083-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=107] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916098-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=106] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916112-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=105] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916126-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=104] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916153-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=103] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916166-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=102] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916185-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=101] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916200-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=100] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916214-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=99] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916226-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=98] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916239-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=97] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916252-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=96] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916266-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=127] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916280-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=126] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916294-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=125] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916307-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=124] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916319-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=123] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916337-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=122] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916355-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=121] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916372-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=120] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916387-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=119] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916405-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=118] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916420-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=117] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916436-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=116] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916450-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=115] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916467-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=114] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916483-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=113] type 20 to 13 when flushing.
+2026-12-17T07:04:11.916499-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=112] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101705-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=24] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101740-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=23] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101750-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=22] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101765-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=21] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101773-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=20] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101781-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=19] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101797-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=18] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101806-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=17] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101813-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=16] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101821-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=15] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101829-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=14] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101836-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=13] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101844-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=12] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101852-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=11] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101860-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=10] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101868-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=9] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101876-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=40] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101884-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=39] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101892-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=38] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101902-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=37] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101910-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=36] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101918-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=35] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101926-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=34] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101934-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=33] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101943-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=32] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101952-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=31] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101960-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=30] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101968-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=29] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101976-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=28] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101984-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=27] type 20 to 13 when flushing.
+2026-12-17T07:04:12.101995-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=26] type 20 to 13 when flushing.
+2026-12-17T07:04:12.102003-00:00 0 [Note] [MY-011950] [InnoDB] Resetting invalid page [page id: space=0, page number=25] type 20 to 13 when flushing.
+2026-12-17T07:04:12.385627-00:00 1 [Note] [MY-011924] [InnoDB] Legacy atomic write buffer created
+2026-12-17T07:04:12.385678-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-17T07:04:12.594593-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait ...
+2026-12-17T07:04:12.795781-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-17T07:04:16.180569-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-17T07:04:16.241281-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in undo tablespace number 1. 128 are now active.
+2026-12-17T07:04:16.299684-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in undo tablespace number 2. 128 are now active.
+2026-12-17T07:04:18.664240-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 10152ms to flush 0 and evict 0 pages
+2026-12-17T07:04:18.664826-00:00 1 [Note] [MY-012976] [InnoDB] 8.4.13 started; log sequence number 2399391
+2026-12-17T07:04:19.255710-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-17T07:04:20.577633-00:00 1 [Note] [MY-011088] [Server] Data dictionary initializing version '80300'.
+2026-12-17T07:04:35.210584-00:00 1 [Note] [MY-010007] [Server] Installed data dictionary with version 80300
+2026-12-17T07:04:38.955121-00:00 2 [Note] [MY-011019] [Server] Created system views with I_S version 80300.
+2026-12-17T07:04:50.789893-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:04:50.789932-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:04:50.792658-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-17T07:04:50.792679-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-17T07:04:50.856807-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-17T07:04:52.227259-00:00 0 [Note] [MY-010305] [Server] Auto generated SSL certificates are placed in data directory.
+2026-12-17T07:04:52.435717-00:00 0 [Note] [MY-010309] [Server] Auto generated RSA key files through --sha256_password_auto_generate_rsa_keys are placed in data directory.
+2026-12-17T07:04:52.435968-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:04:52.437240-00:00 6 [Note] [MY-011061] [Server] Creating the system database.
+2026-12-17T07:04:52.437301-00:00 6 [Note] [MY-010454] [Server] A temporary password is generated for root@localhost: et,iFFqiq5h8
+2026-12-17T07:04:52.437362-00:00 6 [Note] [MY-011061] [Server] Creating the system tables.
+2026-12-17T07:05:01.479332-00:00 6 [Note] [MY-011061] [Server] Filling in the system tables, part 1.
+2026-12-17T07:05:01.487361-00:00 6 [Note] [MY-011061] [Server] Filling in the system tables, part 2.
+2026-12-17T07:05:02.695398-00:00 6 [Note] [MY-011061] [Server] Filling in the mysql.help table.
+2026-12-17T07:05:03.880436-00:00 6 [Note] [MY-011061] [Server] Creating the system users for internal usage.
+2026-12-17T07:05:03.884691-00:00 6 [Note] [MY-011061] [Server] Creating the sys schema.
+2026-12-17T07:05:24.262647-00:00 6 [Note] [MY-010456] [Server] Bootstrapping complete
+2026-12-17T07:05:25.624055-00:00 0 [Note] [MY-010067] [Server] Giving 0 client threads a chance to die gracefully
+2026-12-17T07:05:25.625504-00:00 0 [Note] [MY-012330] [InnoDB] FTS optimize thread exiting.
+2026-12-17T07:05:26.799709-00:00 0 [Note] [MY-013072] [InnoDB] Starting shutdown...
+2026-12-17T07:05:26.870010-00:00 0 [Note] [MY-011944] [InnoDB] Dumping buffer pool(s) to /data/mysql/data/ib_buffer_pool
+2026-12-17T07:05:26.870286-00:00 0 [Note] [MY-011944] [InnoDB] Buffer pool(s) dump completed at 261217  7:05:26
+2026-12-17T07:05:29.258265-00:00 0 [Note] [MY-013084] [InnoDB] Log background threads are being closed...
+2026-12-17T07:05:30.677745-00:00 0 [Note] [MY-012980] [InnoDB] Shutdown completed; log sequence number 18883147
+2026-12-17T07:05:30.767135-00:00 0 [Note] [MY-012255] [InnoDB] Removed temporary tablespace data file: "ibtmp1"
+2026-12-17T07:05:30.768615-00:00 0 [System] [MY-015018] [Server] MySQL Server Initialization - end.
+2026-12-17T07:05:30.856877-00:00 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-17T07:05:31.061564-00:00 0 [Note] [MY-010098] [Server] --secure-file-priv is set to NULL. Operations related to importing and exporting data are disabled
+2026-12-17T07:05:31.061591-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=88b16db38c722df0b0cc58e9063daecfb09b6311
+2026-12-17T07:05:31.061596-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-17T07:05:31.061603-00:00 0 [System] [MY-010116] [Server] /opt/mysql/bin/mysqld (mysqld 8.4.13) starting as process 1407
+2026-12-17T07:05:31.061606-00:00 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.0'
+2026-12-17T07:05:31.177867-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-17T07:05:31.178057-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-17T07:05:31.178105-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-17T07:05:31.178120-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-17T07:05:31.178126-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-17T07:05:31.178174-00:00 0 [Note] [MY-010747] [Server] Plugin 'mysql_native_password' is disabled.
+2026-12-17T07:05:31.178907-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-17T07:05:31.178935-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-17T07:05:31.178960-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-17T07:05:31.178971-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-17T07:05:31.178979-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-17T07:05:31.178986-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-17T07:05:31.180950-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-17T07:05:31.181422-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-17T07:05:31.181468-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-17T07:05:31.243515-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 4 files.
+2026-12-17T07:05:31.245267-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 4.000000G, instances = 8, chunk size =128.000000M 
+2026-12-17T07:05:31.245299-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-17T07:05:31.413499-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-17T07:05:31.413554-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-17T07:05:31.443499-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-17T07:05:35.269771-00:00 1 [Note] [MY-013883] [InnoDB] The latest found checkpoint is at lsn = 18883147 in redo log file ./#innodb_redo/#ib_redo0.
+2026-12-17T07:05:35.274922-00:00 1 [Note] [MY-013086] [InnoDB] Starting to parse redo log at lsn = 18883084, whereas checkpoint_lsn = 18883147 and start_lsn = 18883072
+2026-12-17T07:05:35.628736-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-17T07:05:35.629381-00:00 1 [Note] [MY-012532] [InnoDB] Applying a batch of 0 redo log records ...
+2026-12-17T07:05:35.629394-00:00 1 [Note] [MY-012535] [InnoDB] Apply batch completed!
+2026-12-17T07:05:35.712687-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_001'.
+2026-12-17T07:05:35.713643-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_002'.
+2026-12-17T07:05:35.772678-00:00 1 [Note] [MY-012910] [InnoDB] Opened 2 existing undo tablespaces.
+2026-12-17T07:05:35.772763-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 1020
+2026-12-17T07:05:38.469684-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-17T07:05:38.469727-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 2696 ms.
+2026-12-17T07:05:38.469902-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-17T07:05:38.561738-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait ...
+2026-12-17T07:05:38.877967-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-17T07:05:38.878095-00:00 1 [Note] [MY-013627] [InnoDB] Scanning temp tablespace dir:'./#innodb_temp/'
+2026-12-17T07:05:42.400609-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-17T07:05:42.401053-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 10957ms to flush 0 and evict 0 pages
+2026-12-17T07:05:42.430117-00:00 1 [Note] [MY-012976] [InnoDB] 8.4.13 started; log sequence number 18883157
+2026-12-17T07:05:42.521037-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-17T07:05:43.095543-00:00 1 [Note] [MY-011089] [Server] Data dictionary restarting version '80300'.
+2026-12-17T07:05:45.671894-00:00 1 [Note] [MY-012357] [InnoDB] Reading DD tablespace files
+2026-12-17T07:05:45.672451-00:00 1 [Note] [MY-012356] [InnoDB] Scanned 6 tablespaces. Validated 6.
+2026-12-17T07:05:45.768252-00:00 1 [Note] [MY-010006] [Server] Using data dictionary with version '80300'.
+2026-12-17T07:05:45.775292-00:00 0 [Note] [MY-011332] [Server] Plugin mysqlx reported: 'IPv6 is available'
+2026-12-17T07:05:45.775429-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. bind-address: '::' port: 33060'
+2026-12-17T07:05:45.775442-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. socket: '/tmp/mysqlx.sock''
+2026-12-17T07:05:46.157726-00:00 0 [Note] [MY-010902] [Server] Thread priority attribute setting in Resource Group SQL shall be ignored due to unsupported platform or insufficient privilege.
+2026-12-17T07:05:46.280343-00:00 0 [Note] [MY-010856] [Server] Failed to open the crashed binlog file when source server is recovering it.
+2026-12-17T07:05:46.296208-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:05:46.296245-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:05:46.298087-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-17T07:05:46.306005-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-17T07:05:46.306273-00:00 0 [Note] [MY-011946] [InnoDB] Loading buffer pool(s) from /data/mysql/data/ib_buffer_pool
+2026-12-17T07:05:46.313763-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-17T07:05:48.232396-00:00 0 [Note] [MY-010182] [Server] Found ca.pem, server-cert.pem and server-key.pem in data directory. Trying to enable SSL support using them.
+2026-12-17T07:05:48.234108-00:00 0 [Note] [MY-010304] [Server] Skipping generation of SSL certificates as certificate files are present in data directory.
+2026-12-17T07:05:48.235634-00:00 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-17T07:05:48.235656-00:00 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-17T07:05:48.235821-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --sha256_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:05:48.236010-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:05:48.236406-00:00 0 [Note] [MY-010252] [Server] Server hostname (bind-address): '*'; port: 3306
+2026-12-17T07:05:48.236435-00:00 0 [Note] [MY-010253] [Server] IPv6 is available.
+2026-12-17T07:05:48.236440-00:00 0 [Note] [MY-010264] [Server]   - '::' resolves to '::';
+2026-12-17T07:05:48.236447-00:00 0 [Note] [MY-010251] [Server] Server socket created on IP: '::'.
+2026-12-17T07:05:48.296040-00:00 0 [Note] [MY-011025] [Repl] Failed to start replica threads for channel ''.
+2026-12-17T07:05:48.296881-00:00 5 [Note] [MY-010051] [Server] Event Scheduler: scheduler thread started with id 5
+2026-12-17T07:05:48.296982-00:00 0 [Note] [MY-011240] [Server] Plugin mysqlx reported: 'Using SSL configuration from MySQL Server'
+2026-12-17T07:05:48.297686-00:00 0 [Note] [MY-011243] [Server] Plugin mysqlx reported: 'Using OpenSSL for TLS connections'
+2026-12-17T07:05:48.297830-00:00 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '::' port: 33060, socket: /tmp/mysqlx.sock
+2026-12-17T07:05:48.297976-00:00 0 [System] [MY-010931] [Server] /opt/mysql/bin/mysqld: ready for connections. Version: '8.4.13'  socket: '/tmp/mysql.sock'  port: 3306  MySQL Community Server - GPL.
+2026-12-17T07:05:48.660949-00:00 0 [Note] [MY-011946] [InnoDB] Buffer pool(s) load completed at 261217  7:05:48
+2026-12-17T07:05:49.385279-00:00 8 [Note] [MY-010926] [Server] Access denied for user 'root'@'localhost' (using password: 아니오)
+2026-12-17T07:07:39.727903-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 5239ms to flush 16 and evict 0 pages
+2026-12-17T07:18:29.339815-00:00 23 [Note] [MY-010926] [Server] Access denied for user 'dba_agent'@'localhost' (using password: 예)
+2026-12-17T07:23:23.527065-00:00 0 [System] [MY-013172] [Server] Received SHUTDOWN from user <via user signal>. Shutting down mysqld (Version: 8.4.13).
+2026-12-17T07:23:24.140467-00:00 0 [Note] [MY-015023] [Server] MySQL Server: Closing Connections - start.
+2026-12-17T07:23:24.140873-00:00 0 [Note] [MY-010067] [Server] Giving 1 client threads a chance to die gracefully
+2026-12-17T07:23:24.140923-00:00 0 [Note] [MY-010117] [Server] Shutting down replica threads
+2026-12-17T07:23:24.140949-00:00 0 [Note] [MY-010054] [Server] Event Scheduler: Killing the scheduler thread, thread id 5
+2026-12-17T07:23:24.140963-00:00 0 [Note] [MY-010050] [Server] Event Scheduler: Waiting for the scheduler thread to reply
+2026-12-17T07:23:24.141281-00:00 0 [Note] [MY-010048] [Server] Event Scheduler: Stopped
+2026-12-17T07:23:24.141299-00:00 0 [Note] [MY-010118] [Server] Forcefully disconnecting 0 remaining clients
+2026-12-17T07:23:24.141310-00:00 0 [Note] [MY-010043] [Server] Event Scheduler: Purging the queue. 0 events
+2026-12-17T07:23:24.141733-00:00 0 [Note] [MY-015024] [Server] MySQL Server: Closing Connections - end.
+2026-12-17T07:23:24.145505-00:00 0 [Note] [MY-012330] [InnoDB] FTS optimize thread exiting.
+2026-12-17T07:23:24.251327-00:00 0 [Note] [MY-010120] [Server] Binlog end
+2026-12-17T07:23:24.404193-00:00 0 [Note] [MY-015019] [Server] MySQL Server: Plugins Shutdown - start.
+2026-12-17T07:23:24.404622-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx'
+2026-12-17T07:23:24.429792-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx_cache_cleaner'
+2026-12-17T07:23:24.429835-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ngram'
+2026-12-17T07:23:24.429841-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'BLACKHOLE'
+2026-12-17T07:23:24.429847-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ARCHIVE'
+2026-12-17T07:23:24.429860-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'TempTable'
+2026-12-17T07:23:24.429864-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'PERFORMANCE_SCHEMA'
+2026-12-17T07:23:24.429910-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MRG_MYISAM'
+2026-12-17T07:23:24.429920-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MyISAM'
+2026-12-17T07:23:24.429932-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_SESSION_TEMP_TABLESPACES'
+2026-12-17T07:23:24.429936-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CACHED_INDEXES'
+2026-12-17T07:23:24.429939-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_VIRTUAL'
+2026-12-17T07:23:24.429941-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_COLUMNS'
+2026-12-17T07:23:24.429943-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESPACES'
+2026-12-17T07:23:24.429946-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_INDEXES'
+2026-12-17T07:23:24.429948-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESTATS'
+2026-12-17T07:23:24.429950-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLES'
+2026-12-17T07:23:24.429953-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_TABLE'
+2026-12-17T07:23:24.429955-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_CACHE'
+2026-12-17T07:23:24.429957-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_CONFIG'
+2026-12-17T07:23:24.429959-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_BEING_DELETED'
+2026-12-17T07:23:24.429962-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DELETED'
+2026-12-17T07:23:24.429964-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DEFAULT_STOPWORD'
+2026-12-17T07:23:24.429966-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_METRICS'
+2026-12-17T07:23:24.429968-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TEMP_TABLE_INFO'
+2026-12-17T07:23:24.429971-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_POOL_STATS'
+2026-12-17T07:23:24.429973-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE_LRU'
+2026-12-17T07:23:24.429980-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE'
+2026-12-17T07:23:24.429983-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX_RESET'
+2026-12-17T07:23:24.429985-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX'
+2026-12-17T07:23:24.429987-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM_RESET'
+2026-12-17T07:23:24.429989-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM'
+2026-12-17T07:23:24.429992-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_RESET'
+2026-12-17T07:23:24.429994-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP'
+2026-12-17T07:23:24.429996-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TRX'
+2026-12-17T07:23:24.429998-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'InnoDB'
+2026-12-17T07:23:24.430444-00:00 0 [Note] [MY-013072] [InnoDB] Starting shutdown...
+2026-12-17T07:23:24.432214-00:00 0 [Note] [MY-011944] [InnoDB] Dumping buffer pool(s) to /data/mysql/data/ib_buffer_pool
+2026-12-17T07:23:24.448893-00:00 0 [Note] [MY-011944] [InnoDB] Buffer pool(s) dump completed at 261217  7:23:24
+2026-12-17T07:23:24.568441-00:00 0 [Note] [MY-013084] [InnoDB] Log background threads are being closed...
+2026-12-17T07:23:31.122228-00:00 0 [Note] [MY-012980] [InnoDB] Shutdown completed; log sequence number 19385361
+2026-12-17T07:23:31.213863-00:00 0 [Note] [MY-012255] [InnoDB] Removed temporary tablespace data file: "ibtmp1"
+2026-12-17T07:23:31.214606-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MEMORY'
+2026-12-17T07:23:31.214621-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'CSV'
+2026-12-17T07:23:31.214838-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'daemon_keyring_proxy_plugin'
+2026-12-17T07:23:31.214859-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha2_cache_cleaner'
+2026-12-17T07:23:31.214866-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'caching_sha2_password'
+2026-12-17T07:23:31.214875-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha256_password'
+2026-12-17T07:23:31.214969-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'binlog'
+2026-12-17T07:23:31.214976-00:00 0 [Note] [MY-015020] [Server] MySQL Server: Plugins Shutdown - end.
+2026-12-17T07:23:31.332301-00:00 0 [Note] [MY-015021] [Server] MySQL Server: Components Shutdown - start.
+2026-12-17T07:23:31.578274-00:00 0 [Note] [MY-015022] [Server] MySQL Server: Components Shutdown - end (with return value = 0).
+2026-12-17T07:23:31.578659-00:00 0 [System] [MY-010910] [Server] /opt/mysql/bin/mysqld: Shutdown complete (mysqld 8.4.13)  MySQL Community Server - GPL.
+2026-12-17T07:23:31.578671-00:00 0 [System] [MY-015016] [Server] MySQL Server - end.
+2026-12-17T07:23:31.972285-00:00 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-17T07:23:32.200544-00:00 0 [Note] [MY-010098] [Server] --secure-file-priv is set to NULL. Operations related to importing and exporting data are disabled
+2026-12-17T07:23:32.200576-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=88b16db38c722df0b0cc58e9063daecfb09b6311
+2026-12-17T07:23:32.200580-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-17T07:23:32.200587-00:00 0 [System] [MY-010116] [Server] /opt/mysql/bin/mysqld (mysqld 8.4.13) starting as process 5700
+2026-12-17T07:23:32.200590-00:00 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.0'
+2026-12-17T07:23:32.286815-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-17T07:23:32.287056-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-17T07:23:32.287112-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-17T07:23:32.287128-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-17T07:23:32.287134-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-17T07:23:32.327555-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-17T07:23:32.327613-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-17T07:23:32.327647-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-17T07:23:32.327655-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-17T07:23:32.327660-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-17T07:23:32.327671-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-17T07:23:32.331357-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-17T07:23:32.331791-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-17T07:23:32.331846-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-17T07:23:32.452999-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 5 files.
+2026-12-17T07:23:32.455357-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 4.000000G, instances = 8, chunk size =128.000000M 
+2026-12-17T07:23:32.455380-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-17T07:23:32.617851-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-17T07:23:32.617895-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-17T07:23:32.633010-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-17T07:23:39.337476-00:00 1 [Note] [MY-013883] [InnoDB] The latest found checkpoint is at lsn = 19385361 in redo log file ./#innodb_redo/#ib_redo0.
+2026-12-17T07:23:39.477573-00:00 1 [Note] [MY-013086] [InnoDB] Starting to parse redo log at lsn = 19385361, whereas checkpoint_lsn = 19385361 and start_lsn = 19385344
+2026-12-17T07:23:39.589910-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-17T07:23:39.590676-00:00 1 [Note] [MY-012532] [InnoDB] Applying a batch of 0 redo log records ...
+2026-12-17T07:23:39.590693-00:00 1 [Note] [MY-012535] [InnoDB] Apply batch completed!
+2026-12-17T07:23:39.591761-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_001'.
+2026-12-17T07:23:39.657234-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_002'.
+2026-12-17T07:23:39.765680-00:00 1 [Note] [MY-012910] [InnoDB] Opened 2 existing undo tablespaces.
+2026-12-17T07:23:39.765735-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 1325
+2026-12-17T07:23:44.156932-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-17T07:23:44.157050-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 4391 ms.
+2026-12-17T07:23:44.157215-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-17T07:23:44.298330-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait ...
+2026-12-17T07:23:44.748258-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-17T07:23:44.748434-00:00 1 [Note] [MY-013627] [InnoDB] Scanning temp tablespace dir:'./#innodb_temp/'
+2026-12-17T07:23:48.999920-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-17T07:23:49.000423-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 16367ms to flush 0 and evict 0 pages
+2026-12-17T07:23:49.025189-00:00 1 [Note] [MY-012976] [InnoDB] 8.4.13 started; log sequence number 19385371
+2026-12-17T07:23:49.048855-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-17T07:23:49.280263-00:00 1 [Note] [MY-011089] [Server] Data dictionary restarting version '80300'.
+2026-12-17T07:23:53.735855-00:00 1 [Note] [MY-012357] [InnoDB] Reading DD tablespace files
+2026-12-17T07:23:53.736768-00:00 1 [Note] [MY-012356] [InnoDB] Scanned 7 tablespaces. Validated 7.
+2026-12-17T07:23:54.075239-00:00 1 [Note] [MY-010006] [Server] Using data dictionary with version '80300'.
+2026-12-17T07:23:54.081840-00:00 0 [Note] [MY-011332] [Server] Plugin mysqlx reported: 'IPv6 is available'
+2026-12-17T07:23:54.082043-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. bind-address: '::' port: 33060'
+2026-12-17T07:23:54.082066-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. socket: '/tmp/mysqlx.sock''
+2026-12-17T07:23:54.110756-00:00 0 [Note] [MY-010902] [Server] Thread priority attribute setting in Resource Group SQL shall be ignored due to unsupported platform or insufficient privilege.
+2026-12-17T07:23:54.370924-00:00 0 [Note] [MY-010856] [Server] Failed to open the crashed binlog file when source server is recovering it.
+2026-12-17T07:23:54.425552-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:23:54.425620-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:23:54.427919-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-17T07:23:54.435584-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-17T07:23:54.435973-00:00 0 [Note] [MY-011946] [InnoDB] Loading buffer pool(s) from /data/mysql/data/ib_buffer_pool
+2026-12-17T07:23:54.443775-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-17T07:23:55.552320-00:00 0 [Note] [MY-010182] [Server] Found ca.pem, server-cert.pem and server-key.pem in data directory. Trying to enable SSL support using them.
+2026-12-17T07:23:55.554168-00:00 0 [Note] [MY-010304] [Server] Skipping generation of SSL certificates as certificate files are present in data directory.
+2026-12-17T07:23:55.556816-00:00 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-17T07:23:55.556846-00:00 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-17T07:23:55.557015-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --sha256_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:23:55.557143-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:23:55.557922-00:00 0 [Note] [MY-010252] [Server] Server hostname (bind-address): '*'; port: 3306
+2026-12-17T07:23:55.557958-00:00 0 [Note] [MY-010253] [Server] IPv6 is available.
+2026-12-17T07:23:55.557965-00:00 0 [Note] [MY-010264] [Server]   - '::' resolves to '::';
+2026-12-17T07:23:55.557973-00:00 0 [Note] [MY-010251] [Server] Server socket created on IP: '::'.
+2026-12-17T07:23:55.701042-00:00 0 [Note] [MY-011025] [Repl] Failed to start replica threads for channel ''.
+2026-12-17T07:23:55.701934-00:00 5 [Note] [MY-010051] [Server] Event Scheduler: scheduler thread started with id 5
+2026-12-17T07:23:55.702056-00:00 0 [Note] [MY-011240] [Server] Plugin mysqlx reported: 'Using SSL configuration from MySQL Server'
+2026-12-17T07:23:55.702811-00:00 0 [Note] [MY-011243] [Server] Plugin mysqlx reported: 'Using OpenSSL for TLS connections'
+2026-12-17T07:23:55.703011-00:00 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '::' port: 33060, socket: /tmp/mysqlx.sock
+2026-12-17T07:23:55.703067-00:00 0 [System] [MY-010931] [Server] /opt/mysql/bin/mysqld: ready for connections. Version: '8.4.13'  socket: '/tmp/mysql.sock'  port: 3306  MySQL Community Server - GPL.
+2026-12-17T07:23:55.922879-00:00 0 [Note] [MY-011946] [InnoDB] Buffer pool(s) load completed at 261217  7:23:55
+2026-12-17T07:26:06.645582-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 7631ms to flush 12 and evict 0 pages
+2026-12-17T07:26:22.618372-00:00 0 [System] [MY-013172] [Server] Received SHUTDOWN from user <via user signal>. Shutting down mysqld (Version: 8.4.13).
+2026-12-17T07:26:22.619350-00:00 0 [Note] [MY-015023] [Server] MySQL Server: Closing Connections - start.
+2026-12-17T07:26:22.619543-00:00 0 [Note] [MY-010067] [Server] Giving 1 client threads a chance to die gracefully
+2026-12-17T07:26:22.619593-00:00 0 [Note] [MY-010117] [Server] Shutting down replica threads
+2026-12-17T07:26:22.669467-00:00 0 [Note] [MY-010054] [Server] Event Scheduler: Killing the scheduler thread, thread id 5
+2026-12-17T07:26:22.669479-00:00 0 [Note] [MY-010050] [Server] Event Scheduler: Waiting for the scheduler thread to reply
+2026-12-17T07:26:22.669683-00:00 0 [Note] [MY-010048] [Server] Event Scheduler: Stopped
+2026-12-17T07:26:22.669702-00:00 0 [Note] [MY-010118] [Server] Forcefully disconnecting 0 remaining clients
+2026-12-17T07:26:22.669719-00:00 0 [Note] [MY-010043] [Server] Event Scheduler: Purging the queue. 0 events
+2026-12-17T07:26:22.669795-00:00 0 [Note] [MY-015024] [Server] MySQL Server: Closing Connections - end.
+2026-12-17T07:26:22.671093-00:00 0 [Note] [MY-012330] [InnoDB] FTS optimize thread exiting.
+2026-12-17T07:26:23.338564-00:00 0 [Note] [MY-010120] [Server] Binlog end
+2026-12-17T07:26:23.471493-00:00 0 [Note] [MY-015019] [Server] MySQL Server: Plugins Shutdown - start.
+2026-12-17T07:26:23.471536-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysql_native_password'
+2026-12-17T07:26:23.471550-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx'
+2026-12-17T07:26:23.472577-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx_cache_cleaner'
+2026-12-17T07:26:23.472595-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ngram'
+2026-12-17T07:26:23.472600-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'BLACKHOLE'
+2026-12-17T07:26:23.472604-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ARCHIVE'
+2026-12-17T07:26:23.472618-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'TempTable'
+2026-12-17T07:26:23.472621-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'PERFORMANCE_SCHEMA'
+2026-12-17T07:26:23.472654-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MRG_MYISAM'
+2026-12-17T07:26:23.472662-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MyISAM'
+2026-12-17T07:26:23.472672-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_SESSION_TEMP_TABLESPACES'
+2026-12-17T07:26:23.472676-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CACHED_INDEXES'
+2026-12-17T07:26:23.472678-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_VIRTUAL'
+2026-12-17T07:26:23.472680-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_COLUMNS'
+2026-12-17T07:26:23.472683-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESPACES'
+2026-12-17T07:26:23.472685-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_INDEXES'
+2026-12-17T07:26:23.472687-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESTATS'
+2026-12-17T07:26:23.472689-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLES'
+2026-12-17T07:26:23.472691-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_TABLE'
+2026-12-17T07:26:23.472693-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_CACHE'
+2026-12-17T07:26:23.472696-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_CONFIG'
+2026-12-17T07:26:23.472698-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_BEING_DELETED'
+2026-12-17T07:26:23.472701-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DELETED'
+2026-12-17T07:26:23.472703-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DEFAULT_STOPWORD'
+2026-12-17T07:26:23.472705-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_METRICS'
+2026-12-17T07:26:23.472707-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TEMP_TABLE_INFO'
+2026-12-17T07:26:23.472709-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_POOL_STATS'
+2026-12-17T07:26:23.472733-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE_LRU'
+2026-12-17T07:26:23.472738-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE'
+2026-12-17T07:26:23.472767-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX_RESET'
+2026-12-17T07:26:23.472772-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX'
+2026-12-17T07:26:23.472775-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM_RESET'
+2026-12-17T07:26:23.472777-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM'
+2026-12-17T07:26:23.472782-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_RESET'
+2026-12-17T07:26:23.472784-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP'
+2026-12-17T07:26:23.472786-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TRX'
+2026-12-17T07:26:23.472789-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'InnoDB'
+2026-12-17T07:26:23.472830-00:00 0 [Note] [MY-013072] [InnoDB] Starting shutdown...
+2026-12-17T07:26:23.472947-00:00 0 [Note] [MY-011944] [InnoDB] Dumping buffer pool(s) to /data/mysql/data/ib_buffer_pool
+2026-12-17T07:26:23.473274-00:00 0 [Note] [MY-011944] [InnoDB] Buffer pool(s) dump completed at 261217  7:26:23
+2026-12-17T07:26:23.574558-00:00 0 [Note] [MY-013084] [InnoDB] Log background threads are being closed...
+2026-12-17T07:26:24.978146-00:00 0 [Note] [MY-012980] [InnoDB] Shutdown completed; log sequence number 19446155
+2026-12-17T07:26:25.192022-00:00 0 [Note] [MY-012255] [InnoDB] Removed temporary tablespace data file: "ibtmp1"
+2026-12-17T07:26:25.192081-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MEMORY'
+2026-12-17T07:26:25.192089-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'CSV'
+2026-12-17T07:26:25.192093-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'daemon_keyring_proxy_plugin'
+2026-12-17T07:26:25.192110-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha2_cache_cleaner'
+2026-12-17T07:26:25.192115-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'caching_sha2_password'
+2026-12-17T07:26:25.192120-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha256_password'
+2026-12-17T07:26:25.192208-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'binlog'
+2026-12-17T07:26:25.192213-00:00 0 [Note] [MY-015020] [Server] MySQL Server: Plugins Shutdown - end.
+2026-12-17T07:26:25.212190-00:00 0 [Note] [MY-015021] [Server] MySQL Server: Components Shutdown - start.
+2026-12-17T07:26:25.339562-00:00 0 [Note] [MY-015022] [Server] MySQL Server: Components Shutdown - end (with return value = 0).
+2026-12-17T07:26:25.339724-00:00 0 [System] [MY-010910] [Server] /opt/mysql/bin/mysqld: Shutdown complete (mysqld 8.4.13)  MySQL Community Server - GPL.
+2026-12-17T07:26:25.339734-00:00 0 [System] [MY-015016] [Server] MySQL Server - end.
+2026-12-17T07:26:26.223334-00:00 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-17T07:26:26.439681-00:00 0 [Note] [MY-010098] [Server] --secure-file-priv is set to NULL. Operations related to importing and exporting data are disabled
+2026-12-17T07:26:26.439723-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=88b16db38c722df0b0cc58e9063daecfb09b6311
+2026-12-17T07:26:26.439728-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-17T07:26:26.439735-00:00 0 [System] [MY-010116] [Server] /opt/mysql/bin/mysqld (mysqld 8.4.13) starting as process 6553
+2026-12-17T07:26:26.439737-00:00 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.0'
+2026-12-17T07:26:26.533640-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-17T07:26:26.533837-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-17T07:26:26.533887-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-17T07:26:26.533901-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-17T07:26:26.533906-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-17T07:26:26.533951-00:00 0 [Note] [MY-010747] [Server] Plugin 'mysql_native_password' is disabled.
+2026-12-17T07:26:26.534785-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-17T07:26:26.534815-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-17T07:26:26.534836-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-17T07:26:26.534844-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-17T07:26:26.534851-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-17T07:26:26.534863-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-17T07:26:26.536696-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-17T07:26:26.537057-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-17T07:26:26.537098-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-17T07:26:26.663348-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 5 files.
+2026-12-17T07:26:26.665322-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 4.000000G, instances = 8, chunk size =128.000000M 
+2026-12-17T07:26:26.665337-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-17T07:26:26.826804-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-17T07:26:26.826855-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-17T07:26:26.841181-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-17T07:26:30.608061-00:00 1 [Note] [MY-013883] [InnoDB] The latest found checkpoint is at lsn = 19446155 in redo log file ./#innodb_redo/#ib_redo0.
+2026-12-17T07:26:30.620480-00:00 1 [Note] [MY-013086] [InnoDB] Starting to parse redo log at lsn = 19445776, whereas checkpoint_lsn = 19446155 and start_lsn = 19445760
+2026-12-17T07:26:30.897480-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-17T07:26:30.898134-00:00 1 [Note] [MY-012532] [InnoDB] Applying a batch of 0 redo log records ...
+2026-12-17T07:26:30.898152-00:00 1 [Note] [MY-012535] [InnoDB] Apply batch completed!
+2026-12-17T07:26:30.898790-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_001'.
+2026-12-17T07:26:30.899515-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_002'.
+2026-12-17T07:26:30.900554-00:00 1 [Note] [MY-012910] [InnoDB] Opened 2 existing undo tablespaces.
+2026-12-17T07:26:30.900591-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 1806
+2026-12-17T07:26:34.157221-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-17T07:26:34.157265-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 3256 ms.
+2026-12-17T07:26:34.157344-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-17T07:26:34.297738-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait ...
+2026-12-17T07:26:34.673871-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-17T07:26:34.674035-00:00 1 [Note] [MY-013627] [InnoDB] Scanning temp tablespace dir:'./#innodb_temp/'
+2026-12-17T07:26:38.801287-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-17T07:26:38.801644-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 11960ms to flush 0 and evict 0 pages
+2026-12-17T07:26:38.829148-00:00 1 [Note] [MY-012976] [InnoDB] 8.4.13 started; log sequence number 19446165
+2026-12-17T07:26:38.882430-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-17T07:26:39.205368-00:00 1 [Note] [MY-011089] [Server] Data dictionary restarting version '80300'.
+2026-12-17T07:26:42.565116-00:00 1 [Note] [MY-012357] [InnoDB] Reading DD tablespace files
+2026-12-17T07:26:42.565684-00:00 1 [Note] [MY-012356] [InnoDB] Scanned 7 tablespaces. Validated 7.
+2026-12-17T07:26:42.808438-00:00 1 [Note] [MY-010006] [Server] Using data dictionary with version '80300'.
+2026-12-17T07:26:43.254802-00:00 0 [Note] [MY-011332] [Server] Plugin mysqlx reported: 'IPv6 is available'
+2026-12-17T07:26:43.254938-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. bind-address: '::' port: 33060'
+2026-12-17T07:26:43.254960-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. socket: '/tmp/mysqlx.sock''
+2026-12-17T07:26:43.292043-00:00 0 [Note] [MY-010902] [Server] Thread priority attribute setting in Resource Group SQL shall be ignored due to unsupported platform or insufficient privilege.
+2026-12-17T07:26:43.393531-00:00 0 [Note] [MY-010856] [Server] Failed to open the crashed binlog file when source server is recovering it.
+2026-12-17T07:26:43.418144-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:26:43.418181-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:26:43.419885-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-17T07:26:43.427804-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-17T07:26:43.428045-00:00 0 [Note] [MY-011946] [InnoDB] Loading buffer pool(s) from /data/mysql/data/ib_buffer_pool
+2026-12-17T07:26:43.431455-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-17T07:26:44.352120-00:00 0 [Note] [MY-010182] [Server] Found ca.pem, server-cert.pem and server-key.pem in data directory. Trying to enable SSL support using them.
+2026-12-17T07:26:44.354357-00:00 0 [Note] [MY-010304] [Server] Skipping generation of SSL certificates as certificate files are present in data directory.
+2026-12-17T07:26:44.446922-00:00 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-17T07:26:44.446953-00:00 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-17T07:26:44.447108-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --sha256_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:26:44.447235-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:26:44.448572-00:00 0 [Note] [MY-010252] [Server] Server hostname (bind-address): '*'; port: 3306
+2026-12-17T07:26:44.448605-00:00 0 [Note] [MY-010253] [Server] IPv6 is available.
+2026-12-17T07:26:44.448610-00:00 0 [Note] [MY-010264] [Server]   - '::' resolves to '::';
+2026-12-17T07:26:44.448617-00:00 0 [Note] [MY-010251] [Server] Server socket created on IP: '::'.
+2026-12-17T07:26:44.577181-00:00 0 [Note] [MY-011025] [Repl] Failed to start replica threads for channel ''.
+2026-12-17T07:26:44.578033-00:00 5 [Note] [MY-010051] [Server] Event Scheduler: scheduler thread started with id 5
+2026-12-17T07:26:44.578114-00:00 0 [Note] [MY-011240] [Server] Plugin mysqlx reported: 'Using SSL configuration from MySQL Server'
+2026-12-17T07:26:44.578831-00:00 0 [Note] [MY-011243] [Server] Plugin mysqlx reported: 'Using OpenSSL for TLS connections'
+2026-12-17T07:26:44.578981-00:00 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '::' port: 33060, socket: /tmp/mysqlx.sock
+2026-12-17T07:26:44.579079-00:00 0 [System] [MY-010931] [Server] /opt/mysql/bin/mysqld: ready for connections. Version: '8.4.13'  socket: '/tmp/mysql.sock'  port: 3306  MySQL Community Server - GPL.
+2026-12-17T07:26:44.781128-00:00 0 [Note] [MY-011946] [InnoDB] Buffer pool(s) load completed at 261217  7:26:44
+2026-12-17T07:28:03.581277-00:00 0 [System] [MY-013172] [Server] Received SHUTDOWN from user <via user signal>. Shutting down mysqld (Version: 8.4.13).
+2026-12-17T07:28:04.086938-00:00 0 [Note] [MY-015023] [Server] MySQL Server: Closing Connections - start.
+2026-12-17T07:28:04.087280-00:00 0 [Note] [MY-010067] [Server] Giving 1 client threads a chance to die gracefully
+2026-12-17T07:28:04.087338-00:00 0 [Note] [MY-010117] [Server] Shutting down replica threads
+2026-12-17T07:28:04.151179-00:00 0 [Note] [MY-010054] [Server] Event Scheduler: Killing the scheduler thread, thread id 5
+2026-12-17T07:28:04.151191-00:00 0 [Note] [MY-010050] [Server] Event Scheduler: Waiting for the scheduler thread to reply
+2026-12-17T07:28:04.151381-00:00 0 [Note] [MY-010048] [Server] Event Scheduler: Stopped
+2026-12-17T07:28:04.151391-00:00 0 [Note] [MY-010118] [Server] Forcefully disconnecting 0 remaining clients
+2026-12-17T07:28:04.151404-00:00 0 [Note] [MY-010043] [Server] Event Scheduler: Purging the queue. 0 events
+2026-12-17T07:28:04.151482-00:00 0 [Note] [MY-015024] [Server] MySQL Server: Closing Connections - end.
+2026-12-17T07:28:04.152849-00:00 0 [Note] [MY-012330] [InnoDB] FTS optimize thread exiting.
+2026-12-17T07:28:05.047542-00:00 0 [Note] [MY-010120] [Server] Binlog end
+2026-12-17T07:28:05.231716-00:00 0 [Note] [MY-015019] [Server] MySQL Server: Plugins Shutdown - start.
+2026-12-17T07:28:05.231753-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx'
+2026-12-17T07:28:05.232519-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx_cache_cleaner'
+2026-12-17T07:28:05.232535-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ngram'
+2026-12-17T07:28:05.232540-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'BLACKHOLE'
+2026-12-17T07:28:05.232545-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ARCHIVE'
+2026-12-17T07:28:05.232548-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'TempTable'
+2026-12-17T07:28:05.232558-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'PERFORMANCE_SCHEMA'
+2026-12-17T07:28:05.232572-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MRG_MYISAM'
+2026-12-17T07:28:05.232575-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MyISAM'
+2026-12-17T07:28:05.232583-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_SESSION_TEMP_TABLESPACES'
+2026-12-17T07:28:05.232586-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CACHED_INDEXES'
+2026-12-17T07:28:05.232589-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_VIRTUAL'
+2026-12-17T07:28:05.232591-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_COLUMNS'
+2026-12-17T07:28:05.232593-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESPACES'
+2026-12-17T07:28:05.232595-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_INDEXES'
+2026-12-17T07:28:05.232597-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESTATS'
+2026-12-17T07:28:05.232600-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLES'
+2026-12-17T07:28:05.232602-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_TABLE'
+2026-12-17T07:28:05.232604-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_CACHE'
+2026-12-17T07:28:05.232606-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_CONFIG'
+2026-12-17T07:28:05.232608-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_BEING_DELETED'
+2026-12-17T07:28:05.232610-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DELETED'
+2026-12-17T07:28:05.232613-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DEFAULT_STOPWORD'
+2026-12-17T07:28:05.232615-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_METRICS'
+2026-12-17T07:28:05.232617-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TEMP_TABLE_INFO'
+2026-12-17T07:28:05.232619-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_POOL_STATS'
+2026-12-17T07:28:05.232621-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE_LRU'
+2026-12-17T07:28:05.232624-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE'
+2026-12-17T07:28:05.232655-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX_RESET'
+2026-12-17T07:28:05.232660-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX'
+2026-12-17T07:28:05.232663-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM_RESET'
+2026-12-17T07:28:05.232668-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM'
+2026-12-17T07:28:05.232671-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_RESET'
+2026-12-17T07:28:05.232673-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP'
+2026-12-17T07:28:05.232675-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TRX'
+2026-12-17T07:28:05.232678-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'InnoDB'
+2026-12-17T07:28:05.232732-00:00 0 [Note] [MY-013072] [InnoDB] Starting shutdown...
+2026-12-17T07:28:05.232886-00:00 0 [Note] [MY-011944] [InnoDB] Dumping buffer pool(s) to /data/mysql/data/ib_buffer_pool
+2026-12-17T07:28:05.238227-00:00 0 [Note] [MY-011944] [InnoDB] Buffer pool(s) dump completed at 261217  7:28:05
+2026-12-17T07:28:05.360429-00:00 0 [Note] [MY-013084] [InnoDB] Log background threads are being closed...
+2026-12-17T07:28:06.759716-00:00 0 [Note] [MY-012980] [InnoDB] Shutdown completed; log sequence number 19514970
+2026-12-17T07:28:06.893381-00:00 0 [Note] [MY-012255] [InnoDB] Removed temporary tablespace data file: "ibtmp1"
+2026-12-17T07:28:06.893438-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MEMORY'
+2026-12-17T07:28:06.893446-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'CSV'
+2026-12-17T07:28:06.893450-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'daemon_keyring_proxy_plugin'
+2026-12-17T07:28:06.893466-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha2_cache_cleaner'
+2026-12-17T07:28:06.893471-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'caching_sha2_password'
+2026-12-17T07:28:06.893476-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha256_password'
+2026-12-17T07:28:06.893558-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'binlog'
+2026-12-17T07:28:06.893562-00:00 0 [Note] [MY-015020] [Server] MySQL Server: Plugins Shutdown - end.
+2026-12-17T07:28:06.910939-00:00 0 [Note] [MY-015021] [Server] MySQL Server: Components Shutdown - start.
+2026-12-17T07:28:06.915309-00:00 0 [Note] [MY-015022] [Server] MySQL Server: Components Shutdown - end (with return value = 0).
+2026-12-17T07:28:06.915441-00:00 0 [System] [MY-010910] [Server] /opt/mysql/bin/mysqld: Shutdown complete (mysqld 8.4.13)  MySQL Community Server - GPL.
+2026-12-17T07:28:06.915449-00:00 0 [System] [MY-015016] [Server] MySQL Server - end.
+2026-12-17T07:28:58.439616-00:00 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-17T07:28:58.649291-00:00 0 [Note] [MY-010098] [Server] --secure-file-priv is set to NULL. Operations related to importing and exporting data are disabled
+2026-12-17T07:28:58.649405-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=edd41e93d262e99b4cbccbbf251eb8712d786f01
+2026-12-17T07:28:58.649410-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-17T07:28:58.649417-00:00 0 [System] [MY-010116] [Server] /opt/mysql/bin/mysqld (mysqld 9.7.4) starting as process 7309
+2026-12-17T07:28:58.649426-00:00 0 [System] [MY-015150] [Server] Server version with update: '9.7.4.1'
+2026-12-17T07:28:58.649440-00:00 0 [System] [MY-015603] [Server] MySQL Server has access to 16 logical CPUs.
+2026-12-17T07:28:58.649453-00:00 0 [System] [MY-015603] [Server] MySQL Server has access to 6213726208 bytes of physical memory.
+2026-12-17T07:28:58.857942-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-17T07:28:58.858114-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-17T07:28:58.858170-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-17T07:28:58.858183-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-17T07:28:58.858188-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-17T07:28:58.859123-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-17T07:28:58.859452-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-17T07:28:58.859477-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-17T07:28:58.859486-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-17T07:28:58.859492-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-17T07:28:58.859499-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-17T07:28:58.861888-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-17T07:28:58.862214-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-17T07:28:58.862267-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-17T07:28:59.198499-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 6 files.
+2026-12-17T07:28:59.199322-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 4.000000G, instances = 8, chunk size =128.000000M 
+2026-12-17T07:28:59.199338-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-17T07:28:59.356180-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-17T07:28:59.356227-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-17T07:28:59.368435-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-17T07:29:03.499389-00:00 1 [Note] [MY-013883] [InnoDB] The latest found checkpoint is at lsn = 19514970 in redo log file ./#innodb_redo/#ib_redo0.
+2026-12-17T07:29:03.514572-00:00 1 [Note] [MY-013086] [InnoDB] Starting to parse redo log at lsn = 19514894, whereas checkpoint_lsn = 19514970 and start_lsn = 19514880
+2026-12-17T07:29:03.514658-00:00 1 [Note] [MY-012532] [InnoDB] Applying a batch of 0 redo log records ...
+2026-12-17T07:29:03.515014-00:00 1 [Note] [MY-012535] [InnoDB] Apply batch completed!
+2026-12-17T07:29:03.518754-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-17T07:29:03.644596-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_001'.
+2026-12-17T07:29:04.081101-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_002'.
+2026-12-17T07:29:04.151008-00:00 1 [Note] [MY-012910] [InnoDB] Opened 2 existing undo tablespaces.
+2026-12-17T07:29:04.151067-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 2335
+2026-12-17T07:29:06.602989-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-17T07:29:06.603044-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 2451 ms.
+2026-12-17T07:29:06.603124-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-17T07:29:06.667131-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait ...
+2026-12-17T07:29:06.817002-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-17T07:29:06.817207-00:00 1 [Note] [MY-013627] [InnoDB] Scanning temp tablespace dir:'./#innodb_temp/'
+2026-12-17T07:29:12.097317-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-17T07:29:12.097630-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 12729ms to flush 0 and evict 0 pages
+2026-12-17T07:29:12.136153-00:00 1 [Note] [MY-012976] [InnoDB] 9.7.4 started; log sequence number 19514980
+2026-12-17T07:29:12.167789-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-17T07:29:12.435743-00:00 1 [System] [MY-011090] [Server] Data dictionary upgrading from version '80300' to '90200'.
+2026-12-17T07:29:12.435775-00:00 1 [Note] [MY-013327] [Server] MySQL server upgrading from version '80413' to '90704'.
+2026-12-17T07:29:15.377633-00:00 1 [Note] [MY-012357] [InnoDB] Reading DD tablespace files
+2026-12-17T07:29:15.378229-00:00 1 [Note] [MY-012356] [InnoDB] Scanned 8 tablespaces. Validated 8.
+2026-12-17T07:29:15.379585-00:00 1 [Note] [MY-014095] [Server] Starting upgrade checks
+2026-12-17T07:29:15.379599-00:00 1 [Note] [MY-014095] [Server] Checking tables and views
+2026-12-17T07:29:15.454360-00:00 1 [Note] [MY-014095] [Server] Checking events
+2026-12-17T07:29:15.473521-00:00 1 [Note] [MY-014095] [Server] Checking routines
+2026-12-17T07:29:15.600438-00:00 1 [Note] [MY-014095] [Server] Upgrade checks completed
+2026-12-17T07:29:18.483872-00:00 1 [System] [MY-013413] [Server] Data dictionary upgrade from version '80300' to '90200' completed.
+2026-12-17T07:29:18.504070-00:00 1 [Note] [MY-013327] [Server] MySQL server upgrading from version '80413' to '90704'.
+2026-12-17T07:29:19.097051-00:00 1 [Note] [MY-010006] [Server] Using data dictionary with version '90200'.
+2026-12-17T07:29:19.157677-00:00 0 [Note] [MY-011332] [Server] Plugin mysqlx reported: 'IPv6 is available'
+2026-12-17T07:29:19.157789-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. bind-address: '::' port: 33060'
+2026-12-17T07:29:19.157805-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. socket: '/tmp/mysqlx.sock''
+2026-12-17T07:29:19.158122-00:00 2 [Note] [MY-014065] [Server] Upgrading information schema from version 80400 to 90500.
+2026-12-17T07:29:24.259007-00:00 3 [Note] [MY-014066] [Server] Upgrading performance schema from version 80409 to 90600.
+2026-12-17T07:30:10.327050-00:00 4 [System] [MY-013381] [Server] Server upgrade from '80413' to '90704' started.
+2026-12-17T07:30:10.327622-00:00 4 [Note] [MY-013386] [Server] Running queries to upgrade MySQL server.
+2026-12-17T07:31:10.599700-00:00 4 [Note] [MY-013387] [Server] Upgrading system table data.
+2026-12-17T07:31:11.998722-00:00 4 [Note] [MY-013385] [Server] Upgrading the sys schema.
+2026-12-17T07:31:31.106385-00:00 4 [Note] [MY-013400] [Server] Upgrade of help tables started.
+2026-12-17T07:31:32.582569-00:00 4 [Note] [MY-013400] [Server] Upgrade of help tables completed.
+2026-12-17T07:31:32.582740-00:00 4 [Note] [MY-013394] [Server] Checking 'mysql' schema.
+2026-12-17T07:31:38.493751-00:00 4 [Note] [MY-013394] [Server] Checking 'sys' schema.
+2026-12-17T07:31:38.602931-00:00 4 [System] [MY-013381] [Server] Server upgrade from '80413' to '90704' completed.
+2026-12-17T07:31:39.694059-00:00 0 [Note] [MY-010902] [Server] Thread priority attribute setting in Resource Group SQL shall be ignored due to unsupported platform or insufficient privilege.
+2026-12-17T07:31:39.818328-00:00 0 [Note] [MY-010856] [Server] Failed to open the crashed binlog file when source server is recovering it.
+2026-12-17T07:31:39.829489-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:31:39.829544-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:31:39.833552-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-17T07:31:39.833673-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-17T07:31:39.833859-00:00 0 [Note] [MY-011946] [InnoDB] Loading buffer pool(s) from /data/mysql/data/ib_buffer_pool
+2026-12-17T07:31:39.837394-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-17T07:31:40.172791-00:00 0 [Note] [MY-011946] [InnoDB] Buffer pool(s) load completed at 261217  7:31:40
+2026-12-17T07:31:40.652614-00:00 0 [Note] [MY-010182] [Server] Found ca.pem, server-cert.pem and server-key.pem in data directory. Trying to enable SSL support using them.
+2026-12-17T07:31:40.653483-00:00 0 [Note] [MY-010304] [Server] Skipping generation of SSL certificates as certificate files are present in data directory.
+2026-12-17T07:31:40.655787-00:00 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-17T07:31:40.655811-00:00 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-17T07:31:40.655959-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --sha256_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:31:40.656082-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:31:40.657108-00:00 0 [Note] [MY-010252] [Server] Server hostname (bind-address): '*'; port: 3306
+2026-12-17T07:31:40.657155-00:00 0 [Note] [MY-010253] [Server] IPv6 is available.
+2026-12-17T07:31:40.657166-00:00 0 [Note] [MY-010264] [Server]   - '::' resolves to '::';
+2026-12-17T07:31:40.657176-00:00 0 [Note] [MY-010251] [Server] Server socket created on IP: '::'.
+2026-12-17T07:31:40.719223-00:00 0 [Note] [MY-011025] [Repl] Failed to start replica threads for channel ''.
+2026-12-17T07:31:40.720027-00:00 7 [Note] [MY-010051] [Server] Event Scheduler: scheduler thread started with id 7
+2026-12-17T07:31:40.720072-00:00 0 [Note] [MY-011240] [Server] Plugin mysqlx reported: 'Using SSL configuration from MySQL Server'
+2026-12-17T07:31:40.720561-00:00 0 [Note] [MY-011243] [Server] Plugin mysqlx reported: 'Using OpenSSL for TLS connections'
+2026-12-17T07:31:40.720784-00:00 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '::' port: 33060, socket: /tmp/mysqlx.sock
+2026-12-17T07:31:40.720807-00:00 0 [System] [MY-010931] [Server] /opt/mysql/bin/mysqld: ready for connections. Version: '9.7.4'  socket: '/tmp/mysql.sock'  port: 3306  MySQL Community Server - GPL.
+2026-12-17T07:31:42.251270-00:00 11 [Note] [MY-010926] [Server] Access denied for user 'root'@'localhost' (using password: 아니오)
+2026-12-17T07:33:40.118351-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 4596ms to flush 572 and evict 0 pages
+2026-12-17T07:35:56.383207-00:00 0 [System] [MY-013172] [Server] Received SHUTDOWN from user <via user signal>. Shutting down mysqld (Version: 9.7.4).
+2026-12-17T07:35:57.742895-00:00 0 [Note] [MY-015023] [Server] MySQL Server: Closing Connections - start.
+2026-12-17T07:35:57.743221-00:00 0 [Note] [MY-010067] [Server] Giving 1 client threads a chance to die gracefully
+2026-12-17T07:35:57.743276-00:00 0 [Note] [MY-010117] [Server] Shutting down replica threads
+2026-12-17T07:35:57.743305-00:00 0 [Note] [MY-010054] [Server] Event Scheduler: Killing the scheduler thread, thread id 7
+2026-12-17T07:35:57.743318-00:00 0 [Note] [MY-010050] [Server] Event Scheduler: Waiting for the scheduler thread to reply
+2026-12-17T07:35:57.743466-00:00 0 [Note] [MY-010048] [Server] Event Scheduler: Stopped
+2026-12-17T07:35:57.743487-00:00 0 [Note] [MY-010118] [Server] Forcefully disconnecting 0 remaining clients
+2026-12-17T07:35:57.743508-00:00 0 [Note] [MY-010043] [Server] Event Scheduler: Purging the queue. 0 events
+2026-12-17T07:35:57.743621-00:00 0 [Note] [MY-015024] [Server] MySQL Server: Closing Connections - end.
+2026-12-17T07:35:57.744977-00:00 0 [Note] [MY-012330] [InnoDB] FTS optimize thread exiting.
+2026-12-17T07:35:57.831126-00:00 0 [Note] [MY-010120] [Server] Binlog end
+2026-12-17T07:35:57.947007-00:00 0 [Note] [MY-015019] [Server] MySQL Server: Plugins Shutdown - start.
+2026-12-17T07:35:57.947046-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx'
+2026-12-17T07:35:57.989439-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'mysqlx_cache_cleaner'
+2026-12-17T07:35:57.989484-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ngram'
+2026-12-17T07:35:57.989491-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'BLACKHOLE'
+2026-12-17T07:35:57.989497-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'ARCHIVE'
+2026-12-17T07:35:57.989501-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'TempTable'
+2026-12-17T07:35:57.989506-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'PERFORMANCE_SCHEMA'
+2026-12-17T07:35:57.989524-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MRG_MYISAM'
+2026-12-17T07:35:57.989536-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MyISAM'
+2026-12-17T07:35:57.989545-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_SESSION_TEMP_TABLESPACES'
+2026-12-17T07:35:57.989549-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CACHED_INDEXES'
+2026-12-17T07:35:57.989552-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_VIRTUAL'
+2026-12-17T07:35:57.989555-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_COLUMNS'
+2026-12-17T07:35:57.989558-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESPACES'
+2026-12-17T07:35:57.989561-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_INDEXES'
+2026-12-17T07:35:57.989564-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLESTATS'
+2026-12-17T07:35:57.989567-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TABLES'
+2026-12-17T07:35:57.989570-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_TABLE'
+2026-12-17T07:35:57.989573-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_INDEX_CACHE'
+2026-12-17T07:35:57.989576-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_CONFIG'
+2026-12-17T07:35:57.989579-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_BEING_DELETED'
+2026-12-17T07:35:57.989582-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DELETED'
+2026-12-17T07:35:57.989584-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_FT_DEFAULT_STOPWORD'
+2026-12-17T07:35:57.989587-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_METRICS'
+2026-12-17T07:35:57.989600-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TEMP_TABLE_INFO'
+2026-12-17T07:35:57.989609-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_POOL_STATS'
+2026-12-17T07:35:57.989612-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE_LRU'
+2026-12-17T07:35:57.989615-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_BUFFER_PAGE'
+2026-12-17T07:35:57.989617-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX_RESET'
+2026-12-17T07:35:57.989620-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_PER_INDEX'
+2026-12-17T07:35:57.989622-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM_RESET'
+2026-12-17T07:35:57.989625-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMPMEM'
+2026-12-17T07:35:57.989627-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP_RESET'
+2026-12-17T07:35:57.989630-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_CMP'
+2026-12-17T07:35:57.989632-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'INNODB_TRX'
+2026-12-17T07:35:57.989635-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'InnoDB'
+2026-12-17T07:35:57.989660-00:00 0 [Note] [MY-013072] [InnoDB] Starting shutdown...
+2026-12-17T07:35:57.989821-00:00 0 [Note] [MY-011944] [InnoDB] Dumping buffer pool(s) to /data/mysql/data/ib_buffer_pool
+2026-12-17T07:35:57.999787-00:00 0 [Note] [MY-011944] [InnoDB] Buffer pool(s) dump completed at 261217  7:35:57
+2026-12-17T07:35:58.101344-00:00 0 [Note] [MY-013084] [InnoDB] Log background threads are being closed...
+2026-12-17T07:35:59.572830-00:00 0 [Note] [MY-012980] [InnoDB] Shutdown completed; log sequence number 47113917
+2026-12-17T07:35:59.672254-00:00 0 [Note] [MY-012255] [InnoDB] Removed temporary tablespace data file: "ibtmp1"
+2026-12-17T07:35:59.672311-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'MEMORY'
+2026-12-17T07:35:59.672320-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'CSV'
+2026-12-17T07:35:59.672324-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'daemon_keyring_proxy_plugin'
+2026-12-17T07:35:59.672371-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'caching_sha2_password'
+2026-12-17T07:35:59.672389-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'sha256_password'
+2026-12-17T07:35:59.672481-00:00 0 [Note] [MY-010733] [Server] Shutting down plugin 'binlog'
+2026-12-17T07:35:59.672487-00:00 0 [Note] [MY-015020] [Server] MySQL Server: Plugins Shutdown - end.
+2026-12-17T07:35:59.705635-00:00 0 [Note] [MY-015021] [Server] MySQL Server: Components Shutdown - start.
+2026-12-17T07:35:59.708085-00:00 0 [Note] [MY-015022] [Server] MySQL Server: Components Shutdown - end (with return value = 0).
+2026-12-17T07:35:59.708155-00:00 0 [System] [MY-010910] [Server] /opt/mysql/bin/mysqld: Shutdown complete (mysqld 9.7.4)  MySQL Community Server - GPL.
+2026-12-17T07:35:59.708160-00:00 0 [System] [MY-015016] [Server] MySQL Server - end.
+2026-12-17T07:36:52.655760-00:00 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-17T07:36:52.857625-00:00 0 [Note] [MY-010098] [Server] --secure-file-priv is set to NULL. Operations related to importing and exporting data are disabled
+2026-12-17T07:36:52.857762-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=39317813f06d7d931777728a78a056b71b267d8a
+2026-12-17T07:36:52.857766-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-17T07:36:52.857773-00:00 0 [System] [MY-010116] [Server] /opt/mysql/bin/mysqld (mysqld 26.10.0) starting as process 9882
+2026-12-17T07:36:52.857780-00:00 0 [System] [MY-015150] [Server] Server version with update: '26.10.0.1'
+2026-12-17T07:36:52.857798-00:00 0 [System] [MY-015603] [Server] MySQL Server has access to 16 logical CPUs.
+2026-12-17T07:36:52.857812-00:00 0 [System] [MY-015603] [Server] MySQL Server has access to 6213726208 bytes of physical memory.
+2026-12-17T07:36:53.053034-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-17T07:36:53.053214-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-17T07:36:53.053272-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-17T07:36:53.053284-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-17T07:36:53.053288-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-17T07:36:53.054278-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-17T07:36:53.054306-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-17T07:36:53.054312-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-17T07:36:53.054319-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-17T07:36:53.054325-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-17T07:36:53.054331-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-17T07:36:53.056478-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-17T07:36:53.057525-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 4.000000G, instances = 8, chunk size =128.000000M 
+2026-12-17T07:36:53.057541-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-17T07:36:53.202434-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-17T07:36:53.202489-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-17T07:36:53.258005-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-17T07:36:53.258061-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-17T07:36:53.258214-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-17T07:36:53.427129-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 6 files.
+2026-12-17T07:36:56.534649-00:00 1 [Note] [MY-013883] [InnoDB] The latest found checkpoint is at lsn = 47113917 in redo log file ./#innodb_redo/#ib_redo0.
+2026-12-17T07:36:56.584108-00:00 1 [Note] [MY-013086] [InnoDB] Starting to parse redo log at lsn = 47113742, whereas checkpoint_lsn = 47113917 and start_lsn = 47113728
+2026-12-17T07:36:56.584153-00:00 1 [Note] [MY-016004] [InnoDB] Starting to parse redo log at lsn = 47113742, whereas checkpoint_lsn = 47113917
+2026-12-17T07:36:56.584271-00:00 1 [Note] [MY-012532] [InnoDB] Applying a batch of 0 redo log records ...
+2026-12-17T07:36:56.584799-00:00 1 [Note] [MY-012535] [InnoDB] Apply batch completed!
+2026-12-17T07:36:56.586612-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-17T07:36:56.654178-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_001'.
+2026-12-17T07:36:56.655004-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_002'.
+2026-12-17T07:36:56.655396-00:00 1 [Note] [MY-012910] [InnoDB] Opened 2 existing undo tablespaces.
+2026-12-17T07:36:56.655421-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 6301
+2026-12-17T07:37:01.105112-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-17T07:37:01.105162-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 4449 ms.
+2026-12-17T07:37:01.105226-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-17T07:37:01.105237-00:00 1 [Note] [MY-012275] [InnoDB] Need to create a new node 'ibtmp1' with expected path of './ibtmp1' of tablespace innodb_temporary.
+2026-12-17T07:37:01.237471-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait...
+2026-12-17T07:37:01.243164-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-17T07:37:01.243274-00:00 1 [Note] [MY-013627] [InnoDB] Scanning temp tablespace dir:'./#innodb_temp/'
+2026-12-17T07:37:04.740964-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-17T07:37:04.741423-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 11483ms to flush 0 and evict 0 pages
+2026-12-17T07:37:04.747106-00:00 1 [Note] [MY-012976] [InnoDB] 26.10.0 started; log sequence number 47113927
+2026-12-17T07:37:04.762340-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-17T07:37:05.332850-00:00 1 [Note] [MY-013327] [Server] MySQL server upgrading from version '90704' to '261000'.
+2026-12-17T07:37:07.144266-00:00 1 [Note] [MY-012357] [InnoDB] Reading DD tablespace files
+2026-12-17T07:37:07.144880-00:00 1 [Note] [MY-012356] [InnoDB] Scanned 8 tablespaces. Validated 8.
+2026-12-17T07:37:07.146275-00:00 1 [Note] [MY-014095] [Server] Starting upgrade checks
+2026-12-17T07:37:07.146289-00:00 1 [Note] [MY-014095] [Server] Checking tables and views
+2026-12-17T07:37:07.274067-00:00 1 [Note] [MY-014095] [Server] Checking events
+2026-12-17T07:37:07.275992-00:00 1 [Note] [MY-014095] [Server] Checking routines
+2026-12-17T07:37:07.330411-00:00 1 [Note] [MY-014095] [Server] Upgrade checks completed
+2026-12-17T07:37:07.744524-00:00 1 [Note] [MY-010006] [Server] Using data dictionary with version '90200'.
+2026-12-17T07:37:07.818320-00:00 0 [Note] [MY-011332] [Server] Plugin mysqlx reported: 'IPv6 is available'
+2026-12-17T07:37:07.818493-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. bind-address: '::' port: 33060'
+2026-12-17T07:37:07.818514-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. socket: '/tmp/mysqlx.sock''
+2026-12-17T07:37:07.819039-00:00 2 [Note] [MY-014065] [Server] Upgrading information schema from version 90500 to 261000.
+2026-12-17T07:37:14.909655-00:00 3 [Note] [MY-014066] [Server] Upgrading performance schema from version 90600 to 260700.
+2026-12-17T07:38:01.362273-00:00 4 [System] [MY-013381] [Server] Server upgrade from '90704' to '261000' started.
+2026-12-17T07:38:01.362777-00:00 4 [Note] [MY-013386] [Server] Running queries to upgrade MySQL server.
+2026-12-17T07:39:11.392672-00:00 4 [Note] [MY-013387] [Server] Upgrading system table data.
+2026-12-17T07:39:14.260700-00:00 4 [Note] [MY-013385] [Server] Upgrading the sys schema.
+2026-12-17T07:39:41.292048-00:00 4 [Note] [MY-013400] [Server] Upgrade of help tables started.
+2026-12-17T07:39:43.511486-00:00 4 [Note] [MY-013400] [Server] Upgrade of help tables completed.
+2026-12-17T07:39:43.511570-00:00 4 [Note] [MY-013394] [Server] Checking 'mysql' schema.
+2026-12-17T07:39:49.804005-00:00 4 [Note] [MY-013394] [Server] Checking 'sys' schema.
+2026-12-17T07:39:49.896848-00:00 4 [System] [MY-013381] [Server] Server upgrade from '90704' to '261000' completed.
+2026-12-17T07:39:51.606432-00:00 0 [Note] [MY-010902] [Server] Thread priority attribute setting in Resource Group SQL shall be ignored due to unsupported platform or insufficient privilege.
+2026-12-17T07:39:51.738813-00:00 0 [Note] [MY-010856] [Server] Failed to open the crashed binlog file when source server is recovering it.
+2026-12-17T07:39:51.745302-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:39:51.745348-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-17T07:39:51.749042-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-17T07:39:51.749136-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-17T07:39:51.749334-00:00 0 [Note] [MY-011946] [InnoDB] Loading buffer pool(s) from /data/mysql/data/ib_buffer_pool
+2026-12-17T07:39:51.752798-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-17T07:39:52.781033-00:00 0 [Note] [MY-010182] [Server] Found ca.pem, server-cert.pem and server-key.pem in data directory. Trying to enable SSL support using them.
+2026-12-17T07:39:52.781792-00:00 0 [Note] [MY-010304] [Server] Skipping generation of SSL certificates as certificate files are present in data directory.
+2026-12-17T07:39:52.784448-00:00 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-17T07:39:52.784470-00:00 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-17T07:39:52.784476-00:00 0 [Warning] [MY-015696] [Server] TLS channel 'mysql_main' is not configured to require post-quantum key exchange algorithms; future TLS sessions may use a non-post-quantum key exchange algorithm because force_pqc is disabled
+2026-12-17T07:39:52.784641-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --sha256_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:39:52.784787-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-17T07:39:52.785835-00:00 0 [Note] [MY-010252] [Server] Server hostname (bind-address): '*'; port: 3306
+2026-12-17T07:39:52.785871-00:00 0 [Note] [MY-010253] [Server] IPv6 is available.
+2026-12-17T07:39:52.785877-00:00 0 [Note] [MY-010264] [Server]   - '::' resolves to '::';
+2026-12-17T07:39:52.785884-00:00 0 [Note] [MY-010251] [Server] Server socket created on IP: '::'.
+2026-12-17T07:39:52.821982-00:00 0 [Note] [MY-011025] [Repl] Failed to start replica threads for channel ''.
+2026-12-17T07:39:52.822981-00:00 0 [Note] [MY-011240] [Server] Plugin mysqlx reported: 'Using SSL configuration from MySQL Server'
+2026-12-17T07:39:52.822986-00:00 7 [Note] [MY-010051] [Server] Event Scheduler: scheduler thread started with id 7
+2026-12-17T07:39:52.823515-00:00 0 [Warning] [MY-015696] [Server] Plugin mysqlx reported: 'TLS channel 'mysqlx' is not configured to require post-quantum key exchange algorithms; future TLS sessions may use a non-post-quantum key exchange algorithm because force_pqc is disabled'
+2026-12-17T07:39:52.823525-00:00 0 [Note] [MY-011243] [Server] Plugin mysqlx reported: 'Using OpenSSL for TLS connections'
+2026-12-17T07:39:52.823686-00:00 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '::' port: 33060, socket: /tmp/mysqlx.sock
+2026-12-17T07:39:52.823756-00:00 0 [System] [MY-010931] [Server] /opt/mysql/bin/mysqld: ready for connections. Version: '26.10.0'  socket: '/tmp/mysql.sock'  port: 3306  MySQL Community Server - GPL.
+2026-12-17T07:39:52.937473-00:00 0 [Note] [MY-011946] [InnoDB] Buffer pool(s) load completed at 261217  7:39:52
+2026-12-17T07:39:54.003700-00:00 11 [Note] [MY-010926] [Server] Access denied for user 'root'@'localhost' (using password: 아니오)
+2026-12-22T04:39:05.762801-00:00 12791 [Note] [MY-010926] [Server] Access denied for user 'root'@'localhost' (using password: 아니오)
+2026-12-22T05:43:40.860760-00:00 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-22T05:43:41.554667-00:00 0 [Note] [MY-010098] [Server] --secure-file-priv is set to NULL. Operations related to importing and exporting data are disabled
+2026-12-22T05:43:41.554904-00:00 0 [Note] [MY-013932] [Server] BuildID[sha1]=39317813f06d7d931777728a78a056b71b267d8a
+2026-12-22T05:43:41.554913-00:00 0 [Note] [MY-010949] [Server] Basedir set to /opt/mysql/.
+2026-12-22T05:43:41.554925-00:00 0 [System] [MY-010116] [Server] /opt/mysql/bin/mysqld (mysqld 26.10.0) starting as process 65
+2026-12-22T05:43:41.554932-00:00 0 [System] [MY-015150] [Server] Server version with update: '26.10.0.1'
+2026-12-22T05:43:41.554948-00:00 0 [System] [MY-015603] [Server] MySQL Server has access to 16 logical CPUs.
+2026-12-22T05:43:41.554962-00:00 0 [System] [MY-015603] [Server] MySQL Server has access to 10429001728 bytes of physical memory.
+2026-12-22T05:43:44.636781-00:00 0 [Note] [MY-012366] [InnoDB] Using Linux native AIO
+2026-12-22T05:43:44.751823-00:00 0 [Note] [MY-010747] [Server] Plugin 'FEDERATED' is disabled.
+2026-12-22T05:43:44.752029-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbcluster' is disabled.
+2026-12-22T05:43:44.752076-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndbinfo' is disabled.
+2026-12-22T05:43:44.752084-00:00 0 [Note] [MY-010747] [Server] Plugin 'ndb_transid_mysql_connection_map' is disabled.
+2026-12-22T05:43:44.754040-00:00 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-22T05:43:44.754136-00:00 1 [Note] [MY-013547] [InnoDB] Atomic write disabled
+2026-12-22T05:43:44.754150-00:00 1 [Note] [MY-012932] [InnoDB] PUNCH HOLE support available
+2026-12-22T05:43:44.754160-00:00 1 [Note] [MY-012944] [InnoDB] Uses event mutexes
+2026-12-22T05:43:44.754176-00:00 1 [Note] [MY-012945] [InnoDB] GCC builtin __atomic_thread_fence() is used for memory barrier
+2026-12-22T05:43:44.754188-00:00 1 [Note] [MY-012948] [InnoDB] Compressed tables use zlib 1.3.2
+2026-12-22T05:43:44.761627-00:00 1 [Note] [MY-012951] [InnoDB] Using hardware accelerated crc32 and polynomial multiplication.
+2026-12-22T05:43:44.764285-00:00 1 [Note] [MY-012955] [InnoDB] Initializing buffer pool, total size = 7.000000G, instances = 8, chunk size =128.000000M 
+2026-12-22T05:43:44.764346-00:00 1 [Note] [MY-011872] [InnoDB] Setting NUMA memory policy to MPOL_INTERLEAVE
+2026-12-22T05:43:45.246584-00:00 1 [Note] [MY-011874] [InnoDB] Setting NUMA memory policy to MPOL_DEFAULT
+2026-12-22T05:43:45.246640-00:00 1 [Note] [MY-012957] [InnoDB] Completed initialization of buffer pool
+2026-12-22T05:43:45.512408-00:00 1 [Note] [MY-012203] [InnoDB] Directories to scan './'
+2026-12-22T05:43:45.512466-00:00 1 [Note] [MY-012204] [InnoDB] Scanning './'
+2026-12-22T05:43:45.512527-00:00 0 [Note] [MY-011952] [InnoDB] If the mysqld execution user is authorized, page cleaner thread priority can be changed. See the man page of setpriority().
+2026-12-22T05:43:46.360531-00:00 1 [Note] [MY-012208] [InnoDB] Completed space ID check of 6 files.
+2026-12-22T05:43:55.770990-00:00 1 [Note] [MY-013883] [InnoDB] The latest found checkpoint is at lsn = 75497374 in redo log file ./#innodb_redo/#ib_redo0.
+2026-12-22T05:43:55.771064-00:00 1 [Note] [MY-012560] [InnoDB] The log sequence number 47113917 in the system tablespace does not match the log sequence number 75497374 in the redo log files!
+2026-12-22T05:43:55.771076-00:00 1 [Note] [MY-012551] [InnoDB] Database was not shutdown normally!
+2026-12-22T05:43:55.771084-00:00 1 [Note] [MY-012552] [InnoDB] Starting crash recovery.
+2026-12-22T05:43:55.821204-00:00 1 [Note] [MY-013086] [InnoDB] Starting to parse redo log at lsn = 75496973, whereas checkpoint_lsn = 75497374 and start_lsn = 75496960
+2026-12-22T05:43:55.821251-00:00 1 [Note] [MY-016004] [InnoDB] Starting to parse redo log at lsn = 75496973, whereas checkpoint_lsn = 75497374
+2026-12-22T05:43:55.821505-00:00 1 [Note] [MY-012550] [InnoDB] Doing recovery: scanned up to log sequence number 75497374
+2026-12-22T05:43:55.821516-00:00 1 [Note] [MY-012532] [InnoDB] Applying a batch of 0 redo log records ...
+2026-12-22T05:43:55.822200-00:00 1 [Note] [MY-012535] [InnoDB] Apply batch completed!
+2026-12-22T05:43:55.924041-00:00 1 [Note] [MY-013083] [InnoDB] Log background threads are being started...
+2026-12-22T05:43:56.131330-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_001'.
+2026-12-22T05:43:56.194544-00:00 1 [Note] [MY-013252] [InnoDB] Using undo tablespace './undo_002'.
+2026-12-22T05:43:56.231554-00:00 1 [Note] [MY-012910] [InnoDB] Opened 2 existing undo tablespaces.
+2026-12-22T05:43:56.231774-00:00 1 [Note] [MY-011980] [InnoDB] GTID recovery trx_no: 10195
+2026-12-22T05:44:03.451249-00:00 1 [Note] [MY-013776] [InnoDB] Parallel initialization of rseg complete
+2026-12-22T05:44:03.451309-00:00 1 [Note] [MY-013777] [InnoDB] Time taken to initialize rseg using 4 thread: 7219 ms.
+2026-12-22T05:44:03.651695-00:00 1 [Note] [MY-012255] [InnoDB] Removed temporary tablespace data file: 'ibtmp1'.
+2026-12-22T05:44:03.651730-00:00 1 [Note] [MY-012923] [InnoDB] Creating shared tablespace for temporary tables
+2026-12-22T05:44:03.651753-00:00 1 [Note] [MY-012275] [InnoDB] Need to create a new node 'ibtmp1' with expected path of './ibtmp1' of tablespace innodb_temporary.
+2026-12-22T05:44:03.777735-00:00 1 [Note] [MY-012265] [InnoDB] Setting file './ibtmp1' size to 12 MB. Physically writing the file full; Please wait...
+2026-12-22T05:44:04.103268-00:00 1 [Note] [MY-012266] [InnoDB] File './ibtmp1' size is now 12 MB.
+2026-12-22T05:44:04.103392-00:00 1 [Note] [MY-013627] [InnoDB] Scanning temp tablespace dir:'./#innodb_temp/'
+2026-12-22T05:44:10.195102-00:00 1 [Note] [MY-013018] [InnoDB] Created 128 and tracked 128 new rollback segment(s) in the temporary tablespace. 128 are now active.
+2026-12-22T05:44:10.195635-00:00 0 [Note] [MY-011953] [InnoDB] Page cleaner took 24683ms to flush 0 and evict 0 pages
+2026-12-22T05:44:10.234518-00:00 1 [Note] [MY-012976] [InnoDB] 26.10.0 started; log sequence number 75497384
+2026-12-22T05:44:10.309099-00:00 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-22T05:44:10.859223-00:00 1 [Note] [MY-011089] [Server] Data dictionary restarting version '90200'.
+2026-12-22T05:44:14.438978-00:00 1 [Note] [MY-012357] [InnoDB] Reading DD tablespace files
+2026-12-22T05:44:14.524668-00:00 1 [Note] [MY-012356] [InnoDB] Scanned 8 tablespaces. Validated 8.
+2026-12-22T05:44:14.826937-00:00 1 [Note] [MY-010006] [Server] Using data dictionary with version '90200'.
+2026-12-22T05:44:14.909363-00:00 0 [Note] [MY-011332] [Server] Plugin mysqlx reported: 'IPv6 is available'
+2026-12-22T05:44:14.909475-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. bind-address: '::' port: 33060'
+2026-12-22T05:44:14.909511-00:00 0 [Note] [MY-011323] [Server] Plugin mysqlx reported: 'X Plugin ready for connections. socket: '/tmp/mysqlx.sock''
+2026-12-22T05:44:14.946411-00:00 0 [Note] [MY-010902] [Server] Thread priority attribute setting in Resource Group SQL shall be ignored due to unsupported platform or insufficient privilege.
+2026-12-22T05:44:15.216393-00:00 0 [Note] [MY-010855] [Server] Recovering after a crash using /data/mysql/binlog/mysql-bin
+2026-12-22T05:44:15.334188-00:00 0 [System] [MY-010229] [Server] Starting XA crash recovery...
+2026-12-22T05:44:15.348868-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in binlog engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-22T05:44:15.348906-00:00 0 [Note] [MY-013911] [Server] Crash recovery finished in InnoDB engine. No attempts to commit, rollback or prepare any transactions.
+2026-12-22T05:44:15.348912-00:00 0 [System] [MY-010232] [Server] XA crash recovery finished.
+2026-12-22T05:44:15.350465-00:00 0 [Note] [MY-012487] [InnoDB] DDL log recovery : begin
+2026-12-22T05:44:15.419732-00:00 0 [Note] [MY-012488] [InnoDB] DDL log recovery : end
+2026-12-22T05:44:15.419987-00:00 0 [Note] [MY-011946] [InnoDB] Loading buffer pool(s) from /data/mysql/data/ib_buffer_pool
+2026-12-22T05:44:15.548284-00:00 0 [Note] [MY-012922] [InnoDB] Waiting for purge to start
+2026-12-22T05:44:16.765369-00:00 0 [Note] [MY-010182] [Server] Found ca.pem, server-cert.pem and server-key.pem in data directory. Trying to enable SSL support using them.
+2026-12-22T05:44:16.766732-00:00 0 [Note] [MY-010304] [Server] Skipping generation of SSL certificates as certificate files are present in data directory.
+2026-12-22T05:44:16.853182-00:00 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-22T05:44:16.853215-00:00 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-22T05:44:16.853221-00:00 0 [Warning] [MY-015696] [Server] TLS channel 'mysql_main' is not configured to require post-quantum key exchange algorithms; future TLS sessions may use a non-post-quantum key exchange algorithm because force_pqc is disabled
+2026-12-22T05:44:16.853428-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --sha256_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-22T05:44:16.853555-00:00 0 [Note] [MY-010308] [Server] Skipping generation of RSA key pair through --caching_sha2_password_auto_generate_rsa_keys as key files are present in data directory.
+2026-12-22T05:44:16.938670-00:00 0 [Note] [MY-010252] [Server] Server hostname (bind-address): '*'; port: 3306
+2026-12-22T05:44:16.938721-00:00 0 [Note] [MY-010253] [Server] IPv6 is available.
+2026-12-22T05:44:16.938728-00:00 0 [Note] [MY-010264] [Server]   - '::' resolves to '::';
+2026-12-22T05:44:16.938735-00:00 0 [Note] [MY-010251] [Server] Server socket created on IP: '::'.
+2026-12-22T05:44:17.219029-00:00 0 [Note] [MY-011025] [Repl] Failed to start replica threads for channel ''.
+2026-12-22T05:44:17.290565-00:00 5 [Note] [MY-010051] [Server] Event Scheduler: scheduler thread started with id 5
+2026-12-22T05:44:17.290677-00:00 0 [Note] [MY-011240] [Server] Plugin mysqlx reported: 'Using SSL configuration from MySQL Server'
+2026-12-22T05:44:17.291207-00:00 0 [Warning] [MY-015696] [Server] Plugin mysqlx reported: 'TLS channel 'mysqlx' is not configured to require post-quantum key exchange algorithms; future TLS sessions may use a non-post-quantum key exchange algorithm because force_pqc is disabled'
+2026-12-22T05:44:17.291217-00:00 0 [Note] [MY-011243] [Server] Plugin mysqlx reported: 'Using OpenSSL for TLS connections'
+2026-12-22T05:44:17.291431-00:00 0 [System] [MY-011323] [Server] X Plugin ready for connections. Bind-address: '::' port: 33060, socket: /tmp/mysqlx.sock
+2026-12-22T05:44:17.291493-00:00 0 [System] [MY-010931] [Server] /opt/mysql/bin/mysqld: ready for connections. Version: '26.10.0'  socket: '/tmp/mysql.sock'  port: 3306  MySQL Community Server - GPL.
+2026-12-22T05:44:24.581608-00:00 0 [Note] [MY-011946] [InnoDB] Buffer pool(s) load completed at 261222  5:44:24

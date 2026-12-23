@@ -1,0 +1,34 @@
+{
+ "events": [
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987607000,
+   "message": "20261223 00:00:07,ip-10-9-0-11,app,10.1.2.3,812,0,FAILED_CONNECT,,,1045",
+   "ingestionTime": 1797987607900,
+   "eventId": "0000000000000000000000000000000000001"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987607100,
+   "message": "20261223 00:00:07,ip-10-9-0-11,app,10.1.2.3,813,0,CONNECT,shop,,0",
+   "ingestionTime": 1797987608000,
+   "eventId": "0000000000000000000000000000000000002"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987607200,
+   "message": "20261223 00:00:07,ip-10-9-0-11,app,10.1.2.3,813,9001,QUERY,shop,'GRANT SELECT ON shop.* TO \\'ro\\'@\\'%\\'',0",
+   "ingestionTime": 1797987608100,
+   "eventId": "0000000000000000000000000000000000003"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987607300,
+   "message": "20261223 00:00:07,ip-10-9-0-11,app,10.1.2.3,813,0,DISCONNECT,shop,,0",
+   "ingestionTime": 1797987608200,
+   "eventId": "0000000000000000000000000000000000004"
+  }
+ ],
+ "searchedLogStreams": [],
+ "nextToken": null
+}

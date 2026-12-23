@@ -1,6 +1,6 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 v1.0 (2026-12-23). **구현 전.** 정할 것을 모두 정했다(15장). L0부터 시작한다. 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.60에 있다.
+- 상태: 설계 v1.2 (2026-12-23). **L0·L1 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책 API, `dbactl log`). 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.62에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지(ClickHouse, 마스킹 없음, AI 모델, 첫 기능)는 그대로다.
 
@@ -134,7 +134,7 @@ exporter에 로그 파일 위치를 알려 주면 읽을 수 있는지 확인했
 | error | `mysql_error` | my.cnf `log_error` (`/data/mysql/logs/error.log`) | 텍스트. `2026-12-23T07:58:39.123456+09:00 0 [Note] [MY-010116] [Server] …`. `log_timestamps=SYSTEM`(rpmbuilder 기본)이면 서버 현지 시각이므로 오프셋으로 UTC로 바꾼다 | `logs` | 항상 있음 |
 | slow | `mysql_slow` | `slow_query_log_file` (`/data/mysql/logs/slowquery.log`) | `# Time:`·`# User@Host:`·`# Query_time:` 머리와 `SET timestamp=…;`·쿼리 본문이 여러 줄로 한 건 | `slow_queries` | 켜짐(`slow_query_log=ON`, `long_query_time=2`) |
 | general | `mysql_general` | `general_log_file` (`/data/mysql/logs/general.log`) | 텍스트. `시각 연결ID 명령 인자` 한 건, 쿼리가 여러 줄일 수 있음 | `query_events` | **꺼짐**(`general_log=OFF`). 켜진 서버에서만 파일이 생김(LA15) |
-| audit | `mysql_audit` | `server_audit_file_path` (`/data/mysql/logs/audit.log`) | rpmbuilder `server_audit` 플러그인(MariaDB 감사 플러그인 계열). 한 줄 CSV: `시각,서버,사용자,호스트,연결ID,쿼리ID,작업,DB,대상,결과`. 크기로 회전(`audit.log.1`~`.9`) | `query_events` | **꺼짐**(rpmbuilder 기본: `server_audit_logging=OFF`, `server_audit_events=CONNECT`). 지금은 그대로 두고, `config_apply`가 생기면 켠다(LA40, 11.2). 켜진 서버는 있는 그대로 읽는다 |
+| audit | `mysql_audit` | `server_audit_file_path`. my.cnf에 없으면 플러그인 기본값 datadir의 `server_audit.log`(실습 9.7 my.cnf에는 이 줄이 없음, 2026-12-23 확인) | rpmbuilder `server_audit` 플러그인(MariaDB 감사 플러그인 계열). 한 줄 CSV: `시각,서버,사용자,호스트,연결ID,쿼리ID,작업,DB,대상,결과`. 크기로 회전(`audit.log.1`~`.9`) | `query_events` | **꺼짐**(rpmbuilder 기본: `server_audit_logging=OFF`, `server_audit_events=CONNECT`). 지금은 그대로 두고, `config_apply`가 생기면 켠다(LA40, 11.2). 켜진 서버는 있는 그대로 읽는다 |
 | binlog | `mysql_binlog` | `log_bin` (`/data/mysql/binlog/mysql-bin.NNNNNN`, dba-agent install이 켬, DESIGN 7.2) | 바이너리. agent가 Go로 이벤트 머리를 해석한다: GTID, Query(DDL·BEGIN), Table_map, Rows 이벤트(행 수만 세고 값은 버림). `binlog_transaction_compression`이 켜져 있으면 풀어서 센다 | `change_events` (요약, LA12) | 켜짐(PITR 쓰는 서버) |
 
 - binlog는 PITR 전송(DESIGN 7.4)이 이미 같은 파일을 읽는다. 로그 분석은 따로 위치를 두고 같은 파일을 한 번 더 읽는다(전송과 서로 기다리지 않게).
@@ -326,10 +326,10 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 
 ### 4.2 로컬 출처 루프 (파일·journal마다 goroutine 하나)
 
-1. 위치를 agent 상태 DB(bbolt, 버킷 `logship`)에서 읽는다. 파일은 `(dev, inode, offset)`, journal은 커서, binlog는 `(파일 이름, offset)`, oplog는 `ts`. 처음 켤 때는 **끝**에서 시작한다. 정책 `backfill_hours`를 주면 그만큼 앞에서 시작한다(파일 안에서 시각으로 찾음).
+1. 위치를 상태 디렉터리의 `logship.db`(bbolt, 버킷 `logship`. Job 상태 DB와 파일을 나눔: bbolt는 한 파일을 한 곳에서만 연다)에서 읽는다. 파일은 `(dev, inode, offset)`, journal은 커서, binlog는 `(파일 이름, offset)`, oplog는 `ts`. 처음 켤 때는 **끝**에서 시작한다(시작할 때 없던 파일이 나중에 생기면 그 파일은 처음부터). 정책 `backfill_hours`를 주면 파일은 처음부터 읽되 그보다 오래된 건은 버리고, journal은 `--since`로 그만큼 앞에서 시작한다.
 2. 새 줄을 읽어 한 건으로 묶는다. slow log는 다음 `# Time:`(또는 `# User@Host:`)이 나올 때까지, general log는 다음 줄 머리(시각·연결ID)가 나올 때까지가 한 건이다. 마지막 건은 5초 동안 이어지는 줄이 없으면 끝난 것으로 본다.
 3. 묶음이 1,000건 또는 압축 전 4MiB가 되거나 5초가 지나면 보낸다(4.4). 성공하면 위치를 저장한다(LA5). binlog·oplog 요약은 1분 단위로 모아 보낸다.
-4. **로그 회전**: inode가 바뀌거나 크기가 위치보다 작아지면, 열어 둔 옛 파일 핸들로 끝까지 읽고 보낸 뒤 새 파일의 처음부터 읽는다(`server_audit`의 번호 회전, logrotate의 이름 바꾸기·copytruncate 모두). 옛 파일이 이미 지워져 끝까지 못 읽었으면 그 사실을 상태에 남긴다(`gap`). binlog는 index 파일 순서로 다음 파일로 넘어간다.
+4. **로그 회전**: inode가 바뀌거나 크기가 위치보다 작아지면, 열어 둔 옛 파일 핸들로 끝까지 읽고 보낸 뒤 새 파일의 처음부터 읽는다(`server_audit`의 번호 회전, logrotate의 이름 바꾸기·copytruncate 모두). agent가 멈춘 사이에 회전됐으면 같은 디렉터리에서 옛 inode의 파일(`error.log.1` 등)을 찾아 남은 부분을 먼저 읽는다. 찾지 못하면 그 사실을 상태에 남긴다(`gap`). binlog는 index 파일 순서로 다음 파일로 넘어간다.
 5. 파일이 없으면(엔진 정지, general·audit 꺼짐) 30초마다 다시 본다.
 
 ### 4.3 원격 출처 루프
@@ -344,7 +344,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
   - `direct`: `POST https://<clickhouse>:8443/?query=INSERT INTO dba_logs_<env>.<table> FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`. DB 서버 agent는 자기 env 데이터베이스에 env별 넣기 계정으로, 수집 agent는 줄의 env(출처가 정함)마다 묶음을 나눠 `ingest_collector`로 넣는다(LA33).
 - 성공 응답은 ClickHouse에 들어간 뒤에만 온다(둘 다). 그래서 위치 규칙(LA5)은 보내는 곳과 상관없다.
 - 보내는 부분은 하나의 인터페이스(`sink`) 뒤에 두어 두 구현을 바꿔 끼운다.
-- 실패하면 1초부터 두 배씩 최대 1분까지 기다렸다가 같은 묶음을 다시 보낸다. 그동안 그 출처는 더 읽지 않는다. 중계가 ClickHouse 오류를 그대로 돌려주므로 판단은 같다. 4xx(스키마·권한 오류, 중계의 env·서버 거부)는 재시도해도 소용없으므로 그 출처를 멈추고 상태에 오류를 올린다(controller가 알림).
+- 실패하면 1초부터 두 배씩 최대 1분까지 기다렸다가 같은 묶음을 다시 보낸다. 그동안 그 출처는 더 읽지 않는다. 중계는 ClickHouse의 스키마·권한·형식 오류를 `422`로, 과부하·연결 오류를 `502`(`Retry-After`)로 돌려준다. 4xx(스키마·권한 오류, 중계의 env·서버 거부)는 재시도해도 소용없으므로 그 출처를 `stopped`로 두고 상태에 오류를 올린다(controller가 알림). 누가 원인을 고쳤을 수 있으므로 10분 뒤 같은 묶음을 다시 보내 본다.
 - 한 줄(건)은 64KiB까지, 쿼리 본문(slow·general·audit·DDL)은 1MiB까지 넣고 넘으면 자르고 `truncated = 1`로 표시한다.
 
 ### 4.5 안전장치
@@ -397,7 +397,7 @@ log:
 ### 5.2 메타DB (마이그레이션 `00xx_log.sql`)
 
 ```
-log_policies(agent_id, enabled, sources JSON /* ["mysql_error","mysql_slow","mysql_general","mysql_audit","mysql_binlog",
+log_policies(env, hostname, enabled, sources JSON /* ["mysql_error","mysql_slow","mysql_general","mysql_audit","mysql_binlog",
              "mongod","mongod_oplog","journal:system","journal:dba-agent"] */,
              backfill_hours, max_lines_per_sec, updated_by, updated_at)            -- 서버별, 없으면 꺼짐
 log_sources(name UNIQUE, env, kind[s3|cloudwatch|rds|ec2|upload], location JSON /* rds는 경로 규칙 */, format, variant, encoding, host_from, skip_managed,
@@ -460,7 +460,7 @@ agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보�
 2. 표 이름이 넣을 수 있는 표(`logs`, `slow_queries`, `query_events`, `change_events`)인지.
 3. 로컬 출처의 줄은 `env`가 인증서 env와, `host`가 그 agent의 hostname과 같아야 한다. 원격 출처(`s3:`·`cw:`·`rds:`)의 줄은 그 agent가 그 출처의 수집 담당이고 `env`가 그 출처의 env여야 한다(메타DB `log_sources`, 1분 캐시). 어긋나면 묶음 전체를 403으로 거부한다.
    - 넣을 데이터베이스는 그 줄의 env(위에서 확인한 값)로 정한다. 수집 agent는 기본이 `direct`라 보통 이 경로를 쓰지 않는다(LA33).
-4. `dba_logs_<줄의 env>.<표>`에 `INSERT … FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`, 계정 `relay`(vault `clickhouse.relay`, 6.5). 여러 agent의 작은 묶음을 ClickHouse가 모아 큰 조각으로 쓴다.
+4. `dba_logs_<줄의 env>.<표>`에 `INSERT … FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`, 계정 `relay`(vault `clickhouse.relay`, 6.5). 여러 agent의 작은 묶음을 ClickHouse가 모아 큰 조각으로 쓴다. 비밀번호가 아직 없으면 `503`(`Retry-After: 60`)으로 돌려보내 agent가 위치를 지킨 채 기다린다. vault 값은 1분마다 다시 읽는다(`dbactl log secret set` 직후에는 바로).
 
 **지표·알림**: controller `/metrics`에 받은 묶음·줄·거부(이유별)·503·ClickHouse 오류·지연을 더한다. Prometheus 규칙: 중계의 ClickHouse 넣기 실패가 5분 이어지면 `DBALogRelayFailing`, 거부·503 급증은 경고(DESIGN 9.3). controller 자체가 멈추면 기존 controller 다운 알림이 간다.
 
@@ -475,12 +475,23 @@ agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보�
 |---|---|
 | `dba_logs_prod`, `dba_logs_stg`, `dba_logs_dev` | 6.2의 표 다섯 개(`logs`, `slow_queries`, `query_events`, `change_events`, `events`). 구조는 같고 이름만 다르다 |
 | `dba_logs_global` | `events`만: env가 없는 controller 이벤트(vault, 보존 주기, controller 로그) |
-| `dba_logs_all` | 조회용 뷰만: `CREATE VIEW dba_logs_all.logs AS SELECT * FROM merge('^dba_logs_(prod\|stg\|dev)$', '^logs$')` 등. env를 넘어 볼 사람만 권한을 받는다 |
+| `dba_logs_all` | 조회용 뷰만: `CREATE OR REPLACE VIEW dba_logs_all.logs AS SELECT * FROM merge(REGEXP('^dba_logs_(prod\|stg\|dev)$'), '^logs$')` 등(데이터베이스 이름을 정규식으로 줄 때는 `REGEXP(…)`가 있어야 한다). `events` 뷰는 `dba_logs_global`도 포함한다. env를 넘어 볼 사람만 권한을 받는다 |
 
 - 표 안의 `env` 열은 그대로 둔다(뷰에서 env를 구분하려고). agent·controller는 데이터베이스와 같은 env만 넣는다.
 - 네트워크: DB 서버 → controller 8443(이미 열려 있음), controller 서버(중계·수집 agent) → ClickHouse 8443. `direct`를 쓰는 env만 그 env의 DB 서버 → ClickHouse 8443도 연다.
 - 접속은 HTTPS(8443)만 연다. 보안 그룹은 controller 서버·운영자 접속 서버에서만(`direct` env는 그 env의 DB 서버도).
-- 스키마는 `deploy/clickhouse/schema.sql`(env 이름을 변수로 둔 한 벌)과 번호 붙인 변경 파일로 둔다. 운영자가 env마다 `clickhouse-client --param_env=prod`처럼 적용한다. 보존(TTL)은 env마다 다르게 둘 수 있다. controller는 시작할 때 각 데이터베이스의 `schema_version`을 읽어 기대 버전과 다르면 경고 로그·알림을 남긴다(로그 분석만 멈추고 controller는 뜬다).
+- 스키마는 `deploy/clickhouse/`에 둔다. ClickHouse는 데이터베이스 이름에 질의 변수를 쓸 수 없으므로 `schema.sql`의 `__ENV__`를 env 이름으로 바꿔 적용한다.
+
+| 파일 | 내용 |
+|---|---|
+| `schema.sql` | env 데이터베이스 하나(`dba_logs___ENV__`)의 표 다섯 개와 `schema_version`. 맨 끝에 버전 1을 넣는다 |
+| `global.sql` | `dba_logs_global`(`events`와 `schema_version`만) |
+| `all.sql` | `dba_logs_all`의 뷰 다섯 개 |
+| `accounts.sql` | `relay`, `ingest_collector`, `events`, `reader`와 권한(6.5) |
+| `accounts_direct.sql` | `direct`를 쓰는 env의 `ingest___ENV__` |
+| `apply.sh` | `apply.sh schema`(모든 env·global·all, 다시 실행해도 됨), `apply.sh accounts`, `apply.sh direct <env>`. 비밀번호는 환경 변수 `CH_PW_RELAY`·`CH_PW_COLLECTOR`·`CH_PW_EVENTS`·`CH_PW_READER`·`CH_PW_INGEST`로 받아 `sha256_password`로 만든다(명령줄 인자에 남지 않음). `CH_CLIENT`로 접속 명령, `CH_ENVS`로 env 목록을 바꾼다 |
+
+- 운영자는 `CH_CLIENT='clickhouse-client --host … --secure --user admin' sh deploy/clickhouse/apply.sh schema`처럼 적용한다. 바뀐 스키마는 번호 붙인 변경 파일로 더한다. 보존(TTL)은 env마다 다르게 둘 수 있다. `apply.sh accounts`를 다시 실행해도 이미 있는 계정의 비밀번호는 바뀌지 않는다. 비밀번호를 바꿀 때는 ClickHouse에서 `ALTER USER relay IDENTIFIED WITH sha256_password BY '…'`를 실행한 뒤 같은 값을 `dbactl log secret set clickhouse.relay`로 넣는다(그 사이 중계는 503으로 agent를 기다리게 한다). controller는 시작할 때 각 데이터베이스의 `schema_version`을 읽어 기대 버전과 다르면 경고 로그·알림을 남긴다(로그 분석만 멈추고 controller는 뜬다).
 
 ### 6.2 표
 
@@ -513,7 +524,7 @@ agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보�
 | Windows 이벤트 로그 | host, 채널, `EventRecordID` |
 | controller 이벤트 | kind, 메타DB 행의 키(id, object_key, capture ID) |
 
-ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창을 위해 요약·화면의 조회는 좁은 시간 범위에 `FINAL`을 붙인다. binlog 요약은 분이 끝난 뒤 한 번 보내므로 같은 분의 행이 갈라지지 않는다.
+ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창을 위해 요약·화면의 조회는 좁은 시간 범위에 `SETTINGS final = 1`을 붙인다. `dba_logs_all`의 `merge()` 뷰에는 `FROM … FINAL`이 먹지 않으므로(실측: 중복 2행이 그대로 나옴) controller는 env 데이터베이스와 뷰 모두 `SETTINGS final = 1`로 쓴다. binlog 요약은 분이 끝난 뒤 한 번 보내므로 같은 분의 행이 갈라지지 않는다.
 
 ### 6.4 지문 (fingerprint)
 
@@ -691,7 +702,7 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 
 | 엔진 | 읽는 줄 | 조건 |
 |---|---|---|
-| MySQL (로컬·EC2) | audit `CONNECT`의 실패(결과 코드 ≠ 0) | audit이 켜진 서버만(지금은 기본 꺼짐, LA40). 꺼진 서버는 아래 건수 규칙으로 본다 |
+| MySQL (로컬·EC2) | audit `FAILED_CONNECT`(결과 코드 ≠ 0). audit이 꺼졌으면 error log `[MY-010926] Access denied for user '…'@'…'` | audit은 켜진 서버만(지금은 기본 꺼짐, LA40). error log 줄은 `log_error_verbosity = 3`일 때 남는다(실습 서버 값 3, 실측 2026-12-23). 둘 다 없으면 아래 건수 규칙으로 본다 |
 | RDS·Aurora MySQL | audit의 `CONNECT` 실패 | audit을 CloudWatch로 내보낸 인스턴스만 |
 | MongoDB | mongod log `c: ACCESS`, "Authentication failed" | 기본으로 남음 |
 | PostgreSQL (RDS·Aurora·EC2) | `FATAL: password authentication failed for user "…"`, `no pg_hba.conf entry`. 접속 주소·사용자는 머리의 `%r`·`%u` | 기본으로 남음 |
@@ -712,7 +723,8 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 
 ```bash
 dbactl log policy set db-prod-01 --enable --sources mysql_error,mysql_slow,mysql_audit,mysql_binlog,journal:system
-dbactl log policy list
+dbactl log policy set db-prod-01 --add mysql_general     # --drop, --backfill-hours, --max-lines-per-sec
+dbactl log policy get [db-prod-01]
 dbactl log source add rds-prod --env prod --kind rds --region ap-northeast-2 \
        --collector dba-controller-01                      # RDS·Aurora 인스턴스를 찾아 있는 로그만 읽음(3.4)
 dbactl log source add ec2-cw --kind ec2 --region ap-northeast-2 --default-env prod --collector dba-controller-01   # 3.5.1
@@ -732,6 +744,7 @@ dbactl log changes --host db-prod-01 --kind security --since -7d   # 보안 사�
 dbactl log queries --env prod --op FAILED_CONNECT --since -1h --group client
 dbactl log auth-exception add --host db-prod-01 --user mon --client 10.0.1.5 --expires 7d
 dbactl log secret set clickhouse.relay                 # 값은 표준 입력으로(5.1)
+dbactl log secret status                               # 어느 비밀번호가 있는지(값은 안 보임)
 dbactl log secret set slack.bot_token
 ```
 
@@ -747,7 +760,7 @@ dbactl log secret set slack.bot_token
   - 여러 줄 건, 잘린 건, 현지 시각 → UTC, 지문.
 - **agent**: 회전(이름 바꾸기·copytruncate·server_audit 번호 회전·binlog 다음 파일), 끝부분 건 완성 시간, 재시작 뒤 위치, ClickHouse 실패 중 위치가 그대로인지, 4xx에서 출처 멈춤, 한도, binlog 해석 중 메모리.
 - **원격**: S3는 SeaweedFS(실습 `dbaagent-lab-s3`)나 MinIO, CloudWatch·RDS·EC2 API는 가짜 서버(HTTP)로 목록·토큰·늦은 이벤트·쪼개진 여러 줄 건·throttling·그룹 접두어·발견(있음·없음·생김·지워짐)·할당량 나눠 쓰기. EC2 그룹 규칙 `/aws/ec2/instance/{host}/{type}`과 `{type}` 별칭, `{host}` → env·엔진 순서(등록 서버·S3 키·`log_host_map`·`unmapped`), `upload` 경로 발견과 30일 보존.
-- **ClickHouse**: 시험용 컨테이너(`DBA_TEST_CLICKHOUSE_URL`)로 스키마 적용, 넣기, 중복 합치기(`FINAL`), 권한(ingest·relay 계정의 SELECT 거부).
+- **ClickHouse**: 시험용 컨테이너(`DBA_TEST_CLICKHOUSE_URL`)로 스키마 적용, 넣기, 중복 합치기(`SETTINGS final = 1`), 권한(ingest·relay 계정의 SELECT 거부).
 - **중계**: 다른 CA·교체된 인증서·지워진 agent 거부, env·host가 다른 줄 거부, 수집 담당이 아닌 원격 출처 줄 거부, ClickHouse 실패 시 agent에 실패를 돌려줌(위치가 그대로인지), 상한을 넘으면 503이고 그동안 Job·웹 API가 정상 응답하는지, `relay`↔`direct` 전환.
 - **보안 점검**: binlog의 DCL·`mysql.*` 쓰기·DROP·트리거 생성, oplog의 `system.users` 쓰기·`dropDatabase`가 `security`로 들어가는지, 비밀번호·해시·`credentials`가 지워지는지, thread_id·`lsid`가 있는지. 네 엔진의 로그인 실패 줄이 `FAILED_CONNECT`로 맞춰지는지, 기준 20·100건·사용자 5개, 30분 반복 막기, 예외·만료.
 - **e2e**: controller(메모리 store) + agent + ClickHouse 컨테이너로 정책 켜기 → 줄 쓰기 → 화면 검색까지.
@@ -757,8 +770,8 @@ dbactl log secret set slack.bot_token
 
 | 단계 | 내용 | 끝났다는 기준 |
 |---|---|---|
-| L0 | ClickHouse 준비(env별 데이터베이스, 계정, 스키마), 실측 로그 샘플 모으기(로컬·RDS·Aurora·업로드 파일) | 샘플과 스키마 v1이 저장소에 있음 |
-| L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB, 로그 중계와 `direct` | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과 |
+| L0 | ClickHouse 준비(env별 데이터베이스, 계정, 스키마), 실측 로그 샘플 모으기(로컬·RDS·Aurora·업로드 파일) | 샘플과 스키마 v1이 저장소에 있음. **됨**: 시험 ClickHouse 26.12에서 적용·재적용, 계정 권한(넣기 계정 SELECT 거부, dev 계정의 prod 넣기 거부), 중복 합치기 확인. 실습에 없는 RDS·Aurora·PostgreSQL·MSSQL 샘플은 문서 형식대로 만든 것(`synth-*`) |
+| L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB, 로그 중계와 `direct` | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과. **됨**(2026-12-23 실습: prod·stg는 중계, dev는 `direct`. 만든 줄이 10초 안에 보임. slow log 이름 바꾸기 회전, agent 정지 중 쓰인 줄, ClickHouse 1분 정지 모두 빠짐없이 들어감. 정지 중 상태는 `failing`). `dbactl log status --audit`(11.2)는 L4로 미룸 |
 | L2 | 원격 텍스트 로그: RDS·Aurora 발견과 수집(CloudWatch, MSSQL audit), EC2 업로드 발견과 수집(`ec2` CloudWatch, `upload` S3). 담당 agent, `log_source_check`, IAM 문서 | 엔진마다(MySQL·PostgreSQL·MSSQL) RDS 인스턴스 하나와 업로드 출처 하나 수집, 내보내기를 끈 종류는 `absent`, 담당 교체 시 이어 읽기 |
 | L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안 |
 | L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄 |

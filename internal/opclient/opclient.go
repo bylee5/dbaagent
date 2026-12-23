@@ -719,6 +719,40 @@ func (c *Client) PutDiagPolicy(ctx context.Context, p api.DiagPolicy) (api.DiagP
 	return out, c.do(ctx, http.MethodPut, "/v1/diag/policies/"+url.PathEscape(p.Hostname)+"?engine="+url.QueryEscape(p.Engine), p, &out)
 }
 
+// ListLogPolicies lists every server's log policy, or one server's (docs/log-analysis.md 5.4).
+func (c *Client) ListLogPolicies(ctx context.Context, host string) ([]api.LogPolicy, error) {
+	var out []api.LogPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/log-policies?host="+url.QueryEscape(host), nil, &out)
+}
+
+func (c *Client) GetLogPolicy(ctx context.Context, host string) (api.LogPolicy, error) {
+	var out api.LogPolicy
+	return out, c.do(ctx, http.MethodGet, "/v1/log-policies/"+url.PathEscape(host), nil, &out)
+}
+
+func (c *Client) PutLogPolicy(ctx context.Context, p api.LogPolicy) (api.LogPolicy, error) {
+	var out api.LogPolicy
+	return out, c.do(ctx, http.MethodPut, "/v1/log-policies/"+url.PathEscape(p.Hostname), p, &out)
+}
+
+// ListLogStatus lists the log source states agents reported.
+func (c *Client) ListLogStatus(ctx context.Context, host string) ([]api.LogStatus, error) {
+	var out []api.LogStatus
+	return out, c.do(ctx, http.MethodGet, "/v1/log-status?host="+url.QueryEscape(host), nil, &out)
+}
+
+// LogSecrets says which ClickHouse passwords are in the vault (never the values).
+func (c *Client) LogSecrets(ctx context.Context) ([]api.LogSecretStatus, error) {
+	var out []api.LogSecretStatus
+	return out, c.do(ctx, http.MethodGet, "/v1/log/secrets", nil, &out)
+}
+
+// SetLogSecret stores a new version of a ClickHouse password.
+func (c *Client) SetLogSecret(ctx context.Context, name, value string) ([]api.LogSecretStatus, error) {
+	var out []api.LogSecretStatus
+	return out, c.do(ctx, http.MethodPut, "/v1/log/secrets/"+url.PathEscape(name), api.PutSecretRequest{Value: value}, &out)
+}
+
 // stream copies a GET answer to w without the client's whole-request timeout.
 func (c *Client) stream(ctx context.Context, path string, w io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://dba-controller"+path, nil)

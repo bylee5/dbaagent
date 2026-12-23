@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.60 (2026-12-23)
+- 상태: 초안 v0.5.62 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.62 | **로그 분석 L1 구현**([log-analysis.md](log-analysis.md) v1.2, 4·5·12·14장). 로컬 Linux 로그(MySQL error·slow·general·audit, mongod, journal)를 agent가 읽어 controller 중계나 ClickHouse로 직접 보냄. 메타DB `log_policies`(서버별, env·hostname 키)·`log_status`(마이그레이션 0026), `dbactl log policy·status·secret`, 중계 지표와 Prometheus `DBALogRelayFailing`·`DBALogRelayRejecting`. 위치는 상태 디렉터리의 `logship.db`. 멈춘 사이 회전된 파일은 옛 inode를 찾아 남은 부분을 읽음 |
+| v0.5.61 | **로그 분석 L0 구현**([log-analysis.md](log-analysis.md) v1.1, 6.1·6.3·11.4·14장). ClickHouse 스키마·계정 파일과 적용 스크립트(`deploy/clickhouse/`), 로그 샘플(`internal/logparse/testdata/`). 데이터베이스 이름은 질의 변수로 줄 수 없어 `__ENV__`를 바꿔 적용하고, `merge()` 뷰는 `REGEXP(…)`로, 중복 합치기 조회는 `SETTINGS final = 1`로 한다. audit이 꺼진 MySQL의 로그인 실패는 error log `MY-010926`(verbosity 3)에서도 사용자·주소를 읽는다 |
 | v0.5.60 | **로그 분석 설계 v1.0**([log-analysis.md](log-analysis.md)). 정할 것을 모두 정함: Windows dba-agent(11.2-8)는 로그 분석 L0~L5를 구현한 뒤에 만들고, 그때까지 Windows 로그는 CloudWatch·S3 업로드로 모은다(LQ17). L6(Windows 로컬)과 MSSQL 권한은 Windows dba-agent 때 정한다 |
 | v0.5.59 | **로그 분석 설계 v0.19**([log-analysis.md](log-analysis.md) LA40, 11.2, 11.4). MySQL audit은 설치 기본값(꺼짐) 그대로 두고, 설정 반영 기능(`config_apply`, 로드맵 2차)이 생기면 `CONNECT,QUERY_DDL,QUERY_DCL`로 켠다(LQ26 닫음). 그전에는 켜진 서버의 audit만 있는 그대로 읽고, audit 꺼짐 알림은 두지 않는다. MySQL 로그인 실패는 audit이 켜질 때까지 mysqld_exporter `aborted_connects`로 건수만 본다(Prometheus `DBAMySQLAbortedConnects`, 5분 20/100) |
 | v0.5.58 | **로그 분석 설계 v0.18**([log-analysis.md](log-analysis.md) LA34, 3.5.1). EC2 CloudWatch 그룹 규칙은 `/aws/ec2/instance/{host}/{type}` 하나만 쓴다. 공용 그룹 `/datadog/ec2`(규칙 B)는 해당 없어 지우고, 그룹 이름이 hostname인 서버(규칙 C)는 설정을 바꾼다. 수집 IAM 접두어는 `/aws/rds/*`·`/aws/ec2/instance/*` 둘 |

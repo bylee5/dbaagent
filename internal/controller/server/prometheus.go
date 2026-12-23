@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -155,6 +156,13 @@ var (
 	descRetAt  = prometheus.NewDesc("dba_controller_retention_last_run_timestamp_seconds", "When retention last ran.", nil, nil)
 	descRetOK  = prometheus.NewDesc("dba_controller_retention_last_run_success", "1 if the last retention run deleted everything it meant to.", nil, nil)
 	descRetDel = prometheus.NewDesc("dba_controller_retention_deleted_total", "Objects retention deleted since the controller started, by kind (backup, binlog, config, diag).", []string{"kind"}, nil)
+
+	// log relay (docs/log-analysis.md 5.5)
+	descRelayBatches = prometheus.NewDesc("dba_controller_log_relay_batches_total", "Log batches the relay inserted into ClickHouse.", nil, nil)
+	descRelayRows    = prometheus.NewDesc("dba_controller_log_relay_rows_total", "Rows the relay inserted into ClickHouse.", nil, nil)
+	descRelayBusy    = prometheus.NewDesc("dba_controller_log_relay_busy_total", "Batches answered 503 because the relay was full.", nil, nil)
+	descRelayReject  = prometheus.NewDesc("dba_controller_log_relay_rejected_total", "Batches the relay refused, by reason (HTTP code, table, too_large, off).", []string{"reason"}, nil)
+	descRelayCHErr   = prometheus.NewDesc("dba_controller_log_relay_clickhouse_errors_total", "Batches the relay could not insert into ClickHouse.", nil, nil)
 )
 
 func (c *ctrlCollector) Describe(ch chan<- *prometheus.Desc) {
@@ -165,6 +173,11 @@ func (c *ctrlCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- descRetAt
 	ch <- descRetOK
 	ch <- descRetDel
+	ch <- descRelayBatches
+	ch <- descRelayRows
+	ch <- descRelayBusy
+	ch <- descRelayReject
+	ch <- descRelayCHErr
 }
 
 func (c *ctrlCollector) Collect(ch chan<- prometheus.Metric) {
@@ -184,6 +197,15 @@ func (c *ctrlCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalBinlogs), "binlog")
 	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalConfigs), "config")
 	ch <- prometheus.MustNewConstMetric(descRetDel, prometheus.CounterValue, float64(r.TotalDiag), "diag")
+	rs := &c.s.relay
+	ch <- prometheus.MustNewConstMetric(descRelayBatches, prometheus.CounterValue, float64(rs.batches.Load()))
+	ch <- prometheus.MustNewConstMetric(descRelayRows, prometheus.CounterValue, float64(rs.rows.Load()))
+	ch <- prometheus.MustNewConstMetric(descRelayBusy, prometheus.CounterValue, float64(rs.busy.Load()))
+	ch <- prometheus.MustNewConstMetric(descRelayCHErr, prometheus.CounterValue, float64(rs.chErrors.Load()))
+	rs.rejected.Range(func(k, v any) bool {
+		ch <- prometheus.MustNewConstMetric(descRelayReject, prometheus.CounterValue, float64(v.(*atomic.Int64).Load()), k.(string))
+		return true
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	up := 1.0

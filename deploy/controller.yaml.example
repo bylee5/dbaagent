@@ -80,3 +80,17 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #  session_idle: 30m            # 기본: 30m
 #  session_max: 12h             # 기본: 12h
 #  trusted_proxies: []          # 기본: 없음 — 앞에 LB를 둘 때만. X-Forwarded-For 를 믿을 주소
+
+# ── 로그 분석 (docs/log-analysis.md 5.1) ──────────────────────────────────────────
+# 비우면 꺼짐. ClickHouse 스키마·계정은 deploy/clickhouse/apply.sh 로 먼저 만듭니다.
+# 계정 비밀번호는 vault 에 둡니다: clickhouse.relay(중계), direct 를 쓰는 env 는 clickhouse.ingest.<env>.
+#log:
+#  clickhouse_url: https://clickhouse.internal:8443   # 기본: 없음 — 비우면 로그 분석 전체가 꺼짐
+#  database_prefix: dba_logs    # 기본: dba_logs — dba_logs_prod·_stg·_dev·_global·_all
+#  ca_file: /etc/dba-controller/clickhouse-ca.crt     # 기본: 없음 — 사설 CA일 때
+#  sink: relay                  # 기본: relay — DB 서버 agent가 보내는 곳: relay(controller 중계) | direct
+#  sink_env: {}                 # 기본: 없음 — env마다 바꿀 때. 예: {dev: direct}
+#  collector_sink: direct       # 기본: direct — 수집 agent가 보내는 곳
+#  relay:
+#    max_inflight: 32           # 기본: 32 — 동시에 처리하는 묶음 수
+#    max_inflight_bytes: 256MiB # 기본: 256MiB — 받는 중인 본문 합계. 넘으면 503

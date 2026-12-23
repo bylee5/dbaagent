@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
 	"github.com/bylee5/dbaagent/internal/agent/inventory"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
+	"github.com/bylee5/dbaagent/internal/agent/logship"
 	"github.com/bylee5/dbaagent/internal/agent/major"
 	"github.com/bylee5/dbaagent/internal/agent/metrics"
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
@@ -124,6 +126,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	var oplogShip *mongoeng.Shipper
 	var scheds []*backupScheduler
 	var diagRuns []func(context.Context) // diag policy fetches and trigger watchers
+	var logs *logship.Manager            // log analysis (docs/log-analysis.md 4)
 	for _, b := range loadLastBackups(cfg.StateDir) {
 		m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
 	}
@@ -286,6 +289,33 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		runner.Register("upgrade_check", mj)
 		runner.Register("mongodb_fcv", mongoeng.FCV{Engine: mg})
 
+		// log analysis (docs/log-analysis.md 4): file locations come from the engines' conf files
+		logFiles := func(src string) (string, error) {
+			switch api.LogSourceEngine(src) {
+			case api.EngineMySQL:
+				if !my.Managed() {
+					return "", logship.ErrNoEngine
+				}
+				fs, err := my.LogFiles()
+				if err != nil {
+					return "", err
+				}
+				return fs[src], nil
+			case api.EngineMongoDB:
+				if !mg.Managed() {
+					return "", logship.ErrNoEngine
+				}
+				return mg.LogFile()
+			}
+			return "", logship.ErrNoEngine
+		}
+		_, jerr := exec.LookPath("journalctl")
+		if logs, err = logship.New(logship.Options{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Client: c,
+			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register}); err != nil {
+			log.Error("log analysis off: cannot open its state", "err", err)
+			logs = nil
+		}
+
 		// diagnostic captures (docs/diag.md): bundles go to the controller through their outbox
 		diagDir := filepath.Join(cfg.StateDir, "outbox-diag")
 		diagBox, err := newOutbox(diagDir, func(d api.DiagCapture) string { return d.ID }, c.PostDiagCapture, log)
@@ -399,6 +429,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	for _, run := range diagRuns {
 		wg.Add(1)
 		go func() { defer wg.Done(); run(ctx) }()
+	}
+	if logs != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); logs.Run(ctx) }()
 	}
 	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
 	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()

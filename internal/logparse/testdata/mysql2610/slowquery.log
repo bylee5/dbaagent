@@ -1,0 +1,226 @@
+/opt/mysql/bin/mysqld, Version: 8.4.13 (MySQL Community Server - GPL). started with:
+Tcp port: 0  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+/opt/mysql/bin/mysqld, Version: 8.4.13 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+/opt/mysql/bin/mysqld, Version: 8.4.13 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+/opt/mysql/bin/mysqld, Version: 8.4.13 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+/opt/mysql/bin/mysqld, Version: 9.7.4 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+/opt/mysql/bin/mysqld, Version: 26.10.0 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+# Time: 2026-12-21T23:03:19.447372-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    26
+# Query_time: 8.161049  Lock_time: 0.000011 Rows_sent: 0  Rows_examined: 20000
+SET timestamp=1797894191;
+INSERT IGNORE INTO diag_lab.t SELECT n, 0, REPEAT('x',200) FROM (WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM s WHERE n<20000) SELECT n FROM s) q;
+# Time: 2026-12-21T23:03:59.463410-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    38
+# Query_time: 40.000328  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 1
+SET timestamp=1797894199;
+DO SLEEP(40);
+# Time: 2026-12-21T23:03:59.573777-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:   145
+# Query_time: 39.116193  Lock_time: 39.006962 Rows_sent: 0  Rows_examined: 1
+SET timestamp=1797894200;
+UPDATE /* diag_lab waiter */ diag_lab.t SET v=2 WHERE id=1;
+# Time: 2026-12-21T23:04:04.458062-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    36
+# Query_time: 45.000635  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894199;
+SELECT /* diag_lab sleeper 6 */ SLEEP(45);
+# Time: 2026-12-21T23:04:04.458127-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    33
+# Query_time: 45.000242  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894199;
+SELECT /* diag_lab sleeper 4 */ SLEEP(45);
+# Time: 2026-12-21T23:04:04.458652-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    34
+# Query_time: 45.000224  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894199;
+SELECT /* diag_lab sleeper 2 */ SLEEP(45);
+# Time: 2026-12-21T23:04:04.463784-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    40
+# Query_time: 45.000206  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894199;
+SELECT /* diag_lab sleeper 5 */ SLEEP(45);
+# Time: 2026-12-21T23:04:04.463798-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    39
+# Query_time: 45.000254  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894199;
+SELECT /* diag_lab sleeper 3 */ SLEEP(45);
+# Time: 2026-12-21T23:04:04.464780-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    41
+# Query_time: 45.000162  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894199;
+SELECT /* diag_lab sleeper 1 */ SLEEP(45);
+# Time: 2026-12-21T23:04:52.640918-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5894
+# Query_time: 40.000316  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 1
+SET timestamp=1797894252;
+DO SLEEP(40);
+# Time: 2026-12-21T23:04:52.641659-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  6052
+# Query_time: 39.002033  Lock_time: 39.001742 Rows_sent: 0  Rows_examined: 1
+SET timestamp=1797894253;
+UPDATE /* diag_lab waiter */ diag_lab.t SET v=2 WHERE id=1;
+# Time: 2026-12-21T23:04:57.638688-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5888
+# Query_time: 45.000468  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894252;
+SELECT /* diag_lab sleeper 5 */ SLEEP(45);
+# Time: 2026-12-21T23:04:57.638688-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5889
+# Query_time: 45.000194  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894252;
+SELECT /* diag_lab sleeper 4 */ SLEEP(45);
+# Time: 2026-12-21T23:04:57.638688-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5887
+# Query_time: 45.000476  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894252;
+SELECT /* diag_lab sleeper 2 */ SLEEP(45);
+# Time: 2026-12-21T23:04:57.639114-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5890
+# Query_time: 45.000273  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894252;
+SELECT /* diag_lab sleeper 1 */ SLEEP(45);
+# Time: 2026-12-21T23:04:57.639445-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5893
+# Query_time: 45.000284  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894252;
+SELECT /* diag_lab sleeper 3 */ SLEEP(45);
+# Time: 2026-12-21T23:04:57.639557-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:  5892
+# Query_time: 45.000287  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797894252;
+SELECT /* diag_lab sleeper 6 */ SLEEP(45);
+# Time: 2026-12-22T04:41:21.334397-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12794
+# Query_time: 40.013177  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334397-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12802
+# Query_time: 40.011149  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334449-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12801
+# Query_time: 40.011026  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334458-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12793
+# Query_time: 40.011217  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334459-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12797
+# Query_time: 40.013400  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334409-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12799
+# Query_time: 40.011311  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334397-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12795
+# Query_time: 40.012799  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334425-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12800
+# Query_time: 40.011142  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334522-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12796
+# Query_time: 40.012760  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.334554-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12798
+# Query_time: 40.013082  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.335588-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12804
+# Query_time: 40.011027  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+# Time: 2026-12-22T04:41:21.335648-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id: 12803
+# Query_time: 40.011658  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797914441;
+SELECT SLEEP(40);
+/opt/mysql/bin/mysqld, Version: 26.10.0 (MySQL Community Server - GPL). started with:
+Tcp port: 3306  Unix socket: /tmp/mysql.sock
+Time                 Id Command    Argument
+# Time: 2026-12-22T05:47:32.139016-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    11
+# Query_time: 30.000240  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139135-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    12
+# Query_time: 30.000184  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139016-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    21
+# Query_time: 30.000245  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139034-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    10
+# Query_time: 30.000183  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139253-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    14
+# Query_time: 30.000175  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139037-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    18
+# Query_time: 30.000305  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139040-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    15
+# Query_time: 30.000262  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139044-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    13
+# Query_time: 30.000179  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139052-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    19
+# Query_time: 30.000184  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139068-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    17
+# Query_time: 30.000315  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139080-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    16
+# Query_time: 30.000284  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);
+# Time: 2026-12-22T05:47:32.139170-00:00
+# User@Host: dba_agent[dba_agent] @ localhost []  Id:    20
+# Query_time: 30.000197  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1
+SET timestamp=1797918422;
+SELECT SLEEP(30);

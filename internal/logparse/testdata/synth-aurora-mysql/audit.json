@@ -1,0 +1,34 @@
+{
+ "events": [
+  {
+   "logStreamName": "pay-cluster-instance-1.audit.log.0.2026-12-23-00-00.0.0",
+   "timestamp": 1797987608000,
+   "message": "1797987608123456,pay-cluster-instance-1,admin,10.2.0.5,401,0,FAILED_CONNECT,,,1045",
+   "ingestionTime": 1797987608900,
+   "eventId": "0000000000000000000000000000000000001"
+  },
+  {
+   "logStreamName": "pay-cluster-instance-1.audit.log.0.2026-12-23-00-00.0.0",
+   "timestamp": 1797987608100,
+   "message": "1797987608223456,pay-cluster-instance-1,admin,10.2.0.5,402,0,CONNECT,,,0",
+   "ingestionTime": 1797987609000,
+   "eventId": "0000000000000000000000000000000000002"
+  },
+  {
+   "logStreamName": "pay-cluster-instance-1.audit.log.0.2026-12-23-00-00.0.0",
+   "timestamp": 1797987608200,
+   "message": "1797987608323456,pay-cluster-instance-1,admin,10.2.0.5,402,77,QUERY,pay,'DROP TABLE tmp_settle',0",
+   "ingestionTime": 1797987609100,
+   "eventId": "0000000000000000000000000000000000003"
+  },
+  {
+   "logStreamName": "pay-cluster-instance-1.audit.log.0.2026-12-23-00-00.0.0",
+   "timestamp": 1797987608300,
+   "message": "1797987608423456,pay-cluster-instance-1,admin,10.2.0.5,402,78,QUERY,pay,'CREATE USER \\'x\\'@\\'%\\' IDENTIFIED BY <secret>',0",
+   "ingestionTime": 1797987609200,
+   "eventId": "0000000000000000000000000000000000004"
+  }
+ ],
+ "searchedLogStreams": [],
+ "nextToken": null
+}

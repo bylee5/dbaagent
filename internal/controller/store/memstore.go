@@ -37,6 +37,7 @@ type Mem struct {
 	cf       *memConf          // conf backup (memconf.go)
 	dg       *memDiag          // diagnostic capture (memdiag.go)
 	alerts   []api.AlertRecord // the alert log (memalerts.go)
+	lg       *memLog           // log analysis (memlog.go)
 }
 
 // NewMem returns an empty in-memory store.

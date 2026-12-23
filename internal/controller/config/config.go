@@ -90,6 +90,8 @@ type Config struct {
 	Datadog DatadogConfig `yaml:"datadog"`
 	// Diag bounds the diagnostic bundles kept in the metadata database (docs/diag.md 6.2).
 	Diag DiagConfig `yaml:"diag"`
+	// Log is log analysis: the ClickHouse endpoint and where agents send (docs/log-analysis.md 5.1).
+	Log LogConfig `yaml:"log"`
 }
 
 // DiagConfig bounds diagnostic captures.
@@ -198,6 +200,7 @@ func Default() Config {
 		Maintenance:       MaintenanceConfig{Default: change.DefaultWindow},
 		Datadog:           DatadogConfig{Site: "datadoghq.com"},
 		Diag:              DiagConfig{MaxTotalGiB: 20},
+		Log:               defaultLog(),
 		Store: StoreConfig{
 			Type:     "mysql",
 			MySQLCnf: "/etc/dba-controller/secrets/mysql.cnf",
@@ -225,6 +228,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("backup: %w", err)
 	}
 	if err := c.Web.validate(); err != nil {
+		return err
+	}
+	if err := c.Log.validate(); err != nil {
 		return err
 	}
 	if !datadogSite.MatchString(c.Datadog.Site) {

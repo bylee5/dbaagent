@@ -47,8 +47,9 @@ type Server struct {
 	confBatch    confBatch // conf changes by hand gathered for Slack
 	web          webState
 	pitr         pitrCache
-	autoSeen     autoState // automatic upgrade windows already looked at
-	diag         diagState // diagnostic captures (diag_store.go)
+	autoSeen     autoState  // automatic upgrade windows already looked at
+	diag         diagState  // diagnostic captures (diag_store.go)
+	relay        relayState // log relay (log_relay.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.

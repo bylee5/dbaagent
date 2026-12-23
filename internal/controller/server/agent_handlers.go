@@ -39,6 +39,9 @@ func (s *Server) AgentHandler() http.Handler {
 	mux.Handle("GET /v1/agents/{id}/conf-policy", s.requireAgent(s.handleAgentConfPolicy))
 	mux.Handle("GET /v1/agents/{id}/diag-policy", s.requireAgent(s.handleAgentDiagPolicy))
 	mux.Handle("POST /v1/agents/{id}/diag-captures", s.requireAgent(s.handleAgentDiagCapture))
+	mux.Handle("GET /v1/agents/{id}/log-plan", s.requireAgent(s.handleAgentLogPlan))
+	mux.Handle("POST /v1/agents/{id}/log-status", s.requireAgent(s.handleAgentLogStatus))
+	mux.Handle("POST /v1/agents/{id}/logs/{table}", s.requireAgent(s.handleAgentLogs))
 	return mux
 }
 

@@ -198,6 +198,9 @@ func Listen(addr string) (net.Listener, int, error) {
 	return ln, ln.Addr().(*net.TCPAddr).Port, nil
 }
 
+// Register adds collectors of other packages (log analysis) to /metrics.
+func (m *Metrics) Register(cs ...prometheus.Collector) { m.reg.MustRegister(cs...) }
+
 // Serve serves /metrics on ln until ctx is canceled.
 func (m *Metrics) Serve(ctx context.Context, ln net.Listener, log *slog.Logger) {
 	mux := http.NewServeMux()

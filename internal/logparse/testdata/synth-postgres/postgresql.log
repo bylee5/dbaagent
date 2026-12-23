@@ -1,0 +1,11 @@
+2026-12-23 00:00:09 UTC:10.3.0.7(53422):app@appdb:[24011]:LOG:  duration: 2345.678 ms  statement: SELECT * FROM events WHERE ts > now() - interval '1 day'
+2026-12-23 00:00:10 UTC:10.3.0.8(53500):app@appdb:[24012]:FATAL:  password authentication failed for user "app"
+2026-12-23 00:00:10 UTC:10.3.0.8(53500):app@appdb:[24012]:DETAIL:  Connection matched file "/rdsdbdata/config/pg_hba.conf" line 13: "host all all 0.0.0.0/0 md5"
+2026-12-23 00:00:11 UTC:10.3.0.7(53422):app@appdb:[24011]:ERROR:  relation "evnts" does not exist at character 15
+2026-12-23 00:00:11 UTC:10.3.0.7(53422):app@appdb:[24011]:STATEMENT:  SELECT * FROM evnts
+2026-12-23 00:00:12 UTC::@:[399]:LOG:  checkpoint starting: time
+2026-12-23 00:00:13 UTC:10.3.0.9(41000):[unknown]@[unknown]:[24013]:LOG:  connection received: host=10.3.0.9 port=41000
+2026-12-23 00:00:14 UTC:10.3.0.7(53422):app@appdb:[24011]:LOG:  duration: 1500.001 ms  execute <unnamed>: UPDATE accounts
+	SET balance = balance - $1
+	WHERE id = $2
+2026-12-23 00:00:14 UTC:10.3.0.7(53422):app@appdb:[24011]:DETAIL:  parameters: $1 = '100', $2 = '7'

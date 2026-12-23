@@ -1,0 +1,34 @@
+{
+ "events": [
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987601000,
+   "message": "2026-12-23T00:00:01.000123Z 0 [Warning] [MY-010055] [Server] IP address '10.1.2.3' could not be resolved: Name or service not known",
+   "ingestionTime": 1797987601900,
+   "eventId": "0000000000000000000000000000000000001"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987602000,
+   "message": "2026-12-23T00:00:02.123456Z 812 [Note] [MY-010926] [Server] Access denied for user 'app'@'10.1.2.3' (using password: YES)",
+   "ingestionTime": 1797987602900,
+   "eventId": "0000000000000000000000000000000000002"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987603000,
+   "message": "2026-12-23T00:00:03.223456Z 0 [ERROR] [MY-012574] [InnoDB] Unable to lock ./ibdata1 error: 11",
+   "ingestionTime": 1797987603900,
+   "eventId": "0000000000000000000000000000000000003"
+  },
+  {
+   "logStreamName": "shop-db-1",
+   "timestamp": 1797987604000,
+   "message": "2026-12-23T00:00:04.000001Z 0 [System] [MY-010931] [Server] /rdsdbbin/mysql/bin/mysqld: ready for connections. Version: '8.0.40'  socket: '/tmp/mysql.sock'  port: 3306  Source distribution.",
+   "ingestionTime": 1797987604900,
+   "eventId": "0000000000000000000000000000000000004"
+  }
+ ],
+ "searchedLogStreams": [],
+ "nextToken": null
+}

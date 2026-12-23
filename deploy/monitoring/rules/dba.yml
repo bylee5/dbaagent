@@ -20,6 +20,22 @@ groups:
           summary: "controller가 메타데이터 DB를 읽지 못함"
           description: "dba_controller_store_up이 3분 넘게 0입니다. controller 서버의 MySQL을 확인하세요."
 
+      - alert: DBALogRelayFailing
+        expr: increase(dba_controller_log_relay_clickhouse_errors_total[5m]) > 0 and increase(dba_controller_log_relay_batches_total[5m]) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "로그 중계가 ClickHouse에 넣지 못함"
+          description: "5분 넘게 controller의 로그 중계가 ClickHouse 넣기에 실패하고 성공한 묶음이 없습니다. agent는 위치를 옮기지 않고 기다립니다. ClickHouse 상태와 vault clickhouse.relay를 확인하세요 (docs/log-analysis.md 5.5)."
+
+      - alert: DBALogRelayRejecting
+        expr: sum(increase(dba_controller_log_relay_rejected_total[10m])) + sum(increase(dba_controller_log_relay_busy_total[10m])) > 20
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "로그 중계가 묶음을 많이 거부함"
+          description: "10분 동안 로그 중계가 거부하거나(env·서버 불일치, 형식 오류) 꽉 차서 돌려보낸(503) 묶음이 20개를 넘었습니다. 양이 많으면 그 env를 log.sink_env로 direct로 바꾸세요 (docs/log-analysis.md 5.5)."
+
       - alert: DBAServiceDiscoveryFailing
         expr: increase(prometheus_sd_http_failures_total[10m]) > 0
         for: 10m
