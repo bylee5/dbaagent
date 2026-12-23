@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.46 (2026-12-23)
+- 상태: 초안 v0.5.47 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.47 | **로그 분석 설계 v0.7**([log-analysis.md](log-analysis.md) 5.5). agent가 로그를 보내는 곳을 `relay`(controller의 로그 중계, 기본)와 `direct`(ClickHouse 직접) 중에서 고른다. 중계는 dba-controller 프로세스 안의 기능으로(따로 띄우는 바이너리·서비스·옵션 없음) 기존 agent API(8443) `POST /v1/agents/{id}/logs/{table}`로 받고, agent 인증서(CN agent ID, OU env)로 env·서버를 확인해 ClickHouse에 넣은 뒤에만 성공을 돌려준다. 동시 처리·본문 합계 상한을 넘으면 503. ClickHouse 넣기 계정(`clickhouse.relay`)은 controller vault에만 둔다 |
 | v0.5.46 | **로그 분석 설계 v0.3**([log-analysis.md](log-analysis.md)). ClickHouse는 DBA팀이 최신 버전으로 운영. 보존·slow 기준·general·audit은 제안대로. RDS(MySQL·PostgreSQL·MSSQL)·Aurora(MySQL·PostgreSQL) 로그는 RDS API로 인스턴스를 찾아 경로 규칙으로 CloudWatch·S3에서 찾고, 없으면 수집하지 않음. 수집 주기(CloudWatch 30초, S3 1분, 발견 10분, CloudWatch API 할당량을 나눠 씀). v0.4: env마다 ClickHouse 데이터베이스, OS 로그는 커널·warning 이상·유닛 상태·인증만, 수집 담당은 env마다 전용 EC2, 같은 계정만, CloudWatch 끌어오기만, binlog·oplog 요약만, RDS MSSQL은 error·agent만. v0.5: RDS MSSQL audit은 옵션 `SQLSERVER_AUDIT`로 S3에 감(읽는 방법은 미정), EC2 서버의 S3 업로드 반영, Vector는 원격·관리 서버에 쓰지 않음(S3는 SQS 알림, CloudWatch는 Firehose가 필요). v0.6: RDS MSSQL audit은 수집 담당 agent가 `rds_fn_get_audit_file`로 읽음, Vector는 지금 쓰지 않음 |
 | v0.5.45 | **로그 분석 설계 v0.2**([log-analysis.md](log-analysis.md)). Prometheus exporter(mysqld·mongodb·node·windows·sql)는 로그 파일을 읽는 기능이 없음을 확인. 수집 대상을 MySQL general·audit(server_audit)·binlog, MongoDB oplog, OS journal, Windows(MSSQL·이벤트 로그, Windows dba-agent 뒤), RDS·Aurora의 slow·error·general·audit(CloudWatch), 서버가 aws cli로 올린 파일(S3·CloudWatch)로 넓힘. binlog·oplog는 행 내용 없이 변경 요약만 |
 | v0.5.44 | **로그 분석 설계 초안**([log-analysis.md](log-analysis.md), 구현 전). dba-agent가 로컬 로그(MySQL error·slow, mongod, journal)를 직접 읽고, S3·CloudWatch 출처는 출처마다 정한 수집 담당 agent가 읽어 ClickHouse(`dba_logs.logs`·`slow_queries`·`events`)에 넣는다(D24, D22의 수집기 배포 방식을 바꿈). controller는 Job·감사·파일 변경·알림·진단 이벤트를 넣는다. 정할 것은 log-analysis.md 14장 |

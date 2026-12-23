@@ -1,6 +1,7 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 초안 v0.6 (2026-12-23). **구현 전.** 14장의 "정할 것"이 정해지면 v1.0으로 올리고 단계(13장)를 시작한다.
+- 상태: 설계 초안 v0.7 (2026-12-23). **구현 전.** 14장의 "정할 것"이 정해지면 v1.0으로 올리고 단계(13장)를 시작한다.
+  - v0.7: 보내는 곳을 "중계"(기본)와 "ClickHouse 직접" 중에서 고른다(LA4). 중계는 dba-controller 프로세스 안의 기능으로, 기존 agent API(8443)에 받는다(5.5).
   - v0.6: RDS MSSQL audit은 수집 담당 agent가 SQL로 읽음(LA31), Vector는 지금 쓰지 않음(LA32).
   - v0.5: RDS MSSQL audit이 S3로 가는 방식 확인(3.4.2). LQ21·LQ22 제안대로(LA29·LA30). EC2 서버(MySQL·MSSQL·MongoDB·PostgreSQL)의 S3 업로드 반영(3.5). Vector 검토(1.2).
   - v0.4: env마다 데이터베이스(LA19), OS 로그 범위(LA20) 결정. 기본값이 있던 항목(LQ2·5·10·12·14·16·18·20)도 기본값대로 결정(LA21~LA27).
@@ -24,7 +25,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA1 | 로그를 **dba-agent가 직접 읽어 ClickHouse에 넣는다**. 별도 수집기(Vector·Fluent Bit 등)를 설치하지 않는다 | S3·CloudWatch까지 한 모델로 다룸. 정책·비밀·지표·상태 보고를 이미 있는 agent 구조로 씀. rpmbuilder 패키지·설정 템플릿이 늘지 않음 |
 | LA2 | **로컬 로그는 그 서버의 agent**가 읽는다 | 파일은 그 서버에만 있음 |
 | LA3 | **S3·CloudWatch 출처는 출처마다 수집 담당 agent 하나**를 controller가 정한다. 담당은 출처와 **같은 env**의 agent여야 한다 | 같은 로그를 여러 서버가 중복으로 읽지 않음. 읽기 IAM 권한을 담당 서버 몇 대에만 줌. env 경계(D18, `aws:PrincipalTag/env`)를 지킴 |
-| LA4 | agent는 ClickHouse에 **직접** 넣는다(HTTPS 인터페이스, `INSERT … FORMAT JSONEachRow`, gzip). controller를 거치지 않는다 | slow·general log는 양이 많다. controller가 데이터 경로에 들어가면 controller 장애가 로그 유실이 되고 메타DB와 자원을 다툼 |
+| LA4 | agent가 보내는 곳은 **`relay`(로그 중계, 기본)와 `direct`(ClickHouse 직접) 중에서 고른다**. 중계는 **dba-controller 프로세스 안의 기능**이다. 따로 띄우는 바이너리·서비스·실행 옵션이 없고, 기존 agent API로 받아 agent 인증서로 env를 확인해 ClickHouse에 넣는다(5.5, 2026-12-23 결정) | 중계: ClickHouse 계정이 중계에만 있음, env 위조 불가, ClickHouse 접근을 한 곳에서만 엶. controller 하나·바이너리 하나로 운영. 직접: 한 번 거쳐 지연이 짧고 controller 부하가 없음. 양이 controller에 부담이면 env마다 direct로 바꿀 수 있게 둠 |
 | LA5 | **읽은 위치는 넣기가 성공한 뒤에만 앞으로 옮긴다.** agent에 별도 디스크 버퍼를 두지 않는다. 원본(로컬 파일·S3·CloudWatch)이 곧 버퍼다 | ClickHouse가 멈춰도 agent 디스크가 차지 않음. 다시 보내도 중복은 6.3의 `row_id`로 합침 |
 | LA6 | agent가 **줄을 구조로 나눠** 넣는다: 시각(UTC), 등급, 구성요소, 본문, slow query의 수치와 지문(fingerprint) | AI 요약과 집계가 SQL 한 번으로 끝남. 형식 지식이 Go 코드와 시험에 남음 |
 | LA7 | 로그는 **가리지 않는다**(D22). 대신 읽기 권한을 env·역할로 나눈다(9장). 쿼리 원문이 있는 prod 로그(slow, general, audit, DDL)는 operator 이상 | diag Q4·E5와 같은 판단 |
@@ -95,8 +96,10 @@ DB 서버 agent                        수집 담당 agent(env마다)           
   OS journal, binlog·oplog 요약          RDS·Aurora 로그, aws cli 업로드         ├ POST /v1/agents/{id}/log-status ◀── 위치·지연·오류
    │ 읽기 → 구조 나누기 → 묶음          │ 읽기 → 구조 나누기 → 묶음           │   → log_status, 지연·실패 알림
    ▼                                    ▼                                       ├ 이벤트 내보내기(Job·감사·변경·알림)
- ClickHouse (HTTPS, env별 넣기 계정) ◀──────────────────────────────────────── └ 알림 → 요약 Job(첫 기능, 10장)
-   dba_logs_<env>.logs · slow_queries · query_events · change_events · events
+ controller의 로그 중계 (기본, agent API mTLS) ◀─────────────────────────── └ 알림 → 요약 Job(첫 기능, 10장)
+   │ 인증서로 env·서버 확인 → env 데이터베이스에 넣음      (direct로 고르면 agent가 ClickHouse에 바로 넣음)
+   ▼
+ ClickHouse  dba_logs_<env>.logs · slow_queries · query_events · change_events · events
 ```
 
 ## 3. 수집 대상과 형식
@@ -273,8 +276,12 @@ Linux·Windows 서버가 스크립트로 로그를 올린다(`aws s3 cp`, `aws l
 
 ### 4.4 보내기
 
-- `POST https://<clickhouse>:8443/?query=INSERT INTO dba_logs_<자기 env>.<table> FORMAT JSONEachRow`, gzip 본문, `async_insert=0`. 표마다 따로 보낸다.
-- 실패하면 1초부터 두 배씩 최대 1분까지 기다렸다가 같은 묶음을 다시 보낸다. 그동안 그 출처는 더 읽지 않는다. 4xx(스키마·권한 오류)는 재시도해도 소용없으므로 그 출처를 멈추고 상태에 오류를 올린다(controller가 알림).
+- 보내는 곳은 계획(4.1)의 `sink`를 따른다. 묶음 형식은 둘 다 같다(표 이름 + JSONEachRow 줄, gzip).
+  - `relay`(기본): controller에 `POST /v1/agents/{id}/logs/<table>`, 지금 쓰는 agent API 연결·인증서 그대로. ClickHouse 계정은 받지 않는다. `503`이면 `Retry-After`만큼 기다렸다 다시 보낸다.
+  - `direct`: `POST https://<clickhouse>:8443/?query=INSERT INTO dba_logs_<자기 env>.<table> FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`, env별 넣기 계정(계획으로 받아 메모리에만).
+- 성공 응답은 ClickHouse에 들어간 뒤에만 온다(둘 다). 그래서 위치 규칙(LA5)은 보내는 곳과 상관없다.
+- 보내는 부분은 하나의 인터페이스(`sink`) 뒤에 두어 두 구현을 바꿔 끼운다.
+- 실패하면 1초부터 두 배씩 최대 1분까지 기다렸다가 같은 묶음을 다시 보낸다. 그동안 그 출처는 더 읽지 않는다. 중계가 ClickHouse 오류를 그대로 돌려주므로 판단은 같다. 4xx(스키마·권한 오류, 중계의 env·서버 거부)는 재시도해도 소용없으므로 그 출처를 멈추고 상태에 오류를 올린다(controller가 알림).
 - 한 줄(건)은 64KiB까지, 쿼리 본문(slow·general·audit·DDL)은 1MiB까지 넣고 넘으면 자르고 `truncated = 1`로 표시한다.
 
 ### 4.5 안전장치
@@ -307,7 +314,16 @@ log:
   export_every: 30s                                           # 이벤트 내보내기 주기 (8장)
 ```
 
-- 계정 비밀번호는 vault(`global_secrets`)에 둔다: `clickhouse.ingest.prod`·`.stg`·`.dev`(agent 넣기용), `clickhouse.events`(controller 이벤트 넣기용), `clickhouse.reader`(웹·요약 읽기용). `dbactl log secret set <이름>`으로 넣는다(Datadog API 키와 같은 방식).
+```yaml
+  sink: relay                                                 # relay(기본) | direct. env마다 바꾸려면 아래
+  sink_env: {}                                                # 예: {dev: direct}
+  relay:
+    max_inflight: 32                                          # 동시에 처리하는 묶음 수
+    max_inflight_bytes: 256MiB                                # 받는 중인 본문 합계. 넘으면 503
+```
+
+- 계정 비밀번호는 vault(`global_secrets`)에 둔다: `clickhouse.relay`(중계 넣기용), `clickhouse.events`(controller 이벤트 넣기용), `clickhouse.reader`(웹·요약 읽기용), `direct`를 쓰는 env만 `clickhouse.ingest.<env>`(agent 넣기용). `dbactl log secret set <이름>`으로 넣는다(Datadog API 키와 같은 방식).
+- `sink`를 바꾸면 agent가 다음 계획(1분 안)부터 새 곳으로 보낸다. 보내던 묶음은 끝까지 옛 곳으로 보낸다.
 
 ### 5.2 메타DB (마이그레이션 `00xx_log.sql`)
 
@@ -345,6 +361,30 @@ log_export_cursor(kind, position, updated_at)                                   
 
 controller는 검색·집계 요청을 정해진 SQL 틀로만 ClickHouse에 보낸다(읽기 계정). 사용자가 SQL을 직접 보내는 경로는 없다. 직접 SQL은 ClickHouse 클라이언트로 한다(9장).
 
+### 5.5 로그 중계
+
+agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보내는 곳이다(LA4).
+
+**배치**
+- **dba-controller 프로세스 안에서 돈다.** 따로 띄우는 바이너리·systemd 서비스·실행 옵션이 없다. `log.clickhouse_url`이 있고 `sink`가 `relay`인 env가 있으면 켜진다.
+- 기존 agent API 리스너(8443, mTLS)의 새 경로 `POST /v1/agents/{id}/logs/{table}`로 받는다. 새 포트·보안 그룹이 없다.
+- 인증서 확인은 다른 agent API와 같은 미들웨어를 쓴다: controller CA가 발급한 인증서, CN = 경로의 `{id}`, 메타DB `agents`의 `cert_serial`·`pending_serial`과 맞음. 지워진 agent·교체된 인증서는 거부된다.
+- 디스크·메타DB에 쌓지 않는다. 받은 묶음을 ClickHouse에 넣고 성공하면 그때 agent에 성공을 돌려준다. controller가 멈추면 agent는 위치를 옮기지 않고 기다린다(LA5).
+
+**controller를 보호하는 장치** (로그 양이 Job·웹·알림 처리를 밀어내지 않게)
+- 동시 처리 묶음 수(`relay.max_inflight`, 32)와 받는 중인 본문 합계(`relay.max_inflight_bytes`, 256MiB)에 상한을 둔다. 넘으면 바로 `503`과 `Retry-After`를 돌려준다. agent는 그 시간 뒤 다시 보낸다(4.4).
+- 묶음 하나는 16MiB까지(넘으면 413). 본문은 메모리에 한 번만 두고 그대로 ClickHouse에 흘려 보낸다(gzip을 풀지 않고 넘김, 줄 확인은 풀면서 흐름으로).
+- ClickHouse용 HTTP 클라이언트를 따로 두고 시간 제한(30초)을 건다. ClickHouse가 느려도 다른 API의 연결·고루틴을 잡지 않는다.
+- 그래도 양이 controller에 부담이면 그 env를 `direct`로 바꾼다(5.1 `sink_env`). controller를 늘리지 않는다.
+
+**확인 (묶음마다)**
+1. 인증서: 위 미들웨어. CN이 agent ID, OU가 env다.
+2. 표 이름이 넣을 수 있는 표(`logs`, `slow_queries`, `query_events`, `change_events`)인지.
+3. 줄마다 `env`가 인증서 env와 같은지. 로컬 출처의 줄은 `host`가 그 agent의 hostname과 같아야 한다. 원격 출처(`s3:`·`cw:`·`rds:`)의 줄은 그 agent가 그 출처의 수집 담당이어야 한다(메타DB `log_sources`, 1분 캐시). 어긋나면 묶음 전체를 403으로 거부한다.
+4. `dba_logs_<인증서 env>.<표>`에 `INSERT … FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`, 계정 `relay`(vault `clickhouse.relay`, 6.5). 여러 agent의 작은 묶음을 ClickHouse가 모아 큰 조각으로 쓴다.
+
+**지표·알림**: controller `/metrics`에 받은 묶음·줄·거부(이유별)·503·ClickHouse 오류·지연을 더한다. Prometheus 규칙: 중계의 ClickHouse 넣기 실패가 5분 이어지면 `DBALogRelayFailing`, 거부·503 급증은 경고(DESIGN 9.3). controller 자체가 멈추면 기존 controller 다운 알림이 간다.
+
 ## 6. ClickHouse
 
 ### 6.1 배치
@@ -359,8 +399,8 @@ controller는 검색·집계 요청을 정해진 SQL 틀로만 ClickHouse에 보
 | `dba_logs_all` | 조회용 뷰만: `CREATE VIEW dba_logs_all.logs AS SELECT * FROM merge('^dba_logs_(prod\|stg\|dev)$', '^logs$')` 등. env를 넘어 볼 사람만 권한을 받는다 |
 
 - 표 안의 `env` 열은 그대로 둔다(뷰에서 env를 구분하려고). agent·controller는 데이터베이스와 같은 env만 넣는다.
-- 수집 담당 서버(7.3)도 DB 서버와 같은 경로로 접속할 수 있어야 한다.
-- 접속은 HTTPS(8443)만 연다. 보안 그룹은 DB 서버·수집 담당 서버·controller·운영자 접속 서버에서만.
+- 네트워크: `relay`(기본)면 DB 서버·수집 담당 서버 → controller 8443(이미 열려 있음), controller → ClickHouse 8443. `direct`를 쓰는 env는 그 env의 DB 서버·수집 담당 서버 → ClickHouse 8443도 연다.
+- 접속은 HTTPS(8443)만 연다. 보안 그룹은 controller·운영자 접속 서버에서만(`direct` env는 그 env의 DB 서버·수집 담당 서버도).
 - 스키마는 `deploy/clickhouse/schema.sql`(env 이름을 변수로 둔 한 벌)과 번호 붙인 변경 파일로 둔다. 운영자가 env마다 `clickhouse-client --param_env=prod`처럼 적용한다. 보존(TTL)은 env마다 다르게 둘 수 있다. controller는 시작할 때 각 데이터베이스의 `schema_version`을 읽어 기대 버전과 다르면 경고 로그·알림을 남긴다(로그 분석만 멈추고 controller는 뜬다).
 
 ### 6.2 표
@@ -408,12 +448,14 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 
 | 계정 | 권한 | 쓰는 곳 |
 |---|---|---|
-| `ingest_prod`·`ingest_stg`·`ingest_dev` | 자기 env 데이터베이스의 `logs`, `slow_queries`, `query_events`, `change_events`에 `INSERT`만 | 그 env의 agent(수집 담당 포함) |
+| `relay` | 모든 env 데이터베이스의 `logs`, `slow_queries`, `query_events`, `change_events`에 `INSERT`만 | controller의 로그 중계(기본, 5.5). env는 controller가 인증서로 정한다 |
+| `ingest_prod`·`ingest_stg`·`ingest_dev` | 자기 env 데이터베이스의 같은 표에 `INSERT`만 | `direct`를 쓰는 env의 agent만. `relay`만 쓰면 만들지 않는다 |
 | `events` | 모든 env와 `dba_logs_global`의 `events`에 `INSERT` | controller |
 | `reader` | `dba_logs_*` 전부 `SELECT` | controller(화면·요약). 권한 판단은 controller API가 한다(9장) |
 | 사람 계정 | 볼 env의 데이터베이스에 `SELECT`. env를 넘어 볼 사람만 `dba_logs_all` | ClickHouse 클라이언트로 직접 조회 |
 
-- dev 넣기 계정이 새어도 prod 데이터베이스에는 쓸 수 없다(LA19).
+- `relay`에서는 ClickHouse 계정이 controller에만 있고 DB 서버에는 없다. ClickHouse 8443은 controller·운영자 접속 서버에서만 열면 된다.
+- `direct`에서는 dev 넣기 계정이 새어도 prod 데이터베이스에는 쓸 수 없다(LA19). 이때는 DB 서버·수집 담당 서버에서도 8443이 열려 있어야 한다.
 
 ## 7. 원격 출처 읽기
 
@@ -528,7 +570,8 @@ dbactl log secret set clickhouse.ingest.prod
   - 여러 줄 건, 잘린 건, 현지 시각 → UTC, 지문.
 - **agent**: 회전(이름 바꾸기·copytruncate·server_audit 번호 회전·binlog 다음 파일), 끝부분 건 완성 시간, 재시작 뒤 위치, ClickHouse 실패 중 위치가 그대로인지, 4xx에서 출처 멈춤, 한도, binlog 해석 중 메모리.
 - **원격**: S3는 SeaweedFS(실습 `dbaagent-lab-s3`)나 MinIO, CloudWatch·RDS API는 가짜 서버(HTTP)로 목록·토큰·늦은 이벤트·쪼개진 여러 줄 건·throttling·그룹 접두어·발견(있음·없음·생김·지워짐)·할당량 나눠 쓰기.
-- **ClickHouse**: 시험용 컨테이너(`DBA_TEST_CLICKHOUSE_URL`)로 스키마 적용, 넣기, 중복 합치기(`FINAL`), 권한(ingest 계정의 SELECT 거부).
+- **ClickHouse**: 시험용 컨테이너(`DBA_TEST_CLICKHOUSE_URL`)로 스키마 적용, 넣기, 중복 합치기(`FINAL`), 권한(ingest·relay 계정의 SELECT 거부).
+- **중계**: 다른 CA·교체된 인증서·지워진 agent 거부, env·host가 다른 줄 거부, 수집 담당이 아닌 원격 출처 줄 거부, ClickHouse 실패 시 agent에 실패를 돌려줌(위치가 그대로인지), 상한을 넘으면 503이고 그동안 Job·웹 API가 정상 응답하는지, `relay`↔`direct` 전환.
 - **e2e**: controller(메모리 store) + agent + ClickHouse 컨테이너로 정책 켜기 → 줄 쓰기 → 화면 검색까지.
 - **실습**: MySQL 9.7·26.10, MongoDB 9.0 서버에서 부하를 걸고 slow·general·audit·binlog 양, agent CPU, 지연을 잰다.
 
@@ -537,7 +580,7 @@ dbactl log secret set clickhouse.ingest.prod
 | 단계 | 내용 | 끝났다는 기준 |
 |---|---|---|
 | L0 | ClickHouse 준비(env별 데이터베이스, 계정, 스키마), 실측 로그 샘플 모으기(로컬·RDS·Aurora·업로드 파일) | 샘플과 스키마 v1이 저장소에 있음 |
-| L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과 |
+| L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB, 로그 중계와 `direct` | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과 |
 | L2 | 원격 텍스트 로그: RDS·Aurora 발견과 수집(CloudWatch 먼저, S3는 LQ19 뒤), aws cli 업로드(S3·CloudWatch). 담당 agent, `log_source_check`, IAM 문서 | 엔진마다(MySQL·PostgreSQL·MSSQL) RDS 인스턴스 하나와 업로드 출처 하나 수집, 내보내기를 끈 종류는 `absent`, 담당 교체 시 이어 읽기 |
 | L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog) | 실습에서 일부러 낸 대량 쓰기·DDL이 `change_events`에 보임, agent 메모리 한도 안 |
 | L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사 | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄 |
