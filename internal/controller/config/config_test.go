@@ -50,3 +50,39 @@ func TestWebValidate(t *testing.T) {
 		t.Fatalf("names fallback: %v", n)
 	}
 }
+
+func TestSummaryValidate(t *testing.T) {
+	base := Default()
+	base.ServerNames = []string{"ctl"}
+	base.Store.Type = "memory"
+	base.Log.ClickHouseURL = "https://clickhouse:8443"
+	if err := base.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if s := base.Log.Summary; !s.On() || s.Model != "claude-opus-5-5" || s.Effort != "medium" || s.MaxInput != 64<<10 ||
+		s.PerHost.D().Minutes() != 10 || s.Window.D().Minutes() != 30 || s.MinSeverity != "warning" {
+		t.Fatalf("defaults %+v", s)
+	}
+	off := false
+	for name, mod := range map[string]func(*Config){
+		"model":        func(c *Config) { c.Log.Summary.Model = "gpt-5" },
+		"effort":       func(c *Config) { c.Log.Summary.Effort = "huge" },
+		"min severity": func(c *Config) { c.Log.Summary.MinSeverity = "info" },
+		"input":        func(c *Config) { c.Log.Summary.MaxInput = 2 << 20 },
+		"api url":      func(c *Config) { c.Log.Summary.APIURL = "http://api.example.com" },
+		"slack both": func(c *Config) {
+			c.Slack.WebhooksFile, c.Slack.BotChannels = "/etc/x.yaml", map[string]string{"default": "C1"}
+		},
+	} {
+		c := base
+		mod(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	c := base
+	c.Log.Summary.Enabled, c.Log.Summary.APIURL = &off, "http://127.0.0.1:9"
+	if err := c.Validate(); err != nil || c.Log.Summary.On() {
+		t.Fatalf("off: %v", err)
+	}
+}

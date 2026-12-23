@@ -45,7 +45,11 @@
             <td><span class="chip {{.SevClass}}">{{.Severity}}</span></td>
             <td class="nowrap"><span class="chip {{.StatusClass}}">{{.StatusText}}</span>{{if gt .Attempts 1}} <span class="muted small">{{.Attempts}}회</span>{{end}}{{if .Error}}<div class="small err">{{.Error}}</div>{{end}}</td>
             <td class="mono">{{if .Channel}}{{.Channel}}{{else}}—{{end}}</td>
-            <td><div class="pre-wrap">{{.Text}}</div></td>
+            <td><div class="pre-wrap">{{.Text}}</div>{{with .Summary}}
+              <details class="alert-sum"><summary>요약 <span class="muted small">{{.Status}}{{if .Posted}} · Slack 스레드에 붙음{{end}}{{if .Model}} · {{.Model}}{{end}}</span></summary>
+                {{if .Response}}<div class="pre-wrap">{{.Response}}</div>{{end}}{{if .Error}}<div class="small err">{{.Error}}</div>{{end}}
+                <p class="small muted">dbactl alert summary {{.AlertID}} --prompt 로 모델에 보낸 로그를 봅니다.</p>
+              </details>{{end}}</td>
           </tr>
         {{else}}
           <tr><td colspan="6" class="empty">조건에 맞는 알림이 없습니다.</td></tr>

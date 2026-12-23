@@ -12,8 +12,8 @@ import (
 // ---------- alert log (DESIGN 9.6) ----------
 
 func (m *MySQL) AddAlert(ctx context.Context, a api.AlertRecord) (int64, error) {
-	res, err := m.db.ExecContext(ctx, `INSERT INTO alert_log (created_at, env, severity, text, status, channel, attempts, error, done_at)
-		VALUES (?,?,?,?,?,?,?,?,?)`, ut(a.At), string(a.Env), a.Severity, alertText(a.Text, 4000), a.Status, a.Channel, a.Attempts,
+	res, err := m.db.ExecContext(ctx, `INSERT INTO alert_log (created_at, env, host, severity, text, status, channel, attempts, error, done_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`, ut(a.At), string(a.Env), a.Host, a.Severity, alertText(a.Text, 4000), a.Status, a.Channel, a.Attempts,
 		alertText(a.Error, 500), nullTime(a.DoneAt))
 	if err != nil {
 		return 0, mapErr(err)
@@ -67,7 +67,7 @@ func (m *MySQL) ListAlerts(ctx context.Context, f AlertFilter) ([]api.AlertRecor
 	if !f.Until.IsZero() {
 		add("created_at < ?", ut(f.Until))
 	}
-	q := "SELECT id, created_at, env, severity, text, status, channel, attempts, error, done_at FROM alert_log"
+	q := "SELECT " + alertCols + " FROM alert_log"
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -80,17 +80,99 @@ func (m *MySQL) ListAlerts(ctx context.Context, f AlertFilter) ([]api.AlertRecor
 	defer rows.Close()
 	out := []api.AlertRecord{}
 	for rows.Next() {
-		var a api.AlertRecord
-		var done sql.NullTime
-		if err := rows.Scan(&a.ID, &a.At, &a.Env, &a.Severity, &a.Text, &a.Status, &a.Channel, &a.Attempts, &a.Error, &done); err != nil {
+		a, err := scanAlert(rows)
+		if err != nil {
 			return nil, err
 		}
-		a.At, a.DoneAt = a.At.UTC(), ptrTime(done)
-		if a.DoneAt != nil {
-			t := a.DoneAt.UTC()
-			a.DoneAt = &t
-		}
 		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+const alertCols = "id, created_at, env, host, severity, text, status, channel, attempts, error, done_at, slack_channel, slack_ts"
+
+func scanAlert(r interface{ Scan(...any) error }) (api.AlertRecord, error) {
+	var a api.AlertRecord
+	var done sql.NullTime
+	if err := r.Scan(&a.ID, &a.At, &a.Env, &a.Host, &a.Severity, &a.Text, &a.Status, &a.Channel, &a.Attempts, &a.Error, &done,
+		&a.SlackChannel, &a.SlackTS); err != nil {
+		return a, err
+	}
+	a.At, a.DoneAt = a.At.UTC(), ptrTime(done)
+	if a.DoneAt != nil {
+		t := a.DoneAt.UTC()
+		a.DoneAt = &t
+	}
+	return a, nil
+}
+
+func (m *MySQL) GetAlert(ctx context.Context, id int64) (api.AlertRecord, error) {
+	a, err := scanAlert(m.db.QueryRowContext(ctx, "SELECT "+alertCols+" FROM alert_log WHERE id=?", id))
+	if err != nil {
+		return a, mapErr(err)
+	}
+	return a, nil
+}
+
+func (m *MySQL) SetAlertThread(ctx context.Context, id int64, channel, ts string) error {
+	res, err := m.db.ExecContext(ctx, "UPDATE alert_log SET slack_channel=?, slack_ts=? WHERE id=?", channel, ts, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, err := m.GetAlert(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *MySQL) AddAlertSummary(ctx context.Context, s api.AlertSummary) (int64, error) {
+	res, err := m.db.ExecContext(ctx, `INSERT INTO alert_summary (alert_id, created_at, env, host, status, model, prompt, response)
+		VALUES (?,?,?,?,?,?,'','')`, s.AlertID, ut(s.At), string(s.Env), s.Host, s.Status, s.Model)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return res.LastInsertId()
+}
+
+func (m *MySQL) FinishAlertSummary(ctx context.Context, s api.AlertSummary) error {
+	res, err := m.db.ExecContext(ctx, `UPDATE alert_summary SET status=?, model=?, prompt=?, response=?, error=?, input_bytes=?,
+		input_tokens=?, output_tokens=?, posted=?, done_at=? WHERE id=?`, s.Status, s.Model, s.Prompt, alertText(s.Response, 60000),
+		alertText(s.Error, 500), s.InputBytes, s.InputTokens, s.OutputTokens, s.Posted, nullTime(s.DoneAt), s.ID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		var one int
+		if err := m.db.QueryRowContext(ctx, "SELECT 1 FROM alert_summary WHERE id=?", s.ID).Scan(&one); err != nil {
+			return ErrNotFound
+		}
+	}
+	return nil
+}
+
+func (m *MySQL) ListAlertSummaries(ctx context.Context, alertID int64) ([]api.AlertSummary, error) {
+	rows, err := m.db.QueryContext(ctx, `SELECT id, alert_id, created_at, env, host, status, model, prompt, response, error,
+		input_bytes, input_tokens, output_tokens, posted, done_at FROM alert_summary WHERE alert_id=? ORDER BY id`, alertID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.AlertSummary{}
+	for rows.Next() {
+		var s api.AlertSummary
+		var done sql.NullTime
+		if err := rows.Scan(&s.ID, &s.AlertID, &s.At, &s.Env, &s.Host, &s.Status, &s.Model, &s.Prompt, &s.Response, &s.Error,
+			&s.InputBytes, &s.InputTokens, &s.OutputTokens, &s.Posted, &done); err != nil {
+			return nil, err
+		}
+		s.At, s.DoneAt = s.At.UTC(), ptrTime(done)
+		if s.DoneAt != nil {
+			t := s.DoneAt.UTC()
+			s.DoneAt = &t
+		}
+		out = append(out, s)
 	}
 	return out, rows.Err()
 }
@@ -101,5 +183,8 @@ func (m *MySQL) PurgeAlerts(ctx context.Context, before time.Time) (int, error) 
 		return 0, mapErr(err)
 	}
 	n, _ := res.RowsAffected()
+	if _, err := m.db.ExecContext(ctx, "DELETE FROM alert_summary WHERE created_at < ? LIMIT 10000", ut(before)); err != nil {
+		return int(n), mapErr(err)
+	}
 	return int(n), nil
 }

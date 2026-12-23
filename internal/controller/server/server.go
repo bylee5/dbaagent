@@ -55,6 +55,7 @@ type Server struct {
 	export       exportState    // controller event export (log_export.go)
 	reader       readerState    // the log search client (log_query.go)
 	authFail     authFailState  // login-failure surge alerts (log_authfail.go)
+	summary      summaryState   // alert summaries (log_summary.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -71,16 +72,22 @@ func (s *Server) SetNotifier(n notify.Notifier) {
 
 // alert sends an event; failures and offline agents are critical in prod.
 func (s *Server) alert(env api.Env, sev notify.Severity, format string, args ...any) {
+	s.alertHost(env, "", sev, format, args...)
+}
+
+// alertHost is alert about one server: its alert log row names the host, and a warning or
+// critical one is summarized from that host's logs (log_summary.go).
+func (s *Server) alertHost(env api.Env, host string, sev notify.Severity, format string, args ...any) {
 	if env == api.EnvProd && sev == notify.Warning {
 		sev = notify.Critical
 	}
-	s.sendAlert(notify.Event{Env: env, Severity: sev, Text: fmt.Sprintf(format, args...)})
+	s.sendAlert(notify.Event{Env: env, Host: host, Severity: sev, Text: fmt.Sprintf(format, args...)})
 }
 
 // sendAlert records e in the alert log (DESIGN 9.6) and hands it to the notifier. A record
 // that cannot be written is logged; the event is sent anyway.
 func (s *Server) sendAlert(e notify.Event) {
-	rec := api.AlertRecord{At: s.now(), Env: e.Env, Severity: string(e.Severity), Text: e.Text, Status: notify.StatusQueued}
+	rec := api.AlertRecord{At: s.now(), Env: e.Env, Host: e.Host, Severity: string(e.Severity), Text: e.Text, Status: notify.StatusQueued}
 	if _, off := s.alerts.(notify.Nop); off {
 		rec.Status = notify.StatusOff
 	}
@@ -91,6 +98,7 @@ func (s *Server) sendAlert(e notify.Event) {
 		s.log.Warn("alert log: not recorded", "err", err, "env", e.Env, "text", e.Text)
 	} else {
 		e.ID = id
+		s.queueSummary(e, rec.At)
 	}
 	s.alerts.Notify(e)
 }
@@ -102,12 +110,17 @@ func (s *Server) alertResult(r notify.Result) {
 	if err := s.store.FinishAlert(ctx, r.ID, r.Status, r.Channel, r.Attempts, r.Err, r.At); err != nil {
 		s.log.Warn("alert log: result not recorded", "id", r.ID, "status", r.Status, "err", err)
 	}
+	if r.TS != "" {
+		if err := s.store.SetAlertThread(ctx, r.ID, r.ChannelID, r.TS); err != nil {
+			s.log.Warn("alert log: thread not recorded", "id", r.ID, "err", err)
+		}
+	}
 }
 
 // New builds a Server. It seeds admin roles from cfg.Admins.
 func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, v *vault.Vault, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier(), alerts: notify.Nop{},
-		logWatch: newLogWatch()}
+		logWatch: newLogWatch(), summary: newSummaryState()}
 	if log != nil {
 		s.log = slog.New(controllerLogHandler{Handler: log.Handler(), s: s})
 	}
@@ -215,6 +228,7 @@ func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
 	go s.runLogWatch(ctx)
 	go s.runLogExport(ctx)
 	go s.runAuthFail(ctx)
+	go s.runLogSummary(ctx)
 	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
 
 	select {

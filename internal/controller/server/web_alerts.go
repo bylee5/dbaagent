@@ -19,6 +19,7 @@ const alertsPerPage = 100
 type alertRow struct {
 	api.AlertRecord
 	StatusText, StatusClass, SevClass string
+	Summary                           *api.AlertSummary // the newest model summary (log-analysis.md 10)
 }
 
 type alertsView struct {
@@ -89,6 +90,12 @@ func (s *Server) handleAlertsPage(w http.ResponseWriter, r *http.Request) {
 			row.SevClass = "bad"
 		case string(notify.Warning):
 			row.SevClass = "warn"
+		}
+		if a.Host != "" && a.Severity != string(notify.Info) {
+			var ss []api.AlertSummary
+			if err := s.apiGet(r, "/v1/alerts/"+strconv.FormatInt(a.ID, 10)+"/summaries", &ss); err == nil && len(ss) > 0 {
+				row.Summary = &ss[len(ss)-1]
+			}
 		}
 		v.Rows = append(v.Rows, row)
 	}

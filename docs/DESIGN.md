@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.65 (2026-12-23)
+- 상태: 초안 v0.5.66 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.66 | **로그 분석 L5 구현: 알림 요약**([log-analysis.md](log-analysis.md) v1.6, 10.1).<br>- 서버가 있는 warning·critical 알림마다, 그 서버의 알림 전 30분과 뒤 2분 로그(경고 이상 줄, slow 지문, 쓰기량, DDL·보안 사건, 로그인 실패, controller 사건)를 ClickHouse에서 64KiB 안으로 읽어 모델(기본 `claude-opus-5-5`)에 보내고, 요약(무슨 일·근거·같은 시간대의 작업·볼 곳, 글자만)을 알림의 Slack 스레드에 붙인다. 같은 서버는 10분에 한 번, 읽고 요약만 한다.<br>- Slack bot token 전송(`slack.bot_channels`, vault `slack.bot_token`, `chat.postMessage`). 모델 키는 vault `anthropic.api_key`이며 없으면 요약하지 않는다.<br>- 메타DB 0029(`alert_log.host`·`slack_channel`·`slack_ts`, `alert_summary`). `GET /v1/alerts/{id}/summaries`, `dbactl alert summary`, 웹 '알림 이력'의 요약 펼치기 |
 | v0.5.65 | **로그 분석 L4 구현**([log-analysis.md](log-analysis.md) v1.5, 7.7). 웹 '로그' 메뉴(검색·slow query 지문·쿼리 기록·변경 그래프)와 서버 상세 "최근 오류 로그" 카드([webui.md](webui.md) 6.14). API `GET /v1/logs/search·slow·queries·changes`(계정 reader, 고정 SQL 틀, prod 원문은 prod operator 이상, 감사 `log.view`). controller 이벤트(job·audit·conf_change·alert·diag·controller 로그)를 ClickHouse `events`로 내보냄(임대 행으로 한 대만). 로그인 실패 급증 알림(`log.auth_fail`)과 예외 `log_auth_exceptions`(`dbactl log auth-exception`), Prometheus `DBAMySQLAbortedConnects`. `dbactl log search·slow·queries·changes`, `log status --audit`. 메타DB 0028 |
 | v0.5.64 | **로그 분석 L3 구현**([log-analysis.md](log-analysis.md) v1.4, 7.6에 구현 세부). agent가 로컬 binlog(`mysql_binlog`)와 oplog(`mongod_oplog`)를 따로 읽어 분 단위 변경 요약·DDL·큰 트랜잭션·보안 사건(`dcl`·`destroy`·`routine`·`system_table`·`user_admin`)을 `change_events`에 넣음. 업로드 출처의 S3 binlog 객체도 읽음. 모든 로그 파서에 비밀번호 지우기. binlog는 처음 켤 때 가장 새 파일 끝에서 시작(backfill 안 씀), oplog는 PITR 전송과 따로 1초마다 읽음. 의존성 `go-mysql-org/go-mysql` 추가 |
 | v0.5.63 | **로그 분석 L2 구현**([log-analysis.md](log-analysis.md) v1.3, 7.5에 구현 세부). 수집 agent가 RDS·Aurora(MySQL·PostgreSQL·MSSQL, CloudWatch와 MSSQL audit SQL), EC2 CloudWatch 그룹, 백업 버킷 업로드, 따로 정한 S3·CloudWatch 경로를 읽음. 메타DB `log_sources`·`log_host_map`·`log_collectors`·`log_cursors`(마이그레이션 0027). 위치는 controller가 가져 담당을 바꿔도 이어 읽음(다시 읽은 줄은 `row_id`로 합쳐짐). `log_source_check` Job(저장 전 보내지 않고 읽어 봄), 출처 감시 알림(failing·지연 15분, gap, unmapped), 업로드 로그 객체 보존 `log.s3_keep_days`(기본 30일). `dbactl log source·rds·ec2·collector`. MSSQL audit 비밀번호는 vault `mssql.<출처>`. Slack 알림 두 곳에 남아 있던 이모지 코드를 지움(9.6 글자만) |
@@ -947,6 +948,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
   - 보존 주기가 90일 지난 행을 지운다(`api.AlertKeepDays`).
   - 보는 곳: 웹 '알림 이력'(`/alerts`, [webui.md](webui.md) 6.13), `dbactl alert list`, `GET /v1/alerts?env=&severity=&status=&q=&since=&until=&before=&limit=`. env가 있는 행은 그 env의 viewer 이상만, 전역 행(env 없음)은 역할이 하나라도 있으면 본다.
   - 기록을 못 쓰면(메타DB 장애) 경고 로그를 남기고 알림은 그대로 보낸다. Prometheus(Alertmanager) 알림(9.3)은 여기에 없다.
+  - 서버가 있는 알림은 `host`를 함께 남긴다. bot token 방식(`slack.bot_channels`)이면 보낸 메시지의 채널 ID·`ts`도 남기고, 그 스레드에 알림 요약을 붙인다([log-analysis.md](log-analysis.md) 10.1).
 - Prometheus의 "agent 끊김"(9.3, `DBAAgentDown`·`DBAAgentControllerDisconnected`)은 이 알림과 일부 겹치는 중복 경로다. controller 자체가 죽은 경우는 Prometheus가 알린다(`DBAControllerDown`).
 
 ---

@@ -314,7 +314,7 @@ func (s *Server) settleChange(ctx context.Context, id string) {
 	s.log.Info("change done", "change", id, "host", c.Hostname, "state", c.State, "canceled", n, "msg", c.Message)
 	s.audit(ctx, "controller", "change."+c.State, c.ID, c.Env, map[string]any{"host": c.Hostname, "message": c.Message, "canceled_jobs": n})
 	if c.State != api.ChangeSucceeded {
-		s.alert(c.Env, notify.Warning, "change %s on %s %s: %s", c.ID, c.Hostname, c.State, c.Message)
+		s.alertHost(c.Env, c.Hostname, notify.Warning, "change %s on %s %s: %s", c.ID, c.Hostname, c.State, c.Message)
 	}
 	if c.State == api.ChangeFailed && c.CreatedBy == autoUser {
 		s.haltAutoUpgrade(ctx, c)

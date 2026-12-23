@@ -292,7 +292,7 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 				// docs/major-upgrade.md 7: the new major changed the data, only a restore goes back
 				sev = notify.Critical
 			}
-			s.alert(j.Env, sev, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
+			s.alertHost(j.Env, j.Hostname, sev, "job %s (%s) failed on %s: %s", j.ID, j.Type, j.Hostname, j.Message)
 			if j.RunID != "" {
 				s.haltRun(ctx, j)
 			}

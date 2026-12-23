@@ -31,11 +31,13 @@ const (
 	logSecretReader    = "clickhouse.reader"
 	logSecretCollector = "clickhouse.ingest.collector"
 	logSecretIngest    = "clickhouse.ingest." // + env
+	logSecretSlackBot  = "slack.bot_token"    // Slack bot token, chat.postMessage (10, LA37)
+	logSecretModel     = "anthropic.api_key"  // the alert summary's model API key (10)
 )
 
 // logSecretNames are every name, in display order.
 func logSecretNames() []string {
-	n := []string{logSecretRelay, logSecretEvents, logSecretReader, logSecretCollector}
+	n := []string{logSecretRelay, logSecretEvents, logSecretReader, logSecretCollector, logSecretSlackBot, logSecretModel}
 	for _, e := range allEnvs {
 		n = append(n, logSecretIngest+string(e))
 	}
@@ -117,7 +119,7 @@ func (s *Server) handleSetLogSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	v := strings.TrimRight(req.Value, "\r\n")
 	if len(v) < 8 || len(v) > 256 || !utf8.ValidString(v) || strings.ContainsAny(v, "\r\n") {
-		writeErr(w, http.StatusBadRequest, "the password must be 8-256 characters on one line")
+		writeErr(w, http.StatusBadRequest, "the value must be 8-256 characters on one line")
 		return
 	}
 	ctx := r.Context()

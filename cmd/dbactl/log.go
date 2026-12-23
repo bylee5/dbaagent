@@ -180,7 +180,7 @@ func logStatusCmd() *cobra.Command {
 }
 
 func logSecretCmd() *cobra.Command {
-	c := &cobra.Command{Use: "secret", Short: "ClickHouse account passwords kept in the vault (docs/log-analysis.md 5.1, 6.5)"}
+	c := &cobra.Command{Use: "secret", Short: "ClickHouse account passwords, the Slack bot token and the model API key kept in the vault (docs/log-analysis.md 5.1, 6.5, 10)"}
 	print := func(list []api.LogSecretStatus) error {
 		w := table()
 		fmt.Fprintln(w, "NAME\tSET\tVERSION\tBY\tAT")
@@ -207,7 +207,7 @@ func logSecretCmd() *cobra.Command {
 	}
 	set := &cobra.Command{
 		Use:   "set <name>",
-		Short: "Store a password read from standard input (admin; audited)",
+		Short: "Store a password, token or key read from standard input (admin; audited)",
 		Long: `Names: clickhouse.relay (the relay), clickhouse.events, clickhouse.reader,
 clickhouse.ingest.collector (the collector agent), clickhouse.ingest.<env> (direct sink of an env).
 mssql.<source>: the password of an rds source's MSSQL audit login (mssql_audit_user).

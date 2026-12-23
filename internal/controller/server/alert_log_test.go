@@ -111,7 +111,22 @@ func TestAlertLog(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	// a summarized alert shows its summary under the text
+	sid, _ := e.st.AddAlert(context.Background(), api.AlertRecord{At: e.clock, Env: api.EnvProd, Host: "db-prod-09", Severity: "critical",
+		Text: "agent db-prod-09 is offline", Status: "sent"})
+	sumID, _ := e.st.AddAlertSummary(context.Background(), api.AlertSummary{AlertID: sid, At: e.clock, Env: api.EnvProd, Host: "db-prod-09",
+		Status: api.SummaryRunning, Model: "claude-opus-5-5"})
+	_ = e.st.FinishAlertSummary(context.Background(), api.AlertSummary{ID: sumID, Status: api.SummaryDone, Model: "claude-opus-5-5",
+		Prompt: "<data>secret prod lines</data>", Response: "무슨 일: 디스크가 찼다", Posted: true})
 	body := page("viewer", "/alerts")
+	for _, s := range []string{"요약", "무슨 일: 디스크가 찼다", "Slack 스레드에 붙음", "dbactl alert summary " + strconv.FormatInt(sid, 10)} {
+		if !strings.Contains(body, s) {
+			t.Fatalf("/alerts summary: no %q", s)
+		}
+	}
+	if strings.Contains(body, "secret prod lines") {
+		t.Fatal("the web page shows the prompt")
+	}
 	for _, s := range []string{`href="/alerts"`, "알림 이력", "backup failed on db-prod-01", "보냄", "2회", "실패", "slack: 404", "보내는 중", "전역"} {
 		if !strings.Contains(body, s) {
 			t.Fatalf("/alerts: no %q", s)

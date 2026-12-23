@@ -482,6 +482,13 @@ type AlertQuery struct {
 	Limit                       int
 }
 
+// AlertSummaries reads the model summaries of an alert (log-analysis.md 10). The prompt is
+// empty for prod rows unless the caller is a prod operator.
+func (c *Client) AlertSummaries(ctx context.Context, id int64) ([]api.AlertSummary, error) {
+	var out []api.AlertSummary
+	return out, c.do(ctx, http.MethodGet, "/v1/alerts/"+strconv.FormatInt(id, 10)+"/summaries", nil, &out)
+}
+
 // ListAlerts reads the alert log, newest first (DESIGN 9.6).
 func (c *Client) ListAlerts(ctx context.Context, q AlertQuery) ([]api.AlertRecord, error) {
 	v := url.Values{}

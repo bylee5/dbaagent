@@ -94,7 +94,16 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if path := cfg.Slack.WebhooksFile; path != "" {
+	if ch := cfg.Slack.BotChannels; len(ch) > 0 {
+		if err := notify.CheckChannels(ch); err != nil {
+			return fmt.Errorf("slack.bot_channels: %w", err)
+		}
+		sl := notify.NewSlackBot(ch, notify.Bot{Token: srv.SlackBotToken}, log)
+		go sl.Run(ctx)
+		defer func() { <-sl.Done() }()
+		srv.SetNotifier(sl)
+		log.Info("slack notifications enabled (bot token)", "channels", len(ch))
+	} else if path := cfg.Slack.WebhooksFile; path != "" {
 		if err := mycnf.CheckPrivate(path); err != nil { // webhook URLs are credentials
 			return err
 		}
@@ -108,7 +117,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		srv.SetNotifier(sl)
 		log.Info("slack notifications enabled", "channels", len(hooks))
 	} else {
-		log.Warn("slack.webhooks_file not set: job failures and offline agents are only logged")
+		log.Warn("slack.webhooks_file and slack.bot_channels not set: job failures and offline agents are only logged")
 	}
 	if p := cfg.Prometheus; p.Listen != "" {
 		if err := mycnf.CheckPrivate(p.TokenFile); err != nil {

@@ -82,3 +82,62 @@ func TestContractAlerts(t *testing.T) {
 		}
 	})
 }
+
+func TestContractAlertSummary(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		id, err := s.AddAlert(ctx, api.AlertRecord{At: t0, Env: api.EnvProd, Host: "db-prod-01", Severity: "critical",
+			Text: "agent db-prod-01 is offline", Status: "queued"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetAlertThread(ctx, id, "C0123", "1766000000.000100"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetAlertThread(ctx, 9999, "C", "1"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unknown id: %v", err)
+		}
+		a, err := s.GetAlert(ctx, id)
+		if err != nil || a.Host != "db-prod-01" || a.SlackChannel != "C0123" || a.SlackTS != "1766000000.000100" || !a.At.Equal(t0) {
+			t.Fatalf("get %+v %v", a, err)
+		}
+		if _, err := s.GetAlert(ctx, 9999); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unknown alert: %v", err)
+		}
+		if l, _ := s.ListAlerts(ctx, AlertFilter{}); len(l) != 1 || l[0].Host != "db-prod-01" || l[0].SlackTS == "" {
+			t.Fatalf("list %+v", l)
+		}
+		sid, err := s.AddAlertSummary(ctx, api.AlertSummary{AlertID: id, At: t0.Add(2 * time.Minute), Env: api.EnvProd,
+			Host: "db-prod-01", Status: api.SummaryRunning, Model: "claude-opus-5-5"})
+		if err != nil || sid == 0 {
+			t.Fatalf("add summary %d %v", sid, err)
+		}
+		done := t0.Add(3 * time.Minute)
+		prompt := strings.Repeat("로그 줄\n", 5000) // about 55KB
+		if err := s.FinishAlertSummary(ctx, api.AlertSummary{ID: sid, Status: api.SummaryDone, Model: "claude-opus-5-5",
+			Prompt: prompt, Response: "무슨 일: 디스크가 찼다", InputBytes: len(prompt), InputTokens: 12000, OutputTokens: 300,
+			Posted: true, DoneAt: &done}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishAlertSummary(ctx, api.AlertSummary{ID: 9999, Status: api.SummaryDone}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("unknown summary: %v", err)
+		}
+		l, err := s.ListAlertSummaries(ctx, id)
+		if err != nil || len(l) != 1 {
+			t.Fatalf("summaries %+v %v", l, err)
+		}
+		if g := l[0]; g.Status != api.SummaryDone || g.Prompt != prompt || g.Response != "무슨 일: 디스크가 찼다" || !g.Posted ||
+			g.InputTokens != 12000 || g.OutputTokens != 300 || g.DoneAt == nil || !g.DoneAt.Equal(done) || g.Host != "db-prod-01" ||
+			g.Env != api.EnvProd || !g.At.Equal(t0.Add(2*time.Minute)) || g.InputBytes != len(prompt) {
+			t.Fatalf("round trip %+v", g)
+		}
+		if l, _ := s.ListAlertSummaries(ctx, id+1); len(l) != 0 {
+			t.Fatalf("other alert %+v", l)
+		}
+		if _, err := s.PurgeAlerts(ctx, t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := s.ListAlertSummaries(ctx, id); len(l) != 0 {
+			t.Fatalf("purged %+v", l)
+		}
+	})
+}

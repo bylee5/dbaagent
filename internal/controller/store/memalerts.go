@@ -68,5 +68,75 @@ func (m *Mem) PurgeAlerts(_ context.Context, before time.Time) (int, error) {
 			n++
 		}
 	}
+	for i := range m.sums {
+		if m.sums[i].ID != 0 && m.sums[i].At.Before(before) {
+			m.sums[i] = api.AlertSummary{}
+		}
+	}
 	return n, nil
+}
+
+func (m *Mem) GetAlert(_ context.Context, id int64) (api.AlertRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id < 1 || id > int64(len(m.alerts)) || m.alerts[id-1].ID != id {
+		return api.AlertRecord{}, ErrNotFound
+	}
+	a := m.alerts[id-1]
+	if a.DoneAt != nil {
+		t := *a.DoneAt
+		a.DoneAt = &t
+	}
+	return a, nil
+}
+
+func (m *Mem) SetAlertThread(_ context.Context, id int64, channel, ts string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id < 1 || id > int64(len(m.alerts)) || m.alerts[id-1].ID != id {
+		return ErrNotFound
+	}
+	m.alerts[id-1].SlackChannel, m.alerts[id-1].SlackTS = channel, ts
+	return nil
+}
+
+func (m *Mem) AddAlertSummary(_ context.Context, s api.AlertSummary) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s.ID = int64(len(m.sums) + 1)
+	s.At = s.At.UTC()
+	m.sums = append(m.sums, s)
+	return s.ID, nil
+}
+
+func (m *Mem) FinishAlertSummary(_ context.Context, s api.AlertSummary) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s.ID < 1 || s.ID > int64(len(m.sums)) || m.sums[s.ID-1].ID != s.ID {
+		return ErrNotFound
+	}
+	c := &m.sums[s.ID-1]
+	c.Status, c.Model, c.Prompt, c.Response, c.Error = s.Status, s.Model, s.Prompt, alertText(s.Response, 60000), alertText(s.Error, 500)
+	c.InputBytes, c.InputTokens, c.OutputTokens, c.Posted = s.InputBytes, s.InputTokens, s.OutputTokens, s.Posted
+	if s.DoneAt != nil {
+		t := s.DoneAt.UTC()
+		c.DoneAt = &t
+	}
+	return nil
+}
+
+func (m *Mem) ListAlertSummaries(_ context.Context, alertID int64) ([]api.AlertSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.AlertSummary{}
+	for _, s := range m.sums {
+		if s.ID != 0 && s.AlertID == alertID {
+			if s.DoneAt != nil {
+				t := *s.DoneAt
+				s.DoneAt = &t
+			}
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }

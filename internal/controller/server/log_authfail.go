@@ -142,7 +142,7 @@ func (s *Server) authFailPass(ctx context.Context) error {
 			continue
 		}
 		s.authFail.alerted[k] = now
-		s.alert(h.env, sev, "login failures on %s (%s): %s in the last %s. top clients: %s. top users: %s",
+		s.alertHost(h.env, h.host, sev, "login failures on %s (%s): %s in the last %s. top clients: %s. top users: %s",
 			h.host, h.engine, why, roundMin(cfg.Window.D()), topCounts(h.clients, 5), topCounts(h.users, 5))
 	}
 	return nil

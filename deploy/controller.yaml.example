@@ -50,6 +50,13 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #   prod:    https://hooks.slack.com/services/...
 #slack:
 #  webhooks_file: /etc/dba-controller/secrets/slack-webhooks.yaml  # 기본: 없음 — 비우면 Slack 알림 끔
+# 또는 bot token 방식(chat.postMessage, 로그 분석 10장): 보낸 메시지의 스레드에 알림 요약을 붙일 수 있음.
+# webhooks_file 과 함께 쓸 수 없음. bot 에 chat:write 를 주고 채널에 초대한 뒤 token 을 vault 에 넣을 것:
+#   read -rs T && printf %s "$T" | dbactl log secret set slack.bot_token
+#slack:
+#  bot_channels:                  # env(또는 default) → 채널 ID
+#    default: C0123ABCD
+#    prod: C0456EFGH
 
 # ── Prometheus 연동 (DESIGN 9.2, docs/deploy-monitoring.md) ────────────────────
 # 모니터링 EC2 의 Prometheus 가 여기서 scrape 대상(http_sd)과 컨트롤러 자체 /metrics 를 읽습니다.
@@ -104,3 +111,13 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #    critical: 100              # 기본: 100
 #    spray_users: 5             # 기본: 5 — 한 접속 주소가 실패한 서로 다른 사용자 수 → warning
 #    repeat_after: 30m          # 기본: 30m — 같은 서버는 이 동안 한 번만
+#  summary:                     # 알림 요약 (10장). 모델 API 키를 vault 에 넣으면 켜짐:
+#                               #   read -rs K && printf %s "$K" | dbactl log secret set anthropic.api_key
+#    enabled: true              # 기본: true (키가 없으면 하지 않음)
+#    model: claude-opus-5-5     # 기본: claude-opus-5-5
+#    effort: medium             # 기본: medium — low·medium·high·xhigh·max
+#    min_severity: warning      # 기본: warning — 서버가 있는 warning·critical 알림만 (critical: critical 만)
+#    window: 30m                # 기본: 30m — 알림 전 이만큼의 로그를 읽음 (알림 뒤는 delay 만큼)
+#    delay: 2m                  # 기본: 2m — 알림 뒤 로그가 도착하도록 기다림
+#    per_host: 10m              # 기본: 10m — 같은 서버는 이 동안 한 번만
+#    max_input: 64KiB           # 기본: 64KiB — 모델 입력 상한

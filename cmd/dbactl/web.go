@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,7 +189,7 @@ func alertCmd() *cobra.Command {
 				return jsonOr(as, err)
 			}
 			w := table()
-			fmt.Fprintln(w, "ID	TIME	ENV	SEVERITY	STATUS	CHANNEL	TRIES	TEXT")
+			fmt.Fprintln(w, "ID	TIME	ENV	HOST	SEVERITY	STATUS	CHANNEL	TRIES	TEXT")
 			for _, a := range as {
 				env := string(a.Env)
 				if env == "" {
@@ -202,8 +203,8 @@ func alertCmd() *cobra.Command {
 				if r := []rune(text); len(r) > 100 {
 					text = string(r[:97]) + "..."
 				}
-				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", a.ID, a.At.Local().Format("2006-01-02 15:04:05"), env, a.Severity,
-					status, orElse(a.Channel, "-"), a.Attempts, text)
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", a.ID, a.At.Local().Format("2006-01-02 15:04:05"), env,
+					orElse(a.Host, "-"), a.Severity, status, orElse(a.Channel, "-"), a.Attempts, text)
 			}
 			return w.Flush()
 		},
@@ -217,7 +218,55 @@ func alertCmd() *cobra.Command {
 	f.StringVar(&until, "until", "", "RFC 3339 time or -duration")
 	f.Int64Var(&q.Before, "before", 0, "only alerts older than this ID (paging)")
 	f.IntVar(&q.Limit, "limit", 100, "at most this many (max 500)")
-	c.AddCommand(list)
+	var prompt bool
+	summary := &cobra.Command{
+		Use:     "summary <alert-id>",
+		Short:   "Show the model's summary of an alert: what happened, evidence lines, jobs at the time, where to look (log-analysis.md 10)",
+		Example: "  dbactl alert summary 1234\n  dbactl alert summary 1234 --prompt   # also the log lines sent to the model",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("alert id: %w", err)
+			}
+			ss, err := cl().AlertSummaries(cmd.Context(), id)
+			if err != nil || asJSON {
+				return jsonOr(ss, err)
+			}
+			if len(ss) == 0 {
+				fmt.Println("no summary (only warning and critical alerts about a server are summarized, when the model API key is set)")
+				return nil
+			}
+			for _, s := range ss {
+				posted := "not posted"
+				if s.Posted {
+					posted = "posted in the Slack thread"
+				}
+				fmt.Printf("summary %d  %s  %s  %s  %s  tokens in %d / out %d  input %d bytes  %s\n", s.ID,
+					s.At.Local().Format("2006-01-02 15:04:05"), s.Host, s.Status, orElse(s.Model, "-"), s.InputTokens, s.OutputTokens,
+					s.InputBytes, posted)
+				if s.Error != "" {
+					fmt.Println("error:", s.Error)
+				}
+				if s.Response != "" {
+					fmt.Println()
+					fmt.Println(s.Response)
+				}
+				if prompt {
+					fmt.Println()
+					if s.Prompt == "" {
+						fmt.Println("(prompt hidden: prod log lines need the prod operator role)")
+					} else {
+						fmt.Println(s.Prompt)
+					}
+				}
+				fmt.Println()
+			}
+			return nil
+		},
+	}
+	summary.Flags().BoolVar(&prompt, "prompt", false, "also print the input sent to the model")
+	c.AddCommand(list, summary)
 	return c
 }
 

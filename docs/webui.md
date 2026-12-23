@@ -206,6 +206,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../view/{kind}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
 | `GET /v1/audit` | ✅ | (7) |
 | `GET /v1/alerts` | ✅ | 알림 이력(6.13). 행마다 env의 viewer 이상, 전역 행은 역할이 하나라도 있으면 |
+| `GET /v1/alerts/{id}/summaries` | ✅ | 알림 요약(6.13). 웹은 응답만 보이고 입력(로그 원문)은 내지 않음 |
 | `GET /v1/logs/search`, `/slow`, `/queries`, `/changes` | ✅ | 로그 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
 | `GET /v1/compat` | ✅ | 조회만 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
@@ -423,6 +424,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 - 열: 시각, env(없으면 전역), 등급, 결과, 채널(webhook 키), 내용. 결과는 보냄·실패·버림(큐 참)·채널 없음·기록만(Slack 꺼짐)·보내는 중이다. 두 번 이상 시도했으면 횟수를, 실패했으면 오류를 함께 보여 준다.
 - 필터: env(전체·prod·stg·dev·전역), 등급, 결과, 내용(포함 검색, 대소문자 무시), 기간(24시간·7일·30일). 100건씩 보이고 `이전 기록 →`으로 넘긴다.
 - viewer도 볼 수 있다. 자기 역할이 있는 env의 행과 전역 행만 보인다.
+- 요약된 알림(서버가 있는 warning·critical, [log-analysis.md](log-analysis.md) 10.1)은 내용 아래 `요약`을 펼치면 모델의 요약, 상태(done·failed·refused), Slack 스레드에 붙었는지, 모델 이름이 보인다. 모델에 보낸 입력은 웹에 내지 않고 `dbactl alert summary <id> --prompt`로 본다(prod는 prod operator 이상).
 - Prometheus(Alertmanager) 알림은 여기에 없다. 모니터링 서버의 Alertmanager에서 본다.
 
 ### 6.14 로그 (`/logs`, [log-analysis.md](log-analysis.md) 9)

@@ -172,7 +172,7 @@ func (s *Server) diagFlush(host string) {
 		sev = notify.Warning
 	}
 	text := fmt.Sprintf("%s 진단 수집 %d건: %s", host, len(pd.lines), strings.Join(pd.lines, ", "))
-	s.sendAlert(notify.Event{Env: pd.env, Severity: sev, Text: text})
+	s.sendAlert(notify.Event{Env: pd.env, Host: host, Severity: sev, Text: text})
 }
 
 // ---------- cache (docs/diag.md 7.3) ----------

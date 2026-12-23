@@ -128,6 +128,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/log-collector/{hostname}", s.handleDeleteLogCollector)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
 	mux.HandleFunc("GET /v1/alerts", s.handleListAlerts)
+	mux.HandleFunc("GET /v1/alerts/{id}/summaries", s.handleAlertSummaries)
 	mux.HandleFunc("GET /v1/web/users", s.handleListWebUsers)
 	mux.HandleFunc("POST /v1/web/users", s.handleCreateWebUser)
 	mux.HandleFunc("POST /v1/web/users/{user}/reset", s.handleResetWebUser)

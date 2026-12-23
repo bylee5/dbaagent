@@ -309,3 +309,6 @@ tr:target>*{background:var(--chip-bg)}
 .chart circle{fill:none;stroke-width:3}
 .logs-tabs{margin:0 0 10px}
 .log-msg{max-width:780px}
+.alert-sum { margin-top: 6px; }
+.alert-sum > summary { cursor: pointer; }
+.alert-sum .pre-wrap { margin-top: 4px; padding: 6px 8px; border-left: 2px solid var(--line, #ccc); }

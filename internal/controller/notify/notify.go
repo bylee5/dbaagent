@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -36,6 +37,7 @@ const (
 type Event struct {
 	ID       int64
 	Env      api.Env
+	Host     string // the server it is about ("" none): only for the alert log and its summary
 	Severity Severity
 	Text     string
 }
@@ -51,14 +53,16 @@ const (
 )
 
 // Result is how the delivery of an event ended. Channel is the webhook's key (prod, default…),
-// never its URL.
+// never its URL. With a bot token, ChannelID and TS locate the posted message (its thread).
 type Result struct {
-	ID       int64
-	Status   string
-	Channel  string
-	Attempts int
-	Err      string
-	At       time.Time
+	ID        int64
+	Status    string
+	Channel   string
+	Attempts  int
+	Err       string
+	At        time.Time
+	ChannelID string
+	TS        string
 }
 
 // Notifier delivers events. Notify must not block.
@@ -104,11 +108,41 @@ func LoadWebhooks(path string) (Webhooks, error) {
 	return w, nil
 }
 
-// Slack posts events to incoming webhooks from one background goroutine, at most one
-// message per MinInterval, retrying failed posts. When the queue is full events are
-// dropped and counted, so a Slack outage never slows the controller down.
+// Channels maps an env (or "default") to a Slack channel ID, for bot token delivery.
+type Channels map[string]string
+
+// CheckChannels validates a channel map: keys default, prod, stg or dev; IDs such as C0123ABC.
+func CheckChannels(c Channels) error {
+	if len(c) == 0 {
+		return errors.New("no channel")
+	}
+	for k, v := range c {
+		if k != "default" && !api.Env(k).Valid() {
+			return fmt.Errorf("channel key %q must be default, prod, stg or dev", k)
+		}
+		if v == "" || len(v) > 32 || strings.Trim(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
+			return fmt.Errorf("channel %s: %q is not a channel ID (such as C0123ABCD)", k, v)
+		}
+	}
+	return nil
+}
+
+// Bot is bot token delivery (chat.postMessage): unlike incoming webhooks it returns the
+// message's ts, so a reply can go to its thread (log-analysis.md 10, LA37).
+type Bot struct {
+	// Token returns the bot token (xoxb-…); it is read on every post, so a new token in the
+	// vault takes effect without a restart.
+	Token func(ctx context.Context) (string, error)
+	// API is the Web API base URL (default https://slack.com/api).
+	API string
+}
+
+// Slack posts events to incoming webhooks (or with a bot token) from one background
+// goroutine, at most one message per MinInterval, retrying failed posts. When the queue is
+// full events are dropped and counted, so a Slack outage never slows the controller down.
 type Slack struct {
-	hooks       Webhooks
+	hooks       Webhooks // webhook URLs, or channel IDs when bot is set
+	bot         *Bot
 	log         *slog.Logger
 	Client      *http.Client
 	queue       chan Event
@@ -152,6 +186,19 @@ func (s *Slack) Notify(e Event) {
 	}
 }
 
+// NewSlackBot creates a notifier that posts with a bot token to the channels.
+func NewSlackBot(ch Channels, bot Bot, log *slog.Logger) *Slack {
+	if bot.API == "" {
+		bot.API = "https://slack.com/api"
+	}
+	s := NewSlack(Webhooks(ch), log)
+	s.bot = &bot
+	return s
+}
+
+// Threads says whether posted messages have a thread to reply to (bot token delivery).
+func (s *Slack) Threads() bool { return s.bot != nil }
+
 // Run delivers queued events until ctx ends, then flushes what is queued for up to 5s.
 func (s *Slack) Run(ctx context.Context) {
 	defer close(s.done)
@@ -165,8 +212,8 @@ func (s *Slack) Run(ctx context.Context) {
 			}
 		}
 		last = time.Now()
-		ch, attempts, err := s.post(c, e)
-		r := Result{ID: e.ID, Status: StatusSent, Channel: ch, Attempts: attempts}
+		ch, attempts, msg, err := s.post(c, e)
+		r := Result{ID: e.ID, Status: StatusSent, Channel: ch, Attempts: attempts, ChannelID: msg.Channel, TS: msg.TS}
 		switch {
 		case err != nil:
 			r.Status, r.Err = StatusFailed, err.Error()
@@ -225,11 +272,94 @@ func Format(e Event) string {
 	return fmt.Sprintf("[%s][%s] %s", strings.ToUpper(string(e.Severity)), env, e.Text)
 }
 
-// post sends e: the channel key it went to ("" none) and the attempts made.
-func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int, err error) {
+// posted locates a message posted with the bot token.
+type posted struct {
+	Channel string `json:"channel"`
+	TS      string `json:"ts"`
+}
+
+// Reply posts text in the thread of a message posted with the bot token (channel ID and ts
+// from Result), retrying like events. Text must be plain (no emoji or images, DESIGN 9.6).
+func (s *Slack) Reply(ctx context.Context, channel, ts, text string) error {
+	if s.bot == nil {
+		return errors.New("replies need bot token delivery (slack.bot_channels)")
+	}
+	_, err := s.retry(ctx, func() (posted, bool, error) {
+		return s.botPost(ctx, map[string]string{"channel": channel, "thread_ts": ts, "text": text})
+	})
+	return err
+}
+
+// retry runs one post up to 1+Retries times; f says whether its error is worth retrying.
+func (s *Slack) retry(ctx context.Context, f func() (posted, bool, error)) (attempts int, err error) {
+	for attempt := 0; attempt <= s.Retries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(time.Duration(attempt) * 2 * time.Second):
+			case <-ctx.Done():
+				return attempts, ctx.Err()
+			}
+		}
+		attempts++
+		var again bool
+		if _, again, err = f(); err == nil || !again {
+			return attempts, err
+		}
+	}
+	return attempts, err
+}
+
+// botPost calls chat.postMessage once: the message, whether a failure may pass on retry.
+func (s *Slack) botPost(ctx context.Context, msg map[string]string) (posted, bool, error) {
+	tok, err := s.bot.Token(ctx)
+	if err != nil {
+		return posted{}, false, fmt.Errorf("bot token: %w", err)
+	}
+	body, _ := json.Marshal(msg)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.bot.API, "/")+"/chat.postMessage", bytes.NewReader(body))
+	if err != nil {
+		return posted{}, false, err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := s.Client.Do(req)
+	if err != nil {
+		return posted{}, true, errors.New(strings.ReplaceAll(err.Error(), tok, "<token>"))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode/100 == 5 {
+		return posted{}, true, fmt.Errorf("slack answered %d", resp.StatusCode)
+	}
+	var out struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+		posted
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return posted{}, true, fmt.Errorf("slack answered %d: %w", resp.StatusCode, err)
+	}
+	if !out.OK {
+		// ratelimited and Slack's own failures may pass; a bad token or channel will not
+		again := out.Error == "ratelimited" || out.Error == "internal_error" || out.Error == "fatal_error" || out.Error == "service_unavailable"
+		return posted{}, again, fmt.Errorf("slack: %s", out.Error)
+	}
+	return out.posted, false, nil
+}
+
+// post sends e: the channel key it went to ("" none), the attempts made and, with a bot
+// token, the posted message.
+func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int, msg posted, err error) {
 	key, u := s.hook(e.Env)
 	if u == "" {
-		return "", 0, nil // no channel for this env and no default
+		return "", 0, msg, nil // no channel for this env and no default
+	}
+	if s.bot != nil {
+		attempts, err = s.retry(ctx, func() (posted, bool, error) {
+			p, again, err := s.botPost(ctx, map[string]string{"channel": u, "text": Format(e)})
+			msg = p
+			return p, again, err
+		})
+		return key, attempts, msg, err
 	}
 	body, _ := json.Marshal(map[string]string{"text": Format(e)})
 	for attempt := 0; attempt <= s.Retries; attempt++ {
@@ -237,14 +367,14 @@ func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int
 			select {
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			case <-ctx.Done():
-				return key, attempts, ctx.Err()
+				return key, attempts, msg, ctx.Err()
 			}
 		}
 		attempts++
 		var req *http.Request
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 		if err != nil {
-			return key, attempts, err
+			return key, attempts, msg, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		var resp *http.Response
@@ -255,12 +385,12 @@ func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int
 		}
 		resp.Body.Close()
 		if resp.StatusCode/100 == 2 {
-			return key, attempts, nil
+			return key, attempts, msg, nil
 		}
 		err = fmt.Errorf("slack answered %d", resp.StatusCode)
 		if resp.StatusCode/100 == 4 && resp.StatusCode != http.StatusTooManyRequests {
-			return key, attempts, err // bad webhook or payload: retrying will not help
+			return key, attempts, msg, err // bad webhook or payload: retrying will not help
 		}
 	}
-	return key, attempts, err
+	return key, attempts, msg, err
 }

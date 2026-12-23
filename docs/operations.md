@@ -233,6 +233,17 @@ dbactl alert list --since -24h
 dbactl alert list --status failed            # 재시도까지 실패한 것 (오류 문구가 STATUS에 붙는다)
 dbactl alert list --env prod --q db-prod-01  # 내용 포함 검색
 dbactl alert list --env global               # env 없는 알림 (보존 주기, vault 등)
+dbactl alert summary 1234                    # 알림 요약(서버가 있는 warning·critical, 로그 분석 L5)
+dbactl alert summary 1234 --prompt           # 모델에 보낸 로그까지 (prod는 prod operator 이상)
+```
+
+알림 요약을 켜려면 ([log-analysis.md](log-analysis.md) 10.1):
+
+```bash
+read -rs K && printf %s "$K" | dbactl log secret set anthropic.api_key   # 모델 API 키. 넣으면 켜짐
+# Slack 스레드에 붙이려면 bot token 방식으로 바꾼다: bot에 chat:write를 주고 채널에 초대한 뒤
+read -rs T && printf %s "$T" | dbactl log secret set slack.bot_token
+# controller.yaml: slack.webhooks_file 을 지우고 slack.bot_channels: {default: C0123ABCD, prod: C0456EFGH}
 ```
 
 | 결과 | 뜻 | 할 일 |
@@ -240,8 +251,8 @@ dbactl alert list --env global               # env 없는 알림 (보존 주기,
 | `sent` | Slack이 받았다 | 채널 설정(webhook이 가리키는 채널)을 확인 |
 | `failed` | 3회 재시도까지 실패 | 오류 문구 확인. 404·403이면 webhook URL이 지워졌거나 바뀐 것 |
 | `dropped` | 큐(1000건)가 차서 버림 | 짧은 시간에 알림이 몰렸다. controller 로그 확인 |
-| `no_channel` | 그 env의 webhook도 `default`도 없음 | `slack.webhooks_file`에 키 추가 |
-| `off` | Slack 설정 없이 기록만 함 | `slack.webhooks_file` 설정 |
+| `no_channel` | 그 env의 webhook(또는 채널)도 `default`도 없음 | `slack.webhooks_file`이나 `slack.bot_channels`에 키 추가 |
+| `off` | Slack 설정 없이 기록만 함 | `slack.webhooks_file` 또는 `slack.bot_channels` 설정 |
 | `queued` | 보내기 전에 controller가 멈춤 | 재시작 시각과 비교 |
 
 Prometheus(Alertmanager) 알림은 여기에 없다.

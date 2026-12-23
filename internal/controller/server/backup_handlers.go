@@ -98,7 +98,7 @@ func (s *Server) handleAgentPutBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	// failed jobs are alerted when the job fails; scheduled backups have no job
 	if b.Status == api.BackupFailed && b.JobID == "" {
-		s.alert(a.Env, notify.Warning, "scheduled %s backup %s failed on %s: %s", mf.Engine, b.ID, a.Hostname, b.Message)
+		s.alertHost(a.Env, a.Hostname, notify.Warning, "scheduled %s backup %s failed on %s: %s", mf.Engine, b.ID, a.Hostname, b.Message)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

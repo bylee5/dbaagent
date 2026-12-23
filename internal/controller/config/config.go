@@ -167,10 +167,15 @@ type PrometheusConfig struct {
 	TokenFile string `yaml:"token_file"`
 }
 
-// SlackConfig points at the webhook file; empty disables Slack.
+// SlackConfig points at the webhook file, or names the channels a bot token posts to (the
+// token is in the vault, slack.bot_token); both empty disables Slack.
 type SlackConfig struct {
 	// WebhooksFile is a 0600 YAML file mapping default/prod/stg/dev to incoming webhook URLs.
 	WebhooksFile string `yaml:"webhooks_file"`
+	// BotChannels maps default/prod/stg/dev to channel IDs for bot token delivery
+	// (chat.postMessage). It returns the message's thread, where alert summaries go
+	// (log-analysis.md 10). Not with WebhooksFile.
+	BotChannels map[string]string `yaml:"bot_channels"`
 }
 
 // StoreConfig selects and locates the metadata store (DESIGN 2.1).
@@ -232,6 +237,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.Log.validate(); err != nil {
 		return err
+	}
+	if c.Slack.WebhooksFile != "" && len(c.Slack.BotChannels) > 0 {
+		return errors.New("slack: webhooks_file or bot_channels, not both")
 	}
 	if !datadogSite.MatchString(c.Datadog.Site) {
 		return fmt.Errorf("datadog.site %q: a host name such as datadoghq.com or datadoghq.eu", c.Datadog.Site)

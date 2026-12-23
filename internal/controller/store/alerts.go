@@ -16,8 +16,19 @@ type AlertStore interface {
 	FinishAlert(ctx context.Context, id int64, status, channel string, attempts int, errText string, at time.Time) error
 	// ListAlerts lists the newest first.
 	ListAlerts(ctx context.Context, f AlertFilter) ([]api.AlertRecord, error)
-	// PurgeAlerts deletes the rows older than before and returns how many.
+	// PurgeAlerts deletes the rows older than before and returns how many, with their summaries.
 	PurgeAlerts(ctx context.Context, before time.Time) (int, error)
+	// GetAlert reads one row; ErrNotFound when there is none.
+	GetAlert(ctx context.Context, id int64) (api.AlertRecord, error)
+	// SetAlertThread records where Slack posted the notification (bot token delivery).
+	SetAlertThread(ctx context.Context, id int64, channel, ts string) error
+	// AddAlertSummary starts a summary of an alert and returns its ID.
+	AddAlertSummary(ctx context.Context, s api.AlertSummary) (int64, error)
+	// FinishAlertSummary records the end of the summary s.ID: status, model, prompt,
+	// response, error, sizes, posted and done_at.
+	FinishAlertSummary(ctx context.Context, s api.AlertSummary) error
+	// ListAlertSummaries lists the summaries of an alert, oldest first.
+	ListAlertSummaries(ctx context.Context, alertID int64) ([]api.AlertSummary, error)
 }
 
 // AlertFilter narrows ListAlerts. Zero values mean "any"; BeforeID pages backwards; Text is a

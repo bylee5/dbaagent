@@ -26,7 +26,25 @@ type LogConfig struct {
 	// ExportEvery is how often controller events go to ClickHouse (8).
 	ExportEvery Duration          `yaml:"export_every"`
 	AuthFail    LogAuthFailConfig `yaml:"auth_fail"`
+	Summary     LogSummaryConfig  `yaml:"summary"`
 }
+
+// LogSummaryConfig is the alert summary (10): it runs when the model API key is in the vault
+// (anthropic.api_key) and Enabled is not false.
+type LogSummaryConfig struct {
+	Enabled     *bool    `yaml:"enabled"`      // default true (still needs the key)
+	Model       string   `yaml:"model"`        // claude-opus-5-5
+	Effort      string   `yaml:"effort"`       // low, medium (default), high, xhigh, max
+	MinSeverity string   `yaml:"min_severity"` // warning (default) or critical: info alerts are not summarized
+	Window      Duration `yaml:"window"`       // logs read before the alert (30m)
+	Delay       Duration `yaml:"delay"`        // wait after the alert for its logs to arrive (2m)
+	PerHost     Duration `yaml:"per_host"`     // at most one summary per server per 10m
+	MaxInput    Size     `yaml:"max_input"`    // the model's input (64KiB)
+	APIURL      string   `yaml:"api_url"`      // tests only: another Messages API base URL
+}
+
+// On says whether summaries are wanted.
+func (c LogSummaryConfig) On() bool { return c.Enabled == nil || *c.Enabled }
 
 // LogAuthFailConfig is the login-failure surge alert (11.4).
 type LogAuthFailConfig struct {
@@ -84,7 +102,9 @@ func defaultLog() LogConfig {
 		Relay:       LogRelayConfig{MaxInflight: 32, MaxInflightBytes: 256 << 20},
 		ExportEvery: Duration(30 * time.Second),
 		AuthFail: LogAuthFailConfig{Every: Duration(time.Minute), Window: Duration(5 * time.Minute), Warning: 20, Critical: 100,
-			SprayUsers: 5, RepeatAfter: Duration(30 * time.Minute)}}
+			SprayUsers: 5, RepeatAfter: Duration(30 * time.Minute)},
+		Summary: LogSummaryConfig{Model: "claude-opus-5-5", Effort: "medium", MinSeverity: "warning", Window: Duration(30 * time.Minute),
+			Delay: Duration(2 * time.Minute), PerHost: Duration(10 * time.Minute), MaxInput: 64 << 10}}
 }
 
 var reDBPrefix = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
@@ -140,8 +160,34 @@ func (c LogConfig) validate() error {
 	case a.RepeatAfter.D() < 0:
 		return errors.New("log.auth_fail.repeat_after: not negative")
 	}
+	m := c.Summary
+	switch {
+	case !reModel.MatchString(m.Model):
+		return fmt.Errorf("log.summary.model %q: a model ID such as claude-opus-5-5", m.Model)
+	case m.Effort != "low" && m.Effort != "medium" && m.Effort != "high" && m.Effort != "xhigh" && m.Effort != "max":
+		return errors.New("log.summary.effort: low, medium, high, xhigh or max")
+	case m.MinSeverity != "warning" && m.MinSeverity != "critical":
+		return errors.New("log.summary.min_severity: warning or critical")
+	case m.Window.D() < time.Minute || m.Window.D() > 6*time.Hour:
+		return errors.New("log.summary.window: 1m..6h")
+	case m.Delay.D() < 0 || m.Delay.D() > 30*time.Minute:
+		return errors.New("log.summary.delay: 0..30m")
+	case m.PerHost.D() < 0:
+		return errors.New("log.summary.per_host: not negative")
+	case m.MaxInput < 4<<10 || m.MaxInput > 1<<20:
+		return errors.New("log.summary.max_input: 4KiB..1MiB")
+	}
+	if m.APIURL != "" {
+		u, err := url.Parse(m.APIURL)
+		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" &&
+			!(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1"))) {
+			return fmt.Errorf("log.summary.api_url %q: https only (http on loopback, for tests)", m.APIURL)
+		}
+	}
 	return nil
 }
+
+var reModel = regexp.MustCompile(`^claude-[a-z0-9.-]{1,60}$`)
 
 // SinkOf is the sink of DB server agents in env.
 func (c LogConfig) SinkOf(env string) string {
