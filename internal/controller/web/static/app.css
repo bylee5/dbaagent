@@ -304,3 +304,8 @@ tr:target>*{background:var(--chip-bg)}
 .diag-files{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:3px}
 .diag-rows td{max-width:480px;overflow:hidden;text-overflow:ellipsis}
 .diag-hit .card-h a{text-decoration:none}
+.chart.tall{height:220px}
+.chart .tick{font-size:11px;fill:var(--muted)}
+.chart circle{fill:none;stroke-width:3}
+.logs-tabs{margin:0 0 10px}
+.log-msg{max-width:780px}

@@ -51,6 +51,8 @@ type Options struct {
 	// Mongo connects to the local mongod for the oplog source (3.2); the caller's client is
 	// disconnected by the reader.
 	Mongo func() (*mongo.Client, error)
+	// AuditVars reads the MySQL server_audit variables; nil without MySQL (11.2).
+	AuditVars func(context.Context) (map[string]string, error)
 
 	now        func() time.Time
 	journalCmd journalCmd
@@ -398,9 +400,37 @@ func (m *Manager) Status() []api.LogSourceStatus {
 func (m *Manager) report(ctx context.Context) {
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := m.o.Client.PostLogStatus(cctx, api.LogStatusReport{Sources: m.Status()}); err != nil {
+	sts := m.Status()
+	if st, ok := m.auditStatus(cctx); ok {
+		sts = append(sts, st)
+	}
+	if err := m.o.Client.PostLogStatus(cctx, api.LogStatusReport{Sources: sts}); err != nil {
 		m.o.Log.Debug("log status report", "err", err)
 	}
+}
+
+// auditStatus reports the server_audit variables while a MySQL log source runs (11.2).
+func (m *Manager) auditStatus(ctx context.Context) (api.LogSourceStatus, bool) {
+	if m.o.AuditVars == nil {
+		return api.LogSourceStatus{}, false
+	}
+	m.mu.Lock()
+	mysql := false
+	for n := range m.running {
+		mysql = mysql || api.LogSourceEngine(n) == api.EngineMySQL
+	}
+	m.mu.Unlock()
+	if !mysql {
+		return api.LogSourceStatus{}, false
+	}
+	st := api.LogSourceStatus{Source: api.LogSrcMySQLAuditVars, State: api.LogStateOK}
+	vars, err := m.o.AuditVars(ctx)
+	if err != nil {
+		st.State, st.Error = api.LogStateWaiting, err.Error()
+		return st, true
+	}
+	st.Cursor, _ = json.Marshal(vars)
+	return st, true
 }
 
 func writeFileAtomic(path string, b []byte) error {

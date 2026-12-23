@@ -1,6 +1,6 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 v1.4 (2026-12-23). **L0·L1·L2·L3 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책·원격 출처 API, `dbactl log`). L2·L3에서 정한 구현 세부는 7.5·7.6에 모았다. 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.64에 있다.
+- 상태: 설계 v1.5 (2026-12-23). **L0~L4 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책·원격 출처 API, `dbactl log`). L2·L3·L4에서 정한 구현 세부는 7.5·7.6·7.7에 모았다. 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.65에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지(ClickHouse, 마스킹 없음, AI 모델, 첫 기능)는 그대로다.
 
@@ -653,6 +653,35 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 
 **실습 확인 (2026-12-23)**: db-stg-01(MySQL 26.10)에 `mysql_binlog`, db-dev-01(MongoDB)에 `mongod_oplog`를 켜고 DDL·DML·계정 추가·권한·비밀번호 바꾸기·DROP을 냈다. 2분 안에 `change_events`에 요약·DDL·`dcl`·`destroy`·`user_admin`이 보였고, 비밀번호·해시는 0건, agent RSS 약 35MB.
 
+### 7.7 L4 구현에서 정한 것 (2026-12-23)
+
+**이벤트 내보내기 (8장)**
+- 여러 controller 중 한 대만 내보내는 방법을 `SELECT … FOR UPDATE` 대신 **임대 행**으로 했다: `log_export_cursor`의 `_lease` 행에 controller 이름(호스트/pid)과 시각을 적고, 2분 안에 갱신되지 않으면 다른 controller가 가져간다. 내보내기가 ClickHouse를 기다리는 동안 메타DB 트랜잭션을 잡지 않으려고.
+- 한 번에 종류마다 1,000건씩 최대 5쪽. 위치는 ClickHouse에 넣은 뒤에 옮긴다.
+- `diag`의 위치는 `started_at`(agent 시각) 대신 controller가 기록한 `recorded_at`으로 잡는다(늦게 올라온 수집을 놓치지 않게). 행의 `ts`는 `started_at`.
+- `job`의 `ref`는 Job ID, `actor`는 만든 사람, `action`은 종류, `state`는 그 사건의 상태, attrs에 `type`·`change_id`·`progress`. `audit`의 `ref`는 target, attrs `params`. `alert`는 env가 없으면 `dba_logs_global`.
+- `controller_log`: controller 로거에 핸들러를 하나 더 두어 warn 이상을 메모리에 모았다가(최대 1,000건, 넘치면 버린 수를 한 줄로) 다음 내보내기에 넣는다. 내보내기 자신의 오류는 info로 남겨 되먹임을 막는다.
+- ClickHouse 계정 `events`의 비밀번호(vault `clickhouse.events`)가 없으면 내보내지 않고 controller 로그에 한 번 남긴다.
+
+**조회 API (5.4, 9장)**
+- `GET /v1/logs/search·slow·queries·changes`. 공통 `env`(없으면 볼 수 있는 모든 env의 데이터베이스를 차례로 읽어 합침), `host`, `since`·`until`(`-30m`·`-1h`·`-7d`, RFC 3339, `YYYY-MM-DD HH:MM` KST. 기본 최근 1시간, 최대 31일). 값은 모두 ClickHouse 질의 변수로 보내고 SQL 틀은 고정이다. `readonly=2`, 30초 제한, `SETTINGS final = 1`.
+- search: `source`·`q`(대소문자 무시 포함)·`level`(그 등급 이상)·`before`(다음 쪽). slow: 지문별(합계 시간순, `top` 기본 20·최대 200) 또는 `fingerprint`의 건들. queries: `kind`·`user`·`op`·`db`·`client`·`object`, `group=client|user`. changes: `kind`·`category`·`object`, `view=graph`(분·테이블별 합, 상위 7개와 `(others)`).
+- prod 원문을 지우는 열: slow `query`, queries `query`, changes `statement`. slow의 `fp_text`(값이 `?`로 바뀐 모양)는 원문이 아니라 viewer도 본다. 응답의 `hidden: true`가 지웠다는 표시다.
+- 감사 `log.view`: prod 원문이 실제로 응답에 실린 경우만, 사람·서버(서버를 안 정하면 `prod`)마다 KST 하루 한 번. controller 메모리에 둔다(다시 띄우면 다시 남음).
+- 계정 `reader`(vault `clickhouse.reader`)가 없으면 503과 넣을 명령을 돌려준다.
+
+**로그인 실패 급증 (11.4)**
+- `log.auth_fail`(`every` 1m, `window` 5m, `warning` 20, `critical` 100, `spray_users` 5, `repeat_after` 30m). env마다 `query_events`에서 `op = FAILED_CONNECT`를 (서버, 사용자, 주소)로 세고(최대 2만 묶음) 예외를 뺀 뒤 판정한다. prod의 warning은 다른 알림처럼 critical로 올라간다.
+- 알림 글: `login failures on <host> (<engine>): <N> failures in the last 5m. top clients: … top users: …`(글자만).
+- 예외 `log_auth_exceptions`: 사용자나 주소 중 하나는 꼭 있어야 하고(전체를 빼는 예외 금지), 만료는 90일 안. 쓰기는 그 env operator, 감사 `log.auth_exception`(add·delete).
+- Prometheus `DBAMySQLAbortedConnects`: `increase(mysql_global_status_aborted_connects{job="mysqld"}[5m])`가 100 이상 critical, 20 이상 env에 따라(prod critical, 그 밖 warning). `deploy/monitoring/rules/dba.yml`, promtool 시험 포함.
+
+**audit 상태 (11.2)**: MySQL 로그 출처가 하나라도 도는 agent는 상태 보고마다 `server_audit_logging`·`_events`·`_output_type`·`_file_rotations`·`_query_log_limit`를 읽어 가짜 출처 `mysql_audit_vars`의 cursor로 올린다(파일 경로·제외 사용자는 올리지 않음). `dbactl log status`는 이 줄을 빼고 보여 주고 `--audit`이 이 줄만 보여 준다. 플러그인이 없으면 "server_audit plugin not loaded".
+
+**메타DB**: 마이그레이션 0028(`log_export_cursor`, `log_auth_exceptions`).
+
+**실습 확인 (2026-12-23)**: vault에 `clickhouse.reader`·`clickhouse.events`를 넣은 뒤 `dbactl log search·slow·queries·changes`, `status --audit`가 동작하고, controller 이벤트(job·audit·conf_change·alert·diag·controller_log)가 `events`에 들어감. 시험(`log_query_test.go`)은 실제 ClickHouse에 임시 계정을 만들어 API·화면·급증 알림·내보내기를 확인하고, 넣은 행은 48시간 전 시각으로 넣었다가 끝나면 지운다(같은 ClickHouse를 보는 실습 controller의 5분 판정에 걸리지 않게).
+
 ## 8. controller 이벤트 내보내기
 
 - `export_every`마다 메타DB에서 `log_export_cursor`의 위치 다음부터 읽어 env의 `dba_logs_<env>.events`(env가 없으면 `dba_logs_global.events`)에 넣고, 성공하면 위치를 옮긴다(LA5와 같음).
@@ -831,7 +860,7 @@ dbactl log secret set slack.bot_token
 | L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB, 로그 중계와 `direct` | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과. **됨**(2026-12-23 실습: prod·stg는 중계, dev는 `direct`. 만든 줄이 10초 안에 보임. slow log 이름 바꾸기 회전, agent 정지 중 쓰인 줄, ClickHouse 1분 정지 모두 빠짐없이 들어감. 정지 중 상태는 `failing`). `dbactl log status --audit`(11.2)는 L4로 미룸 |
 | L2 | 원격 텍스트 로그: RDS·Aurora 발견과 수집(CloudWatch, MSSQL audit), EC2 업로드 발견과 수집(`ec2` CloudWatch, `upload` S3). 담당 agent, `log_source_check`, IAM 문서 | 엔진마다(MySQL·PostgreSQL·MSSQL) RDS 인스턴스 하나와 업로드 출처 하나 수집, 내보내기를 끈 종류는 `absent`, 담당 교체 시 이어 읽기. **됨**(2026-12-23): 가짜 CloudWatch·RDS API와 S3로 시험(RDS MySQL·Aurora·PostgreSQL·MSSQL, `absent`, EC2 그룹·업로드, UTF-16, 담당 교체, `log_source_check`). 실습: SeaweedFS 업로드 출처에서 PostgreSQL `.gz`(stg)·UTF-16 ERRORLOG(dev) 수집, 담당 교체 뒤 이어 읽음(다시 읽은 줄은 `row_id`로 합쳐짐). **실제 AWS(RDS·CloudWatch·IAM) 확인은 남음** |
 | L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안. **됨**(2026-12-23, 7.6): 실습 MySQL·MongoDB에서 확인, 대량 쓰기(1만 2천 행)·압축 binlog·파일 넘어가기·잘린 이벤트·다시 띄우기·S3 업로드 binlog는 시험으로 확인 |
-| L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄 |
+| L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄. **됨**(2026-12-23, 7.7): 웹 '로그' 화면 4개 탭과 서버 상세 카드, API·dbactl, 이벤트 내보내기, 로그인 실패 급증 알림·예외, `DBAMySQLAbortedConnects`, `status --audit` |
 | L5 | 알림 요약(10장) | 실습에서 일부러 낸 장애 알림에 요약이 스레드로 붙음 |
 | L6 | Windows 로컬(MSSQL·OS 이벤트 로그). Windows dba-agent(DESIGN 11.2-8) 뒤. Windows dba-agent는 L5까지 끝난 뒤 만든다(LQ17) | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |
 

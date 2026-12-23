@@ -245,7 +245,12 @@ func (s *Server) handleAgentLogStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[src.Source] = true
 		remote := false
-		if !validLogSource(src.Source) {
+		if src.Source == api.LogSrcMySQLAuditVars {
+			if len(src.Cursor) > 4096 {
+				writeErr(w, http.StatusBadRequest, "audit variables: at most 4096 bytes")
+				return
+			}
+		} else if !validLogSource(src.Source) {
 			if _, _, ok := api.LogRemoteSourceOf(src.Source); !ok || len(src.Source) > 512 {
 				writeErr(w, http.StatusBadRequest, fmt.Sprintf("source %q: unknown", src.Source))
 				return

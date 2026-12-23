@@ -315,9 +315,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			}
 			return "", logship.ErrNoEngine
 		}
+		auditVars := my.AuditVars // called only while a MySQL log source runs
 		_, jerr := exec.LookPath("journalctl")
 		if logs, err = logship.New(logship.Options{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Client: c,
-			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup, Mongo: mg.AdminClient}); err != nil {
+			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup, Mongo: mg.AdminClient, AuditVars: auditVars}); err != nil {
 			log.Error("log analysis off: cannot open its state", "err", err)
 			logs = nil
 		}

@@ -834,3 +834,25 @@ func (c *Client) stream(ctx context.Context, path string, w io.Writer) error {
 	_, err = io.Copy(w, resp.Body)
 	return err
 }
+
+// LogQuery runs one of the log searches (docs/log-analysis.md 5.4): what is search, slow,
+// queries or changes; q holds its filters.
+func (c *Client) LogQuery(ctx context.Context, what string, q url.Values) (api.LogQueryResult, error) {
+	var out api.LogQueryResult
+	return out, c.do(ctx, http.MethodGet, "/v1/logs/"+url.PathEscape(what)+"?"+q.Encode(), nil, &out)
+}
+
+// ListLogAuthExceptions lists the login-failure exceptions (11.4).
+func (c *Client) ListLogAuthExceptions(ctx context.Context) ([]api.LogAuthException, error) {
+	var out []api.LogAuthException
+	return out, c.do(ctx, http.MethodGet, "/v1/log-auth-exceptions", nil, &out)
+}
+
+func (c *Client) AddLogAuthException(ctx context.Context, req api.LogAuthExceptionRequest) (api.LogAuthException, error) {
+	var out api.LogAuthException
+	return out, c.do(ctx, http.MethodPost, "/v1/log-auth-exceptions", req, &out)
+}
+
+func (c *Client) DeleteLogAuthException(ctx context.Context, id int64) error {
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/v1/log-auth-exceptions/%d", id), nil, nil)
+}

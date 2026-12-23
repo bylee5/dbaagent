@@ -134,6 +134,10 @@ var webAPI = []string{
 	"POST /v1/conf/restores",
 	"GET /v1/audit",
 	"GET /v1/alerts",
+	"GET /v1/logs/search",
+	"GET /v1/logs/slow",
+	"GET /v1/logs/queries",
+	"GET /v1/logs/changes",
 	"GET /v1/compat",
 }
 

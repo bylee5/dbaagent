@@ -1,9 +1,11 @@
 package mysql
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // LogFiles are the log files my.cnf names, by log source (docs/log-analysis.md 3.2). Relative
@@ -71,4 +73,34 @@ func BinlogFiles(index string) ([]string, error) {
 		}
 	}
 	return files, nil
+}
+
+// AuditVars reads the server_audit variables as they are (docs/log-analysis.md 11.2): the agent
+// reports them and never changes them. An empty map means the plugin is not loaded.
+func (e *Engine) AuditVars(ctx context.Context) (map[string]string, error) {
+	db, err := e.open()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	rows, err := db.QueryContext(ctx, "SHOW GLOBAL VARIABLES LIKE 'server_audit%'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		switch k { // what the status shows; paths and excluded users stay on the server
+		case "server_audit_logging", "server_audit_events", "server_audit_output_type", "server_audit_file_rotations",
+			"server_audit_query_log_limit":
+			out[k] = v
+		}
+	}
+	return out, rows.Err()
 }

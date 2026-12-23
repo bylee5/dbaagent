@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -22,6 +23,19 @@ type LogConfig struct {
 	// S3KeepDays is how long uploaded log objects stay in the backup bucket once read (3.5.2).
 	S3KeepDays int            `yaml:"s3_keep_days"`
 	Relay      LogRelayConfig `yaml:"relay"`
+	// ExportEvery is how often controller events go to ClickHouse (8).
+	ExportEvery Duration          `yaml:"export_every"`
+	AuthFail    LogAuthFailConfig `yaml:"auth_fail"`
+}
+
+// LogAuthFailConfig is the login-failure surge alert (11.4).
+type LogAuthFailConfig struct {
+	Every       Duration `yaml:"every"`        // 1m
+	Window      Duration `yaml:"window"`       // 5m
+	Warning     int      `yaml:"warning"`      // failures per server in window (20)
+	Critical    int      `yaml:"critical"`     // 100
+	SprayUsers  int      `yaml:"spray_users"`  // distinct users failing from one address (5)
+	RepeatAfter Duration `yaml:"repeat_after"` // one alert per server per 30m
 }
 
 // LogRelayConfig bounds the relay so logs cannot crowd out the rest of the controller (5.5).
@@ -67,7 +81,10 @@ func ParseSize(s string) (int64, error) {
 
 func defaultLog() LogConfig {
 	return LogConfig{DatabasePrefix: "dba_logs", Sink: "relay", CollectorSink: "direct", S3KeepDays: 30,
-		Relay: LogRelayConfig{MaxInflight: 32, MaxInflightBytes: 256 << 20}}
+		Relay:       LogRelayConfig{MaxInflight: 32, MaxInflightBytes: 256 << 20},
+		ExportEvery: Duration(30 * time.Second),
+		AuthFail: LogAuthFailConfig{Every: Duration(time.Minute), Window: Duration(5 * time.Minute), Warning: 20, Critical: 100,
+			SprayUsers: 5, RepeatAfter: Duration(30 * time.Minute)}}
 }
 
 var reDBPrefix = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
@@ -106,6 +123,22 @@ func (c LogConfig) validate() error {
 	}
 	if c.Relay.MaxInflightBytes < 16<<20 || c.Relay.MaxInflightBytes > 8<<30 {
 		return errors.New("log.relay.max_inflight_bytes: 16MiB..8GiB")
+	}
+	if c.ExportEvery.D() < 5*time.Second || c.ExportEvery.D() > time.Hour {
+		return errors.New("log.export_every: 5s..1h")
+	}
+	a := c.AuthFail
+	switch {
+	case a.Every.D() < 10*time.Second || a.Every.D() > time.Hour:
+		return errors.New("log.auth_fail.every: 10s..1h")
+	case a.Window.D() < a.Every.D() || a.Window.D() > 24*time.Hour:
+		return errors.New("log.auth_fail.window: every..24h")
+	case a.Warning < 1 || a.Critical < a.Warning:
+		return errors.New("log.auth_fail: 1 <= warning <= critical")
+	case a.SprayUsers < 2:
+		return errors.New("log.auth_fail.spray_users: 2 or more")
+	case a.RepeatAfter.D() < 0:
+		return errors.New("log.auth_fail.repeat_after: not negative")
 	}
 	return nil
 }

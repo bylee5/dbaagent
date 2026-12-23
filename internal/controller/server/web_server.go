@@ -147,6 +147,7 @@ type serverPageView struct {
 	CanOperate bool
 	Errors     []string
 	Maint      maintView
+	Logs       *serverLogsCard // 최근 오류 로그 (docs/log-analysis.md 9)
 	// edit
 	Query    string
 	Down     bool
@@ -216,6 +217,7 @@ func (s *Server) handleServerPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Maint = s.maintCard(r, v.Agent, v.CanOperate && v.Active == nil, &v.Errors)
+	v.Logs = s.serverLogsCard(r, v.Agent.Hostname)
 	s.render(w, http.StatusOK, "layout", "server", s.appPage(r, "/servers", v))
 }
 

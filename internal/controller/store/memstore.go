@@ -39,6 +39,7 @@ type Mem struct {
 	alerts   []api.AlertRecord // the alert log (memalerts.go)
 	lg       *memLog           // log analysis (memlog.go)
 	lr       *memLogRemote     // remote log sources (memlogremote.go)
+	le       *memLogExport     // event export and auth exceptions (memlogexport.go)
 }
 
 // NewMem returns an empty in-memory store.
@@ -356,6 +357,7 @@ func (m *Mem) AppendJobEvent(_ context.Context, id string, e api.JobEvent) error
 		return ErrNotFound
 	}
 	m.events[id] = append(m.events[id], e)
+	m.logExport().jobLog = append(m.logExport().jobLog, [2]any{id, len(m.events[id]) - 1})
 	return nil
 }
 

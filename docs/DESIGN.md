@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.64 (2026-12-23)
+- 상태: 초안 v0.5.65 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.65 | **로그 분석 L4 구현**([log-analysis.md](log-analysis.md) v1.5, 7.7). 웹 '로그' 메뉴(검색·slow query 지문·쿼리 기록·변경 그래프)와 서버 상세 "최근 오류 로그" 카드([webui.md](webui.md) 6.14). API `GET /v1/logs/search·slow·queries·changes`(계정 reader, 고정 SQL 틀, prod 원문은 prod operator 이상, 감사 `log.view`). controller 이벤트(job·audit·conf_change·alert·diag·controller 로그)를 ClickHouse `events`로 내보냄(임대 행으로 한 대만). 로그인 실패 급증 알림(`log.auth_fail`)과 예외 `log_auth_exceptions`(`dbactl log auth-exception`), Prometheus `DBAMySQLAbortedConnects`. `dbactl log search·slow·queries·changes`, `log status --audit`. 메타DB 0028 |
 | v0.5.64 | **로그 분석 L3 구현**([log-analysis.md](log-analysis.md) v1.4, 7.6에 구현 세부). agent가 로컬 binlog(`mysql_binlog`)와 oplog(`mongod_oplog`)를 따로 읽어 분 단위 변경 요약·DDL·큰 트랜잭션·보안 사건(`dcl`·`destroy`·`routine`·`system_table`·`user_admin`)을 `change_events`에 넣음. 업로드 출처의 S3 binlog 객체도 읽음. 모든 로그 파서에 비밀번호 지우기. binlog는 처음 켤 때 가장 새 파일 끝에서 시작(backfill 안 씀), oplog는 PITR 전송과 따로 1초마다 읽음. 의존성 `go-mysql-org/go-mysql` 추가 |
 | v0.5.63 | **로그 분석 L2 구현**([log-analysis.md](log-analysis.md) v1.3, 7.5에 구현 세부). 수집 agent가 RDS·Aurora(MySQL·PostgreSQL·MSSQL, CloudWatch와 MSSQL audit SQL), EC2 CloudWatch 그룹, 백업 버킷 업로드, 따로 정한 S3·CloudWatch 경로를 읽음. 메타DB `log_sources`·`log_host_map`·`log_collectors`·`log_cursors`(마이그레이션 0027). 위치는 controller가 가져 담당을 바꿔도 이어 읽음(다시 읽은 줄은 `row_id`로 합쳐짐). `log_source_check` Job(저장 전 보내지 않고 읽어 봄), 출처 감시 알림(failing·지연 15분, gap, unmapped), 업로드 로그 객체 보존 `log.s3_keep_days`(기본 30일). `dbactl log source·rds·ec2·collector`. MSSQL audit 비밀번호는 vault `mssql.<출처>`. Slack 알림 두 곳에 남아 있던 이모지 코드를 지움(9.6 글자만) |
 | v0.5.62 | **로그 분석 L1 구현**([log-analysis.md](log-analysis.md) v1.2, 4·5·12·14장). 로컬 Linux 로그(MySQL error·slow·general·audit, mongod, journal)를 agent가 읽어 controller 중계나 ClickHouse로 직접 보냄. 메타DB `log_policies`(서버별, env·hostname 키)·`log_status`(마이그레이션 0026), `dbactl log policy·status·secret`, 중계 지표와 Prometheus `DBALogRelayFailing`·`DBALogRelayRejecting`. 위치는 상태 디렉터리의 `logship.db`. 멈춘 사이 회전된 파일은 옛 inode를 찾아 남은 부분을 읽음 |

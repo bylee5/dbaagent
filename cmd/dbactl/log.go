@@ -16,7 +16,8 @@ import (
 
 func logCmd() *cobra.Command {
 	c := &cobra.Command{Use: "log", Short: "Log analysis: which logs each server sends to ClickHouse, and how it goes"}
-	c.AddCommand(logPolicyCmd(), logStatusCmd(), logSecretCmd(), logSourceCmd(), logRDSCmd(), logEC2Cmd(), logCollectorCmd())
+	c.AddCommand(logPolicyCmd(), logStatusCmd(), logSecretCmd(), logSourceCmd(), logRDSCmd(), logEC2Cmd(), logCollectorCmd(),
+		logSearchCmd(), logSlowCmd(), logQueriesCmd(), logChangesCmd(), logAuthExceptionCmd())
 	return c
 }
 
@@ -133,10 +134,14 @@ func containsString(list []string, s string) bool {
 }
 
 func logStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var audit bool
+	c := &cobra.Command{
 		Use:   "status [<host>]",
 		Short: "Show each log source of each server: state, lag, rows sent, last error",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Show each log source of each server: state, lag, rows sent, last error.
+--audit shows instead each MySQL server's server_audit variables as the server runs them
+(read every minute while a MySQL log source is on; never changed by dba-agent).`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			host := ""
 			if len(args) == 1 {
@@ -146,9 +151,15 @@ func logStatusCmd() *cobra.Command {
 			if err != nil || asJSON {
 				return orJSON(list, err)
 			}
+			if audit {
+				return printAuditStatus(list)
+			}
 			w := table()
 			fmt.Fprintln(w, "ENV\tHOST\tSOURCE\tSTATE\tLAG\tLAST SENT\tROWS\tGAPS\tREPORTED\tFILE / ERROR")
 			for _, s := range list {
+				if s.Source == api.LogSrcMySQLAuditVars {
+					continue
+				}
 				last := "-"
 				if s.LastSentAt != nil {
 					last = kst(s.LastSentAt)
@@ -164,6 +175,8 @@ func logStatusCmd() *cobra.Command {
 			return w.Flush()
 		},
 	}
+	c.Flags().BoolVar(&audit, "audit", false, "show the MySQL server_audit variables of each server (11.2)")
+	return c
 }
 
 func logSecretCmd() *cobra.Command {

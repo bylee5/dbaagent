@@ -138,6 +138,10 @@ type LogSourceStatus struct {
 }
 
 // LogStatusReport is the body of POST /v1/agents/{id}/log-status.
+// LogSrcMySQLAuditVars is the pseudo source whose cursor carries the server_audit variables a
+// MySQL server runs with (11.2): reported, never changed.
+const LogSrcMySQLAuditVars = "mysql_audit_vars"
+
 type LogStatusReport struct {
 	Sources []LogSourceStatus `json:"sources"`
 }

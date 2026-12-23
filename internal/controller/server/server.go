@@ -52,6 +52,9 @@ type Server struct {
 	relay        relayState     // log relay (log_relay.go)
 	logSrcCache  logSourceCache // remote log sources for the relay (log_remote_handlers.go)
 	logWatch     *logWatch      // log source alerts (log_watch.go)
+	export       exportState    // controller event export (log_export.go)
+	reader       readerState    // the log search client (log_query.go)
+	authFail     authFailState  // login-failure surge alerts (log_authfail.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -105,6 +108,9 @@ func (s *Server) alertResult(r notify.Result) {
 func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, v *vault.Vault, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier(), alerts: notify.Nop{},
 		logWatch: newLogWatch()}
+	if log != nil {
+		s.log = slog.New(controllerLogHandler{Handler: log.Handler(), s: s})
+	}
 	for _, u := range cfg.Admins {
 		for _, e := range []api.Env{api.EnvProd, api.EnvStg, api.EnvDev} {
 			if err := st.SetUserRole(ctx, api.UserRole{User: u, Env: e, Role: api.RoleAdmin}); err != nil {
@@ -207,6 +213,8 @@ func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
 	go s.runMonitor(ctx)
 	go s.runRetention(ctx)
 	go s.runLogWatch(ctx)
+	go s.runLogExport(ctx)
+	go s.runAuthFail(ctx)
 	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
 
 	select {

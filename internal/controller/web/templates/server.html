@@ -96,6 +96,14 @@
     </dl>
   </section>
   {{end}}
+  {{with $.Data.Logs}}
+  <section class="card pad-card" aria-labelledby="logs-h">
+    <h2 id="logs-h" class="card-h">최근 오류 로그 <span class="muted small">24시간, error 이상</span></h2>
+    {{if .Error}}<p class="err small">{{.Error}}</p>{{end}}
+    {{range .Rows}}<div class="small"><span class="nowrap" title="{{utc .TS}}">{{kst .TS}}</span> <span class="mono">{{.Source}}</span> <span class="chip bad">{{.Level}}</span> <span class="pre-wrap">{{.Message}}</span></div>{{else}}{{if not .Error}}<p class="muted small">없음</p>{{end}}{{end}}
+    <p class="small"><a href="/logs?tab=search&amp;host={{.Host}}&amp;level=error&amp;period=-24h">모두 보기</a> · <a href="/logs?tab=changes&amp;host={{.Host}}&amp;period=-1h">변경</a> · <a href="/logs?tab=slow&amp;host={{.Host}}&amp;period=-24h">slow query</a></p>
+  </section>
+  {{end}}
   {{with .Diag}}
   <section class="card pad-card" aria-labelledby="diag-h">
     <h2 id="diag-h" class="card-h">진단</h2>

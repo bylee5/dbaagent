@@ -148,6 +148,18 @@ func (c *Client) Query(ctx context.Context, sql string, params map[string]string
 	return b.Bytes(), nil
 }
 
+// Exec runs a statement that writes or changes the schema (tests and tools; the controller
+// reads with Query).
+func (c *Client) Exec(ctx context.Context, sql string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/", strings.NewReader(sql))
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	err = c.do(req, &b)
+	return b.Bytes(), err
+}
+
 func (c *Client) do(req *http.Request, out io.Writer) error {
 	req.Header.Set("X-ClickHouse-User", c.User)
 	req.Header.Set("X-ClickHouse-Key", c.Password)

@@ -83,7 +83,8 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 
 # ── 로그 분석 (docs/log-analysis.md 5.1) ──────────────────────────────────────────
 # 비우면 꺼짐. ClickHouse 스키마·계정은 deploy/clickhouse/apply.sh 로 먼저 만듭니다.
-# 계정 비밀번호는 vault 에 둡니다: clickhouse.relay(중계), direct 를 쓰는 env 는 clickhouse.ingest.<env>.
+# 계정 비밀번호는 vault 에 둡니다: clickhouse.relay(중계), clickhouse.events(이벤트 내보내기), clickhouse.reader(화면·검색),
+# direct 를 쓰는 env 는 clickhouse.ingest.<env>.
 #log:
 #  clickhouse_url: https://clickhouse.internal:8443   # 기본: 없음 — 비우면 로그 분석 전체가 꺼짐
 #  database_prefix: dba_logs    # 기본: dba_logs — dba_logs_prod·_stg·_dev·_global·_all
@@ -95,3 +96,11 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #  relay:
 #    max_inflight: 32           # 기본: 32 — 동시에 처리하는 묶음 수
 #    max_inflight_bytes: 256MiB # 기본: 256MiB — 받는 중인 본문 합계. 넘으면 503
+#  export_every: 30s            # 기본: 30s — controller 이벤트(Job·감사·알림 등)를 ClickHouse events 로 내보내는 주기. vault clickhouse.events
+#  auth_fail:                   # 로그인 실패 급증 알림 (11.4). 읽기 계정 vault clickhouse.reader
+#    every: 1m                  # 기본: 1m — 판정 주기
+#    window: 5m                 # 기본: 5m — 세는 기간
+#    warning: 20                # 기본: 20 — 서버당 실패 수 (prod 는 critical 로 올라감)
+#    critical: 100              # 기본: 100
+#    spray_users: 5             # 기본: 5 — 한 접속 주소가 실패한 서로 다른 사용자 수 → warning
+#    repeat_after: 30m          # 기본: 30m — 같은 서버는 이 동안 한 번만
