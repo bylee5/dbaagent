@@ -494,7 +494,7 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 ### 7.3 담당 agent
 
 - 담당은 출처마다 `collector_agent_id` 하나다. 기본 담당은 **controller 서버에 설치한 dba-agent**다(LA21). 이 agent는 엔진이 없고, 인벤토리에 `log_collector: true`로 표시된다(`dbactl log collector set <host>`, 감사 `log.collector`).
-- 수집 agent는 **모든 env의 출처**를 맡을 수 있다. 줄의 `env`는 출처 정의의 env를 쓴다. agent 자신의 env(인증서 OU)는 controller 서버가 속한 env로 등록한다(예: prod). 중계로 보낼 때(`collector_sink: relay`)는 중계가 "줄 env = 인증서 env" 대신 "줄 env = 그 출처의 env"를 확인한다(5.5 3번).
+- 수집 agent는 **모든 env의 출처**를 맡을 수 있다. 줄의 `env`는 출처 정의의 env를 쓴다. agent 자신의 env(인증서 OU)는 **prod**로 등록한다(2026-12-23 결정). 그래서 이 agent의 상태·알림·감사는 prod로 다뤄지고, 수집 담당 지정(`dbactl log collector set`)은 prod 권한이 필요하다. 중계로 보낼 때(`collector_sink: relay`)는 중계가 "줄 env = 인증서 env" 대신 "줄 env = 그 출처의 env"를 확인한다(5.5 3번).
 - 수집 agent는 DB Job을 받지 않는다(엔진이 없음). OS 패치처럼 서버 단위 Job은 controller 서버에서는 하지 않는다(운영자가 직접).
 - controller 서버의 CPU·메모리에 수집 부하(S3 내려받기·압축 풀기·해석)가 더해진다. **systemd 자원 제한은 두지 않는다**(2026-12-23 결정). 대신 agent 코드가 사용량을 묶는다: 동시에 읽는 원격 출처는 4개, S3 객체는 내려받으며 흐름으로 풀고 해석(전체를 메모리에 올리지 않음), 묶음은 16MiB까지. agent `/metrics`의 CPU·메모리와 수집 지연을 보고, 부족하면 같은 역할의 agent를 다른 EC2에 더 두고 출처를 나눈다.
 - 담당이 오프라인이면 알림(5.3)을 보내고, 사람이 `dbactl log source set <이름> --collector <host>`로 바꾼다. 위치는 controller에 있으므로 새 담당이 이어서 읽는다. 자동 교체는 하지 않는다(두 대가 같은 출처를 읽는 시간을 피함).
