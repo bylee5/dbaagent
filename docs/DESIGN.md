@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.58 (2026-12-23)
+- 상태: 초안 v0.5.60 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.60 | **로그 분석 설계 v1.0**([log-analysis.md](log-analysis.md)). 정할 것을 모두 정함: Windows dba-agent(11.2-8)는 로그 분석 L0~L5를 구현한 뒤에 만들고, 그때까지 Windows 로그는 CloudWatch·S3 업로드로 모은다(LQ17). L6(Windows 로컬)과 MSSQL 권한은 Windows dba-agent 때 정한다 |
+| v0.5.59 | **로그 분석 설계 v0.19**([log-analysis.md](log-analysis.md) LA40, 11.2, 11.4). MySQL audit은 설치 기본값(꺼짐) 그대로 두고, 설정 반영 기능(`config_apply`, 로드맵 2차)이 생기면 `CONNECT,QUERY_DDL,QUERY_DCL`로 켠다(LQ26 닫음). 그전에는 켜진 서버의 audit만 있는 그대로 읽고, audit 꺼짐 알림은 두지 않는다. MySQL 로그인 실패는 audit이 켜질 때까지 mysqld_exporter `aborted_connects`로 건수만 본다(Prometheus `DBAMySQLAbortedConnects`, 5분 20/100) |
 | v0.5.58 | **로그 분석 설계 v0.18**([log-analysis.md](log-analysis.md) LA34, 3.5.1). EC2 CloudWatch 그룹 규칙은 `/aws/ec2/instance/{host}/{type}` 하나만 쓴다. 공용 그룹 `/datadog/ec2`(규칙 B)는 해당 없어 지우고, 그룹 이름이 hostname인 서버(규칙 C)는 설정을 바꾼다. 수집 IAM 접두어는 `/aws/rds/*`·`/aws/ec2/instance/*` 둘 |
 | v0.5.57 | **로그 분석 설계 v0.17**([log-analysis.md](log-analysis.md) 3.5.1, 15.2). 그룹 이름이 hostname인 EC2 서버(규칙 C)는 CloudWatch agent 설정을 규칙 A `/aws/ec2/instance/<hostname>/<type>`으로 바꾼다(LQ25). 수집 IAM은 `/aws/rds/*`·`/aws/ec2/instance/*`·`/datadog/ec2` 접두어 셋만. Windows 설정 예(ERRORLOG `encoding: utf-16le`, System 이벤트 XML) |
 | v0.5.56 | **로그 분석 설계 v0.16**([log-analysis.md](log-analysis.md) 11.2). MySQL audit은 DBA가 서버마다 직접 켠다(`SET GLOBAL` + `server_audit.cnf`, `SET PERSIST`는 쓰지 않음). 서버 수정에는 설정 값 변경이 없고 `config_apply`는 로드맵 2차라서다. agent가 `server_audit%` 값을 읽어 꺼진 서버를 `audit_off`·`audit_partial`로 알리고 `dbactl log status --audit`로 보여 준다 |
@@ -1062,14 +1064,14 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 설계는 [log-analysis.md](log-analysis.md)(초안). dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
+| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 설계는 [log-analysis.md](log-analysis.md)(v1.0). dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호·vault | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
-| 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
+| 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 첫 적용 대상은 MySQL audit 켜기(`server_audit.cnf`, [log-analysis.md](log-analysis.md) 11.2). 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
 | 4 | 메이저 업그레이드 2차 | 1차(기존 서버에서 바로 올림)는 구현됨([major-upgrade.md](major-upgrade.md)). 남은 것: 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용), 변경 전 수동 DB백업(지금은 선택 항목만 두고 켜면 막음), 복제·다중 멤버 순차 업그레이드, dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`) | D20, [major-upgrade.md](major-upgrade.md) 9 |
 | 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
 | 6 | 다른 환경 DB복구 마스킹 | prod → stg/dev DB복구 때 개인정보 마스킹 훅 | 3.6 |
 | 7 | PostgreSQL | 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter | D6 |
-| 8 | Windows(MSSQL) | dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
+| 8 | Windows(MSSQL) | 로그 분석(1) L0~L5 뒤에 시작한다([log-analysis.md](log-analysis.md) LQ17). dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
 | 9 | 지표 장기 보관 | Thanos 또는 Mimir (9.1) | |
 
 ---

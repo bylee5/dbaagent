@@ -1,6 +1,6 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 초안 v0.18 (2026-12-23). **구현 전.** 남은 정할 것(15.1)은 L0~L5를 막지 않으므로 L0부터 시작할 수 있다. 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.58에 있다.
+- 상태: 설계 v1.0 (2026-12-23). **구현 전.** 정할 것을 모두 정했다(15장). L0부터 시작한다. 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.60에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지(ClickHouse, 마스킹 없음, AI 모델, 첫 기능)는 그대로다.
 
@@ -30,7 +30,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA12 | **binlog·oplog는 행 내용을 넣지 않고 변경 요약만** 넣는다: 분마다 테이블(컬렉션)·작업별 건수·행 수·크기, DDL과 큰 트랜잭션은 건별(3.2, 6.2 `change_events`). 예외로 **보안 관련 사건은 건마다 원문과 함께** 넣는다(LA39) | 행 내용은 데이터 원본 그 자체라 양과 노출이 너무 큼. 장애 분석에는 "언제 어느 테이블에 얼마나 쓰였나"와 DDL이 필요함 |
 | LA13 | **한 서버의 한 종류 로그는 한 길로만** 모은다. dba-agent가 관리하는 서버는 로컬로 읽고, 원격 출처(EC2 업로드)에서는 그 서버를 건너뛴다(`skip_managed`, 기본 켬) | 같은 줄이 두 번 들어가지 않게. 로컬이 지연이 짧고 위치 관리가 정확함 |
 | LA14 | **Windows 서버의 로컬 수집은 Windows dba-agent(DESIGN 11.2-8) 뒤**로 미룬다. 그전에는 Windows 서버가 CloudWatch·S3에 올린 로그(3.5)로 모은다 | Windows dba-agent가 아직 없음. 업로드는 이미 있음 |
-| LA15 | general log와 audit log는 따로 표 `query_events`에 넣는다. **이 기능이 서버 설정을 바꾸지는 않는다**(설정 값을 바꾸는 `config_apply`는 로드맵 2차이고, 그전에는 DBA가 서버에서 직접 바꾼다). general은 꺼진 채 두고(LQ13 답), MySQL audit은 보안 점검을 위해 켠다(LA40) | general은 양이 너무 큼. audit은 누가 접속·변경했는지의 유일한 기록 |
+| LA15 | general log와 audit log는 따로 표 `query_events`에 넣는다. **이 기능이 서버 설정을 바꾸지는 않는다**(설정 값을 바꾸는 `config_apply`는 로드맵 2차이고, 그전에는 DBA가 서버에서 직접 바꾼다). general은 꺼진 채 두고(LQ13 답), MySQL audit도 지금은 설치 기본값(꺼짐) 그대로 둔다(LA40) | general은 양이 너무 큼. audit은 누가 접속·변경했는지의 유일한 기록 |
 | LA16 | 보존: `logs` 30일, `slow_queries` 90일, `query_events` general 7일·audit 400일, `change_events` 90일, `events` 400일(LQ4 답) | 6.2 |
 | LA17 | slow 기준은 지금 값 그대로: MySQL `long_query_time = 2`초, MongoDB `slowms` 100ms(LQ11 답). 기준을 바꾸는 것은 서버 설정 변경이다 | 3.2 |
 | LA18 | RDS·Aurora 로그는 **인스턴스(클러스터)마다 정해진 경로 규칙으로 CloudWatch·S3에서 찾고, 없으면 수집하지 않는다**. 로그 내보내기는 엔진·서버마다 선택이라 빠진 것은 오류가 아니다(3.4) | 로그 내보내기 옵션이 서버마다 다름(2026-12-23 답) |
@@ -55,9 +55,9 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA37 | AI 요약은 **Slack bot token**(`chat.postMessage`)으로 원래 알림의 스레드에 답글로 붙인다(LQ7 답: token 있음). token은 vault `slack.bot_token`에만 둔다(설정 파일·저장소·문서에 두지 않음). 기존 알림 전송은 webhook 그대로 두고, bot token이 있으면 서버(host)가 있는 알림만 bot으로 보내 `ts`를 받는다 | webhook은 `ts`를 돌려주지 않아 스레드를 달 수 없음 |
 | LA38 | 요약 모델(외부 API)에 **prod 로그 원문을 마스킹 없이** 보낸다(LQ8 답, D22와 같음). 보낸 입력·응답은 `alert_log`와 연결해 남긴다(10장 3) | 원문이 있어야 원인 줄을 짚을 수 있음 |
 | LA39 | binlog·oplog에서 **보안 관련 사건을 건마다** 넣는다(`change_events.kind = security`, 11.1): DCL(계정·권한·비밀번호), 시스템 스키마 쓰기, `DROP`·`TRUNCATE`·이름 바꾸기, 트리거·프로시저·함수·이벤트 생성, MongoDB 계정·역할 변경과 `dropDatabase`·`drop`. 원문과 연결 번호(MySQL thread_id, MongoDB `lsid`)를 함께 넣고, **비밀번호·해시는 지운다**. 행 값은 넣지 않는다 | 해킹 뒤 남는 흔적(계정 추가, 파괴, 숨은 장치)을 시간축에서 찾음. 연결 번호로 audit의 접속 기록과 맞춰 누가 했는지 찾음 |
-| LA40 | **MySQL audit을 켠다**: `server_audit_logging=ON`, `server_audit_events=CONNECT,QUERY_DDL,QUERY_DCL`(11.2). **DBA가 서버마다 직접 바꾸고**, 이 기능은 audit 파일을 읽고 서버마다 켜져 있는지를 보여 주기만 한다(2026-12-23 결정: C). RDS·Aurora MySQL도 같은 사건을 audit으로 남겨 CloudWatch로 내보내기를 권한다. 읽기(`QUERY`·`TABLE`)까지 남길지는 LQ26 | 누가 언제 어디서 접속했고(실패 포함) 무엇을 바꿨는지. binlog에는 사용자·접속 주소가 없음 |
+| LA40 | **MySQL audit은 지금 설치 기본값 그대로 둔다**(rpmbuilder: `server_audit_logging=OFF`, `server_audit_events=CONNECT`, 2026-12-23 결정). 설정 파일을 바꿔 반영하는 기능(`config_apply`, 로드맵 2차)이 생기면 그것으로 `CONNECT,QUERY_DDL,QUERY_DCL`을 켠다(11.2). 그전까지 이 기능은 audit이 켜진 서버(DBA가 따로 켠 서버, RDS·Aurora에서 내보낸 것)의 audit만 있는 그대로 읽는다. 읽기 사건(`QUERY`·`TABLE`)도 서버에 켜져 있으면 넣는다 | 설정 변경은 설정 변경 기능으로 한 곳에서 하고, 서버마다 손으로 바꾸지 않음 |
 | LA41 | **MongoDB(Community)는 audit이 없다**는 한계를 받아들인다. 로그인 성공·실패는 mongod log(`c: ACCESS`), 변경은 oplog(LA39)로 보고, **읽기(데이터 유출)는 볼 수 없다**. audit이 있는 배포판(Percona Server for MongoDB 등)은 지금 검토하지 않는다(11.3) | 지금 쓰는 배포판의 기능 범위 |
-| LA42 | **로그인 실패 급증 알림**을 MySQL·MongoDB·PostgreSQL·MSSQL에 둔다. 엔진마다 다른 실패 줄을 `query_events`의 `op = FAILED_CONNECT`로 맞추고, controller가 1분마다 ClickHouse를 세어 알린다. 기준: 서버당 5분에 20건 warning·100건 critical, 한 접속 주소가 5분에 서로 다른 사용자 5개 이상 실패하면 warning(11.4, 2026-12-23 제안대로) | 무차별 대입·계정 돌려 막기는 해킹의 흔한 첫 단계. 네 엔진 모두 실패를 기본으로 남김(MySQL은 LA40으로) |
+| LA42 | **로그인 실패 급증 알림**을 MySQL·MongoDB·PostgreSQL·MSSQL에 둔다. 엔진마다 다른 실패 줄을 `query_events`의 `op = FAILED_CONNECT`로 맞추고, controller가 1분마다 ClickHouse를 세어 알린다. 기준: 서버당 5분에 20건 warning·100건 critical, 한 접속 주소가 5분에 서로 다른 사용자 5개 이상 실패하면 warning(11.4, 2026-12-23 제안대로) | 무차별 대입·계정 돌려 막기는 해킹의 흔한 첫 단계. MongoDB·PostgreSQL·MSSQL은 실패를 기본으로 남김. MySQL은 audit이 켜지기 전까지 건수만 본다(11.4) |
 
 ### 1.1 버린 방식
 
@@ -134,7 +134,7 @@ exporter에 로그 파일 위치를 알려 주면 읽을 수 있는지 확인했
 | error | `mysql_error` | my.cnf `log_error` (`/data/mysql/logs/error.log`) | 텍스트. `2026-12-23T07:58:39.123456+09:00 0 [Note] [MY-010116] [Server] …`. `log_timestamps=SYSTEM`(rpmbuilder 기본)이면 서버 현지 시각이므로 오프셋으로 UTC로 바꾼다 | `logs` | 항상 있음 |
 | slow | `mysql_slow` | `slow_query_log_file` (`/data/mysql/logs/slowquery.log`) | `# Time:`·`# User@Host:`·`# Query_time:` 머리와 `SET timestamp=…;`·쿼리 본문이 여러 줄로 한 건 | `slow_queries` | 켜짐(`slow_query_log=ON`, `long_query_time=2`) |
 | general | `mysql_general` | `general_log_file` (`/data/mysql/logs/general.log`) | 텍스트. `시각 연결ID 명령 인자` 한 건, 쿼리가 여러 줄일 수 있음 | `query_events` | **꺼짐**(`general_log=OFF`). 켜진 서버에서만 파일이 생김(LA15) |
-| audit | `mysql_audit` | `server_audit_file_path` (`/data/mysql/logs/audit.log`) | rpmbuilder `server_audit` 플러그인(MariaDB 감사 플러그인 계열). 한 줄 CSV: `시각,서버,사용자,호스트,연결ID,쿼리ID,작업,DB,대상,결과`. 크기로 회전(`audit.log.1`~`.9`) | `query_events` | rpmbuilder 기본은 꺼짐(`server_audit_logging=OFF`, `server_audit_events=CONNECT`). **보안 점검을 위해 `CONNECT,QUERY_DDL,QUERY_DCL`로 켠다**(LA40, 11.2). `SET GLOBAL`로 재시작 없이 됨 |
+| audit | `mysql_audit` | `server_audit_file_path` (`/data/mysql/logs/audit.log`) | rpmbuilder `server_audit` 플러그인(MariaDB 감사 플러그인 계열). 한 줄 CSV: `시각,서버,사용자,호스트,연결ID,쿼리ID,작업,DB,대상,결과`. 크기로 회전(`audit.log.1`~`.9`) | `query_events` | **꺼짐**(rpmbuilder 기본: `server_audit_logging=OFF`, `server_audit_events=CONNECT`). 지금은 그대로 두고, `config_apply`가 생기면 켠다(LA40, 11.2). 켜진 서버는 있는 그대로 읽는다 |
 | binlog | `mysql_binlog` | `log_bin` (`/data/mysql/binlog/mysql-bin.NNNNNN`, dba-agent install이 켬, DESIGN 7.2) | 바이너리. agent가 Go로 이벤트 머리를 해석한다: GTID, Query(DDL·BEGIN), Table_map, Rows 이벤트(행 수만 세고 값은 버림). `binlog_transaction_compression`이 켜져 있으면 풀어서 센다 | `change_events` (요약, LA12) | 켜짐(PITR 쓰는 서버) |
 
 - binlog는 PITR 전송(DESIGN 7.4)이 이미 같은 파일을 읽는다. 로그 분석은 따로 위치를 두고 같은 파일을 한 번 더 읽는다(전송과 서로 기다리지 않게).
@@ -420,7 +420,7 @@ log_export_cursor(kind, position, updated_at)                                   
 | env·엔진을 모르는 EC2 서버의 로그가 새로 보임(`unmapped`, 하루 한 번, 3.5.1) | info |
 | 중계의 ClickHouse 넣기 실패 5분(`DBALogRelayFailing`, Prometheus, 5.5) | warning |
 | 로그인 실패 급증(11.4): 서버당 5분 20건 / 100건, 한 주소에서 사용자 5개 이상 | warning / critical / warning |
-| MySQL audit이 꺼져 있거나 사건이 모자람(`audit_off`·`audit_partial`, 하루 한 번, 11.2) | info |
+| MySQL 접속 실패 건수 급증(audit 꺼진 서버, `DBAMySQLAbortedConnects`, Prometheus, 11.4) | warning / critical |
 
 ### 5.4 운영자 API
 
@@ -631,8 +631,8 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 | 물음 | 보는 곳 |
 |---|---|
 | 무엇이 바뀌었나(계정 추가, 권한, 파괴, 숨은 장치) | binlog·oplog 보안 사건(11.1) |
-| 누가, 어디서 접속했나(실패 포함) | MySQL audit(11.2), mongod log `c: ACCESS`, PostgreSQL·MSSQL 서버 로그, OS journal의 sshd·sudo(LA20) |
-| 무엇을 읽었나(데이터 유출) | MySQL audit의 읽기 사건만(LQ26). MongoDB·binlog·oplog로는 볼 수 없다 |
+| 누가, 어디서 접속했나(실패 포함) | MySQL audit(11.2, 켜진 서버만), mongod log `c: ACCESS`, PostgreSQL·MSSQL 서버 로그, OS journal의 sshd·sudo(LA20) |
+| 무엇을 읽었나(데이터 유출) | MySQL audit에 읽기 사건(`QUERY`·`TABLE`)을 켠 서버만. MongoDB·binlog·oplog로는 볼 수 없다 |
 | 무차별 대입 시도 | 로그인 실패 급증 알림(11.4) |
 
 ### 11.1 binlog·oplog 보안 사건 (LA39)
@@ -665,16 +665,17 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 
 ### 11.2 MySQL audit (LA40)
 
-- 설정: `server_audit_logging=ON`, `server_audit_events=CONNECT,QUERY_DDL,QUERY_DCL`. 파일·회전은 rpmbuilder 기본(`/data/mysql/logs/audit.log`, 9개 회전)을 그대로 쓴다. 회전 크기는 ClickHouse로 옮기는 속도보다 넉넉하면 된다(옮긴 뒤 400일 보존, LA16).
-- 적용: **DBA가 서버마다 직접 바꾼다**(2026-12-23 결정: C). 지금 서버 수정은 프로그램 설치·중지 등만 하고 설정 값을 바꾸는 `config_apply`는 로드맵 2차라서, 이 기능은 설정을 바꾸지 않는다. 순서:
-  1. 실행 중인 서버에 바로: `SET GLOBAL server_audit_events='CONNECT,QUERY_DDL,QUERY_DCL'; SET GLOBAL server_audit_logging=ON;` (재시작 없음)
-  2. 재시작 뒤에도 유지: rpmbuilder가 둔 `server_audit.cnf`의 `server_audit_logging`·`server_audit_events` 두 줄을 같은 값으로 고친다. `SET PERSIST`는 쓰지 않는다(값이 데이터 디렉터리의 `mysqld-auto.cnf`에 들어가 파일백업이 추적하는 설정 파일 밖에 남음).
-  3. 파일백업이 이 변경을 "직접 수정"으로 기록한다(변경 전 사본이 남음).
-- 새로 설치하는 MySQL 서버도 설치 뒤 같은 순서로 켠다. rpmbuilder 기본값(꺼짐)을 바꾸면 이 일이 없어지지만 rpmbuilder 쪽 일이다(이 저장소 밖). `config_apply`가 생기면 그것으로 옮긴다.
-- **빠뜨림 확인**: 정책에서 `mysql_audit`을 켠 서버의 agent가 1분마다 `SHOW GLOBAL VARIABLES LIKE 'server_audit%'`로 실제 값을 읽어 상태에 올린다(설정은 바꾸지 않음). 꺼져 있거나 사건 목록이 `CONNECT,QUERY_DDL,QUERY_DCL`보다 좁으면 출처 상태가 `audit_off`·`audit_partial`이 되고 하루 한 번 info 알림을 보낸다. `dbactl log status --audit`로 서버별 audit 상태 목록을 본다.
-- 남는 것: 접속 성공·실패(사용자, 접속 주소, 연결ID, 결과 코드), DDL·DCL 원문. DCL 원문의 비밀번호는 플러그인이 가리고, 남은 것은 11.1과 같은 규칙으로 지운다.
-- 읽기(`QUERY` 또는 `TABLE`)는 남기지 않는다. 남기면 데이터 유출을 볼 수 있지만 양이 general log에 가깝다. 서버마다 켤지는 LQ26.
-- RDS MySQL(`MARIADB_AUDIT_PLUGIN`의 `SERVER_AUDIT_EVENTS`)·Aurora MySQL(`server_audit_events`)도 `CONNECT,QUERY_DDL,QUERY_DCL`로 켜고 audit을 CloudWatch로 내보내기를 권한다(AWS 쪽 설정, 3.4).
+- **지금: 설치 기본값 그대로(꺼짐)**(2026-12-23 결정). rpmbuilder 기본은 `server_audit_logging=OFF`, `server_audit_events=CONNECT`다. 이 기능은 설정을 바꾸지 않는다.
+- **나중: `config_apply`(설정 파일을 바꿔 반영하는 기능, 로드맵 2차)가 생기면** 그것으로 모든 MySQL 서버에 켠다.
+  - 값: `server_audit_logging=ON`, `server_audit_events=CONNECT,QUERY_DDL,QUERY_DCL`(접속 성공·실패, DDL·DCL 원문). 읽기(`QUERY`·`TABLE`)는 양이 general log에 가까워 그때 서버마다 정한다.
+  - `server_audit.cnf`의 두 줄을 바꾸고 재시작 없이 `SET GLOBAL`로 반영한다. `SET PERSIST`는 쓰지 않는다(값이 파일백업이 추적하는 설정 파일 밖에 남음).
+  - 파일·회전은 rpmbuilder 기본(`/data/mysql/logs/audit.log`, 9개 회전)을 그대로 쓴다.
+- **그전까지 수집**: audit이 켜진 서버(DBA가 따로 켠 서버)의 `audit.log`, RDS·Aurora MySQL이 CloudWatch로 내보낸 audit을 **있는 그대로** 읽는다. 켜진 사건이 무엇이든(읽기 사건 포함) 넣는다. DCL 원문의 비밀번호는 11.1과 같은 규칙으로 지운다.
+- **audit이 꺼진 동안 빠지는 것** (MySQL만):
+  - 누가·어디서 접속했는지, 로그인 실패의 사용자·주소(11.4는 건수만).
+  - binlog 보안 사건(11.1)의 thread_id를 사람과 맞출 수 없다. 사건 자체(무엇이 바뀌었나)는 남는다.
+  - `sql_log_bin=0`으로 숨긴 쓰기를 잡을 수 없다.
+- 상태 보기: 정책에서 MySQL 로그를 켠 서버의 agent가 1분마다 `SHOW GLOBAL VARIABLES LIKE 'server_audit%'`로 실제 값을 읽어 올린다(설정은 바꾸지 않음). `dbactl log status --audit`로 서버별 audit 켜짐·사건 목록을 본다. 지금은 꺼진 것이 정상이므로 알림은 보내지 않는다.
 
 ### 11.3 MongoDB의 한계 (LA41)
 
@@ -690,7 +691,7 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 
 | 엔진 | 읽는 줄 | 조건 |
 |---|---|---|
-| MySQL (로컬·EC2) | audit `CONNECT`의 실패(결과 코드 ≠ 0) | audit을 켠 서버(LA40). 보조로 mysqld_exporter `mysql_global_status_aborted_connects`(건수만) |
+| MySQL (로컬·EC2) | audit `CONNECT`의 실패(결과 코드 ≠ 0) | audit이 켜진 서버만(지금은 기본 꺼짐, LA40). 꺼진 서버는 아래 건수 규칙으로 본다 |
 | RDS·Aurora MySQL | audit의 `CONNECT` 실패 | audit을 CloudWatch로 내보낸 인스턴스만 |
 | MongoDB | mongod log `c: ACCESS`, "Authentication failed" | 기본으로 남음 |
 | PostgreSQL (RDS·Aurora·EC2) | `FATAL: password authentication failed for user "…"`, `no pg_hba.conf entry`. 접속 주소·사용자는 머리의 `%r`·`%u` | 기본으로 남음 |
@@ -702,6 +703,7 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 - 같은 서버는 30분에 한 번만 알린다. 알림에는 상위 접속 주소·사용자 5개와 엔진을 붙인다. 글자만 쓴다(DESIGN 9.6).
 - 예외: 알려진 반복 실패(비밀번호가 바뀐 모니터링 계정 등)는 `dbactl log auth-exception add --host … --user … --client … --expires 7d`로 뺀다(메타DB `log_auth_exceptions`, 감사 `log.auth_exception`). 예외는 만료일이 꼭 있다.
 - 지연: 로컬은 수십 초, CloudWatch는 1~2분, S3 업로드는 업로드 주기만큼 늦게 잡힌다.
+- **MySQL audit이 꺼진 서버**: mysqld_exporter 지표 `mysql_global_status_aborted_connects`(접속 실패·중단 건수)로 Prometheus 규칙 `DBAMySQLAbortedConnects`를 둔다. 5분 증가가 20 이상 warning, 100 이상 critical(위와 같은 기준). 사용자·주소는 없다. audit이 켜지면 위 로그 규칙으로 옮긴다(DESIGN 9.3에 더함).
 - 빠지는 것: audit을 내보내지 않는 RDS·Aurora MySQL, 로그인 감사를 끈 MSSQL, Windows OS 로그인 실패(Security 이벤트 4625는 지금 올리지 않음).
 
 **이번에 넣지 않은 탐지 규칙**: Job 밖의 DCL·`DROP`, 대량 삭제, 업무 시간 밖 DDL, 랜섬웨어 형태(DB 삭제 직후 생성). 데이터(11.1)는 모이므로 나중에 규칙만 더하면 된다.
@@ -721,7 +723,7 @@ dbactl log ec2 list --unmapped
 dbactl log collector set dba-controller-01            # 수집 agent 지정(7.3)
 dbactl log source set rds-prod --collector dba-collector-02
 dbactl log status                       # 출처마다 상태·지연·오류
-dbactl log status --audit               # MySQL 서버별 audit 켜짐·사건 목록(11.2)
+dbactl log status --audit               # MySQL 서버별 audit 켜짐·사건 목록(11.2, 보기만)
 dbactl log search --host db-prod-01 --since -1h --level error
 dbactl log slow --host db-prod-01 --since -24h --top 20
 dbactl log queries --host db-prod-01 --kind audit --op FAILED_CONNECT --since -24h
@@ -761,23 +763,17 @@ dbactl log secret set slack.bot_token
 | L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안 |
 | L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄 |
 | L5 | 알림 요약(10장) | 실습에서 일부러 낸 장애 알림에 요약이 스레드로 붙음 |
-| L6 | Windows 로컬(MSSQL·OS 이벤트 로그). Windows dba-agent(DESIGN 11.2-8) 뒤 | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |
+| L6 | Windows 로컬(MSSQL·OS 이벤트 로그). Windows dba-agent(DESIGN 11.2-8) 뒤. Windows dba-agent는 L5까지 끝난 뒤 만든다(LQ17) | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |
 
 ## 15. 정할 것
 
 ### 15.1 남은 것
 
-| # | 항목 | 막는 단계 | 답할 사람 | 답이 없으면 |
-|---|---|---|---|---|
-| LQ26 | MySQL audit에 읽기(`QUERY` 또는 `TABLE`)까지 남길지, 남긴다면 어느 서버에 | L1(audit 수집)과 함께 | DBA팀·보안 담당 | 남기지 않음(`CONNECT,QUERY_DDL,QUERY_DCL`만, 11.2) |
-| LQ17 | Windows dba-agent 시기와 MSSQL 권한(`dba_agent`에 `VIEW SERVER STATE`(XE), `CONTROL SERVER`(audit 파일)) | L6 | DBA팀 | CloudWatch·S3 업로드로만 모음(LA14) |
-
-L0~L5는 막는 항목이 없다.
+없다(2026-12-23). L6(Windows 로컬)은 Windows dba-agent 뒤라서, 그때의 MSSQL 권한(`dba_agent`에 `VIEW SERVER STATE`(XE), `CONTROL SERVER`(audit 파일))은 Windows dba-agent 설계에서 정한다(LQ17).
 
 ### 15.2 L2 전에 사람이 할 일
 
 - **RDS MSSQL audit (LA31)**: 인스턴스마다 읽기 전용 로그인을 만들고 비밀번호를 vault에 넣는다(`dbactl log secret set rds.mssql.<인스턴스>`, 같은 이름의 로그인을 쓰면 env마다 하나. RDS SQL Server는 IAM 인증이 없음). 최소 권한(`rds_fn_get_audit_file` 실행)과 controller 서버 → 인스턴스 1433 접근을 확인한다. 옵션 그룹의 `RETENTION_TIME`을 켠다(꺼져 있으면 S3로 올라간 파일이 인스턴스에서 지워져 SQL로 읽을 수 없음).
-- **MySQL audit 켜기 (LA40)**: DBA가 모든 MySQL 서버에서 직접 `SET GLOBAL`과 `server_audit.cnf`를 고친다(11.2 순서). RDS·Aurora MySQL은 audit을 켜고 CloudWatch로 내보낸다. 언제 해도 되고, 켠 서버부터 수집된다. 빠진 서버는 `dbactl log status --audit`로 찾는다.
 - **S3 업로드 경로 바꾸기 (LA35)**: 업로드 스크립트를 `backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/`로 바꾸고, dba-agent가 없는 서버 Role에 그 경로의 `PutObject`를 더한다.
 - **CloudWatch 그룹 이름 바꾸기 (LQ25)**: `/aws/ec2/instance/{host}/{type}`이 아닌 그룹으로 올리는 서버(Windows 예: 그룹 `tup1-gamedb-02`)의 CloudWatch agent 설정(`C:\Program Files\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.json`)을 아래처럼 바꾸고 agent를 다시 읽힌다(`amazon-cloudwatch-agent-ctl.ps1 -a fetch-config -m ec2 -c file:<경로> -s`). 그룹 이름의 hostname은 소문자로, dba-agent·S3 경로에 쓰는 이름과 같게 적는다(`{hostname}` 변수는 Windows에서 대문자 컴퓨터 이름이 될 수 있어 쓰지 않는다).
 
@@ -849,6 +845,8 @@ L0~L5는 막는 항목이 없다.
 | LQ23 | RDS MSSQL audit은 SQL로 읽음 | LA31 |
 | LQ24 | Vector는 지금 쓰지 않음 | LA32 |
 | LQ27 | 보안 점검: binlog·oplog 보안 사건 건별 저장, MySQL audit 켜기, MongoDB 한계 받아들이기, 로그인 실패 급증 알림(기준 제안대로) | LA39~LA42, 11장 |
+| LQ17 | Windows dba-agent는 로그 분석(L0~L5)을 구현한 뒤에 만든다. 그때까지 Windows 로그는 CloudWatch·S3 업로드로 모으고, L6과 MSSQL 권한은 Windows dba-agent 때 정함 | LA14, 14장 L6 |
+| LQ26 | MySQL audit은 설치 기본값(꺼짐) 그대로. `config_apply`가 생기면 `CONNECT,QUERY_DDL,QUERY_DCL`로 켜고, 읽기는 그때 서버마다 정함 | LA40, 11.2 |
 | LQ25 | EC2 CloudWatch는 `/aws/ec2/instance/{host}/{type}`만 씀. 다른 그룹 이름(hostname 그룹 등)은 CloudWatch agent 설정을 바꿈. IAM은 접두어 둘(`/aws/rds/*`, `/aws/ec2/instance/*`)만 | LA34, 3.5.1, 7.4, 15.2 |
 | (보내는 곳) | DB 서버 agent는 controller 프로세스 안의 중계(기본), 수집 agent는 ClickHouse 직접. env마다 바꿀 수 있음 | LA4, LA33, 5.5 |
 
