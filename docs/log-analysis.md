@@ -1,6 +1,6 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 초안 v0.16 (2026-12-23). **구현 전.** 남은 정할 것(15.1)은 L0~L5를 막지 않으므로 L0부터 시작할 수 있다. 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.56에 있다.
+- 상태: 설계 초안 v0.18 (2026-12-23). **구현 전.** 남은 정할 것(15.1)은 L0~L5를 막지 않으므로 L0부터 시작할 수 있다. 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.58에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지(ClickHouse, 마스킹 없음, AI 모델, 첫 기능)는 그대로다.
 
@@ -49,7 +49,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA31 | RDS MSSQL audit은 **수집 agent가 그 인스턴스에 읽기 전용 로그인으로 접속해 `msdb.dbo.rds_fn_get_audit_file`을 SQL로 호출해** 읽는다. 위치는 마지막으로 읽은 `event_time`과 파일 이름. S3의 파일은 읽지 않고 그대로 보관된다(LQ23 답: A) | `.sqlaudit` 바이너리를 Linux에서 해석하지 않아도 됨. ClickHouse에서 감사 기록을 검색할 수 있음 |
 | LA32 | **Vector는 지금 쓰지 않는다.** dba-agent가 없는 EC2 서버의 로그는 CloudWatch·S3에 올린 것을 수집 agent가 읽는다. 업로드 지연이 문제 되는 서버 무리가 생기면 그 서버에만 Vector를 다시 검토한다(LQ24 답, 1.2) | 수집 경로를 하나로 유지 |
 | LA33 | **보내는 곳은 agent의 역할로 기본값이 갈린다.** DB 서버 agent(로컬 출처)는 `relay`, 수집 agent(원격 출처)는 `direct`. 수집 agent는 넣기 계정 `ingest_collector`(모든 env 데이터베이스에 `INSERT`만)를 쓴다 | DB 서버의 로그는 양이 적어 controller 중계로 충분하고 ClickHouse 계정을 DB 서버에 두지 않음. S3·CloudWatch는 양이 많아 controller 프로세스를 거치지 않게 함. 수집 agent는 controller와 같은 서버라 계정을 둬도 노출 범위가 늘지 않음 |
-| LA34 | EC2 서버가 CloudWatch에 올린 로그는 **배치 규칙 여러 개**로 찾는다(출처 kind `ec2`, 3.5.1). 규칙마다 그룹 모양과 stream 모양에 `{host}`·`{type}` 자리를 둔다. 기본 규칙은 셋: `/aws/ec2/instance/{host}/{type}`(새로 올리는 서버의 권장 배치), 공용 그룹 `/datadog/ec2` + stream `{host}/{type}`, 그룹 = `{host}` + stream 이름으로 종류를 정함. 2026-12-23에 받은 실제 설정 두 벌이 뒤의 둘이다 | 서버마다 이미 올리고 있는 배치를 바꾸지 않고 읽음. 한 규칙에 맞추라고 하면 업로드 설정을 서버마다 고쳐야 함 |
+| LA34 | EC2 서버가 CloudWatch에 올린 로그는 **그룹 `/aws/ec2/instance/{host}/{type}` 하나의 규칙만** 쓴다(출처 kind `ec2`, 3.5.1). `{host}`는 서버 hostname(소문자), `{type}`은 `error`·`slowquery`·`general`·`audit` 등. 다른 그룹 이름으로 올리는 서버는 CloudWatch agent 설정을 이 규칙으로 바꾼다(LQ25 답, 2026-12-23) | 접두어 하나라 IAM 권한이 한 줄이고, 서버를 따로 등록하지 않아도 새 서버가 잡힘. 그룹 이름만으로 서버·종류를 앎 |
 | LA35 | EC2 서버가 S3에 올리는 로그는 **DB백업·파일백업과 같은 버킷·배치**를 쓴다: `s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원래 파일 이름>-<올린 시각>.gz`(3.5.2). 키에서 env·서버·종류를 바로 안다 | 버킷·IAM·경로 규칙을 새로 만들지 않음(DB 서버 Role에 이미 `PutObject`가 있고 Delete는 없음, controller 서버 Role에 이미 읽기·지우기가 있음). env가 키에 있어 env 판단이 정확함 |
 | LA36 | RDS·Aurora MySQL·PostgreSQL 로그를 S3에 올리는 사내 파이프라인은 **없다**(LQ19 답). RDS·Aurora는 CloudWatch만 읽고, S3는 MSSQL audit(옵션 그룹에서 자동)만 본다 | — |
 | LA37 | AI 요약은 **Slack bot token**(`chat.postMessage`)으로 원래 알림의 스레드에 답글로 붙인다(LQ7 답: token 있음). token은 vault `slack.bot_token`에만 둔다(설정 파일·저장소·문서에 두지 않음). 기존 알림 전송은 webhook 그대로 두고, bot token이 있으면 서버(host)가 있는 알림만 bot으로 보내 `ts`를 받는다 | webhook은 `ts`를 돌려주지 않아 스레드를 달 수 없음 |
@@ -239,38 +239,36 @@ dba-agent가 없는 EC2 서버(PostgreSQL, Windows의 MSSQL, dba-agent를 깔지
 
 #### 3.5.1 CloudWatch 경로 (LA34)
 
-올리는 도구는 **CloudWatch agent**다. 2026-12-23에 받은 실제 설정 두 벌(아래 규칙 B·C의 예)을 보면 배치가 서버 무리마다 다르므로, 한 규칙이 아니라 **배치 규칙 여러 개**를 출처(kind `ec2`)에 둔다.
+올리는 도구는 **CloudWatch agent**다. 그룹 이름 규칙은 **하나**다.
 
-| 규칙 | 그룹 | stream | `{type}` 위치 | 예 |
-|---|---|---|---|---|
-| A (새 서버 권장) | `/aws/ec2/instance/{host}/{type}` | 아무것 | 그룹 이름 | `/aws/ec2/instance/db-prod-05/audit` |
-| B (공용 그룹) | `/datadog/ec2` | `{host}/{type}` | stream 이름 | stream `mysql-a-01/slowquery`, `.../error`, `.../messages` (CloudWatch agent `{local_hostname}`) |
-| C (서버마다 그룹) | `{host}` | `{type}` (별칭) | stream 이름 | 그룹 `tup1-gamedb-02`, stream `errorlog1`(ERRORLOG), `system`(Windows 이벤트 XML) |
+| 그룹 | stream | 예 |
+|---|---|---|
+| `/aws/ec2/instance/{host}/{type}` | 아무것(권장 `{instance_id}`). 그룹 안의 stream을 모두 읽는다 | `/aws/ec2/instance/db-prod-05/slowquery`, `/aws/ec2/instance/tup1-gamedb-02/error` |
 
-- 규칙은 출처에 더하고 뺄 수 있다(`dbactl log source set ec2-cw --rule 'group=/datadog/ec2,stream={host}/{type}'`). 같은 그룹이 두 규칙에 맞으면 앞의 규칙을 쓴다.
-- 규칙 C는 그룹 이름에 공통 접두어가 없다. 그래서 **아는 hostname과 같은 이름의 그룹만** 읽는다(아래 순서 1~3으로 아는 서버). 모르는 이름의 그룹은 다른 용도의 그룹일 수 있어 `unmapped`로도 올리지 않는다. 새 서버는 `dbactl log ec2 map`으로 알려 주면 다음 발견부터 읽는다.
-- 발견: 수집 agent가 10분마다 `DescribeLogGroups`(규칙 A는 접두어, B는 그룹 이름, C는 아는 hostname마다)와 `DescribeLogStreams`(B·C)를 부른다. 새 그룹·stream은 다음 발견부터 읽고, 90일 동안 이벤트가 없는 것은 쉬게 둔다(7.2).
-- 읽기는 그룹 단위다(`FilterLogEvents` 한 번이 그룹의 모든 stream을 돌려줌, 7.2). 규칙 B처럼 여러 서버가 한 그룹에 있어도 그룹 하나로 읽고 줄마다 stream 이름으로 서버·종류를 나눈다.
+- `{host}`는 서버 hostname을 **소문자**로 적는다. dba-agent·S3 경로(3.5.2)의 이름과 같아야 env·엔진을 찾는다(아래 순서).
+- 다른 그룹 이름으로 올리고 있는 서버(예: 그룹 이름이 hostname인 Windows 서버)는 CloudWatch agent 설정을 이 규칙으로 바꾼다(LQ25 답, 예와 순서는 15.2). 바꾼 뒤 옛 그룹은 읽지 않는다(그 사이의 로그는 옛 그룹에 남음).
+- 발견: 수집 agent가 10분마다 `DescribeLogGroups`(접두어 `/aws/ec2/instance/`)로 그룹 목록을 받아 `{host}`·`{type}`을 나눈다. 새 그룹은 다음 발견부터 읽고, 90일 동안 이벤트가 없는 그룹은 쉬게 둔다(7.2).
+- 읽기는 그룹 단위다(`FilterLogEvents` 한 번이 그룹의 모든 stream을 돌려줌, 7.2).
 
 **`{type}` 별칭** (출처에서 바꿀 수 있음)
 
 | 별칭 | 종류 | 형식 |
 |---|---|---|
-| `error`, `errorlog`, `errorlog1`… (`errorlog\d*`) | error | 엔진의 error 형식(`mysql_error`·`mongod`·`postgresql`·`mssql_error`) |
-| `slowquery`, `slow` | slow | `mysql_slow`(MongoDB는 `mongod`, PostgreSQL은 `postgresql`) |
+| `error` | error | 엔진의 error 형식(`mysql_error`·`mongod`·`postgresql`·`mssql_error`) |
+| `slowquery` | slow | `mysql_slow`(MongoDB는 `mongod`, PostgreSQL은 `postgresql`) |
 | `general` | general | `mysql_general` |
 | `audit` | audit | `mysql_audit`·`mssql_audit` |
-| `messages`, `syslog` | os | `syslog` |
+| `messages` | os | `syslog` |
 | `system`, `application`, `security` | os(Windows) | `windows_event_xml`(CloudWatch agent `event_format: xml`, LA27) |
 | 그 밖 | — | `text` |
 
 **시각과 여러 줄**
-- 받은 설정에는 `timestamp_format`이 없다. 그래서 이벤트 시각은 **올린 시각**이고, 줄 안의 시각을 읽어 `ts`로 쓴다(시각이 없는 줄은 앞 줄의 시각). 이벤트 시각은 위치(커서)에만 쓴다.
-- `multi_line_start_pattern`은 slow에만 있다(`# Time: `). slow는 이벤트 하나가 건 하나다. error·messages·ERRORLOG는 이벤트가 한 줄이므로 3.5의 읽는 규칙대로 같은 stream 안에서 다음 머리까지 이어 붙인다(스택, ERRORLOG의 이어지는 줄).
-- `timestamp_format`과 `multi_line_start_pattern`을 넣으면 위 처리가 필요 없어지고 시각이 정확해진다. 새로 올리는 서버(규칙 A)는 넣기를 권한다.
+- `timestamp_format`이 없는 설정(2026-12-23에 받은 예가 그랬다)은 이벤트 시각이 **올린 시각**이다. 그래서 줄 안의 시각을 읽어 `ts`로 쓴다(시각이 없는 줄은 앞 줄의 시각). 이벤트 시각은 위치(커서)에만 쓴다.
+- `multi_line_start_pattern`이 있는 로그(받은 예에서는 slow의 `# Time: `)는 이벤트 하나가 건 하나다. 없는 로그(error·messages·ERRORLOG)는 이벤트가 한 줄이므로 3.5의 읽는 규칙대로 같은 stream 안에서 다음 머리까지 이어 붙인다(스택, ERRORLOG의 이어지는 줄).
+- `timestamp_format`과 `multi_line_start_pattern`을 넣으면 위 처리가 필요 없어지고 시각이 정확해진다. 설정을 이 규칙으로 바꿀 때 함께 넣기를 권한다(15.2).
 
 **Windows**
-- MSSQL ERRORLOG 원본은 **UTF-16LE(BOM 있음)**이다(2026-12-23 확인). 규칙 C의 예는 이것을 UTF-8로 바꾼 파일(`ERRORLOG-utf8.log`)을 올린다.
+- MSSQL ERRORLOG 원본은 **UTF-16LE(BOM 있음)**이다(2026-12-23 확인). 받은 Windows 설정은 이것을 UTF-8로 바꾼 파일(`ERRORLOG-utf8.log`)을 올린다. 그룹 이름을 바꿀 때 원본을 `encoding: utf-16le`로 올리는 것을 권한다(15.2).
 - CloudWatch Logs의 이벤트는 언제나 UTF-8 문자열이므로 **CloudWatch로 받는 쪽(수집 agent)은 인코딩을 신경 쓰지 않는다.** 인코딩은 CloudWatch agent가 파일을 읽을 때만 문제다. 원본을 UTF-8로 읽게 두면 글자 사이에 NUL이 끼어 깨진다.
 - 바꾼 파일을 따로 만드는 대신 CloudWatch agent의 `collect_list` 항목에 `"encoding": "utf-16le"`를 주고 원본 `ERRORLOG`를 직접 올리는 것을 권한다(변환 스크립트·중간 파일이 없어짐). 적용 전에 그 서버의 CloudWatch agent 버전에서 동작을 확인한다.
 - S3로 원본 파일을 올리는 경우(3.5.2 `mssql_error`)는 수집 agent가 BOM을 보고 UTF-16LE로 읽어 UTF-8로 바꾼다. BOM이 없으면 출처·`log_host_map`의 `encoding`을 쓴다.
@@ -280,11 +278,9 @@ dba-agent가 없는 EC2 서버(PostgreSQL, Windows의 MSSQL, dba-agent를 깔지
   1. dba-agent 등록 서버의 hostname과 같으면 그 서버. env·엔진은 인벤토리에서. 그 서버가 로컬로 읽는 종류면 건너뛴다(`skip_managed`, LA26).
   2. 같은 hostname이 S3 업로드 키 `backups/<env>/<hostname>/logs/<type>/`에 있으면 그 `<env>`, 엔진은 `<type>`의 앞부분(`mysql_`·`mongod`·`postgresql`·`mssql_`)으로 정한다(3.5.2).
   3. 운영자가 정해 준 값: `dbactl log ec2 map <hostname> --env <env> --engine <engine>`(메타DB `log_host_map`, 감사 `log.map`).
-  4. 셋 다 없으면 **수집하지 않는다**. 규칙 A·B의 그 서버는 `unmapped`로 상태에 남고(`dbactl log ec2 list --unmapped`), 새로 생기면 하루 한 번 info 알림으로 알린다. env를 짐작해 잘못된 데이터베이스에 넣지 않기 위해서다.
+  4. 셋 다 없으면 **수집하지 않는다**. 그 서버는 `unmapped`로 상태에 남고(`dbactl log ec2 list --unmapped`), 새로 생기면 하루 한 번 info 알림으로 알린다. env를 짐작해 잘못된 데이터베이스에 넣지 않기 위해서다.
 
-**받은 설정에서 본 그 밖의 것**
-- `retention_in_days: -1`(CloudWatch에 영구 보관). ClickHouse에 들어간 뒤에는 CloudWatch 보관을 줄여도 되지만(비용), 다른 도구(그룹 이름으로 보아 Datadog)가 쓰고 있으면 그쪽과 정한다. 이 설계는 보관 기간을 바꾸지 않는다.
-- `/datadog/ec2`를 Datadog이 구독 필터로 가져가고 있어도 이 설계의 끌어오기(`FilterLogEvents`)와 부딪히지 않는다. 다만 Datadog이 API로 끌어오고 있으면 초당 호출 한도를 나눠 쓴다(LA30).
+**CloudWatch 보관**: 받은 설정은 `retention_in_days: -1`(영구 보관)이다. ClickHouse에 들어간 뒤에는 CloudWatch 보관을 줄여 비용을 줄일 수 있다. 이 설계는 보관 기간을 바꾸지 않는다.
 
 #### 3.5.2 S3 경로 (LA35)
 
@@ -313,7 +309,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 | `s3` | bucket, prefix, region (이름 붙인 `storages`를 쓸 수 있음) | 객체 하나(`.gz`·`.zst`는 풀어서) | 키 정규식 `logs/prod/(?P<host>[^/]+)/mysql_slow/.*` |
 | `cloudwatch` | log group(들) 또는 그룹 접두어, stream 접두어, region | 로그 그룹 조회(7.2) | stream 이름, 또는 그룹 이름 정규식 |
 | `rds` | env, region, 엔진 범위, 경로 규칙(3.4.1: CloudWatch·S3) | RDS API로 인스턴스를 찾아 인스턴스·로그 종류마다 CloudWatch 또는 S3 경로 하나 | 인스턴스 식별자(자동) |
-| `ec2` | region, 배치 규칙(그룹·stream 모양, 기본 A·B·C), `{type}` 별칭 표 | 그룹마다(규칙 B·C는 줄마다 stream 이름으로 서버·종류를 나눔) (3.5.1) | `{host}` → 등록 서버, S3 업로드 키, `log_host_map` |
+| `ec2` | region, 그룹 접두어(`/aws/ec2/instance/`), `{type}` 별칭 표 | 그룹(`{host}/{type}`)마다 (3.5.1) | `{host}` → 등록 서버, S3 업로드 키, `log_host_map` |
 | `upload` | 백업 버킷(기본 `backup.bucket`), region | 서버·종류마다 `backups/<env>/<hostname>/logs/<type>/` (3.5.2) | 키의 `<hostname>`(자동) |
 
 - 형식(`format`): `mysql_error`, `mysql_slow`, `mysql_general`, `mysql_audit`(server_audit·MariaDB·Aurora 변형), `mysql_binlog`, `mongod`, `postgresql`(`log_line_prefix`를 받음, 3.4.2), `mssql_agent`, `mssql_error`, `syslog`(messages), `windows_event_xml`·`windows_event_json`, `json`(필드 이름을 정해 줌), `text`(줄마다 그대로, 시각은 수집 시각). RDS·Aurora 형식은 같은 이름에 `variant: rds`를 붙인다(시각 UTC, 머리 차이).
@@ -583,7 +579,7 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 
 - **controller 서버의 Instance Role**에 더한다(수집 agent가 그 서버에 있음, LA21). **정적 access key는 쓰지 않는다**(DESIGN 3.4). 모든 env의 출처를 읽으므로 env 태그 조건 대신 **읽을 버킷·prefix·로그 그룹을 정책에 나열**한다. 모두 읽기만이다.
   - S3: 백업 버킷은 controller 서버 Role에 이미 읽기가 있다(`backups/*/*/logs/`). 그 밖의 출처 경로에 `s3:GetObject`, `s3:ListBucket`(prefix 조건). 쓰기는 없다.
-  - CloudWatch: `logs:FilterLogEvents`, `logs:DescribeLogStreams`, `logs:DescribeLogGroups`. 대상 그룹은 `/aws/rds/*`, `/aws/ec2/instance/*`, `/datadog/ec2`, 그리고 규칙 C의 hostname 그룹들이다. 규칙 C는 접두어가 없어 서버를 더할 때마다 정책에 그룹을 더하거나, 이 세 동작(읽기만)을 계정의 모든 그룹에 허용해야 한다(LQ25).
+  - CloudWatch: `logs:FilterLogEvents`, `logs:DescribeLogStreams`, `logs:DescribeLogGroups`. `FilterLogEvents`·`DescribeLogStreams`의 대상 그룹은 `/aws/rds/*`, `/aws/ec2/instance/*` 둘뿐이다(LA34, LQ25). `DescribeLogGroups`는 그룹 이름 목록만 주는 동작이라 계정 범위(`log-group:*`)로 준다.
   - EC2 발견(3.5.1): `ec2:DescribeInstances`(태그 읽기만).
   - RDS 발견(3.4): `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:ListTagsForResource`, `rds:DescribeDBParameters`(PostgreSQL 머리, LA29), `rds:DescribeOptionGroups`(MSSQL audit 버킷).
   - DB 서버 쪽: dba-agent가 없는 서버만 그 서버 Role에 `backups/<env>/<hostname>/logs/*`의 `PutObject`를 더한다(3.5.2).
@@ -748,7 +744,7 @@ dbactl log secret set slack.bot_token
   - EC2 PostgreSQL(`%t:%r:%u@%d:[%p]:`), messages(syslog).
   - 여러 줄 건, 잘린 건, 현지 시각 → UTC, 지문.
 - **agent**: 회전(이름 바꾸기·copytruncate·server_audit 번호 회전·binlog 다음 파일), 끝부분 건 완성 시간, 재시작 뒤 위치, ClickHouse 실패 중 위치가 그대로인지, 4xx에서 출처 멈춤, 한도, binlog 해석 중 메모리.
-- **원격**: S3는 SeaweedFS(실습 `dbaagent-lab-s3`)나 MinIO, CloudWatch·RDS·EC2 API는 가짜 서버(HTTP)로 목록·토큰·늦은 이벤트·쪼개진 여러 줄 건·throttling·그룹 접두어·발견(있음·없음·생김·지워짐)·할당량 나눠 쓰기. EC2 배치 규칙 A·B·C와 `{type}` 별칭, `{host}` → env·엔진 순서(등록 서버·S3 키·`log_host_map`·`unmapped`), `upload` 경로 발견과 30일 보존.
+- **원격**: S3는 SeaweedFS(실습 `dbaagent-lab-s3`)나 MinIO, CloudWatch·RDS·EC2 API는 가짜 서버(HTTP)로 목록·토큰·늦은 이벤트·쪼개진 여러 줄 건·throttling·그룹 접두어·발견(있음·없음·생김·지워짐)·할당량 나눠 쓰기. EC2 그룹 규칙 `/aws/ec2/instance/{host}/{type}`과 `{type}` 별칭, `{host}` → env·엔진 순서(등록 서버·S3 키·`log_host_map`·`unmapped`), `upload` 경로 발견과 30일 보존.
 - **ClickHouse**: 시험용 컨테이너(`DBA_TEST_CLICKHOUSE_URL`)로 스키마 적용, 넣기, 중복 합치기(`FINAL`), 권한(ingest·relay 계정의 SELECT 거부).
 - **중계**: 다른 CA·교체된 인증서·지워진 agent 거부, env·host가 다른 줄 거부, 수집 담당이 아닌 원격 출처 줄 거부, ClickHouse 실패 시 agent에 실패를 돌려줌(위치가 그대로인지), 상한을 넘으면 503이고 그동안 Job·웹 API가 정상 응답하는지, `relay`↔`direct` 전환.
 - **보안 점검**: binlog의 DCL·`mysql.*` 쓰기·DROP·트리거 생성, oplog의 `system.users` 쓰기·`dropDatabase`가 `security`로 들어가는지, 비밀번호·해시·`credentials`가 지워지는지, thread_id·`lsid`가 있는지. 네 엔진의 로그인 실패 줄이 `FAILED_CONNECT`로 맞춰지는지, 기준 20·100건·사용자 5개, 30분 반복 막기, 예외·만료.
@@ -773,7 +769,6 @@ dbactl log secret set slack.bot_token
 
 | # | 항목 | 막는 단계 | 답할 사람 | 답이 없으면 |
 |---|---|---|---|---|
-| LQ25 | 규칙 C(그룹 = hostname, 3.5.1)의 CloudWatch 읽기 IAM: 서버를 더할 때마다 그룹을 정책에 더할지, 읽기 세 동작을 계정의 모든 그룹에 허용할지 | L2의 규칙 C만 | DBA팀·보안 담당 | 정책에 그룹을 하나씩 나열(`*` 없음) |
 | LQ26 | MySQL audit에 읽기(`QUERY` 또는 `TABLE`)까지 남길지, 남긴다면 어느 서버에 | L1(audit 수집)과 함께 | DBA팀·보안 담당 | 남기지 않음(`CONNECT,QUERY_DDL,QUERY_DCL`만, 11.2) |
 | LQ17 | Windows dba-agent 시기와 MSSQL 권한(`dba_agent`에 `VIEW SERVER STATE`(XE), `CONTROL SERVER`(audit 파일)) | L6 | DBA팀 | CloudWatch·S3 업로드로만 모음(LA14) |
 
@@ -784,9 +779,45 @@ L0~L5는 막는 항목이 없다.
 - **RDS MSSQL audit (LA31)**: 인스턴스마다 읽기 전용 로그인을 만들고 비밀번호를 vault에 넣는다(`dbactl log secret set rds.mssql.<인스턴스>`, 같은 이름의 로그인을 쓰면 env마다 하나. RDS SQL Server는 IAM 인증이 없음). 최소 권한(`rds_fn_get_audit_file` 실행)과 controller 서버 → 인스턴스 1433 접근을 확인한다. 옵션 그룹의 `RETENTION_TIME`을 켠다(꺼져 있으면 S3로 올라간 파일이 인스턴스에서 지워져 SQL로 읽을 수 없음).
 - **MySQL audit 켜기 (LA40)**: DBA가 모든 MySQL 서버에서 직접 `SET GLOBAL`과 `server_audit.cnf`를 고친다(11.2 순서). RDS·Aurora MySQL은 audit을 켜고 CloudWatch로 내보낸다. 언제 해도 되고, 켠 서버부터 수집된다. 빠진 서버는 `dbactl log status --audit`로 찾는다.
 - **S3 업로드 경로 바꾸기 (LA35)**: 업로드 스크립트를 `backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/`로 바꾸고, dba-agent가 없는 서버 Role에 그 경로의 `PutObject`를 더한다.
-- **CloudWatch agent 설정 (권장, 3.5.1)**: 새로 올리는 서버는 규칙 A(`/aws/ec2/instance/{host}/{type}`)로, `timestamp_format`과 여러 줄 로그의 `multi_line_start_pattern`을 넣는다. Windows ERRORLOG는 변환 파일 대신 `"encoding": "utf-16le"`로 원본을 올린다(그 agent 버전에서 동작 확인 뒤). Security 로그온이 필요하면 `event_name: Security`를 더한다.
+- **CloudWatch 그룹 이름 바꾸기 (LQ25)**: `/aws/ec2/instance/{host}/{type}`이 아닌 그룹으로 올리는 서버(Windows 예: 그룹 `tup1-gamedb-02`)의 CloudWatch agent 설정(`C:\Program Files\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.json`)을 아래처럼 바꾸고 agent를 다시 읽힌다(`amazon-cloudwatch-agent-ctl.ps1 -a fetch-config -m ec2 -c file:<경로> -s`). 그룹 이름의 hostname은 소문자로, dba-agent·S3 경로에 쓰는 이름과 같게 적는다(`{hostname}` 변수는 Windows에서 대문자 컴퓨터 이름이 될 수 있어 쓰지 않는다).
+
+```json
+{
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "<ERRORLOG 경로>\\ERRORLOG",
+            "log_group_name": "/aws/ec2/instance/tup1-gamedb-02/error",
+            "log_stream_name": "{instance_id}",
+            "encoding": "utf-16le",
+            "multi_line_start_pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}",
+            "timestamp_format": "%Y-%m-%d %H:%M:%S"
+          }
+        ]
+      },
+      "windows_events": {
+        "collect_list": [
+          {
+            "event_name": "System",
+            "event_levels": ["WARNING", "ERROR", "CRITICAL"],
+            "event_format": "xml",
+            "log_group_name": "/aws/ec2/instance/tup1-gamedb-02/system",
+            "log_stream_name": "{instance_id}"
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+  - `encoding: utf-16le`로 원본을 바로 올리면 변환 파일(`ERRORLOG-utf8.log`)과 변환 스크립트가 필요 없다. 그 agent 버전에서 한글이 깨지지 않는지 먼저 한 대에서 확인한다. 안 되면 지금처럼 변환 파일을 올리되 그룹 이름만 바꾼다.
+  - 옛 그룹(`tup1-gamedb-02`)을 Datadog 등 다른 도구가 읽고 있으면 그쪽 설정도 새 그룹으로 바꾼다.
+- **CloudWatch agent 설정 (권장, 3.5.1)**: 새로 올리는 서버도 같은 그룹 규칙으로, `timestamp_format`과 여러 줄 로그의 `multi_line_start_pattern`을 넣는다. Security 로그온이 필요하면 `event_name: Security`를 더한다.
 - **env·엔진 지정**: S3 업로드가 없는 EC2 서버는 `dbactl log ec2 map`으로 env·엔진을 정해 준다(EC2에 `env` 태그가 없음).
-- **IAM (7.4)**: controller 서버 Role에 CloudWatch·RDS·EC2 읽기를 더한다(LQ25에 따라 범위).
+- **IAM (7.4)**: controller 서버 Role에 CloudWatch(접두어 둘)·RDS·EC2 읽기를 더한다.
 - **Slack (LA37)**: bot에 `chat:write` 권한을 주고 알림 채널에 초대한다. token은 L5 때 `dbactl log secret set slack.bot_token`으로 넣는다.
 
 ### 15.3 정한 것 (2026-12-23)
@@ -794,7 +825,7 @@ L0~L5는 막는 항목이 없다.
 | # | 답 | 반영 |
 |---|---|---|
 | LQ1a | RDS는 MySQL·PostgreSQL·MSSQL, Aurora는 MySQL·PostgreSQL. 로그 내보내기는 엔진·서버마다 선택이고, 경로 규칙으로 찾아 없으면 수집 안 함 | LA18, 3.4 |
-| LQ1b | EC2 업로드: CloudWatch는 CloudWatch agent·배치 규칙 A·B·C·`{type}` 별칭(`{host}`는 hostname, `timestamp_format` 없음, 여러 줄은 slow만), S3는 백업과 같은 배치로 지금 바꿈, EC2에 env 태그 없음, ERRORLOG 원본 UTF-16LE(BOM), PostgreSQL 머리 `%t:%r:%u@%d:[%p]:` | LA34, LA35, 3.5 |
+| LQ1b | EC2 업로드: CloudWatch는 CloudWatch agent·그룹 `/aws/ec2/instance/{host}/{type}` 하나·`{type}` 별칭(`{host}`는 hostname, `timestamp_format` 없음, 여러 줄은 slow만), S3는 백업과 같은 배치로 지금 바꿈, EC2에 env 태그 없음, ERRORLOG 원본 UTF-16LE(BOM), PostgreSQL 머리 `%t:%r:%u@%d:[%p]:` | LA34, LA35, 3.5 |
 | LQ2 | 수집 agent는 controller 서버의 dba-agent 하나(env prod), ClickHouse에 직접 넣음, systemd 자원 제한 없음 | LA21, LA33, 7.3 |
 | LQ3 | ClickHouse는 DBA팀이 운영, 최신 버전, DB 서버·controller에서 접속 가능 | LA10, 6.1 |
 | LQ4 | 보존은 제안대로 | LA16, 6.2 |
@@ -818,6 +849,7 @@ L0~L5는 막는 항목이 없다.
 | LQ23 | RDS MSSQL audit은 SQL로 읽음 | LA31 |
 | LQ24 | Vector는 지금 쓰지 않음 | LA32 |
 | LQ27 | 보안 점검: binlog·oplog 보안 사건 건별 저장, MySQL audit 켜기, MongoDB 한계 받아들이기, 로그인 실패 급증 알림(기준 제안대로) | LA39~LA42, 11장 |
+| LQ25 | EC2 CloudWatch는 `/aws/ec2/instance/{host}/{type}`만 씀. 다른 그룹 이름(hostname 그룹 등)은 CloudWatch agent 설정을 바꿈. IAM은 접두어 둘(`/aws/rds/*`, `/aws/ec2/instance/*`)만 | LA34, 3.5.1, 7.4, 15.2 |
 | (보내는 곳) | DB 서버 agent는 controller 프로세스 안의 중계(기본), 수집 agent는 ClickHouse 직접. env마다 바꿀 수 있음 | LA4, LA33, 5.5 |
 
 ### 15.4 근거: env 격리 수준 (LQ9 → B, LA19)

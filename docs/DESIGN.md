@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.56 (2026-12-23)
+- 상태: 초안 v0.5.58 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.58 | **로그 분석 설계 v0.18**([log-analysis.md](log-analysis.md) LA34, 3.5.1). EC2 CloudWatch 그룹 규칙은 `/aws/ec2/instance/{host}/{type}` 하나만 쓴다. 공용 그룹 `/datadog/ec2`(규칙 B)는 해당 없어 지우고, 그룹 이름이 hostname인 서버(규칙 C)는 설정을 바꾼다. 수집 IAM 접두어는 `/aws/rds/*`·`/aws/ec2/instance/*` 둘 |
+| v0.5.57 | **로그 분석 설계 v0.17**([log-analysis.md](log-analysis.md) 3.5.1, 15.2). 그룹 이름이 hostname인 EC2 서버(규칙 C)는 CloudWatch agent 설정을 규칙 A `/aws/ec2/instance/<hostname>/<type>`으로 바꾼다(LQ25). 수집 IAM은 `/aws/rds/*`·`/aws/ec2/instance/*`·`/datadog/ec2` 접두어 셋만. Windows 설정 예(ERRORLOG `encoding: utf-16le`, System 이벤트 XML) |
 | v0.5.56 | **로그 분석 설계 v0.16**([log-analysis.md](log-analysis.md) 11.2). MySQL audit은 DBA가 서버마다 직접 켠다(`SET GLOBAL` + `server_audit.cnf`, `SET PERSIST`는 쓰지 않음). 서버 수정에는 설정 값 변경이 없고 `config_apply`는 로드맵 2차라서다. agent가 `server_audit%` 값을 읽어 꺼진 서버를 `audit_off`·`audit_partial`로 알리고 `dbactl log status --audit`로 보여 준다 |
 | v0.5.55 | **로그 분석 설계 v0.15: 보안 점검**([log-analysis.md](log-analysis.md) 11장, LA39~LA42). binlog·oplog의 보안 사건(DCL, 시스템 표 쓰기, DROP·TRUNCATE, 트리거·루틴, MongoDB 계정·역할, dropDatabase)을 원문·연결 번호와 함께 건마다 `change_events.kind=security`로 넣고 비밀번호·해시는 지움. MySQL audit을 `CONNECT,QUERY_DDL,QUERY_DCL`로 켬(읽기는 LQ26). MongoDB Community는 audit이 없어 읽기를 볼 수 없음을 받아들임. MySQL·MongoDB·PostgreSQL·MSSQL 로그인 실패를 `FAILED_CONNECT`로 맞추고 controller가 1분마다 세어 서버당 5분 20건 warning·100건 critical, 한 주소의 사용자 5개 이상 warning(예외 `log_auth_exceptions`). 장 번호 11~14를 12~15로 |
 | v0.5.54 | **로그 분석 설계 v0.14 정리**([log-analysis.md](log-analysis.md)). 내용은 바꾸지 않고 지금 결정에 맞춰 앞뒤를 맞춤: 판별 메모를 DESIGN 변경 이력으로 넘김, 결정 표 번호 순서, "aws cli 업로드"를 CloudWatch agent·백업 버킷 업로드로, 계획·`direct` 넣기의 env 규칙(수집 agent는 줄의 env), IAM을 controller 서버 Role 한 곳으로, 알림·API·dbactl·시험에 EC2 매핑·수집 agent 지정을 더함, 14장을 남은 것·L2 전에 할 일·정한 것·근거로 다시 묶음 |
