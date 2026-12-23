@@ -150,7 +150,7 @@
     ['/backups', 'DB백업 · PITR', 'DB복구 가능 구간 막대, 시점 고르기'],
     ['/config?engine=mysql&host=db-prod-01&view=diff', '파일백업', 'my.cnf 파일 diff'],
     ['/policies', '백업정책', '백업정책, 예약과 실행 기록'],
-    ['/audit', '감사 로그', '누가 무엇을 했는지']
+    ['/audit', '감사로그', '누가 무엇을 했는지']
   ];
   document.addEventListener('DOMContentLoaded', function () {
     var wrap = document.createElement('div');

@@ -127,7 +127,7 @@ func TestAlertLog(t *testing.T) {
 	if strings.Contains(body, "secret prod lines") {
 		t.Fatal("the web page shows the prompt")
 	}
-	for _, s := range []string{`href="/alerts"`, "알림 이력", "backup failed on db-prod-01", "보냄", "2회", "실패", "slack: 404", "보내는 중", "전역"} {
+	for _, s := range []string{`href="/alerts"`, "얼럿로그", "backup failed on db-prod-01", "보냄", "2회", "실패", "slack: 404", "보내는 중", "전역"} {
 		if !strings.Contains(body, s) {
 			t.Fatalf("/alerts: no %q", s)
 		}

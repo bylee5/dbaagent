@@ -1,4 +1,4 @@
-{{define "title"}}진단{{end}}
+{{define "title"}}서버진단{{end}}
 {{define "content"}}{{with .Data}}
 <div class="split">
   <aside class="facets" aria-label="필터">
@@ -30,7 +30,7 @@
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row with-tabs">
-      <h1>진단</h1>
+      <h1>서버진단</h1>
       <nav class="seg" aria-label="진단 보기"><a href="/diag{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if ne .Tab "policy"}} primary{{end}}"{{if ne .Tab "policy"}} aria-current="page"{{end}}>수집 목록</a><a href="/diag?tab=policy{{if .Host}}&host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>
       <span class="muted small">트리거가 넘으면 agent가 상태를 몇십 초 모아 묶음으로 보냅니다 (RainGauge)</span>
     </div>

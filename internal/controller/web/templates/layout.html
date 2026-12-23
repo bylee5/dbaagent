@@ -12,9 +12,10 @@
   <header class="top">
     <a class="brand" href="/">{{template "logo"}}dba-agent</a>
     <nav aria-label="주 메뉴" class="nav">
-      {{range .Nav}}<a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      {{range .Nav}}{{if not .Right}}<a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}{{end}}
     </nav>
     <div class="top-right">
+      {{range .Nav}}{{if .Right}}<nav aria-label="보조 메뉴" class="nav"><a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a></nav>{{end}}{{end}}
       {{if .Running}}<a class="pill" href="/jobs?state=RUNNING"><span class="dot"></span>실행 중 {{.Running}}</a>{{end}}
       {{template "theme"}}
       <span class="muted small">{{.User}} · {{.RoleSummary}}</span>

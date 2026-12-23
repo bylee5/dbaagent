@@ -10,6 +10,7 @@ import (
 type navItem struct {
 	Href, Label string
 	Active      bool
+	Right       bool // shown at the right end of the top bar, apart from the main menu
 }
 
 var webNav = []navItem{
@@ -20,10 +21,10 @@ var webNav = []navItem{
 	{Href: "/storage", Label: "스토리지"},
 	{Href: "/config", Label: "파일백업"},
 	{Href: "/policies", Label: "백업정책"},
-	{Href: "/diag", Label: "진단"},
-	{Href: "/logs", Label: "로그"},
-	{Href: "/alerts", Label: "알림 이력"},
-	{Href: "/audit", Label: "감사 로그"},
+	{Href: "/diag", Label: "서버진단"},
+	{Href: "/logs", Label: "로그분석"},
+	{Href: "/alerts", Label: "얼럿로그"},
+	{Href: "/audit", Label: "감사로그", Right: true},
 }
 
 // appPage is the data every app page gets; Data holds the page's own.

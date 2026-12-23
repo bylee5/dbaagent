@@ -1,4 +1,4 @@
-{{define "title"}}알림 이력{{end}}
+{{define "title"}}얼럿로그{{end}}
 {{define "content"}}{{with .Data}}
 <div class="split">
   <aside class="facets" aria-label="필터">
@@ -30,7 +30,7 @@
   </aside>
   <main class="main">
     <div class="head-row">
-      <h1>알림 이력</h1>
+      <h1>얼럿로그</h1>
       <span class="head-actions"><span class="muted small">controller가 Slack으로 보낸 알림 · {{.KeepDays}}일 보관</span></span>
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
