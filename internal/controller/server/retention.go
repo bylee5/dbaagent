@@ -109,6 +109,11 @@ func (s *Server) runRetention(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		if n, err := s.store.PurgeAlerts(ctx, s.now().Add(-api.AlertKeepDays*24*time.Hour)); err != nil {
+			s.log.Error("alert log retention", "err", err)
+		} else if n > 0 {
+			s.log.Info("alert log retention", "deleted", n)
+		}
 		if ds, err := s.DiagRetention(ctx); err != nil {
 			s.log.Error("diag retention", "err", err)
 		} else if n := ds.Bundles + ds.Records; n > 0 {

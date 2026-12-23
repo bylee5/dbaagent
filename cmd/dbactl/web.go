@@ -167,6 +167,60 @@ func auditCmd() *cobra.Command {
 	return c
 }
 
+func alertCmd() *cobra.Command {
+	c := &cobra.Command{Use: "alert", Short: "Read the alert log: what the controller sent to Slack and how it went (DESIGN 9.6)"}
+	var q opclient.AlertQuery
+	var since, until string
+	list := &cobra.Command{
+		Use:     "list",
+		Short:   "List alerts, newest first",
+		Example: "  dbactl alert list --since -24h\n  dbactl alert list --status failed\n  dbactl alert list --env prod --q db-prod-01",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var err error
+			if q.Since, err = pastTime(since); err != nil {
+				return err
+			}
+			if q.Until, err = pastTime(until); err != nil {
+				return err
+			}
+			as, err := cl().ListAlerts(cmd.Context(), q)
+			if err != nil || asJSON {
+				return jsonOr(as, err)
+			}
+			w := table()
+			fmt.Fprintln(w, "ID	TIME	ENV	SEVERITY	STATUS	CHANNEL	TRIES	TEXT")
+			for _, a := range as {
+				env := string(a.Env)
+				if env == "" {
+					env = "global"
+				}
+				status := a.Status
+				if a.Error != "" {
+					status += " (" + a.Error + ")"
+				}
+				text := strings.ReplaceAll(a.Text, "\n", " ")
+				if r := []rune(text); len(r) > 100 {
+					text = string(r[:97]) + "..."
+				}
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", a.ID, a.At.Local().Format("2006-01-02 15:04:05"), env, a.Severity,
+					status, orElse(a.Channel, "-"), a.Attempts, text)
+			}
+			return w.Flush()
+		},
+	}
+	f := list.Flags()
+	f.StringVar(&q.Env, "env", "", "prod, stg, dev or global")
+	f.StringVar(&q.Severity, "severity", "", "info, warning or critical")
+	f.StringVar(&q.Status, "status", "", "queued, sent, failed, dropped, no_channel or off")
+	f.StringVar(&q.Text, "q", "", "text contains (case ignored)")
+	f.StringVar(&since, "since", "", "RFC 3339 time or -duration (-24h)")
+	f.StringVar(&until, "until", "", "RFC 3339 time or -duration")
+	f.Int64Var(&q.Before, "before", 0, "only alerts older than this ID (paging)")
+	f.IntVar(&q.Limit, "limit", 100, "at most this many (max 500)")
+	c.AddCommand(list)
+	return c
+}
+
 // pastTime parses RFC 3339 or "-24h" (that long ago).
 func pastTime(s string) (time.Time, error) {
 	if s == "" {

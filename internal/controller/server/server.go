@@ -54,15 +54,48 @@ type Server struct {
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
 func (s *Server) SetPrometheusToken(t string) { s.promToken = t }
 
-// SetNotifier sends controller events to n (Slack). The default discards them.
-func (s *Server) SetNotifier(n notify.Notifier) { s.alerts = n }
+// SetNotifier sends controller events to n (Slack). The default discards them. A notifier that
+// reports its deliveries (notify.Slack) has them recorded in the alert log.
+func (s *Server) SetNotifier(n notify.Notifier) {
+	s.alerts = n
+	if r, ok := n.(interface{ SetOnResult(func(notify.Result)) }); ok {
+		r.SetOnResult(s.alertResult)
+	}
+}
 
 // alert sends an event; failures and offline agents are critical in prod.
 func (s *Server) alert(env api.Env, sev notify.Severity, format string, args ...any) {
 	if env == api.EnvProd && sev == notify.Warning {
 		sev = notify.Critical
 	}
-	s.alerts.Notify(notify.Event{Env: env, Severity: sev, Text: fmt.Sprintf(format, args...)})
+	s.sendAlert(notify.Event{Env: env, Severity: sev, Text: fmt.Sprintf(format, args...)})
+}
+
+// sendAlert records e in the alert log (DESIGN 9.6) and hands it to the notifier. A record
+// that cannot be written is logged; the event is sent anyway.
+func (s *Server) sendAlert(e notify.Event) {
+	rec := api.AlertRecord{At: s.now(), Env: e.Env, Severity: string(e.Severity), Text: e.Text, Status: notify.StatusQueued}
+	if _, off := s.alerts.(notify.Nop); off {
+		rec.Status = notify.StatusOff
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	id, err := s.store.AddAlert(ctx, rec)
+	cancel()
+	if err != nil {
+		s.log.Warn("alert log: not recorded", "err", err, "env", e.Env, "text", e.Text)
+	} else {
+		e.ID = id
+	}
+	s.alerts.Notify(e)
+}
+
+// alertResult records how a notification's delivery ended.
+func (s *Server) alertResult(r notify.Result) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := s.store.FinishAlert(ctx, r.ID, r.Status, r.Channel, r.Attempts, r.Err, r.At); err != nil {
+		s.log.Warn("alert log: result not recorded", "id", r.ID, "status", r.Status, "err", err)
+	}
 }
 
 // New builds a Server. It seeds admin roles from cfg.Admins.

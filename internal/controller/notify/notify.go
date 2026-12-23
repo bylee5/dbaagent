@@ -31,11 +31,34 @@ const (
 	Critical Severity = "critical"
 )
 
-// Event is one notification. Env "" goes to the default channel.
+// Event is one notification. Env "" goes to the default channel. ID is the alert log row
+// (0: not recorded); the result of its delivery is reported with it.
 type Event struct {
+	ID       int64
 	Env      api.Env
 	Severity Severity
 	Text     string
+}
+
+// Delivery results of an event (the alert log's status, DESIGN 9.6).
+const (
+	StatusQueued    = "queued"     // waiting to be sent
+	StatusSent      = "sent"       // Slack accepted it
+	StatusFailed    = "failed"     // every attempt failed
+	StatusDropped   = "dropped"    // the queue was full
+	StatusNoChannel = "no_channel" // no webhook for the env and no default
+	StatusOff       = "off"        // Slack is not configured: recorded only
+)
+
+// Result is how the delivery of an event ended. Channel is the webhook's key (prod, default…),
+// never its URL.
+type Result struct {
+	ID       int64
+	Status   string
+	Channel  string
+	Attempts int
+	Err      string
+	At       time.Time
 }
 
 // Notifier delivers events. Notify must not block.
@@ -93,6 +116,17 @@ type Slack struct {
 	Retries     int
 	dropped     atomic.Int64
 	done        chan struct{}
+	onResult    atomic.Pointer[func(Result)]
+}
+
+// SetOnResult reports how each event's delivery ended (the controller records it).
+func (s *Slack) SetOnResult(f func(Result)) { s.onResult.Store(&f) }
+
+func (s *Slack) report(r Result) {
+	if f := s.onResult.Load(); f != nil && r.ID != 0 {
+		r.At = time.Now()
+		(*f)(r)
+	}
 }
 
 // NewSlack creates the notifier; call Run to start delivery.
@@ -114,6 +148,7 @@ func (s *Slack) Notify(e Event) {
 		if n := s.dropped.Add(1); n == 1 || n%100 == 0 {
 			s.log.Warn("slack queue full; notifications dropped", "dropped", n)
 		}
+		s.report(Result{ID: e.ID, Status: StatusDropped, Err: "queue full"})
 	}
 }
 
@@ -130,9 +165,18 @@ func (s *Slack) Run(ctx context.Context) {
 			}
 		}
 		last = time.Now()
-		if err := s.post(c, e); err != nil {
+		ch, attempts, err := s.post(c, e)
+		r := Result{ID: e.ID, Status: StatusSent, Channel: ch, Attempts: attempts}
+		switch {
+		case err != nil:
+			r.Status, r.Err = StatusFailed, err.Error()
 			s.log.Error("slack notification failed", "env", e.Env, "err", err, "text", e.Text)
+		case ch == "":
+			r.Status = StatusNoChannel
+		default:
+			s.log.Info("slack notification sent", "env", e.Env, "severity", e.Severity, "channel", ch, "id", e.ID)
 		}
+		s.report(r)
 	}
 	for {
 		select {
@@ -160,11 +204,15 @@ func (s *Slack) Run(ctx context.Context) {
 // Done is closed when Run has returned.
 func (s *Slack) Done() <-chan struct{} { return s.done }
 
-func (s *Slack) hook(env api.Env) string {
+// hook is the webhook of env and its key ("" none).
+func (s *Slack) hook(env api.Env) (key, u string) {
 	if u, ok := s.hooks[string(env)]; ok && env != "" {
-		return u
+		return string(env), u
 	}
-	return s.hooks["default"]
+	if u, ok := s.hooks["default"]; ok {
+		return "default", u
+	}
+	return "", ""
 }
 
 var icons = map[Severity]string{Info: ":information_source:", Warning: ":warning:", Critical: ":red_circle:"}
@@ -178,25 +226,26 @@ func Format(e Event) string {
 	return fmt.Sprintf("%s [%s] %s", icons[e.Severity], env, e.Text)
 }
 
-func (s *Slack) post(ctx context.Context, e Event) error {
-	u := s.hook(e.Env)
+// post sends e: the channel key it went to ("" none) and the attempts made.
+func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int, err error) {
+	key, u := s.hook(e.Env)
 	if u == "" {
-		return nil // no channel for this env and no default
+		return "", 0, nil // no channel for this env and no default
 	}
 	body, _ := json.Marshal(map[string]string{"text": Format(e)})
-	var err error
 	for attempt := 0; attempt <= s.Retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			case <-ctx.Done():
-				return ctx.Err()
+				return key, attempts, ctx.Err()
 			}
 		}
+		attempts++
 		var req *http.Request
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 		if err != nil {
-			return err
+			return key, attempts, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		var resp *http.Response
@@ -207,12 +256,12 @@ func (s *Slack) post(ctx context.Context, e Event) error {
 		}
 		resp.Body.Close()
 		if resp.StatusCode/100 == 2 {
-			return nil
+			return key, attempts, nil
 		}
 		err = fmt.Errorf("slack answered %d", resp.StatusCode)
 		if resp.StatusCode/100 == 4 && resp.StatusCode != http.StatusTooManyRequests {
-			return err // bad webhook or payload: retrying will not help
+			return key, attempts, err // bad webhook or payload: retrying will not help
 		}
 	}
-	return err
+	return key, attempts, err
 }

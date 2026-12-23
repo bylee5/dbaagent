@@ -103,6 +103,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("GET /v1/diag/policies/{host}", s.handleGetDiagPolicy)
 	mux.HandleFunc("PUT /v1/diag/policies/{host}", s.handlePutDiagPolicy)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
+	mux.HandleFunc("GET /v1/alerts", s.handleListAlerts)
 	mux.HandleFunc("GET /v1/web/users", s.handleListWebUsers)
 	mux.HandleFunc("POST /v1/web/users", s.handleCreateWebUser)
 	mux.HandleFunc("POST /v1/web/users/{user}/reset", s.handleResetWebUser)

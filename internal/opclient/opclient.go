@@ -474,6 +474,42 @@ func (c *Client) ListAudit(ctx context.Context, q AuditQuery) ([]api.AuditEntry,
 	return out, c.do(ctx, http.MethodGet, "/v1/audit?"+v.Encode(), nil, &out)
 }
 
+// AlertQuery narrows ListAlerts. Env is prod, stg, dev or global.
+type AlertQuery struct {
+	Env, Severity, Status, Text string
+	Since, Until                time.Time
+	Before                      int64
+	Limit                       int
+}
+
+// ListAlerts reads the alert log, newest first (DESIGN 9.6).
+func (c *Client) ListAlerts(ctx context.Context, q AlertQuery) ([]api.AlertRecord, error) {
+	v := url.Values{}
+	set := func(k, s string) {
+		if s != "" {
+			v.Set(k, s)
+		}
+	}
+	set("env", q.Env)
+	set("severity", q.Severity)
+	set("status", q.Status)
+	set("q", q.Text)
+	if !q.Since.IsZero() {
+		v.Set("since", q.Since.Format(time.RFC3339))
+	}
+	if !q.Until.IsZero() {
+		v.Set("until", q.Until.Format(time.RFC3339))
+	}
+	if q.Before > 0 {
+		v.Set("before", strconv.FormatInt(q.Before, 10))
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	var out []api.AlertRecord
+	return out, c.do(ctx, http.MethodGet, "/v1/alerts?"+v.Encode(), nil, &out)
+}
+
 // PlanChange plans a server change without creating it (docs/server-edit.md 5).
 func (c *Client) PlanChange(ctx context.Context, req api.ChangeRequest) (api.ChangePlan, error) {
 	var out api.ChangePlan

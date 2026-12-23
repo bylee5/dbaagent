@@ -40,7 +40,7 @@ func TestDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 	seeds := []string{"/servers", "/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job",
-		"/servers?group=env", "/jobs", "/backups", "/audit", "/policies", "/policies?tab=schedules&new_schedule=1", "/policies?tab=file",
+		"/servers?group=env", "/jobs", "/backups", "/alerts", "/audit", "/policies", "/policies?tab=schedules&new_schedule=1", "/policies?tab=file",
 		"/config?host=db-prod-01&engine=mysql", "/config?host=db-prod-01&engine=mysql&view=diff"}
 	seeds = append(seeds, "/backups/new", "/backups/new?host=db-prod-01", "/restore", "/storage",
 		"/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1",

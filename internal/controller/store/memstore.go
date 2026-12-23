@@ -34,8 +34,9 @@ type Mem struct {
 	usage    []api.StorageUsage
 	webU     map[string]*WebUser
 	webS     map[string]WebSession
-	cf       *memConf // conf backup (memconf.go)
-	dg       *memDiag // diagnostic capture (memdiag.go)
+	cf       *memConf          // conf backup (memconf.go)
+	dg       *memDiag          // diagnostic capture (memdiag.go)
+	alerts   []api.AlertRecord // the alert log (memalerts.go)
 }
 
 // NewMem returns an empty in-memory store.

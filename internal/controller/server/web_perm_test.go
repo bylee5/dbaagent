@@ -98,6 +98,7 @@ func TestWebPermissionTable(t *testing.T) {
 		{"diag policy put prod", "PUT", "/v1/diag/policies/db-prod?engine=mysql", `{"enabled":false,"interval_sec":1,"run_time_sec":30,"cooldown_sec":300,"max_per_hour":4,"keep_days":14,"notify":"info","triggers":[]}`, 0},
 		{"diag_capture job dev", "POST", "/v1/jobs", `{"hostname":"db-dev","type":"diag_capture","params":{"engine":"mysql"}}`, http.StatusForbidden}, // the web uses /v1/diag/captures
 		{"audit", "GET", "/v1/audit", "", 0},
+		{"alerts", "GET", "/v1/alerts", "", 0},
 		{"secrets", "GET", "/v1/secrets", "", notOnWeb},
 		{"roles", "PUT", "/v1/roles", `{"user":"x","env":"dev","role":"admin"}`, notOnWeb},
 		{"tokens", "POST", "/v1/tokens", `{"hostname":"h","env":"dev"}`, notOnWeb},

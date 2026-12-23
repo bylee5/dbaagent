@@ -13,6 +13,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	ctrlcfg "github.com/bylee5/dbaagent/internal/controller/config"
 	"github.com/bylee5/dbaagent/internal/controller/notify"
+	"github.com/bylee5/dbaagent/internal/opclient"
 )
 
 // recorder is the controller's notifier in tests.
@@ -93,6 +94,11 @@ func TestAlerts(t *testing.T) {
 		ev := e.alerts.wait(t, "failed on db-al1")
 		if ev.Env != api.EnvProd || ev.Severity != notify.Critical {
 			t.Fatalf("prod failure must be critical in the prod channel: %+v", ev)
+		}
+		// the alert log has the same alert (DESIGN 9.6)
+		as, err := e.op.ListAlerts(e.ctx, opclient.AlertQuery{Env: "prod", Text: "failed on db-al1"})
+		if err != nil || len(as) != 1 || as[0].ID != ev.ID || as[0].Severity != string(notify.Critical) || as[0].Status != notify.StatusQueued {
+			t.Fatalf("alert log: %+v %v", as, err)
 		}
 	})
 

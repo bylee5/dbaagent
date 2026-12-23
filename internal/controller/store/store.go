@@ -139,6 +139,7 @@ type Store interface {
 	ChangeStore
 	ConfStore
 	DiagStore
+	AlertStore
 
 	CreateSchedule(ctx context.Context, sc api.Schedule) error // ErrConflict on a taken name
 	// GetSchedule finds a schedule by ID or by name.

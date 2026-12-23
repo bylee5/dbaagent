@@ -1,0 +1,59 @@
+{{define "title"}}알림 이력{{end}}
+{{define "content"}}{{with .Data}}
+<div class="split">
+  <aside class="facets" aria-label="필터">
+    <form method="get" action="/alerts" class="filter-form">
+      <label class="field"><span class="fh">env</span><select class="input sm-input" name="env">
+        <option value=""{{if eq .Env ""}} selected{{end}}>전체</option>
+        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option>
+        <option value="global"{{if eq .Env "global"}} selected{{end}}>전역</option></select></label>
+      <label class="field"><span class="fh">등급</span><select class="input sm-input" name="severity">
+        <option value=""{{if eq .Severity ""}} selected{{end}}>전체</option>
+        <option{{if eq .Severity "critical"}} selected{{end}}>critical</option><option{{if eq .Severity "warning"}} selected{{end}}>warning</option><option{{if eq .Severity "info"}} selected{{end}}>info</option></select></label>
+      <label class="field"><span class="fh">결과</span><select class="input sm-input" name="status">
+        <option value=""{{if eq .Status ""}} selected{{end}}>전체</option>
+        <option value="sent"{{if eq .Status "sent"}} selected{{end}}>보냄</option>
+        <option value="failed"{{if eq .Status "failed"}} selected{{end}}>실패</option>
+        <option value="dropped"{{if eq .Status "dropped"}} selected{{end}}>버림(큐 참)</option>
+        <option value="no_channel"{{if eq .Status "no_channel"}} selected{{end}}>채널 없음</option>
+        <option value="off"{{if eq .Status "off"}} selected{{end}}>기록만(Slack 꺼짐)</option>
+        <option value="queued"{{if eq .Status "queued"}} selected{{end}}>보내는 중</option></select></label>
+      <label class="field"><span class="fh">내용</span><input class="input sm-input" name="q" value="{{.Q}}" maxlength="200" placeholder="db-prod-01, failed"></label>
+      <label class="field"><span class="fh">기간</span><select class="input sm-input" name="period">
+        <option value=""{{if eq .Period ""}} selected{{end}}>전체</option>
+        <option value="24h"{{if eq .Period "24h"}} selected{{end}}>최근 24시간</option>
+        <option value="7d"{{if eq .Period "7d"}} selected{{end}}>최근 7일</option>
+        <option value="30d"{{if eq .Period "30d"}} selected{{end}}>최근 30일</option></select></label>
+      <button class="btn primary">찾기</button>
+      <p class="small"><a href="/alerts">필터 지우기</a></p>
+    </form>
+  </aside>
+  <main class="main">
+    <div class="head-row">
+      <h1>알림 이력</h1>
+      <span class="head-actions"><span class="muted small">controller가 Slack으로 보낸 알림 · {{.KeepDays}}일 보관</span></span>
+    </div>
+    {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+    <div class="table-card scroll">
+      <table class="t alerts">
+        <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">env</th><th scope="col">등급</th><th scope="col">결과</th><th scope="col">채널</th><th scope="col" class="w-content">내용</th></tr></thead>
+        <tbody>
+        {{range .Rows}}
+          <tr>
+            <th scope="row" class="nowrap"><span title="{{utc .At}}">{{kst .At}}</span></th>
+            <td>{{if .Env}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{else}}<span class="muted">전역</span>{{end}}</td>
+            <td><span class="chip {{.SevClass}}">{{.Severity}}</span></td>
+            <td class="nowrap"><span class="chip {{.StatusClass}}">{{.StatusText}}</span>{{if gt .Attempts 1}} <span class="muted small">{{.Attempts}}회</span>{{end}}{{if .Error}}<div class="small err">{{.Error}}</div>{{end}}</td>
+            <td class="mono">{{if .Channel}}{{.Channel}}{{else}}—{{end}}</td>
+            <td><div class="pre-wrap">{{.Text}}</div></td>
+          </tr>
+        {{else}}
+          <tr><td colspan="6" class="empty">조건에 맞는 알림이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <div class="pager"><span class="muted small">Prometheus(Alertmanager) 알림은 여기에 없습니다. 모니터링 서버의 Alertmanager에서 봅니다.</span>{{if .NextURL}}<a href="{{.NextURL}}">이전 기록 →</a>{{end}}</div>
+  </main>
+</div>
+{{end}}{{end}}

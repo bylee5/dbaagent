@@ -71,7 +71,8 @@ func (b *browser) do(acts ...chromedp.Action[chromedp.Void]) {
 func (b *browser) until(what, js string) {
 	b.t.Helper()
 	for i := 0; i < 200; i++ {
-		if b.eval(`(`+js+`) ? 'y' : ''`) == "y" {
+		// a page that is loading has no body yet: an exception means "not yet"
+		if b.eval(`(() => { try { return (`+js+`) ? 'y' : '' } catch (e) { return '' } })()`) == "y" {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

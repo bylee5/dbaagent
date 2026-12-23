@@ -71,6 +71,7 @@ func TestScreenshots(t *testing.T) {
 		{"backups", "/backups", "DB백업"},
 		{"config", "/config?host=db-prod-01&engine=mysql", "파일백업 · 옵션별"},
 		{"config-diff", "/config?host=db-prod-01&engine=mysql&view=diff", "파일백업 · 파일 diff"},
+		{"alerts", "/alerts", "알림 이력"},
 		{"audit", "/audit", "감사 로그"},
 		{"policies", "/policies", "백업정책"},
 		{"policy-edit", "/policies?edit=prod//mysql", "백업정책 · 정책 수정"},

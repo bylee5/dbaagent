@@ -95,3 +95,66 @@ func TestLoadWebhooks(t *testing.T) {
 		}
 	}
 }
+
+// TestSlackResults: every recorded event reports how its delivery ended, with the channel key
+// and attempts, never the webhook URL.
+func TestSlackResults(t *testing.T) {
+	k := &sink{got: map[string][]string{}}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" {
+			w.WriteHeader(404)
+			return
+		}
+		k.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	sl := NewSlack(Webhooks{"prod": srv.URL + "/prod", "stg": srv.URL + "/bad"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sl.Client = srv.Client()
+	sl.MinInterval = 0
+	k.fails.Store(1)
+	var mu sync.Mutex
+	got := map[int64]Result{}
+	sl.SetOnResult(func(r Result) { mu.Lock(); got[r.ID] = r; mu.Unlock() })
+	ctx, cancel := context.WithCancel(context.Background())
+	go sl.Run(ctx)
+	sl.Notify(Event{ID: 1, Env: api.EnvProd, Severity: Critical, Text: "a"}) // 500 then ok
+	sl.Notify(Event{ID: 2, Env: api.EnvStg, Severity: Warning, Text: "b"})   // 404: no retry
+	sl.Notify(Event{ID: 3, Env: api.EnvDev, Severity: Warning, Text: "c"})   // no dev, no default
+	sl.Notify(Event{Env: api.EnvProd, Severity: Info, Text: "not recorded"})
+	cancel()
+	<-sl.Done()
+	mu.Lock()
+	defer mu.Unlock()
+	if r := got[1]; r.Status != StatusSent || r.Channel != "prod" || r.Attempts != 2 || r.At.IsZero() {
+		t.Errorf("sent %+v", r)
+	}
+	if r := got[2]; r.Status != StatusFailed || r.Channel != "stg" || r.Attempts != 1 || r.Err != "slack answered 404" {
+		t.Errorf("failed %+v", r)
+	}
+	if r := got[3]; r.Status != StatusNoChannel || r.Channel != "" || r.Attempts != 0 {
+		t.Errorf("no channel %+v", r)
+	}
+	if len(got) != 3 {
+		t.Errorf("results %+v", got)
+	}
+	for _, r := range got {
+		if strings.Contains(r.Err, srv.URL) {
+			t.Errorf("webhook URL in %+v", r)
+		}
+	}
+
+	// a full queue reports the dropped event at once
+	full := NewSlack(Webhooks{"default": srv.URL + "/prod"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var dropped atomic.Int32
+	full.SetOnResult(func(r Result) {
+		if r.Status == StatusDropped {
+			dropped.Add(1)
+		}
+	})
+	for i := 0; i < 1001; i++ {
+		full.Notify(Event{ID: int64(i + 1), Text: "x"})
+	}
+	if dropped.Load() != 1 {
+		t.Errorf("dropped %d", dropped.Load())
+	}
+}

@@ -224,6 +224,28 @@ dbactl audit list --before <id>            # 더 오래된 쪽으로 넘기기
 | 계정 관리 | `web.user_add`, `web.user_reset`, `web.user_disable`, `web.user_enable` |
 | 웹에서 만든 Job·예약·정책 변경 | `job.create`, `job.cancel`, `schedule.create`, `backup_policy.put` (params의 `via`) |
 
+### 알림 이력 (웹 메뉴 "알림 이력", `/alerts`)
+
+controller가 Slack으로 보낸 알림(DESIGN 9.6)은 메타DB `alert_log`에 남고 90일 보관한다. "알림이 왔어야 하는데 안 왔다"를 확인할 때 쓴다.
+
+```bash
+dbactl alert list --since -24h
+dbactl alert list --status failed            # 재시도까지 실패한 것 (오류 문구가 STATUS에 붙는다)
+dbactl alert list --env prod --q db-prod-01  # 내용 포함 검색
+dbactl alert list --env global               # env 없는 알림 (보존 주기, vault 등)
+```
+
+| 결과 | 뜻 | 할 일 |
+|---|---|---|
+| `sent` | Slack이 받았다 | 채널 설정(webhook이 가리키는 채널)을 확인 |
+| `failed` | 3회 재시도까지 실패 | 오류 문구 확인. 404·403이면 webhook URL이 지워졌거나 바뀐 것 |
+| `dropped` | 큐(1000건)가 차서 버림 | 짧은 시간에 알림이 몰렸다. controller 로그 확인 |
+| `no_channel` | 그 env의 webhook도 `default`도 없음 | `slack.webhooks_file`에 키 추가 |
+| `off` | Slack 설정 없이 기록만 함 | `slack.webhooks_file` 설정 |
+| `queued` | 보내기 전에 controller가 멈춤 | 재시작 시각과 비교 |
+
+Prometheus(Alertmanager) 알림은 여기에 없다.
+
 ### 서버 수정 (프로그램별 설치·업그레이드·삭제·중지)
 
 서버 상세의 `수정` 또는 dbactl로 한다. 설계와 규칙은 [server-edit.md](server-edit.md).

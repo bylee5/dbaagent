@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.42 (2026-12-23)
+- 상태: 초안 v0.5.43 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.43 | **알림 이력**.<br>- controller가 Slack으로 보내는 알림(9.6)마다 메타DB `alert_log`에 1행을 남긴다(0025): 시각, env, 등급, 내용, 결과(보냄·실패·버림·채널 없음·기록만), 채널, 시도 수, 오류.<br>- 웹 '알림 이력' 화면, `dbactl alert list`, `GET /v1/alerts`. 90일 보관(보존 주기가 지움).<br>- Prometheus(Alertmanager) 알림은 기록하지 않는다 |
 | v0.5.42 | **로컬 용량 상한**.<br>- DB백업 정책 `local_max_gb`(엔진마다): agent가 DB백업 뒤 `local_keep`에 더해 오래된 자동 사슬부터 지운다.<br>- 파일백업 정책 `local_max_mb`(서버마다): controller가 `conf_delete` Job으로 오래된 자동 사본부터 지운다.<br>- 0은 상한 없음이다.<br>- 가장 최근 전체 사슬, 파일마다 가장 최근 사본, 수동 사본은 지우지 않는다. 그래도 넘으면 보존 주기에서 한 번 알린다.<br>- 메타DB `backup_policies.local_max_gb`, `conf_policies.local_max_mb`, `conf_copies.bytes`(0024). agent가 파일 사본 크기를 보고한다.<br>- 자세한 것은 [backup-redesign.md](backup-redesign.md) 16장, [conf-backup-redesign.md](conf-backup-redesign.md) 14.7 |
 | v0.5.41 | 메타DB의 모든 테이블·컬럼에 한국어 comment(마이그레이션 `0023_comments.sql`, 28개 테이블·317개 컬럼). 컬럼 정의는 `SHOW CREATE TABLE` 그대로에 COMMENT만 붙이고 `ALGORITHM=INPLACE, LOCK=NONE`으로 적용(정의가 다르면 다시 만들지 않고 실패). 실습 메타DB에서 comment를 뺀 정의가 적용 전과 같음을 확인. MySQL에는 스키마 comment가 없다. 새 테이블·컬럼은 그 마이그레이션에서 comment를 붙인다(`TestMySQLComments`) |
 | v0.5.40 | **진단 수집(diag) 설계**([diag.md](diag.md); 계획 문서 diag-plan.md는 끝난 뒤 diag.md 12장으로 합침). RainGauge(PHP + pt-stalk)를 dbaagent 기능으로 흡수(D23). agent가 서버·엔진별 정책(기본 꺼짐)의 트리거(MySQL global status·복제 지연·CPU, MongoDB serverStatus 경로)를 1초마다 확인하고, N회 연속 넘으면 DB·OS 상태를 Go로 직접 모아(pt-stalk와 같은 파일 이름·`TS` 형식) tar.gz로 묶어 보고에 실어 보내고, controller가 **메타DB**(`diag_blobs`)에 저장한다(8.3, 묶음 16MiB·전체 20GiB 상한). 1차 범위 MySQL + MongoDB. prod 수집 상세(쿼리 원문)는 operator 이상, 감사 `diag.view`. 기존 RainGauge 데이터 import 없음. 수동 수집 Job `diag_capture`, 메타DB `diag_policies`·`diag_captures`·`diag_blobs`(0022), agent API `diag-policy`·`diag-captures`. S3·IAM은 바꾸지 않는다(처음에 정한 S3 `diag/` prefix에서 바꿈). 원본 수집기를 실습에서 돌려 9.7·26.10 클라이언트의 `\G` 거부, 26.10 버전 판별 실패, `INNODB_LOCK_WAITS`·`SHOW SLAVE STATUS` 없음, AL2023의 netstat·iostat 등 없음을 확인했고, 그 출력을 파서 시험 샘플로 남겼다(`internal/diag/parse/testdata`). **D1 파서 구현**(`internal/diag/parse`: 묶음 읽기와 거부 규칙, 페이지·mysqladmin·세로 형식·mutex·lsof·검색·serverStatus·currentOp, 실측 샘플 골든·fuzz). **D2 agent 구현**(`internal/agent/diag`: 엔진별 트리거 루프, MySQL·MongoDB·`/proc` 수집기, 디스크·크기·횟수 안전장치, 16MiB 묶음, `outbox-diag`(10개·500MiB 넘으면 묶음 버림), `diag_capture` Job, `dba_diag_*` 지표. MySQL 8.4·9.7·26.10, MongoDB 9.0 실습 확인). **D3 controller 구현**(0022, store contract, agent 보고 확인(sha256·파일 목록·거부 규칙, 413), 운영자 API(목록·파일·페이지·보기 8종·검색·다운로드·삭제·수동 수집·정책), 묶음 캐시, 전체 상한 `diag.max_total_gib`, 보존(`keep_days`·failed 7일·deleted 30일), Slack 10분 묶음, 감사 `diag.view`·`diag.policy`·`diag.delete`, `dbactl diag`, e2e). **D4 웹 화면**(메뉴 진단: 목록·서버별 14일 막대·지금 수집, 상세 탭(요약·processlist/currentOp·status/serverStatus SVG 그래프·InnoDB·lock 대기·mutex·OS·파일·검색), 정책 목록·수정, 서버 상세 진단 카드, 웹 허용 목록에 진단 API, 권한 표·화면 시험·스크린샷). **D5 실습 검증**(MySQL 9.7·26.10, MongoDB 8.3·9.0에서 수동·트리거 수집, 화면, controller 멈춤 중 outbox 보존. 30초 수집 agent CPU 1~2%·DB 4% 이하, 묶음 MySQL 약 0.2MB·MongoDB 약 1MB. MongoDB `top` 명령 파일을 `mongotop`으로 바꿈(OS `top`과 섞임). 기본 트리거 그대로, diag.md 11.1). 로드맵 M8 |
@@ -324,7 +325,7 @@ socket=/tmp/mysql.sock
 모든 테이블과 컬럼에 한국어 comment가 있다(`0023_comments.sql`). 새 테이블·컬럼을 더하는 마이그레이션은 comment도 함께 적는다(`internal/controller/store` `TestMySQLComments`가 빈 comment를 잡는다). 메타DB를 직접 볼 때는 `information_schema.columns.column_comment`나 `SHOW FULL COLUMNS FROM <테이블>`을 쓴다.
 
 ```
--- 0001~0024 마이그레이션 기준. 컬럼 일부는 줄였다. 정확한 정의는 SHOW CREATE TABLE.
+-- 0001~0025 마이그레이션 기준. 컬럼 일부는 줄였다. 정확한 정의는 SHOW CREATE TABLE.
 schema_migrations(version, name, applied_at)                                    -- 적용한 마이그레이션
 
 -- agent·인증
@@ -339,6 +340,8 @@ web_users(user, password_hash, must_change_password, totp_key_id, totp_wrapped, 
           failed_count, locked_until, disabled, created_by, created_at, updated_at, last_login_at)  -- webui.md 4
 web_sessions(id_hash, user, stage, csrf, created_at, last_seen, expires_at, ip, user_agent)
 audit_log(id, ts, actor, action, target, env, params JSON)
+alert_log(id, created_at, env /* 빈 값 = 전역 */, severity, text, status[queued|sent|failed|dropped|no_channel|off],
+          channel, attempts, error, done_at)                                     -- controller 알림 이력, 9.6. 90일 보관
 
 -- Job·예약·변경
 jobs(id, type, agent_id, hostname, env, params JSON, state, message, result JSON, created_by, created_at,
@@ -912,6 +915,13 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
 - 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 다시 연결 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
 - 감시 주기는 `monitor_interval`(기본 30초). 같은 주기로 not_after가 지난 PENDING Job을 EXPIRED로 바꾼다.
+- **알림 이력**: controller가 보내는 알림마다 메타DB `alert_log`에 1행을 남긴다. 큐에 넣기 전에 `queued`로 쓰고, 전송이 끝나면 결과로 바꾼다.
+  - 결과: `sent`(보냄), `failed`(재시도까지 실패), `dropped`(큐가 차서 버림), `no_channel`(그 env의 webhook도 default도 없음), `off`(Slack 설정이 없어 기록만 함). `queued`로 남은 행은 controller가 보내기 전에 멈춘 것이다.
+  - 채널은 쓴 webhook 키(`prod`, `default` 등)만 적는다. URL은 적지 않고, 오류 문구에서도 지운다. 4xx 응답(429 제외)은 재시도하지 않는다.
+  - controller 로그에도 보낸 알림마다 한 줄(`slack notification sent`), 실패마다 오류 한 줄(`slack notification failed`)을 남긴다. 큐가 차서 버린 것은 개수로 남긴다(`slack queue full`).
+  - 보존 주기가 90일 지난 행을 지운다(`api.AlertKeepDays`).
+  - 보는 곳: 웹 '알림 이력'(`/alerts`, [webui.md](webui.md) 6.13), `dbactl alert list`, `GET /v1/alerts?env=&severity=&status=&q=&since=&until=&before=&limit=`. env가 있는 행은 그 env의 viewer 이상만, 전역 행(env 없음)은 역할이 하나라도 있으면 본다.
+  - 기록을 못 쓰면(메타DB 장애) 경고 로그를 남기고 알림은 그대로 보낸다. Prometheus(Alertmanager) 알림(9.3)은 여기에 없다.
 - Prometheus의 "agent 끊김"(9.3, `DBAAgentDown`·`DBAAgentControllerDisconnected`)은 이 알림과 일부 겹치는 중복 경로다. controller 자체가 죽은 경우는 Prometheus가 알린다(`DBAControllerDown`).
 
 ---

@@ -47,7 +47,7 @@ func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line string) 
 	}
 	if window <= 0 {
 		b.mu.Unlock()
-		s.alerts.Notify(notify.Event{Env: a.Env, Severity: sev, Text: a.Hostname + ": " + line})
+		s.sendAlert(notify.Event{Env: a.Env, Severity: sev, Text: a.Hostname + ": " + line})
 		return
 	}
 	if b.pending == nil {
@@ -80,5 +80,5 @@ func (s *Server) confFlush(host string) {
 	if len(p.lines) > 1 {
 		text = fmt.Sprintf("%s: %d conf files changed by hand\n- %s", host, len(p.lines), strings.Join(p.lines, "\n- "))
 	}
-	s.alerts.Notify(notify.Event{Env: p.env, Severity: p.sev, Text: text})
+	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Text: text})
 }

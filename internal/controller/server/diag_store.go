@@ -108,7 +108,7 @@ func (s *Server) diagEnforceTotal(ctx context.Context) {
 	day := s.now().Format("2006-01-02")
 	if deleted > 0 && s.diag.warnedDay != day {
 		s.diag.warnedDay = day
-		s.alerts.Notify(notify.Event{Env: api.EnvProd, Severity: notify.Warning, Text: fmt.Sprintf(
+		s.sendAlert(notify.Event{Env: api.EnvProd, Severity: notify.Warning, Text: fmt.Sprintf(
 			"진단 묶음이 전체 상한 %dGiB를 넘어 오래된 수집 %d건의 묶음을 지웠습니다(오늘 처음 알림). 수집 정책이나 diag.max_total_gib를 확인하세요.",
 			s.cfg.Diag.MaxTotalGiB, deleted)})
 	}
@@ -172,7 +172,7 @@ func (s *Server) diagFlush(host string) {
 		sev = notify.Warning
 	}
 	text := fmt.Sprintf("%s 진단 수집 %d건: %s", host, len(pd.lines), strings.Join(pd.lines, ", "))
-	s.alerts.Notify(notify.Event{Env: pd.env, Severity: sev, Text: text})
+	s.sendAlert(notify.Event{Env: pd.env, Severity: sev, Text: text})
 }
 
 // ---------- cache (docs/diag.md 7.3) ----------

@@ -30,7 +30,12 @@ func (e *env) waitRun(t *testing.T, name string) (api.ScheduleRun, []api.Job) {
 				done = done && j.State.Terminal()
 			}
 			if done {
-				return r, jobs
+				// read the run again: it was read before the jobs, and a halt changes the run
+				// and cancels its jobs in one transaction
+				if d, err = e.op.GetSchedule(e.ctx, name); err != nil {
+					t.Fatal(err)
+				}
+				return d.Runs[0], jobs
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
