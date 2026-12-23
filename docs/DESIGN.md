@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.43 (2026-12-23)
+- 상태: 초안 v0.5.44 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.44 | **로그 분석 설계 초안**([log-analysis.md](log-analysis.md), 구현 전). dba-agent가 로컬 로그(MySQL error·slow, mongod, journal)를 직접 읽고, S3·CloudWatch 출처는 출처마다 정한 수집 담당 agent가 읽어 ClickHouse(`dba_logs.logs`·`slow_queries`·`events`)에 넣는다(D24, D22의 수집기 배포 방식을 바꿈). controller는 Job·감사·파일 변경·알림·진단 이벤트를 넣는다. 정할 것은 log-analysis.md 14장 |
 | v0.5.43 | **알림 이력**.<br>- controller가 Slack으로 보내는 알림(9.6)마다 메타DB `alert_log`에 1행을 남긴다(0025): 시각, env, 등급, 내용, 결과(보냄·실패·버림·채널 없음·기록만), 채널, 시도 수, 오류.<br>- 웹 '알림 이력' 화면, `dbactl alert list`, `GET /v1/alerts`. 90일 보관(보존 주기가 지움).<br>- Prometheus(Alertmanager) 알림은 기록하지 않는다 |
 | v0.5.42 | **로컬 용량 상한**.<br>- DB백업 정책 `local_max_gb`(엔진마다): agent가 DB백업 뒤 `local_keep`에 더해 오래된 자동 사슬부터 지운다.<br>- 파일백업 정책 `local_max_mb`(서버마다): controller가 `conf_delete` Job으로 오래된 자동 사본부터 지운다.<br>- 0은 상한 없음이다.<br>- 가장 최근 전체 사슬, 파일마다 가장 최근 사본, 수동 사본은 지우지 않는다. 그래도 넘으면 보존 주기에서 한 번 알린다.<br>- 메타DB `backup_policies.local_max_gb`, `conf_policies.local_max_mb`, `conf_copies.bytes`(0024). agent가 파일 사본 크기를 보고한다.<br>- 자세한 것은 [backup-redesign.md](backup-redesign.md) 16장, [conf-backup-redesign.md](conf-backup-redesign.md) 14.7 |
 | v0.5.41 | 메타DB의 모든 테이블·컬럼에 한국어 comment(마이그레이션 `0023_comments.sql`, 28개 테이블·317개 컬럼). 컬럼 정의는 `SHOW CREATE TABLE` 그대로에 COMMENT만 붙이고 `ALGORITHM=INPLACE, LOCK=NONE`으로 적용(정의가 다르면 다시 만들지 않고 실패). 실습 메타DB에서 comment를 뺀 정의가 적용 전과 같음을 확인. MySQL에는 스키마 comment가 없다. 새 테이블·컬럼은 그 마이그레이션에서 comment를 붙인다(`TestMySQLComments`) |
@@ -85,6 +86,7 @@
 | D21 | **MSSQL만 예외로 `BACKUP DATABASE`(엔진 고유 형식)를 허용**한다(7.9) | MSSQL에는 실용적인 논리 DB백업 도구가 없음 |
 | D22 | 로그는 **별도 로그 분석 시스템(ClickHouse)**에 모으고 AI로 분석한다. 로그는 **마스킹 없이** 넘긴다. 모델은 **외부 API로 시작**해 이후 **자체 로컬 LLM**으로 바꾼다. 첫 기능은 **알림이 왔을 때 관련 로그 요약**(11.2) | 집계·SQL 조회에 유리, 운영자 결정 |
 | D23 | **진단 수집은 RainGauge를 흡수**해 agent·controller 기능으로 만든다. 수집은 agent 안의 Go 코드로 하고(mysql 클라이언트·pt-stalk 없음) 파일 형식은 pt-stalk와 같게, 저장은 controller 메타DB(상한 있음), 쿼리 원문은 가리지 않고 prod 상세를 operator 이상으로 제한한다([diag.md](diag.md)) | 인증·비밀·보존·알림 재사용, 클라이언트 버전 차이 회피 |
+| D24 | 로그는 **dba-agent가 직접 읽어 ClickHouse에 넣는다**(D22의 "수집기 배포를 agent가 관리"를 바꿈). 로컬 파일은 그 서버의 agent가, S3·CloudWatch는 controller가 출처마다 정한 같은 env의 수집 담당 agent가 읽는다. 읽은 위치는 넣기가 성공한 뒤에만 옮긴다 | S3·CloudWatch까지 한 모델, 별도 패키지 없음, 읽기 IAM을 담당 서버에만. [log-analysis.md](log-analysis.md) |
 
 ---
 
@@ -1044,7 +1046,7 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 이 시스템의 몫은 수집기 배포를 agent가 관리하는 것(exporter와 같은 방식)과 Job·감사·설정 변경 이벤트를 보내는 것이다. 대상은 dba-agent·dba-controller journal, MySQL error·slow log, mongod log. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
+| 1 | 로그 분석 | 별도 로그 분석 시스템(ClickHouse) + AI 분석(D22). 설계는 [log-analysis.md](log-analysis.md)(초안). dba-agent가 로컬 로그를 직접 읽고, S3·CloudWatch 출처는 수집 담당 agent가 읽어 넣는다(D24). controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로컬 대상은 MySQL error·slow log, mongod log, dba-agent journal. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호·vault | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
 | 4 | 메이저 업그레이드 2차 | 1차(기존 서버에서 바로 올림)는 구현됨([major-upgrade.md](major-upgrade.md)). 남은 것: 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용), 변경 전 수동 DB백업(지금은 선택 항목만 두고 켜면 막음), 복제·다중 멤버 순차 업그레이드, dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`) | D20, [major-upgrade.md](major-upgrade.md) 9 |
