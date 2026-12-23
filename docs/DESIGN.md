@@ -1,12 +1,17 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.48 (2026-12-23)
+- 상태: 초안 v0.5.53 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.53 | **로그 분석 설계 v0.13**([log-analysis.md](log-analysis.md) 3.5). EC2 PostgreSQL 서버의 `log_line_prefix`는 `%t:%r:%u@%d:[%p]:`(RDS 기본과 같아 해석기 하나). LQ1b 닫음 |
+| v0.5.52 | **로그 분석 설계 v0.12**([log-analysis.md](log-analysis.md) LA34, 3.5.1). 실제 CloudWatch agent 설정 두 벌(Linux 공용 그룹 `/datadog/ec2` + stream `{host}/{type}`, Windows 그룹 = hostname + stream `errorlog1`·`system`)을 보고 EC2 CloudWatch 경로를 배치 규칙 여러 개(A `/aws/ec2/instance/{host}/{type}`, B 공용 그룹, C 서버마다 그룹)와 `{type}` 별칭 표로 바꿈. `timestamp_format`이 없어 시각은 줄에서 읽고, slow 말고는 여러 줄을 이어 붙임. Windows ERRORLOG 원본은 UTF-16LE(BOM): CloudWatch로 받으면 UTF-8이라 수집 쪽은 할 것이 없고, S3 원본은 BOM으로 판단, CloudWatch agent는 `encoding: utf-16le`로 원본을 올리기를 권함. 규칙 C의 IAM 범위(LQ25)는 남음 |
+| v0.5.51 | **로그 분석 설계 v0.11**([log-analysis.md](log-analysis.md) 3.5.1·3.5.2). EC2에 env 태그가 없어 dba-agent가 없는 서버의 env·엔진은 같은 hostname의 S3 업로드 키나 `dbactl log ec2 map`으로 정하고, 정해지지 않으면 수집하지 않는다. CloudWatch `{type}`은 `error`·`slowquery`·`general`·`audit`, CloudWatch agent의 여러 줄·시각 설정을 믿는다. S3 업로드는 지금 새 배치로 바꾸고 옛 경로는 읽지 않는다. PostgreSQL `log_line_prefix`·Windows 인코딩은 확인 중 |
+| v0.5.50 | **로그 분석 설계 v0.10**([log-analysis.md](log-analysis.md) LA34·LA37·LA38). EC2 CloudWatch 그룹의 `{db}`는 서버 hostname, 올리는 도구는 CloudWatch agent. AI 요약은 Slack bot token(vault `slack.bot_token`)으로 알림 스레드에 답글. 외부 모델에 prod 로그 원문을 마스킹 없이 보냄 |
+| v0.5.49 | **로그 분석 설계 v0.9**([log-analysis.md](log-analysis.md) LA34~LA36, 3.5). EC2 서버의 CloudWatch 업로드는 그룹 `/aws/ec2/instance/{db}/{type}`을 발견해 읽는다(출처 kind `ec2`). S3 업로드는 DB백업·파일백업과 같은 버킷·배치 `backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/`(출처 kind `upload`, 30일 뒤 controller가 지움). RDS 로그를 S3에 올리는 사내 파이프라인은 없어 RDS·Aurora는 CloudWatch만(MSSQL audit 제외). 수집 agent env는 prod |
 | v0.5.48 | **로그 분석 설계 v0.8**([log-analysis.md](log-analysis.md) LA3·LA21·LA33, 7.3). S3·CloudWatch 수집 agent는 controller 서버에 dba-agent 하나로 두고 모든 env의 출처를 맡는다(env마다 전용 EC2에서 바꿈). 줄의 env는 출처 정의로 정한다. 보내는 곳 기본값은 DB 서버 agent `relay`, 수집 agent `direct`(넣기 계정 `ingest_collector`). 읽기 IAM은 controller 서버의 Instance Role에 출처를 나열해 붙인다 |
 | v0.5.47 | **로그 분석 설계 v0.7**([log-analysis.md](log-analysis.md) 5.5). agent가 로그를 보내는 곳을 `relay`(controller의 로그 중계, 기본)와 `direct`(ClickHouse 직접) 중에서 고른다. 중계는 dba-controller 프로세스 안의 기능으로(따로 띄우는 바이너리·서비스·옵션 없음) 기존 agent API(8443) `POST /v1/agents/{id}/logs/{table}`로 받고, agent 인증서(CN agent ID, OU env)로 env·서버를 확인해 ClickHouse에 넣은 뒤에만 성공을 돌려준다. 동시 처리·본문 합계 상한을 넘으면 503. ClickHouse 넣기 계정(`clickhouse.relay`)은 controller vault에만 둔다 |
 | v0.5.46 | **로그 분석 설계 v0.3**([log-analysis.md](log-analysis.md)). ClickHouse는 DBA팀이 최신 버전으로 운영. 보존·slow 기준·general·audit은 제안대로. RDS(MySQL·PostgreSQL·MSSQL)·Aurora(MySQL·PostgreSQL) 로그는 RDS API로 인스턴스를 찾아 경로 규칙으로 CloudWatch·S3에서 찾고, 없으면 수집하지 않음. 수집 주기(CloudWatch 30초, S3 1분, 발견 10분, CloudWatch API 할당량을 나눠 씀). v0.4: env마다 ClickHouse 데이터베이스, OS 로그는 커널·warning 이상·유닛 상태·인증만, 수집 담당은 env마다 전용 EC2, 같은 계정만, CloudWatch 끌어오기만, binlog·oplog 요약만, RDS MSSQL은 error·agent만. v0.5: RDS MSSQL audit은 옵션 `SQLSERVER_AUDIT`로 S3에 감(읽는 방법은 미정), EC2 서버의 S3 업로드 반영, Vector는 원격·관리 서버에 쓰지 않음(S3는 SQS 알림, CloudWatch는 Firehose가 필요). v0.6: RDS MSSQL audit은 수집 담당 agent가 `rds_fn_get_audit_file`로 읽음, Vector는 지금 쓰지 않음 |
