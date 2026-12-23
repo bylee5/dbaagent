@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/clickhouse"
@@ -47,12 +48,16 @@ type Options struct {
 	Register func(...prometheus.Collector)
 	// Backup is agent.yaml's backup bucket: upload sources that name no bucket read it (3.5.2).
 	Backup s3store.Config
+	// Mongo connects to the local mongod for the oplog source (3.2); the caller's client is
+	// disconnected by the reader.
+	Mongo func() (*mongo.Client, error)
 
 	now        func() time.Time
 	journalCmd journalCmd
 	poll       time.Duration
 	retry      time.Duration
 	remote     remoteDeps
+	oplog      func(context.Context) (oplogAPI, error) // tests
 }
 
 // Manager runs one reader per source the plan turns on.
@@ -253,14 +258,26 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 	}
 	src := logparse.Source{Env: string(m.o.Env), Host: m.o.Host, Engine: engine, Name: name, Format: logparse.FormatOf(name),
 		Managed: true, Loc: time.Local}
-	p, err := logparse.NewParser(src)
-	if err != nil {
-		return nil, err
+	var p logparse.Parser
+	if name != api.LogSrcMySQLBinlog && name != api.LogSrcMongoOplog {
+		var err error
+		if p, err = logparse.NewParser(src); err != nil {
+			return nil, err
+		}
 	}
 	sh := newShipper(name, p, m.currentSink, m.met, m.o.Log, m.o.now, limit(name, plan.MaxLinesPerSec))
 	backfill := time.Duration(plan.BackfillHours) * time.Hour
 	var run func(context.Context)
 	switch name {
+	case api.LogSrcMySQLBinlog:
+		b := &binlogSource{shipper: sh, store: m.store, poll: time.Second, retry: m.o.retry,
+			index: func() (string, error) { return m.o.Files(name) },
+			sum:   &logparse.BinlogSummary{Env: string(m.o.Env), Host: m.o.Host, Source: name, Managed: true}}
+		run = b.run
+	case api.LogSrcMongoOplog:
+		o := &oplogSource{shipper: sh, store: m.store, poll: time.Second, retry: m.o.retry, connect: m.oplogConnect(),
+			sum: &logparse.OplogSummary{Env: string(m.o.Env), Host: m.o.Host, Source: name, Managed: true}}
+		run = o.run
 	case api.LogSrcJournalSystem, api.LogSrcJournalAgent:
 		unit := ""
 		if name == api.LogSrcJournalAgent {
@@ -280,6 +297,13 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 		run(rctx)
 	}()
 	return r, nil
+}
+
+func (m *Manager) oplogConnect() func(context.Context) (oplogAPI, error) {
+	if m.o.oplog != nil {
+		return m.o.oplog
+	}
+	return mongoOplogConnect(m.o.Mongo)
 }
 
 func (m *Manager) stopAll() {

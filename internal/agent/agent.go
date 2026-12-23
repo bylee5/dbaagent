@@ -296,6 +296,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				if !my.Managed() {
 					return "", logship.ErrNoEngine
 				}
+				if src == api.LogSrcMySQLBinlog {
+					return my.BinlogIndex()
+				}
 				fs, err := my.LogFiles()
 				if err != nil {
 					return "", err
@@ -305,13 +308,16 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				if !mg.Managed() {
 					return "", logship.ErrNoEngine
 				}
+				if src == api.LogSrcMongoOplog {
+					return "", nil // read with the admin connection
+				}
 				return mg.LogFile()
 			}
 			return "", logship.ErrNoEngine
 		}
 		_, jerr := exec.LookPath("journalctl")
 		if logs, err = logship.New(logship.Options{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Client: c,
-			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup}); err != nil {
+			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup, Mongo: mg.AdminClient}); err != nil {
 			log.Error("log analysis off: cannot open its state", "err", err)
 			logs = nil
 		}

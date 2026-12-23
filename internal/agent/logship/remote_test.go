@@ -455,7 +455,7 @@ func TestRemoteEC2AndUpload(t *testing.T) {
 	errlog := append([]byte{0xFF, 0xFE}, utf16le("2026-12-23 00:31:00.00 Logon       Login failed for user 'bob'. [CLIENT: 10.9.9.9]\r\n")...)
 	s3.Put("bk", "backups/dev/win-01/logs/mssql_error/2026/12/23/ERRORLOG-20261223", errlog, at)
 	s3.Put("bk", "backups/prod/db-prod-01/logs/mysql_error/2026/12/23/err.log-1.gz", gz("x\n"), at)
-	s3.Put("bk", "backups/prod/up-host/logs/mysql_binlog/2026/12/23/bin.000001-1", []byte("\xfebin"), at)
+	s3.Put("bk", "backups/prod/up-host/logs/mysql_binlog/2026/12/23/bin.000001-1", fixture(t, "binlog/mysql97-gtid.000001"), at)
 
 	plan := api.LogPlan{Env: api.EnvProd, Hostname: "ctl-01", BackfillHours: 2, Sink: api.LogSink{Kind: api.LogSinkRelay},
 		Remote: &api.LogRemotePlan{
@@ -480,7 +480,6 @@ func TestRemoteEC2AndUpload(t *testing.T) {
 		"ec2:ec2-cw/db-prod-01/slowquery":       api.LogStateSkipped,
 		"ec2:ec2-cw/unknown-01/error":           api.LogStateUnmapped,
 		"upload:up/prod/db-prod-01/mysql_error": api.LogStateSkipped,
-		"upload:up/prod/up-host/mysql_binlog":   api.LogStateWaiting,
 	} {
 		if s := co.statusOf(t, key); s.State != want {
 			t.Errorf("%s: %s %s", key, s.State, s.Error)
@@ -495,7 +494,7 @@ func TestRemoteEC2AndUpload(t *testing.T) {
 		rows := co.c.sink.all()
 		return len(ofSource(rows, "upload:up/mysql_slow")) >= 1 && len(ofSource(rows, "upload:up/mssql_error")) >= 2 &&
 			len(ofSource(rows, "ec2:ec2-cw/error")) >= 6 && len(ofSource(rows, "ec2:ec2-cw/system")) == 1 &&
-			len(ofSource(rows, "ec2:ec2-cw/messages")) >= 2
+			len(ofSource(rows, "ec2:ec2-cw/messages")) >= 2 && len(ofSource(rows, "upload:up/mysql_binlog")) >= 20
 	})
 	rows := co.c.sink.all()
 	byHost := map[string][]map[string]any{}
@@ -517,6 +516,18 @@ func TestRemoteEC2AndUpload(t *testing.T) {
 		if r["_table"] == logparse.TableSlow && !strings.Contains(fmt.Sprint(r["query"]), "FROM big") {
 			t.Errorf("slow statement not stitched: %v", r["query"])
 		}
+	}
+	big := 0.0
+	for _, r := range ofSource(rows, "upload:up/mysql_binlog") {
+		if r["_table"] != logparse.TableChange || r["host"] != "up-host" {
+			t.Errorf("binlog row %v", r)
+		}
+		if r["kind"] == logparse.ChangeSummary && r["object"] == "big" {
+			big += r["rows"].(float64)
+		}
+	}
+	if big != 12000 {
+		t.Errorf("uploaded binlog: big insert rows %v", big)
 	}
 	var stitched, winFail bool
 	for _, r := range byHost["win-db-01"] {

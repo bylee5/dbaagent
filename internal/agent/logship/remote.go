@@ -495,6 +495,8 @@ func localSourceOf(format, engine string) string {
 		return format
 	case logparse.FormatSyslog:
 		return api.LogSrcJournalSystem
+	case logparse.FormatMySQLBinlog:
+		return api.LogSrcMySQLBinlog
 	}
 	return ""
 }

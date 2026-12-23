@@ -1,6 +1,6 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 v1.3 (2026-12-23). **L0·L1·L2 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책·원격 출처 API, `dbactl log`). L2에서 정한 구현 세부는 7.5에 모았다. 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.63에 있다.
+- 상태: 설계 v1.4 (2026-12-23). **L0·L1·L2·L3 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책·원격 출처 API, `dbactl log`). L2·L3에서 정한 구현 세부는 7.5·7.6에 모았다. 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.64에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지(ClickHouse, 마스킹 없음, AI 모델, 첫 기능)는 그대로다.
 
@@ -39,7 +39,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA21 | 수집 agent는 **controller 서버에 dba-agent를 하나 설치**해 맡긴다(엔진 없음). RDS 발견·CloudWatch·S3 읽기 IAM은 controller 서버의 Instance Role에 붙인다(2026-12-23 변경, 7.3). 양이 늘면 같은 역할의 agent를 다른 EC2에 더 두고 출처를 나눈다 | 새 EC2가 필요 없음. DB 서버에 부하와 넓은 권한을 주지 않음 |
 | LA22 | 원격 출처는 **dba-agent와 같은 AWS 계정**만 읽는다. 리전은 여럿 둘 수 있다(LQ5 답, 7.4). 다른 계정은 필요할 때 assume-role로 더한다 | 1차 범위를 좁힘 |
 | LA23 | CloudWatch는 **끌어오기만** 한다. 구독 필터(밀어 넣기)는 만들지 않는다(LQ10 답, 7.0). 할당량 안에서 주기가 너무 길어지면 다시 본다 | AWS 쪽 구성이 늘지 않음 |
-| LA24 | binlog·oplog는 **요약만** 넣고(LA12), binlog 행 수는 Go 라이브러리 `go-mysql-org/go-mysql`(MIT)로 센다. PITR이 꺼진 MongoDB는 oplog 요약용 연결 하나를 더 쓴다(LQ12 답) | 행 수까지 정확히 셈. 의존성 하나 늘어남 |
+| LA24 | binlog·oplog는 **요약만** 넣고(LA12), binlog 행 수는 Go 라이브러리 `go-mysql-org/go-mysql`(MIT)로 센다. oplog 요약은 PITR과 상관없이 연결 하나로 따로 읽는다(LQ12 답, L3에서 바꿈 7.6) | 행 수까지 정확히 셈. 의존성 하나 늘어남 |
 | LA25 | MongoDB audit은 **대상 없음**(Community에 기능 없음). 인증 성공·실패는 mongod log(`c: ACCESS`)로 본다(LQ14 답) | 3.1 확인 |
 | LA26 | dba-agent가 로컬로 읽는 서버·종류는 **원격 출처에서 건너뛴다**(`skip_managed` 기본 켬, LA13). 그 서버의 업로드는 다른 용도가 없으면 끈다(LQ16 답) | 같은 줄이 두 번 들어가지 않음 |
 | LA27 | 올린 Windows 이벤트 로그는 **XML과 JSON만** 읽는다: CloudWatch agent `event_format: xml`(지금 쓰는 방식, 3.5.1), 파일로 올릴 때는 `wevtutil qe /f:xml`·`Get-WinEvent \| ConvertTo-Json`. `.evtx` 그대로 올린 것은 읽지 않는다(LQ18 답) | Linux 담당 agent에 evtx 해석기를 두지 않음 |
@@ -146,7 +146,7 @@ exporter에 로그 파일 위치를 알려 주면 읽을 수 있는지 확인했
 | 로그(error 포함) | `mongod` | mongod.conf `systemLog.path` (`/data/mongodb/logs/mongod.log`) | 한 줄 JSON(`t`, `s`, `c`, `id`, `ctx`, `msg`, `attr`). **MongoDB는 error log를 따로 두지 않는다.** 같은 파일의 `s`가 `E`·`F`인 줄이 오류다 | `logs` | 항상 있음 |
 | slow | (`mongod`) | 같은 파일 | **slow log 파일이 따로 없다.** `id` 51803("Slow query", 기준 `slowms` 기본 100ms)을 `slow_queries`에도 넣는다. profiler(`system.profile`)는 컬렉션이라 읽지 않는다 | `logs` + `slow_queries` | 항상 있음 |
 | audit | `mongod_audit` | `auditLog.path` | **MongoDB Community에는 audit 기능이 없다**(3.1 확인). Enterprise·Percona Server for MongoDB만 JSON 파일로 남긴다. 그런 서버가 생기면 한 줄 JSON 파서로 읽는다 | `query_events` | 지금은 대상 없음(LQ14) |
-| oplog | `mongod_oplog` | 파일이 아니라 `local.oplog.rs` 컬렉션 | agent가 드라이버로 읽는다. PITR이 켜진 서버는 PITR 전송(DESIGN 7.8)과 같은 읽기에서 요약을 만들고, 꺼진 서버는 따로 tailable cursor로 읽는다. `op`(i·u·d·c)·`ns`별 건수·크기, `c`(명령: 인덱스·컬렉션 생성·삭제 등)는 건별 | `change_events` (요약, LA12) | replica set이면 있음(DESIGN D7) |
+| oplog | `mongod_oplog` | 파일이 아니라 `local.oplog.rs` 컬렉션 | agent가 드라이버로 1초마다 읽는다(PITR 전송과 따로, 7.6). `op`(i·u·d·c)·`ns`별 건수·크기, `c`(명령: 인덱스·컬렉션 생성·삭제 등)는 건별 | `change_events` (요약, LA12) | replica set이면 있음(DESIGN D7) |
 
 **OS**
 
@@ -350,7 +350,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 ### 4.5 안전장치
 
 - **부하**: 출처마다 초당 5,000건·5MiB를 넘지 않는다(정책으로 낮출 수 있음). 넘으면 늦게 읽을 뿐 버리지 않는다. agent 전체 CPU가 한 코어의 20%를 넘으면 쉬어 가며 읽는다. general log는 양이 커서 기본 한도를 초당 2,000건으로 둔다.
-- **DB 접속**: 파일 로그는 DB에 접속하지 않는다. oplog 요약만 드라이버로 읽고, PITR 전송과 같은 연결을 쓴다(PITR이 꺼져 있으면 연결 하나).
+- **DB 접속**: 파일 로그는 DB에 접속하지 않는다. oplog 요약만 드라이버로 읽는다(연결 하나, PITR 전송과 따로).
 - **잠금**: 백업·Job과 함께 돈다. 인스턴스 잠금을 잡지 않는다.
 - **메모리**: 출처마다 묶음 하나(4MiB)와 읽는 중인 건 하나만 들고 있는다. binlog는 이벤트 머리와 행 수만 남기고 행 값은 바로 버린다.
 
@@ -613,7 +613,7 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 - 원격 stream의 동시 읽기는 4개(7.3). CloudWatch 호출은 1/3초에 한 번(LA30). 쉬는 주기를 늘리는 것(최대 5분)은 CloudWatch 그룹에만 쓰고, S3 stream은 정한 주기를 지킨다.
 - CloudWatch: 그룹(또는 stream 접두어)마다 `위치 − 5분`부터 지금까지 `nextToken`을 따라 읽고, 본 `eventId`는 건너뛴다. 여러 줄 건은 log stream마다 이어 붙이고, 건의 `row_id`는 첫 이벤트의 `eventId`로 만든다. 마지막 건은 그 log stream이 5초 조용하면 닫는다. 위치는 보낸 가장 새 이벤트 시각이되 아직 열린 건의 첫 이벤트보다 늦지 않게 둔다.
 - S3: `lookback(위치)`(키의 날짜 하루 전, 날짜가 없으면 그 디렉터리)부터 훑고, 끝낸 집합에 같은 ETag로 있는 키는 건너뛴다. 출처를 처음 켤 때 그 전에 올라온 객체는 끝낸 것으로 친다. 한 번에 100개, `.gz`·`.zst`는 풀고 `.zip`·`.bz2`·`.xz`는 `failing`. 줄의 `row_id`는 `키:offset`, 묶음을 보낼 때마다 객체 안 offset을 위치에 남긴다. 끝낸 집합은 최근 1,000개.
-- 업로드 종류 중 `mysql_binlog`(L3에서 읽음)와 `mssql_audit`(바이너리)는 `waiting`으로 보고만 한다. dba-agent가 있는 서버가 같은 종류를 로컬로 읽고 있으면 `skipped`. 키의 env가 그 서버의 등록 env와 다르면 `waiting`(오류 표시).
+- 업로드 종류 중 `mssql_audit`(바이너리)는 `waiting`으로 보고만 한다. `mysql_binlog`는 L3부터 읽는다(7.6). dba-agent가 있는 서버가 같은 종류를 로컬로 읽고 있으면 `skipped`. 키의 env가 그 서버의 등록 env와 다르면 `waiting`(오류 표시).
 - EC2 그룹의 `{host}` → env·엔진 순서: 등록 서버, 업로드 키의 서버, `log_host_map`, 그 밖은 `unmapped`. 대문자가 섞인 이름은 `unmapped`다(3.5.1).
 - RDS: 엔진 `mysql`·`aurora-mysql` → mysql, `postgres`·`aurora-postgresql` → postgresql, `sqlserver-*` → mssql, `mariadb`는 건너뜀. 인스턴스 태그 `env`가 없으면 출처 env. PostgreSQL 머리는 파라미터 그룹(`DescribeDBParameters`, 그룹마다 캐시)에서 읽는다. 내보내기가 없는 그룹은 `absent`. MSSQL audit stream은 옵션 `SQLSERVER_AUDIT`·`mssql_audit_user`·엔드포인트가 있어야 하고, 비밀번호가 없으면 `waiting`.
 - 발견 주기: `rds`·`ec2` 10분, `upload` 1분.
@@ -628,6 +628,30 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 **알림 (5.3)**: controller가 1분마다 `log_status`를 본다. `failing`이거나 지연 15분 넘음이 15분 이어지면 warning(prod는 critical) 한 번, 회복하면 info. `gap`이 늘면 info. `unmapped` 서버는 서버마다 하루(KST) 한 번 info. 5분 넘게 보고가 없는 상태는 보지 않는다(agent 오프라인 알림이 맡음). 알림 상태는 메모리에만 있어 controller를 다시 띄우면 15분을 새로 센다.
 
 **보존**: `log.s3_keep_days`(기본 30, 0은 끔). controller 보존 실행이 백업 버킷의 `backups/*/*/logs/` 객체 중 기한이 지났고 `upload` 출처(버킷을 따로 정하지 않은 것)가 다 읽은 것(위치의 키 이하이거나 끝낸 집합에 있음)만 지운다. 다시 읽는 중인 객체는 지우지 않는다.
+
+### 7.6 L3 구현에서 정한 것 (2026-12-23)
+
+**binlog (로컬 `mysql_binlog`)**
+- 인덱스 파일(`log_bin_index`, 상대 경로면 datadir 기준) 순서대로 파일을 읽고 위치(파일, offset)를 `logship.db`에 둔다. PITR 전송과 따로 읽는다(3.2).
+- 처음 켜면 **가장 새 파일의 끝**에서 시작한다. 정책의 `backfill_hours`는 binlog에 쓰지 않는다(지난 변경은 PITR로 올린 binlog를 `mysqlbinlog`로 본다).
+- 요약은 트랜잭션 GTID 이벤트의 커밋 시각(ImmediateCommitTimestamp) 분 단위다. 분은 binlog 순서를 따르며, 1분 지나고 다음 분이 나오면(또는 1분 + 여유 시간이 지나면) 닫아 보낸다. 마지막으로 닫은 분(`last_closed`)을 위치에 함께 남겨, 다시 띄운 뒤 같은 `row_id`로 작은 요약을 다시 보내지 않는다.
+- 저장 위치는 "아직 안 닫은 가장 오래된 분의 첫 트랜잭션"이고, 읽는 위치는 따로 앞서 나간다. 다시 띄우면 저장 위치부터 다시 세므로 빠지거나 두 번 세지 않는다.
+- 파일 끝에서 잘린 이벤트는 다음 번에 읽는다(해석기는 table map을 기억하도록 이어 쓴다). 지금 파일을 다 읽었고 다음 파일이 있으면 넘어간다.
+- 읽기 전에 지워진(PURGE) 파일, 위치보다 짧아진 파일(RESET)은 `gap`을 하나 늘리고 남은 가장 오래된 파일부터 읽는다. 해석 못 하는 이벤트는 건너뛰고 `gap`.
+- checksum은 확인하지 않는다(L0 샘플 중 하나가 맞지 않음). `binlog_transaction_compression` 트랜잭션은 풀어서 센다.
+- 줄: `summary`(db·테이블·op별 행 수, update는 전후 이미지라 2로 나눔), `ddl`, `big_txn`(1만 행 또는 64MiB 이상), `security`(`dcl` 계정·권한, `destroy` DROP·TRUNCATE, `routine` 트리거·프로시저·이벤트, `system_table` `mysql.*` 행 쓰기). 연결 번호는 Query 이벤트의 thread id.
+- 업로드 출처의 `mysql_binlog` 객체(S3)도 같은 요약을 만든다. 객체는 통째로 읽고(`.gz`·`.zst`는 풂, `\xfebin` 머리 확인), 끝에서 열린 분을 모두 닫는다. 줄의 `pos`에 객체 키가 들어가 다시 읽어도 `row_id`가 같다.
+
+**oplog (`mongod_oplog`)**
+- 설계(3.2)는 PITR 전송과 같은 읽기를 쓰려 했으나, PITR 전송이 30초 묶음으로 S3에 올리는 구조라 따로 읽는다. `local.oplog.rs`를 1초마다 `ts > 위치`(자연 순서, 한 번에 5,000건)로 읽는다. 연결은 agent의 admin 연결 설정으로 하나 만든다.
+- 처음 켜면 가장 새 항목에서 시작한다. 위치가 가장 오래된 항목보다 앞이면(oplog가 한 바퀴 돎) `gap`. replica set이 아니면 `waiting`.
+- 줄: `summary`(db·컬렉션·op별 건수), 명령은 `ddl`, `dropDatabase`·`drop`·`renameCollection`은 `security`/`destroy`, `admin.system.users`·`system.roles` 쓰기는 `security`/`user_admin`(사용자 이름·db·역할만, 자격 증명 필드는 넣지 않음. 역할은 update diff에서도 읽음). `applyOps`(트랜잭션)는 풀어서 세고 `big_txn`도 본다. 세션은 `lsid` id와 `uid:<hex>`.
+
+**비밀번호 지우기**: 모든 파서(로그 파일 포함)를 감싸 문장 안 `IDENTIFIED BY/AS '…'`(0x·x'' 포함), `PASSWORD('…')`, `SET PASSWORD = '…'`, PostgreSQL `[ENCRYPTED] PASSWORD '…'`, `IDENTIFIED`가 있는 문장의 `REPLACE '…'`를 `'***'`로 바꾼다.
+
+**의존성**: `go-mysql-org/go-mysql` v1.17.1의 `replication` 패키지(LA24). 간접 의존성(pingcap parser, zap 등)이 늘었다.
+
+**실습 확인 (2026-12-23)**: db-stg-01(MySQL 26.10)에 `mysql_binlog`, db-dev-01(MongoDB)에 `mongod_oplog`를 켜고 DDL·DML·계정 추가·권한·비밀번호 바꾸기·DROP을 냈다. 2분 안에 `change_events`에 요약·DDL·`dcl`·`destroy`·`user_admin`이 보였고, 비밀번호·해시는 0건, agent RSS 약 35MB.
 
 ## 8. controller 이벤트 내보내기
 
@@ -806,7 +830,7 @@ dbactl log secret set slack.bot_token
 | L0 | ClickHouse 준비(env별 데이터베이스, 계정, 스키마), 실측 로그 샘플 모으기(로컬·RDS·Aurora·업로드 파일) | 샘플과 스키마 v1이 저장소에 있음. **됨**: 시험 ClickHouse 26.12에서 적용·재적용, 계정 권한(넣기 계정 SELECT 거부, dev 계정의 prod 넣기 거부), 중복 합치기 확인. 실습에 없는 RDS·Aurora·PostgreSQL·MSSQL 샘플은 문서 형식대로 만든 것(`synth-*`) |
 | L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB, 로그 중계와 `direct` | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과. **됨**(2026-12-23 실습: prod·stg는 중계, dev는 `direct`. 만든 줄이 10초 안에 보임. slow log 이름 바꾸기 회전, agent 정지 중 쓰인 줄, ClickHouse 1분 정지 모두 빠짐없이 들어감. 정지 중 상태는 `failing`). `dbactl log status --audit`(11.2)는 L4로 미룸 |
 | L2 | 원격 텍스트 로그: RDS·Aurora 발견과 수집(CloudWatch, MSSQL audit), EC2 업로드 발견과 수집(`ec2` CloudWatch, `upload` S3). 담당 agent, `log_source_check`, IAM 문서 | 엔진마다(MySQL·PostgreSQL·MSSQL) RDS 인스턴스 하나와 업로드 출처 하나 수집, 내보내기를 끈 종류는 `absent`, 담당 교체 시 이어 읽기. **됨**(2026-12-23): 가짜 CloudWatch·RDS API와 S3로 시험(RDS MySQL·Aurora·PostgreSQL·MSSQL, `absent`, EC2 그룹·업로드, UTF-16, 담당 교체, `log_source_check`). 실습: SeaweedFS 업로드 출처에서 PostgreSQL `.gz`(stg)·UTF-16 ERRORLOG(dev) 수집, 담당 교체 뒤 이어 읽음(다시 읽은 줄은 `row_id`로 합쳐짐). **실제 AWS(RDS·CloudWatch·IAM) 확인은 남음** |
-| L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안 |
+| L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안. **됨**(2026-12-23, 7.6): 실습 MySQL·MongoDB에서 확인, 대량 쓰기(1만 2천 행)·압축 binlog·파일 넘어가기·잘린 이벤트·다시 띄우기·S3 업로드 binlog는 시험으로 확인 |
 | L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄 |
 | L5 | 알림 요약(10장) | 실습에서 일부러 낸 장애 알림에 요약이 스레드로 붙음 |
 | L6 | Windows 로컬(MSSQL·OS 이벤트 로그). Windows dba-agent(DESIGN 11.2-8) 뒤. Windows dba-agent는 L5까지 끝난 뒤 만든다(LQ17) | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |

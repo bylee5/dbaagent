@@ -93,6 +93,12 @@ func (s *shipper) add(ctx context.Context, rec logparse.Record) bool {
 	if !ok {
 		s.met.lines.WithLabelValues(s.name, "parse_failed").Inc()
 	}
+	return s.addRows(ctx, rows)
+}
+
+// addRows puts rows made elsewhere (binlog and oplog summaries) into the open batches. It reports
+// whether the batches are full.
+func (s *shipper) addRows(ctx context.Context, rows []logparse.Row) bool {
 	for _, r := range rows {
 		m := r.Base()
 		if !s.cutoff.IsZero() && m.TS.Before(s.cutoff) {

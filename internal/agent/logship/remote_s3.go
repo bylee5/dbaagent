@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/go-mysql-org/go-mysql/replication"
 	"github.com/klauspost/compress/zstd"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/unicode"
@@ -58,6 +60,8 @@ type s3Reader struct {
 	encoding string
 	// parse returns the parser of a key; nil skips the object.
 	parse func(key string) logparse.Parser
+	// binlog, when set, makes the reader summarize binlog objects instead (3.5.2).
+	binlog func(key string) *logparse.BinlogSummary
 	// keepDone bounds Done; upload keys are by date, so a day back is enough (7.1).
 	parser *switchParser
 }
@@ -166,6 +170,9 @@ func trimDone(c *s3Cursor) {
 
 // readObject streams one object through its framer, saving the offset after every send.
 func (sr *s3Reader) readObject(ctx context.Context, st *stream, cur *s3Cursor, o s3store.Object) error {
+	if sr.binlog != nil {
+		return sr.readBinlogObject(ctx, st, o)
+	}
 	p := sr.parse(o.Key)
 	if p == nil {
 		return nil
@@ -254,6 +261,22 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 // decodeObject opens .gz and .zst objects and turns the text into UTF-8 by its BOM, else enc
 // (3.5 encoding rule).
 func decodeObject(key string, r io.Reader, enc string) (io.Reader, func(), error) {
+	r, closeFn, err := decompress(key, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	var fallback encoding.Encoding = unicode.UTF8
+	switch strings.ToLower(enc) {
+	case "utf-16le":
+		fallback = unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM)
+	case "utf-16be":
+		fallback = unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM)
+	}
+	return transform.NewReader(r, unicode.BOMOverride(fallback.NewDecoder())), closeFn, nil
+}
+
+// decompress opens .gz and .zst objects; other compressions are refused (7.1).
+func decompress(key string, r io.Reader) (io.Reader, func(), error) {
 	closeFn := func() {}
 	switch {
 	case strings.HasSuffix(key, ".gz"):
@@ -271,14 +294,51 @@ func decodeObject(key string, r io.Reader, enc string) (io.Reader, func(), error
 	case strings.HasSuffix(key, ".zip"), strings.HasSuffix(key, ".bz2"), strings.HasSuffix(key, ".xz"):
 		return nil, nil, fmt.Errorf("compression of %s not read (.gz and .zst only)", key)
 	}
-	var fallback encoding.Encoding = unicode.UTF8
-	switch strings.ToLower(enc) {
-	case "utf-16le":
-		fallback = unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM)
-	case "utf-16be":
-		fallback = unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM)
+	return r, closeFn, nil
+}
+
+// readBinlogObject summarizes an uploaded binlog file (3.5.2, L3). An object is read whole: a
+// restart reads it again, and the rows keep their row_id (summary rows carry the key).
+func (sr *s3Reader) readBinlogObject(ctx context.Context, st *stream, o s3store.Object) error {
+	rc, err := sr.b.Open(ctx, o.Key)
+	if err != nil {
+		return err
 	}
-	return transform.NewReader(r, unicode.BOMOverride(fallback.NewDecoder())), closeFn, nil
+	defer rc.Close()
+	r, closeFn, err := decompress(o.Key, rc)
+	if err != nil {
+		sr.r.rm.met.lines.WithLabelValues(st.key, "parse_failed").Inc()
+		sr.r.rm.log.Warn("log object skipped", "source", st.key, "key", o.Key, "err", err)
+		return nil
+	}
+	defer closeFn()
+	br := bufio.NewReaderSize(r, 256<<10)
+	magic := make([]byte, 4)
+	if _, err := io.ReadFull(br, magic); err != nil || string(magic) != "\xfebin" {
+		sr.r.rm.met.lines.WithLabelValues(st.key, "parse_failed").Inc()
+		sr.r.rm.log.Warn("log object is not a binlog file", "source", st.key, "key", o.Key)
+		return nil
+	}
+	sum := sr.binlog(o.Key)
+	name := path.Base(o.Key)
+	p := newBinlogParser()
+	err = p.ParseReader(br, func(ev *replication.BinlogEvent) error {
+		start := int64(ev.Header.LogPos) - int64(ev.Header.EventSize)
+		st.ship.addRows(ctx, sum.Add(ev, logparse.BinlogPos{File: name, Off: start}))
+		if st.ship.full() {
+			return st.ship.flush(ctx)
+		}
+		return nil
+	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		// an object cut in the middle of an event (uploaded while written): what came before counts
+		sr.r.rm.log.Warn("binlog object read to an error", "source", st.key, "key", o.Key, "err", err)
+	}
+	st.ship.addRows(ctx, sum.CloseMinutes(sr.r.rm.m.o.now(), true))
+	return st.ship.flush(ctx)
 }
 
 func (r *sourceRunner) bucket(ctx context.Context, bucket, region, endpoint, prefix string) (s3API, error) {
@@ -387,9 +447,6 @@ func (r *sourceRunner) discoverUpload(ctx context.Context) (map[string]*stream, 
 					found[strings.ToLower(host)] = uploadHost{env: env, engine: engine}
 				}
 				switch format {
-				case logparse.FormatMySQLBinlog:
-					out[key] = r.reportOnly(key, env, api.LogStateWaiting, "binlog objects are read from stage L3")
-					continue
 				case logparse.FormatMSSQLAudit:
 					out[key] = r.reportOnly(key, env, api.LogStateWaiting, ".sqlaudit is binary: RDS audit is read through SQL (LA31)")
 					continue
@@ -404,6 +461,17 @@ func (r *sourceRunner) discoverUpload(ctx context.Context) (map[string]*stream, 
 						out[key] = r.reportOnly(key, env, api.LogStateSkipped, "read locally by its dba-agent ("+ls+")")
 						continue
 					}
+				}
+				if format == logparse.FormatMySQLBinlog {
+					src, lhost := api.LogSourceKey(api.LogKindUpload, r.src.Name, typ), strings.ToLower(host)
+					sr := &s3Reader{r: r, b: b, prefix: tp, format: format, parser: &switchParser{},
+						binlog: func(k string) *logparse.BinlogSummary {
+							return &logparse.BinlogSummary{Env: string(env), Host: lhost, Source: src, Managed: managed, Key: k}
+						}}
+					st := r.newStream(key, env, nil, r.interval(s3DefaultEvery), sr.round)
+					st.sig = fmt.Sprint(format, managed)
+					out[key] = st
+					continue
 				}
 				enc, pgPrefix := r.src.Encoding, ""
 				if h, ok := hostMapOf(plan, host); ok {

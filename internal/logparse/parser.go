@@ -60,8 +60,12 @@ type Parser interface {
 // NewParser returns the parser of src.Format. With src.Attrs every logs row carries them.
 func NewParser(src Source) (Parser, error) {
 	p, err := newParser(src)
-	if err != nil || len(src.Attrs) == 0 {
+	if err != nil {
 		return p, err
+	}
+	p = redactParser{p: p} // passwords never reach ClickHouse (11.1)
+	if len(src.Attrs) == 0 {
+		return p, nil
 	}
 	return attrsParser{p: p, src: src}, nil
 }
