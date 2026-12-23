@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.53 (2026-12-23)
+- 상태: 초안 v0.5.54 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.54 | **로그 분석 설계 v0.14 정리**([log-analysis.md](log-analysis.md)). 내용은 바꾸지 않고 지금 결정에 맞춰 앞뒤를 맞춤: 판별 메모를 DESIGN 변경 이력으로 넘김, 결정 표 번호 순서, "aws cli 업로드"를 CloudWatch agent·백업 버킷 업로드로, 계획·`direct` 넣기의 env 규칙(수집 agent는 줄의 env), IAM을 controller 서버 Role 한 곳으로, 알림·API·dbactl·시험에 EC2 매핑·수집 agent 지정을 더함, 14장을 남은 것·L2 전에 할 일·정한 것·근거로 다시 묶음 |
 | v0.5.53 | **로그 분석 설계 v0.13**([log-analysis.md](log-analysis.md) 3.5). EC2 PostgreSQL 서버의 `log_line_prefix`는 `%t:%r:%u@%d:[%p]:`(RDS 기본과 같아 해석기 하나). LQ1b 닫음 |
 | v0.5.52 | **로그 분석 설계 v0.12**([log-analysis.md](log-analysis.md) LA34, 3.5.1). 실제 CloudWatch agent 설정 두 벌(Linux 공용 그룹 `/datadog/ec2` + stream `{host}/{type}`, Windows 그룹 = hostname + stream `errorlog1`·`system`)을 보고 EC2 CloudWatch 경로를 배치 규칙 여러 개(A `/aws/ec2/instance/{host}/{type}`, B 공용 그룹, C 서버마다 그룹)와 `{type}` 별칭 표로 바꿈. `timestamp_format`이 없어 시각은 줄에서 읽고, slow 말고는 여러 줄을 이어 붙임. Windows ERRORLOG 원본은 UTF-16LE(BOM): CloudWatch로 받으면 UTF-8이라 수집 쪽은 할 것이 없고, S3 원본은 BOM으로 판단, CloudWatch agent는 `encoding: utf-16le`로 원본을 올리기를 권함. 규칙 C의 IAM 범위(LQ25)는 남음 |
 | v0.5.51 | **로그 분석 설계 v0.11**([log-analysis.md](log-analysis.md) 3.5.1·3.5.2). EC2에 env 태그가 없어 dba-agent가 없는 서버의 env·엔진은 같은 hostname의 S3 업로드 키나 `dbactl log ec2 map`으로 정하고, 정해지지 않으면 수집하지 않는다. CloudWatch `{type}`은 `error`·`slowquery`·`general`·`audit`, CloudWatch agent의 여러 줄·시각 설정을 믿는다. S3 업로드는 지금 새 배치로 바꾸고 옛 경로는 읽지 않는다. PostgreSQL `log_line_prefix`·Windows 인코딩은 확인 중 |
