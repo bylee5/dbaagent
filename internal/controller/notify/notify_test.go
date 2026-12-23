@@ -59,7 +59,7 @@ func TestSlackRoutesByEnvAndRetries(t *testing.T) {
 	cancel() // queued events are flushed on shutdown
 	<-sl.Done()
 
-	if p := k.texts("/prod"); len(p) != 1 || p[0] != ":red_circle: [prod] db-prod-01 offline" {
+	if p := k.texts("/prod"); len(p) != 1 || p[0] != "[CRITICAL][prod] db-prod-01 offline" {
 		t.Fatalf("prod: %q", p)
 	}
 	d := k.texts("/default")

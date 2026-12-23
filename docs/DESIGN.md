@@ -876,6 +876,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 | `DBAConfigCheckStale` | `dba_config_last_check_timestamp_seconds`가 30분 넘게 갱신 안 됨 | warning |
 
 - Job 실패, agent 오프라인 같은 controller만 아는 사건은 9.6이 보낸다.
+- **Slack 메시지는 글자만 쓴다.** 이모지·아이콘·이미지를 넣지 않는다. 제목은 `[FIRING][PROD] DBAAgentDown (1)`, 해결되면 `[RESOLVED]…`(`deploy/monitoring/alertmanager.yml`).
 - 처음 설계한 "덤프 중 영향"(MySQL history list length 급증, MongoDB oplog 기간 < 덤프 시간) 규칙은 없다. MongoDB는 oplog 기간이 모자라면 mongodump가 실패해 DB백업 실패로 알린다(7.8).
 
 ### 9.4 네트워크
@@ -913,6 +914,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 | 파일백업: 직접 수정한 파일(8.2). 정책의 알림 수준, 서버마다 1분 묶음 | info / warning |
 | 진단 수집(트리거). 정책 `notify: info`일 때, 서버마다 10분 묶음 (M8, 8.3) | info |
 
+- 메시지는 글자만 쓴다(이모지·아이콘·이미지 없음, 9.3과 같음): `[등급][env] 내용`, 예 `[CRITICAL][prod] agent db-prod-01 is offline`. env가 없으면 `global`.
 - 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
 - 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 다시 연결 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.

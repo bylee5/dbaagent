@@ -215,15 +215,14 @@ func (s *Slack) hook(env api.Env) (key, u string) {
 	return "", ""
 }
 
-var icons = map[Severity]string{Info: ":information_source:", Warning: ":warning:", Critical: ":red_circle:"}
-
-// Format renders an event as Slack text.
+// Format renders an event as Slack text: plain text only, no emoji or images
+// (DESIGN 9.6), e.g. "[CRITICAL][prod] agent db-prod-01 is offline".
 func Format(e Event) string {
 	env := "global"
 	if e.Env != "" {
 		env = string(e.Env)
 	}
-	return fmt.Sprintf("%s [%s] %s", icons[e.Severity], env, e.Text)
+	return fmt.Sprintf("[%s][%s] %s", strings.ToUpper(string(e.Severity)), env, e.Text)
 }
 
 // post sends e: the channel key it went to ("" none) and the attempts made.
