@@ -19,7 +19,9 @@ type LogConfig struct {
 	Sink           string            `yaml:"sink"`            // DB server agents: relay (default) | direct
 	SinkEnv        map[string]string `yaml:"sink_env"`        // per env, e.g. {dev: direct}
 	CollectorSink  string            `yaml:"collector_sink"`  // collector agent: direct (default) | relay
-	Relay          LogRelayConfig    `yaml:"relay"`
+	// S3KeepDays is how long uploaded log objects stay in the backup bucket once read (3.5.2).
+	S3KeepDays int            `yaml:"s3_keep_days"`
+	Relay      LogRelayConfig `yaml:"relay"`
 }
 
 // LogRelayConfig bounds the relay so logs cannot crowd out the rest of the controller (5.5).
@@ -64,13 +66,16 @@ func ParseSize(s string) (int64, error) {
 }
 
 func defaultLog() LogConfig {
-	return LogConfig{DatabasePrefix: "dba_logs", Sink: "relay", CollectorSink: "direct",
+	return LogConfig{DatabasePrefix: "dba_logs", Sink: "relay", CollectorSink: "direct", S3KeepDays: 30,
 		Relay: LogRelayConfig{MaxInflight: 32, MaxInflightBytes: 256 << 20}}
 }
 
 var reDBPrefix = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 
 func (c LogConfig) validate() error {
+	if c.S3KeepDays < 0 || c.S3KeepDays > 3650 {
+		return errors.New("log.s3_keep_days: 0 (keep) to 3650")
+	}
 	if c.ClickHouseURL == "" {
 		return nil
 	}

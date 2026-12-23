@@ -132,6 +132,7 @@ type Object struct {
 	Key          string
 	Size         int64
 	LastModified time.Time
+	ETag         string // changes when the object is written again (log objects, docs/log-analysis.md 7.1)
 }
 
 // ErrNotFound is returned by Get for a missing key.
@@ -242,7 +243,8 @@ func (s *Store) List(ctx context.Context, prefix string) ([]Object, error) {
 			return nil, fmt.Errorf("list s3://%s/%s: %w", s.Bucket, prefix, err)
 		}
 		for _, o := range page.Contents {
-			out = append(out, Object{Key: s.unkey(aws.ToString(o.Key)), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
+			out = append(out, Object{Key: s.unkey(aws.ToString(o.Key)), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified),
+				ETag: aws.ToString(o.ETag)})
 		}
 	}
 	return out, nil
@@ -264,7 +266,8 @@ func (s *Store) ListPage(ctx context.Context, prefix, startAfter string) ([]Obje
 	}
 	out := make([]Object, 0, len(page.Contents))
 	for _, o := range page.Contents {
-		out = append(out, Object{Key: s.unkey(aws.ToString(o.Key)), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified)})
+		out = append(out, Object{Key: s.unkey(aws.ToString(o.Key)), Size: aws.ToInt64(o.Size), LastModified: aws.ToTime(o.LastModified),
+			ETag: aws.ToString(o.ETag)})
 	}
 	next := ""
 	if aws.ToBool(page.IsTruncated) && len(out) > 0 {

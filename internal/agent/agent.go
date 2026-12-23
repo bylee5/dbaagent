@@ -311,10 +311,11 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 		_, jerr := exec.LookPath("journalctl")
 		if logs, err = logship.New(logship.Options{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Client: c,
-			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register}); err != nil {
+			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup}); err != nil {
 			log.Error("log analysis off: cannot open its state", "err", err)
 			logs = nil
 		}
+		runner.Register(api.JobLogSourceCheck, logship.CheckJob{M: logs})
 
 		// diagnostic captures (docs/diag.md): bundles go to the controller through their outbox
 		diagDir := filepath.Join(cfg.StateDir, "outbox-diag")

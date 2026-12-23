@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -151,6 +152,12 @@ func readBody(r *http.Request) ([]byte, error) {
 	}
 }
 
+// etag is the quoted MD5 of data, like S3 for a single-part upload.
+func etag(data []byte) string {
+	sum := md5.Sum(data)
+	return `"` + hex.EncodeToString(sum[:]) + `"`
+}
+
 type listResult struct {
 	XMLName               xml.Name `xml:"ListBucketResult"`
 	Name                  string
@@ -162,6 +169,7 @@ type listResult struct {
 	Contents              []struct {
 		Key          string
 		LastModified string
+		ETag         string
 		Size         int
 	}
 	CommonPrefixes []struct{ Prefix string }
@@ -225,8 +233,9 @@ func (s *Server) list(w http.ResponseWriter, q map[string][]string, bucket strin
 			res.Contents = append(res.Contents, struct {
 				Key          string
 				LastModified string
+				ETag         string
 				Size         int
-			}{e.key, e.o.mod.UTC().Format("2006-01-02T15:04:05.000Z"), len(e.o.data)})
+			}{e.key, e.o.mod.UTC().Format("2006-01-02T15:04:05.000Z"), etag(e.o.data), len(e.o.data)})
 		}
 		last = e.key
 		res.KeyCount++

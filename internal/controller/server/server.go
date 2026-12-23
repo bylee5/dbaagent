@@ -47,9 +47,11 @@ type Server struct {
 	confBatch    confBatch // conf changes by hand gathered for Slack
 	web          webState
 	pitr         pitrCache
-	autoSeen     autoState  // automatic upgrade windows already looked at
-	diag         diagState  // diagnostic captures (diag_store.go)
-	relay        relayState // log relay (log_relay.go)
+	autoSeen     autoState      // automatic upgrade windows already looked at
+	diag         diagState      // diagnostic captures (diag_store.go)
+	relay        relayState     // log relay (log_relay.go)
+	logSrcCache  logSourceCache // remote log sources for the relay (log_remote_handlers.go)
+	logWatch     *logWatch      // log source alerts (log_watch.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -101,7 +103,8 @@ func (s *Server) alertResult(r notify.Result) {
 
 // New builds a Server. It seeds admin roles from cfg.Admins.
 func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, v *vault.Vault, log *slog.Logger) (*Server, error) {
-	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier(), alerts: notify.Nop{}}
+	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier(), alerts: notify.Nop{},
+		logWatch: newLogWatch()}
 	for _, u := range cfg.Admins {
 		for _, e := range []api.Env{api.EnvProd, api.EnvStg, api.EnvDev} {
 			if err := st.SetUserRole(ctx, api.UserRole{User: u, Env: e, Role: api.RoleAdmin}); err != nil {
@@ -203,6 +206,7 @@ func (s *Server) Serve(ctx context.Context, agentLn, opLn net.Listener) error {
 	go s.runScheduler(ctx)
 	go s.runMonitor(ctx)
 	go s.runRetention(ctx)
+	go s.runLogWatch(ctx)
 	s.log.Info("controller listening", "agent", agentLn.Addr().String(), "operator", opLn.Addr().String())
 
 	select {

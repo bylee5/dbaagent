@@ -118,6 +118,8 @@ type LogPlan struct {
 	BackfillHours  int      `json:"backfill_hours,omitempty"`
 	MaxLinesPerSec int      `json:"max_lines_per_sec,omitempty"`
 	Sink           LogSink  `json:"sink"`
+	// Remote is set for a collector agent (7.3).
+	Remote *LogRemotePlan `json:"remote,omitempty"`
 }
 
 // LogSourceStatus is the state of one source on one agent (4.7).

@@ -122,6 +122,11 @@ func (s *Server) runRetention(ctx context.Context) {
 			s.ret.mu.Unlock()
 			s.log.Info("diag retention", "bundles", ds.Bundles, "records", ds.Records)
 		}
+		if n, err := s.LogObjectRetention(ctx); err != nil {
+			s.log.Error("log object retention", "err", err)
+		} else if n > 0 {
+			s.log.Info("log object retention", "deleted", n)
+		}
 		st, err := s.RetentionPass(ctx)
 		if err != nil {
 			s.log.Error("retention", "err", err)

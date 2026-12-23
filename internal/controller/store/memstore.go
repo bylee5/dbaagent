@@ -38,6 +38,7 @@ type Mem struct {
 	dg       *memDiag          // diagnostic capture (memdiag.go)
 	alerts   []api.AlertRecord // the alert log (memalerts.go)
 	lg       *memLog           // log analysis (memlog.go)
+	lr       *memLogRemote     // remote log sources (memlogremote.go)
 }
 
 // NewMem returns an empty in-memory store.

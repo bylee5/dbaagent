@@ -753,6 +753,63 @@ func (c *Client) SetLogSecret(ctx context.Context, name, value string) ([]api.Lo
 	return out, c.do(ctx, http.MethodPut, "/v1/log/secrets/"+url.PathEscape(name), api.PutSecretRequest{Value: value}, &out)
 }
 
+// ListLogSources lists the remote log sources (docs/log-analysis.md 3.6, 5.4).
+func (c *Client) ListLogSources(ctx context.Context) ([]api.LogSource, error) {
+	var out []api.LogSource
+	return out, c.do(ctx, http.MethodGet, "/v1/log-sources", nil, &out)
+}
+
+func (c *Client) GetLogSource(ctx context.Context, name string) (api.LogSource, error) {
+	var out api.LogSource
+	return out, c.do(ctx, http.MethodGet, "/v1/log-sources/"+url.PathEscape(name), nil, &out)
+}
+
+// PutLogSource adds or replaces a remote source.
+func (c *Client) PutLogSource(ctx context.Context, src api.LogSource) (api.LogSource, error) {
+	var out api.LogSource
+	return out, c.do(ctx, http.MethodPut, "/v1/log-sources/"+url.PathEscape(src.Name), src, &out)
+}
+
+// CheckLogSource sends a log_source_check job for src to its collector (7.4).
+func (c *Client) CheckLogSource(ctx context.Context, src api.LogSource) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/log-sources/"+url.PathEscape(src.Name)+"/check", src, &out)
+}
+
+func (c *Client) DeleteLogSource(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/log-sources/"+url.PathEscape(name), nil, nil)
+}
+
+// ListLogHostMap lists the env and engine given to EC2 servers without dba-agent (3.5.1).
+func (c *Client) ListLogHostMap(ctx context.Context) ([]api.LogHostMap, error) {
+	var out []api.LogHostMap
+	return out, c.do(ctx, http.MethodGet, "/v1/log-host-map", nil, &out)
+}
+
+func (c *Client) PutLogHostMap(ctx context.Context, h api.LogHostMap) (api.LogHostMap, error) {
+	var out api.LogHostMap
+	return out, c.do(ctx, http.MethodPut, "/v1/log-host-map/"+url.PathEscape(h.Hostname), h, &out)
+}
+
+func (c *Client) DeleteLogHostMap(ctx context.Context, host string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/log-host-map/"+url.PathEscape(host), nil, nil)
+}
+
+// ListLogCollectors lists the collector agents (7.3).
+func (c *Client) ListLogCollectors(ctx context.Context) ([]api.LogCollector, error) {
+	var out []api.LogCollector
+	return out, c.do(ctx, http.MethodGet, "/v1/log-collector", nil, &out)
+}
+
+func (c *Client) SetLogCollector(ctx context.Context, host string) (api.LogCollector, error) {
+	var out api.LogCollector
+	return out, c.do(ctx, http.MethodPut, "/v1/log-collector", api.LogCollector{Hostname: host}, &out)
+}
+
+func (c *Client) DeleteLogCollector(ctx context.Context, host string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/log-collector/"+url.PathEscape(host), nil, nil)
+}
+
 // stream copies a GET answer to w without the client's whole-request timeout.
 func (c *Client) stream(ctx context.Context, path string, w io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://dba-controller"+path, nil)

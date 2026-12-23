@@ -16,7 +16,7 @@ import (
 
 func logCmd() *cobra.Command {
 	c := &cobra.Command{Use: "log", Short: "Log analysis: which logs each server sends to ClickHouse, and how it goes"}
-	c.AddCommand(logPolicyCmd(), logStatusCmd(), logSecretCmd())
+	c.AddCommand(logPolicyCmd(), logStatusCmd(), logSecretCmd(), logSourceCmd(), logRDSCmd(), logEC2Cmd(), logCollectorCmd())
 	return c
 }
 
@@ -197,6 +197,7 @@ func logSecretCmd() *cobra.Command {
 		Short: "Store a password read from standard input (admin; audited)",
 		Long: `Names: clickhouse.relay (the relay), clickhouse.events, clickhouse.reader,
 clickhouse.ingest.collector (the collector agent), clickhouse.ingest.<env> (direct sink of an env).
+mssql.<source>: the password of an rds source's MSSQL audit login (mssql_audit_user).
 clickhouse.ingest.<env> takes an admin of that env, the others an admin of every env.`,
 		Example: `  read -rs P && printf %s "$P" | dbactl log secret set clickhouse.relay`,
 		Args:    cobra.ExactArgs(1),

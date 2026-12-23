@@ -122,7 +122,8 @@ func (s *Store) localList(prefix string) ([]Object, error) {
 		if err != nil {
 			return err
 		}
-		out = append(out, Object{Key: key, Size: info.Size(), LastModified: info.ModTime().UTC()})
+		out = append(out, Object{Key: key, Size: info.Size(), LastModified: info.ModTime().UTC(),
+			ETag: fmt.Sprintf(`"%x-%x"`, info.ModTime().UnixNano(), info.Size())})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })

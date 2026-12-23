@@ -18,6 +18,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/clickhouse"
 	"github.com/bylee5/dbaagent/internal/logparse"
+	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
 // ErrNoEngine means the server has no such engine: its sources are not read.
@@ -44,11 +45,14 @@ type Options struct {
 	Log     *slog.Logger
 	// Register adds the log metrics to the agent's /metrics.
 	Register func(...prometheus.Collector)
+	// Backup is agent.yaml's backup bucket: upload sources that name no bucket read it (3.5.2).
+	Backup s3store.Config
 
 	now        func() time.Time
 	journalCmd journalCmd
 	poll       time.Duration
 	retry      time.Duration
+	remote     remoteDeps
 }
 
 // Manager runs one reader per source the plan turns on.
@@ -62,6 +66,7 @@ type Manager struct {
 	sink    Sink
 	sinkKey string
 	running map[string]*running
+	remote  *remoteManager
 }
 
 type running struct {
@@ -93,6 +98,23 @@ func New(o Options) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{o: o, store: st, met: newMetrics(), running: map[string]*running{}}
+	d := &m.o.remote
+	if d.aws == nil {
+		d.aws = defaultAWS
+	}
+	if d.cw == nil {
+		d.cw = defaultCW
+	}
+	if d.rds == nil {
+		d.rds = defaultRDS
+	}
+	if d.s3 == nil {
+		d.s3 = defaultS3
+	}
+	if d.backup.Bucket == "" {
+		d.backup = o.Backup
+	}
+	m.remote = newRemoteManager(m, *d)
 	if o.Register != nil {
 		o.Register(m.met.collectors()...)
 	}
@@ -139,6 +161,11 @@ func (m *Manager) refresh(ctx context.Context) {
 	} else {
 		saved := plan
 		saved.Sink.Password = ""
+		if saved.Remote != nil {
+			r := *saved.Remote
+			r.Secrets = nil
+			saved.Remote = &r
+		}
 		if b, err := json.Marshal(saved); err == nil {
 			_ = writeFileAtomic(m.planFile(), b)
 		}
@@ -172,6 +199,7 @@ func (m *Manager) apply(ctx context.Context, plan api.LogPlan) {
 		r.cancel()
 		<-r.done
 	}
+	m.remote.apply(ctx, plan.Remote)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for name, key := range want {
@@ -255,6 +283,7 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 }
 
 func (m *Manager) stopAll() {
+	m.remote.stopAll()
 	m.mu.Lock()
 	rs := make([]*running, 0, len(m.running))
 	for _, r := range m.running {
@@ -294,6 +323,29 @@ func (m *Manager) setSink(s api.LogSink) {
 	}
 }
 
+// sinkFor is the sink of rows of env: a direct collector sends each env to its database (LA33).
+func (m *Manager) sinkFor(env api.Env) func() Sink {
+	return func() Sink {
+		s := m.currentSink()
+		m.mu.Lock()
+		prefix := ""
+		if m.plan != nil && m.plan.Remote != nil {
+			prefix = m.plan.Remote.DatabasePrefix
+		}
+		m.mu.Unlock()
+		if d, ok := s.(DirectSink); ok && prefix != "" {
+			d.Database = prefix + "_" + string(env)
+			return d
+		}
+		return s
+	}
+}
+
+// newReportShipper is a shipper that only carries a state (a source that cannot list).
+func (m *Manager) newReportShipper(name string) *shipper {
+	return newShipper(name, nil, m.currentSink, m.met, m.o.Log, m.o.now, 0)
+}
+
 func (m *Manager) currentSink() Sink {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -316,7 +368,7 @@ func (m *Manager) Status() []api.LogSourceStatus {
 		out = append(out, m.running[n].ship.status())
 	}
 	m.mu.Unlock()
-	return out
+	return append(out, m.remote.status()...)
 }
 
 func (m *Manager) report(ctx context.Context) {

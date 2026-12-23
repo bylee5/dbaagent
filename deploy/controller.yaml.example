@@ -91,6 +91,7 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #  sink: relay                  # 기본: relay — DB 서버 agent가 보내는 곳: relay(controller 중계) | direct
 #  sink_env: {}                 # 기본: 없음 — env마다 바꿀 때. 예: {dev: direct}
 #  collector_sink: direct       # 기본: direct — 수집 agent가 보내는 곳
+#  s3_keep_days: 30             # 기본: 30 — 백업 버킷에 올린 로그 파일(backups/<env>/<host>/logs/)을 수집 agent가 읽은 뒤 며칠 두나. 0은 지우지 않음
 #  relay:
 #    max_inflight: 32           # 기본: 32 — 동시에 처리하는 묶음 수
 #    max_inflight_bytes: 256MiB # 기본: 256MiB — 받는 중인 본문 합계. 넘으면 503

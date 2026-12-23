@@ -192,7 +192,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	if was != nil {
 		s.log.Info("agent back online", "agent", a.ID, "host", a.Hostname, "offline_since", was)
-		s.alert(a.Env, notify.Info, ":large_green_circle: agent %s is back online (offline since %s)", a.Hostname, kst(*was))
+		s.alert(a.Env, notify.Info, "agent %s is back online (offline since %s)", a.Hostname, kst(*was))
 	}
 	writeJSON(w, http.StatusOK, api.HeartbeatResponse{ServerTime: s.now()})
 }

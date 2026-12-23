@@ -26,6 +26,10 @@ type Source struct {
 	Managed bool
 	// Loc is the zone of timestamps that carry no offset (server_audit). nil means UTC.
 	Loc *time.Location
+	// Attrs go into the attrs of every logs row (rds_instance, cluster, service for RDS, 3.4.2).
+	Attrs map[string]string
+	// PGPrefix is the log_line_prefix of a postgresql source; empty means PGDefaultPrefix.
+	PGPrefix string
 }
 
 // FormatOf is the format of a local source name.
@@ -53,8 +57,32 @@ type Parser interface {
 	Parse(rec Record) (rows []Row, ok bool)
 }
 
-// NewParser returns the parser of src.Format.
+// NewParser returns the parser of src.Format. With src.Attrs every logs row carries them.
 func NewParser(src Source) (Parser, error) {
+	p, err := newParser(src)
+	if err != nil || len(src.Attrs) == 0 {
+		return p, err
+	}
+	return attrsParser{p: p, src: src}, nil
+}
+
+// attrsParser adds the source's attributes to the logs rows of another parser.
+type attrsParser struct {
+	p   Parser
+	src Source
+}
+
+func (a attrsParser) Parse(rec Record) ([]Row, bool) {
+	rows, ok := a.p.Parse(rec)
+	for _, r := range rows {
+		if l, isLog := r.(*LogRow); isLog {
+			l.Attrs = a.src.attrs(l.Attrs)
+		}
+	}
+	return rows, ok
+}
+
+func newParser(src Source) (Parser, error) {
 	if src.Loc == nil {
 		src.Loc = time.UTC
 	}
@@ -71,6 +99,34 @@ func NewParser(src Source) (Parser, error) {
 		return &mongod{src: src}, nil
 	case FormatJournal:
 		return &journal{src: src, system: src.Name == "journal:system"}, nil
+	case FormatPostgreSQL:
+		prefix := src.PGPrefix
+		if prefix == "" {
+			prefix = PGDefaultPrefix
+		}
+		re, err := pgPrefix(prefix)
+		if err != nil {
+			return nil, fmt.Errorf("logparse: log_line_prefix %q: %w", prefix, err)
+		}
+		ix := map[string]int{}
+		for i, n := range re.SubexpNames() {
+			if n != "" {
+				ix[n] = i
+			}
+		}
+		return &postgres{src: src, re: re, ix: ix}, nil
+	case FormatMSSQLError:
+		return &mssqlError{src: src}, nil
+	case FormatMSSQLAgent:
+		return &mssqlError{src: src, agent: true}, nil
+	case FormatMSSQLAudit:
+		return &mssqlAudit{src: src}, nil
+	case FormatSyslog:
+		return &syslog{src: src}, nil
+	case FormatWindowsXML:
+		return &windowsXML{src: src}, nil
+	case FormatText:
+		return &text{src: src}, nil
 	}
 	return nil, fmt.Errorf("logparse: unknown format %q", src.Format)
 }
@@ -89,7 +145,7 @@ func (s Source) raw(rec Record) []Row {
 		t = time.Now()
 	}
 	return []Row{&LogRow{Meta: s.meta(t, rec.Key, TableLogs), Message: msg,
-		Attrs: map[string]string{"parse": "failed"}, Truncated: cut || rec.Truncated}}
+		Attrs: s.attrs(map[string]string{"parse": "failed"}), Truncated: cut || rec.Truncated}}
 }
 
 // MaxRecord bounds the text a framer keeps for one record: a statement and its header.
@@ -120,6 +176,12 @@ func NewFramer(format string) *Framer {
 		f.starts = func(_, l string) bool { return isISOStart(l) }
 	case FormatMySQLGeneral:
 		f.starts = func(_, l string) bool { return isISOStart(l) || isMySQLHeader(l) }
+	case FormatPostgreSQL, FormatMSSQLError, FormatMSSQLAgent:
+		f.starts = func(_, l string) bool { return isDateSpaceStart(l) }
+	case FormatSyslog:
+		f.starts = func(_, l string) bool { return isISOStart(l) || reSyslogStart.MatchString(l) }
+	case FormatWindowsXML:
+		f.starts = func(_, l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "<Event ") }
 	case FormatMySQLSlow:
 		f.starts = func(prev, l string) bool {
 			switch {
@@ -216,7 +278,7 @@ func level(s string) string {
 		return "error"
 	case "w", "warning", "warn":
 		return "warning"
-	case "i", "note", "system", "info", "notice", "log", "information", "informational":
+	case "i", "note", "system", "info", "notice", "log", "information", "informational", "detail", "hint", "statement", "context":
 		return "info"
 	}
 	if strings.HasPrefix(strings.ToLower(s), "d") {

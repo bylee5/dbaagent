@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.62 (2026-12-23)
+- 상태: 초안 v0.5.63 (2026-12-23)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 분석, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.63 | **로그 분석 L2 구현**([log-analysis.md](log-analysis.md) v1.3, 7.5에 구현 세부). 수집 agent가 RDS·Aurora(MySQL·PostgreSQL·MSSQL, CloudWatch와 MSSQL audit SQL), EC2 CloudWatch 그룹, 백업 버킷 업로드, 따로 정한 S3·CloudWatch 경로를 읽음. 메타DB `log_sources`·`log_host_map`·`log_collectors`·`log_cursors`(마이그레이션 0027). 위치는 controller가 가져 담당을 바꿔도 이어 읽음(다시 읽은 줄은 `row_id`로 합쳐짐). `log_source_check` Job(저장 전 보내지 않고 읽어 봄), 출처 감시 알림(failing·지연 15분, gap, unmapped), 업로드 로그 객체 보존 `log.s3_keep_days`(기본 30일). `dbactl log source·rds·ec2·collector`. MSSQL audit 비밀번호는 vault `mssql.<출처>`. Slack 알림 두 곳에 남아 있던 이모지 코드를 지움(9.6 글자만) |
 | v0.5.62 | **로그 분석 L1 구현**([log-analysis.md](log-analysis.md) v1.2, 4·5·12·14장). 로컬 Linux 로그(MySQL error·slow·general·audit, mongod, journal)를 agent가 읽어 controller 중계나 ClickHouse로 직접 보냄. 메타DB `log_policies`(서버별, env·hostname 키)·`log_status`(마이그레이션 0026), `dbactl log policy·status·secret`, 중계 지표와 Prometheus `DBALogRelayFailing`·`DBALogRelayRejecting`. 위치는 상태 디렉터리의 `logship.db`. 멈춘 사이 회전된 파일은 옛 inode를 찾아 남은 부분을 읽음 |
 | v0.5.61 | **로그 분석 L0 구현**([log-analysis.md](log-analysis.md) v1.1, 6.1·6.3·11.4·14장). ClickHouse 스키마·계정 파일과 적용 스크립트(`deploy/clickhouse/`), 로그 샘플(`internal/logparse/testdata/`). 데이터베이스 이름은 질의 변수로 줄 수 없어 `__ENV__`를 바꿔 적용하고, `merge()` 뷰는 `REGEXP(…)`로, 중복 합치기 조회는 `SETTINGS final = 1`로 한다. audit이 꺼진 MySQL의 로그인 실패는 error log `MY-010926`(verbosity 3)에서도 사용자·주소를 읽는다 |
 | v0.5.60 | **로그 분석 설계 v1.0**([log-analysis.md](log-analysis.md)). 정할 것을 모두 정함: Windows dba-agent(11.2-8)는 로그 분석 L0~L5를 구현한 뒤에 만들고, 그때까지 Windows 로그는 CloudWatch·S3 업로드로 모은다(LQ17). L6(Windows 로컬)과 MSSQL 권한은 Windows dba-agent 때 정한다 |

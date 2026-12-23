@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -42,9 +43,16 @@ func logSecretNames() []string {
 }
 
 // logSecretEnv is the env whose admin may set name; "" means an admin of every env.
-func logSecretEnv(name string) (api.Env, bool) {
+func (s *Server) logSecretEnv(ctx context.Context, name string) (api.Env, bool) {
 	if e, ok := strings.CutPrefix(name, logSecretIngest); ok && api.Env(e).Valid() {
 		return api.Env(e), true
+	}
+	if n, ok := strings.CutPrefix(name, logSecretMSSQL); ok {
+		src, err := s.store.GetLogSource(ctx, n)
+		if err != nil || src.Kind != api.LogKindRDS {
+			return "", false
+		}
+		return "", true // an rds source reads every env (logCrossEnv)
 	}
 	return "", slices.Contains(logSecretNames(), name)
 }
@@ -62,7 +70,18 @@ func (s *Server) logSecret(ctx context.Context, name string) (string, error) {
 // handleLogSecrets: GET /v1/log/secrets — whether each password is set, never the value.
 func (s *Server) handleLogSecrets(w http.ResponseWriter, r *http.Request) {
 	out := []api.LogSecretStatus{}
-	for _, n := range logSecretNames() {
+	names := logSecretNames()
+	srcs, err := s.store.ListLogSources(r.Context())
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	for _, src := range srcs {
+		if src.Location.MSSQLAuditUser != "" {
+			names = append(names, logSecretMSSQL+src.Name)
+		}
+	}
+	for _, n := range names {
 		st := api.LogSecretStatus{Name: n}
 		rec, err := s.store.GetGlobalSecret(r.Context(), n, 0)
 		switch {
@@ -82,9 +101,10 @@ func (s *Server) handleLogSecrets(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSetLogSecret(w http.ResponseWriter, r *http.Request) {
 	o := opFrom(r)
 	name := r.PathValue("name")
-	env, ok := logSecretEnv(name)
+	env, ok := s.logSecretEnv(r.Context(), name)
 	if !ok {
-		writeErr(w, http.StatusNotFound, fmt.Sprintf("unknown name %q: one of %s", name, strings.Join(logSecretNames(), ", ")))
+		writeErr(w, http.StatusNotFound, fmt.Sprintf("unknown name %q: one of %s, %s<rds source>", name,
+			strings.Join(logSecretNames(), ", "), logSecretMSSQL))
 		return
 	}
 	if (env == "" && !o.adminEverywhere()) || (env != "" && !o.can(env, api.RoleAdmin)) {
@@ -138,7 +158,32 @@ func (s *Server) handleAgentLogPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan := api.LogPlan{Env: a.Env, Hostname: a.Hostname}
-	if !s.logOn() || !p.Enabled {
+	if !s.logOn() {
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	rp, err := s.remotePlan(ctx, a)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if rp != nil {
+		// a collector (7.3): its own local sources go the same way as the remote ones
+		plan.Remote = rp
+		if p.Enabled {
+			plan.Enabled, plan.Sources, plan.BackfillHours, plan.MaxLinesPerSec = true, p.Sources, p.BackfillHours, p.MaxLinesPerSec
+		}
+		if plan.Sink, err = s.collectorSink(ctx); err != nil {
+			s.secretErr(w, err)
+			return
+		}
+		if plan.Sink.Kind == api.LogSinkDirect {
+			plan.Sink.Database = s.logDatabase(a.Env)
+		}
+		writeJSON(w, http.StatusOK, plan)
+		return
+	}
+	if !p.Enabled {
 		writeJSON(w, http.StatusOK, plan)
 		return
 	}
@@ -167,10 +212,14 @@ func (s *Server) handleAgentLogPlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, plan)
 }
 
+// logMaxStatus bounds one status report: a collector reports a stream per instance and type.
+const logMaxStatus = 5000
+
 // validLogSource says whether an agent may report src: a local source (L1).
 func validLogSource(src string) bool { return slices.Contains(api.LogLocalSources, src) }
 
-var logStates = []string{api.LogStateOK, api.LogStateWaiting, api.LogStateFailing, api.LogStateStopped}
+var logStates = []string{api.LogStateOK, api.LogStateWaiting, api.LogStateFailing, api.LogStateStopped,
+	api.LogStateAbsent, api.LogStateUnmapped, api.LogStateSkipped}
 
 // handleAgentLogStatus: POST /v1/agents/{id}/log-status (4.7).
 func (s *Server) handleAgentLogStatus(w http.ResponseWriter, r *http.Request) {
@@ -179,19 +228,42 @@ func (s *Server) handleAgentLogStatus(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &rep) {
 		return
 	}
-	if len(rep.Sources) > 200 {
-		writeErr(w, http.StatusBadRequest, "at most 200 sources")
+	if len(rep.Sources) > logMaxStatus {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("at most %d sources", logMaxStatus))
 		return
 	}
+	ctx := r.Context()
+	var srcs map[string]api.LogSource
 	now := s.now()
 	seen := map[string]bool{}
 	sts := make([]api.LogStatus, 0, len(rep.Sources))
+	var cursors []api.LogCursor
 	for _, src := range rep.Sources {
-		if !validLogSource(src.Source) || seen[src.Source] {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("source %q: unknown or twice", src.Source))
+		if seen[src.Source] {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("source %q twice", src.Source))
 			return
 		}
 		seen[src.Source] = true
+		remote := false
+		if !validLogSource(src.Source) {
+			if _, _, ok := api.LogRemoteSourceOf(src.Source); !ok || len(src.Source) > 512 {
+				writeErr(w, http.StatusBadRequest, fmt.Sprintf("source %q: unknown", src.Source))
+				return
+			}
+			if srcs == nil {
+				var err error
+				if srcs, err = s.logSources(ctx); err != nil {
+					s.storeErr(w, err)
+					return
+				}
+			}
+			if !remoteStatusOK(srcs, a, src.Source) {
+				continue // handed over or deleted since the agent's last plan
+			}
+			remote = true
+		} else if len(src.Cursor) > 0 {
+			src.Cursor = nil
+		}
 		if !slices.Contains(logStates, src.State) {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("state %q: one of %v", src.State, logStates))
 			return
@@ -206,9 +278,21 @@ func (s *Server) handleAgentLogStatus(w http.ResponseWriter, r *http.Request) {
 			t := src.LastSentAt.UTC()
 			src.LastSentAt = &t
 		}
+		if remote && len(src.Cursor) > 0 {
+			if !json.Valid(src.Cursor) {
+				writeErr(w, http.StatusBadRequest, "cursor of "+src.Source+" is not JSON")
+				return
+			}
+			cursors = append(cursors, api.LogCursor{Source: src.Source, AgentID: a.ID, Cursor: src.Cursor, UpdatedAt: now})
+		}
 		sts = append(sts, api.LogStatus{AgentID: a.ID, Env: a.Env, Hostname: a.Hostname, LogSourceStatus: src, UpdatedAt: now})
 	}
-	if err := s.store.PutLogStatus(r.Context(), sts, a.ID); err != nil {
+	// positions first: a status without its position would make a new collector start over
+	if err := s.store.PutLogCursors(ctx, cursors); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	if err := s.store.PutLogStatus(ctx, sts, a.ID); err != nil {
 		s.storeErr(w, err)
 		return
 	}

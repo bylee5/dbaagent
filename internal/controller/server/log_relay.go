@@ -137,14 +137,17 @@ type relayRow struct {
 
 // checkRelayBatch reads every row of the gzip body and checks it belongs to the agent (5.5
 // step 3). It returns the row count.
-func checkRelayBatch(body []byte, a api.Agent) (int, int, error) {
+// Remote rows (L2) must come from the collector of their source, and the env of a source that
+// is not cross-env must be the source's. Every row of a batch has one env: the database's.
+func checkRelayBatch(body []byte, a api.Agent, srcs func() (map[string]api.LogSource, error)) (int, api.Env, int, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(body))
 	if err != nil {
-		return 0, http.StatusBadRequest, errors.New("body is not gzip")
+		return 0, "", http.StatusBadRequest, errors.New("body is not gzip")
 	}
 	sc := bufio.NewScanner(io.LimitReader(zr, 256<<20))
 	sc.Buffer(make([]byte, 64<<10), logparse.MaxRecord*2)
 	n := 0
+	var env api.Env
 	for sc.Scan() {
 		line := sc.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -152,25 +155,48 @@ func checkRelayBatch(body []byte, a api.Agent) (int, int, error) {
 		}
 		var row relayRow
 		if err := json.Unmarshal(line, &row); err != nil {
-			return n, http.StatusBadRequest, fmt.Errorf("row %d: %v", n+1, err)
+			return n, "", http.StatusBadRequest, fmt.Errorf("row %d: %v", n+1, err)
 		}
-		switch {
-		case !validLogSource(row.Source):
-			return n, http.StatusForbidden, fmt.Errorf("row %d: source %q is not a local source of this agent", n+1, row.Source)
-		case row.Env != string(a.Env):
-			return n, http.StatusForbidden, fmt.Errorf("row %d: env %q, the agent is in %s", n+1, row.Env, a.Env)
-		case row.Host != a.Hostname:
-			return n, http.StatusForbidden, fmt.Errorf("row %d: host %q, the agent is %s", n+1, row.Host, a.Hostname)
+		if validLogSource(row.Source) {
+			switch {
+			case row.Env != string(a.Env):
+				return n, "", http.StatusForbidden, fmt.Errorf("row %d: env %q, the agent is in %s", n+1, row.Env, a.Env)
+			case row.Host != a.Hostname:
+				return n, "", http.StatusForbidden, fmt.Errorf("row %d: host %q, the agent is %s", n+1, row.Host, a.Hostname)
+			}
+		} else {
+			kind, name, ok := api.LogRemoteSourceOf(row.Source)
+			if !ok {
+				return n, "", http.StatusForbidden, fmt.Errorf("row %d: source %q is not a source of this agent", n+1, row.Source)
+			}
+			m, err := srcs()
+			if err != nil {
+				return n, "", http.StatusServiceUnavailable, err
+			}
+			src, found := m[name]
+			switch {
+			case !found || src.Kind != kind || src.CollectorID != a.ID:
+				return n, "", http.StatusForbidden, fmt.Errorf("row %d: this agent does not collect source %q", n+1, name)
+			case !api.Env(row.Env).Valid():
+				return n, "", http.StatusBadRequest, fmt.Errorf("row %d: env %q", n+1, row.Env)
+			case !logCrossEnv(src.Kind) && row.Env != string(src.Env):
+				return n, "", http.StatusForbidden, fmt.Errorf("row %d: env %q, source %s is in %s", n+1, row.Env, name, src.Env)
+			}
+		}
+		if env == "" {
+			env = api.Env(row.Env)
+		} else if string(env) != row.Env {
+			return n, "", http.StatusBadRequest, fmt.Errorf("row %d: env %q in a batch of %s: one env per batch", n+1, row.Env, env)
 		}
 		n++
 	}
 	if err := sc.Err(); err != nil {
-		return n, http.StatusBadRequest, fmt.Errorf("reading rows: %v", err)
+		return n, "", http.StatusBadRequest, fmt.Errorf("reading rows: %v", err)
 	}
 	if n == 0 {
-		return 0, http.StatusBadRequest, errors.New("no rows")
+		return 0, "", http.StatusBadRequest, errors.New("no rows")
 	}
-	return n, 0, nil
+	return n, env, 0, nil
 }
 
 // handleAgentLogs: POST /v1/agents/{id}/logs/{table}
@@ -210,7 +236,7 @@ func (s *Server) handleAgentLogs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "reading body: "+err.Error())
 		return
 	}
-	rows, code, err := checkRelayBatch(body, a)
+	rows, env, code, err := checkRelayBatch(body, a, func() (map[string]api.LogSource, error) { return s.logSources(r.Context()) })
 	if err != nil {
 		rs.reject(strconv.Itoa(code))
 		writeErr(w, code, err.Error())
@@ -230,7 +256,7 @@ func (s *Server) handleAgentLogs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "relay not ready")
 		return
 	}
-	if err := c.Insert(r.Context(), s.logDatabase(a.Env), table, body); err != nil {
+	if err := c.Insert(r.Context(), s.logDatabase(env), table, body); err != nil {
 		rs.chErrors.Add(1)
 		var ce *clickhouse.Error
 		if errors.As(err, &ce) && ce.Permanent() {

@@ -1,6 +1,6 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 v1.2 (2026-12-23). **L0·L1 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책 API, `dbactl log`). 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.62에 있다.
+- 상태: 설계 v1.3 (2026-12-23). **L0·L1·L2 구현함**(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책·원격 출처 API, `dbactl log`). L2에서 정한 구현 세부는 7.5에 모았다. 정할 것을 모두 정했다(15장). 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.63에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지(ClickHouse, 마스킹 없음, AI 모델, 첫 기능)는 그대로다.
 
@@ -334,7 +334,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 
 ### 4.3 원격 출처 루프
 
-- 맡은 출처마다 goroutine 하나. 위치는 **controller가 가진다**(`log_status.cursor`). 시작할 때 계획에서 받고, 보낼 때마다 상태 보고로 올린다. 그래서 담당을 다른 agent로 바꿔도 이어서 읽는다(7.3).
+- 맡은 출처마다 goroutine 하나. 위치는 **controller가 가진다**(메타DB `log_cursors`, 7.5). 시작할 때 계획에서 받고, 상태 보고(1분마다)로 올린다. agent도 `logship.db`에 같은 위치를 두고, 둘 중 저장 시각(`at`)이 새것을 쓴다. 그래서 담당을 다른 agent로 바꿔도 이어서 읽는다(7.3).
 - S3·CloudWatch 읽기는 7장.
 
 ### 4.4 보내기
@@ -404,6 +404,8 @@ log_sources(name UNIQUE, env, kind[s3|cloudwatch|rds|ec2|upload], location JSON 
             collector_agent_id, start_at, enabled, note, updated_by, updated_at)   -- 원격 출처
 log_host_map(hostname PK, env, engine, pg_prefix, encoding, updated_by, updated_at)  -- dba-agent 없는 EC2 서버(3.5.1)
 log_status(agent_id, source, state, lag_sec, last_sent_at, cursor JSON, error, updated_at)  -- PK(agent_id, source)
+log_collectors(agent_id PK, hostname, updated_by, updated_at)                      -- 수집 agent (7.3)
+log_cursors(source PK, agent_id, cursor_pos JSON, updated_at)                      -- 원격 stream 위치. 담당이 바뀌어도 남음 (7.5)
 log_auth_exceptions(id, env, host /* 비면 env 전체 */, user, client, note, expires_at, updated_by, updated_at)  -- 로그인 실패 알림에서 뺄 계정·주소 (11.4)
 log_export_cursor(kind, position, updated_at)                                      -- 이벤트 내보내기 위치 (8장). position은 kind마다 형식이 다름
 ```
@@ -597,6 +599,36 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 - 다른 AWS 계정의 로그는 1차 범위가 아니다(LA22).
 - 등록할 때 controller는 `log_source_check` Job을 수집 agent에 보내 목록·첫 객체(또는 첫 이벤트) 읽기와 형식 해석을 시험한다. 실패하면 출처를 켜지 않는다(`storage_check`와 같은 방식).
 
+### 7.5 L2 구현에서 정한 것 (2026-12-23)
+
+**상태 이름**: stream마다 하나. `rds:<출처>/<인스턴스>/<종류>`, `ec2:<출처>/<host>/<종류>`, `upload:<출처>/<env>/<host>/<종류>`, `s3:<출처>`, `cw:<출처>/<그룹>`. ClickHouse 줄의 `source`는 서버 부분을 뺀 `rds:<출처>/<종류>` 꼴이다(서버는 `host`에 있음).
+
+**위치 (`log_cursors`)**
+- 수집 agent가 상태 보고에 stream마다 위치를 싣고, controller는 **그 agent가 담당인 출처의 stream만** `log_cursors`에 쓴다. 계획(4.1)은 맡은 출처의 위치를 함께 내려준다.
+- 위치 JSON에는 저장 시각(`at`, unix ns)이 있다. agent는 `logship.db`의 것과 계획의 것 중 `at`이 새것을 쓴다.
+- **담당 교체 때 다시 읽는 양**: 새 담당은 옛 담당의 마지막 보고(최대 약 1분 전) 위치에서 시작하고, CloudWatch는 거기서 5분을 더 앞에서 읽는다(7.2). 다시 읽은 줄은 `row_id`가 같아 ClickHouse가 합친다(6.3). 합치기 전에는 `SELECT … FINAL`로 세야 정확하다.
+- 출처를 지우면 그 위치도 지운다.
+
+**읽기**
+- 원격 stream의 동시 읽기는 4개(7.3). CloudWatch 호출은 1/3초에 한 번(LA30). 쉬는 주기를 늘리는 것(최대 5분)은 CloudWatch 그룹에만 쓰고, S3 stream은 정한 주기를 지킨다.
+- CloudWatch: 그룹(또는 stream 접두어)마다 `위치 − 5분`부터 지금까지 `nextToken`을 따라 읽고, 본 `eventId`는 건너뛴다. 여러 줄 건은 log stream마다 이어 붙이고, 건의 `row_id`는 첫 이벤트의 `eventId`로 만든다. 마지막 건은 그 log stream이 5초 조용하면 닫는다. 위치는 보낸 가장 새 이벤트 시각이되 아직 열린 건의 첫 이벤트보다 늦지 않게 둔다.
+- S3: `lookback(위치)`(키의 날짜 하루 전, 날짜가 없으면 그 디렉터리)부터 훑고, 끝낸 집합에 같은 ETag로 있는 키는 건너뛴다. 출처를 처음 켤 때 그 전에 올라온 객체는 끝낸 것으로 친다. 한 번에 100개, `.gz`·`.zst`는 풀고 `.zip`·`.bz2`·`.xz`는 `failing`. 줄의 `row_id`는 `키:offset`, 묶음을 보낼 때마다 객체 안 offset을 위치에 남긴다. 끝낸 집합은 최근 1,000개.
+- 업로드 종류 중 `mysql_binlog`(L3에서 읽음)와 `mssql_audit`(바이너리)는 `waiting`으로 보고만 한다. dba-agent가 있는 서버가 같은 종류를 로컬로 읽고 있으면 `skipped`. 키의 env가 그 서버의 등록 env와 다르면 `waiting`(오류 표시).
+- EC2 그룹의 `{host}` → env·엔진 순서: 등록 서버, 업로드 키의 서버, `log_host_map`, 그 밖은 `unmapped`. 대문자가 섞인 이름은 `unmapped`다(3.5.1).
+- RDS: 엔진 `mysql`·`aurora-mysql` → mysql, `postgres`·`aurora-postgresql` → postgresql, `sqlserver-*` → mssql, `mariadb`는 건너뜀. 인스턴스 태그 `env`가 없으면 출처 env. PostgreSQL 머리는 파라미터 그룹(`DescribeDBParameters`, 그룹마다 캐시)에서 읽는다. 내보내기가 없는 그룹은 `absent`. MSSQL audit stream은 옵션 `SQLSERVER_AUDIT`·`mssql_audit_user`·엔드포인트가 있어야 하고, 비밀번호가 없으면 `waiting`.
+- 발견 주기: `rds`·`ec2` 10분, `upload` 1분.
+- IAM은 7.4에서 줄었다: `rds:DescribeDBInstances`(태그·클러스터 소속이 응답에 있음), `rds:DescribeDBParameters`, `rds:DescribeOptionGroups`, `logs:DescribeLogGroups`, `logs:FilterLogEvents`, 백업 버킷 `s3:ListBucket`·`s3:GetObject`. `rds:DescribeDBClusters`·`rds:ListTagsForResource`·`ec2:DescribeInstances`·`logs:DescribeLogStreams`는 지금 쓰지 않는다.
+
+**MSSQL audit (LA31)**: 비밀번호는 vault `mssql.<출처>`(모든 env의 admin이 넣음). 계획의 `remote.secrets`로 수집 agent 메모리에만 가고, 저장하는 `log-plan.json`에서는 뺀다. 접속은 go-mssqldb `encrypt=true`에 인증서 확인을 하므로 RDS CA 묶음이 수집 agent 서버의 시스템 신뢰 저장소에 있어야 한다. 위치는 마지막 `event_time`(같은 시각 줄은 다시 읽고 `row_id`가 합침).
+
+**권한**: `rds`·`ec2`·`upload` 출처(여러 env에 씀)는 모든 env의 admin이, `s3`·`cloudwatch`는 출처 env의 admin이 바꾼다. `log_host_map`은 그 env의 operator, 수집 agent 지정은 prod admin(7.3). 중계는 원격 줄에서 (1) 그 agent가 출처의 담당인지, (2) `s3`·`cloudwatch`면 줄 env가 출처 env인지, (3) 묶음 안 줄의 env가 모두 같은지 보고, 그 env의 데이터베이스에 넣는다.
+
+**`log_source_check`**: `dbactl log source add`·`set`은 켜진 출처를 저장하기 전에 담당 agent에 Job을 보낸다(`POST /v1/log-sources/{이름}/check`, 저장과 같은 권한. 일반 `POST /v1/jobs`로는 만들 수 없음). agent는 발견을 한 번 돌리고 stream마다(최대 20개) 최근 하루치에서 2,000줄 또는 S3 객체 2개까지 읽어 **보내지도 위치를 남기지도 않고** 센다. 발견이 실패하거나, 읽기가 실패하거나, 해석 못 한 건이 10%를 넘으면 `ok: no`이고 저장하지 않는다(`--no-check`로 건너뜀). MSSQL audit stream은 비밀번호를 Job에 싣지 않으므로 확인하지 않는다. `dbactl log source check <이름>`으로 따로 돌릴 수 있다.
+
+**알림 (5.3)**: controller가 1분마다 `log_status`를 본다. `failing`이거나 지연 15분 넘음이 15분 이어지면 warning(prod는 critical) 한 번, 회복하면 info. `gap`이 늘면 info. `unmapped` 서버는 서버마다 하루(KST) 한 번 info. 5분 넘게 보고가 없는 상태는 보지 않는다(agent 오프라인 알림이 맡음). 알림 상태는 메모리에만 있어 controller를 다시 띄우면 15분을 새로 센다.
+
+**보존**: `log.s3_keep_days`(기본 30, 0은 끔). controller 보존 실행이 백업 버킷의 `backups/*/*/logs/` 객체 중 기한이 지났고 `upload` 출처(버킷을 따로 정하지 않은 것)가 다 읽은 것(위치의 키 이하이거나 끝낸 집합에 있음)만 지운다. 다시 읽는 중인 객체는 지우지 않는다.
+
 ## 8. controller 이벤트 내보내기
 
 - `export_every`마다 메타DB에서 `log_export_cursor`의 위치 다음부터 읽어 env의 `dba_logs_<env>.events`(env가 없으면 `dba_logs_global.events`)에 넣고, 성공하면 위치를 옮긴다(LA5와 같음).
@@ -727,9 +759,10 @@ dbactl log policy set db-prod-01 --add mysql_general     # --drop, --backfill-ho
 dbactl log policy get [db-prod-01]
 dbactl log source add rds-prod --env prod --kind rds --region ap-northeast-2 \
        --collector dba-controller-01                      # RDS·Aurora 인스턴스를 찾아 있는 로그만 읽음(3.4)
-dbactl log source add ec2-cw --kind ec2 --region ap-northeast-2 --default-env prod --collector dba-controller-01   # 3.5.1
-dbactl log source add ec2-s3 --kind upload --collector dba-controller-01                                        # 3.5.2
-dbactl log rds list --env prod                          # 인스턴스·로그 종류마다 찾은 경로(cloudwatch·s3·absent)
+dbactl log source add ec2-cw --env prod --kind ec2 --region ap-northeast-2 --collector dba-controller-01   # 3.5.1
+dbactl log source add ec2-s3 --env prod --kind upload --collector dba-controller-01                        # 3.5.2
+dbactl log source check rds-prod                        # log_source_check: 보내지 않고 읽어 봄(7.5). add·set은 켜기 전에 저절로 함
+dbactl log rds list --source rds-prod                   # 인스턴스·로그 종류마다 상태(ok·absent·waiting)
 dbactl log ec2 map tup1-gamedb-02 --env prod --engine mssql   # env·엔진을 모르는 EC2 서버(3.5.1)
 dbactl log ec2 list --unmapped
 dbactl log collector set dba-controller-01            # 수집 agent 지정(7.3)
@@ -772,7 +805,7 @@ dbactl log secret set slack.bot_token
 |---|---|---|
 | L0 | ClickHouse 준비(env별 데이터베이스, 계정, 스키마), 실측 로그 샘플 모으기(로컬·RDS·Aurora·업로드 파일) | 샘플과 스키마 v1이 저장소에 있음. **됨**: 시험 ClickHouse 26.12에서 적용·재적용, 계정 권한(넣기 계정 SELECT 거부, dev 계정의 prod 넣기 거부), 중복 합치기 확인. 실습에 없는 RDS·Aurora·PostgreSQL·MSSQL 샘플은 문서 형식대로 만든 것(`synth-*`) |
 | L1 | 로컬 Linux 텍스트 로그: MySQL error·slow·general·audit, mongod, OS journal. 파서·지문, 정책·계획·상태 API, 메타DB, 로그 중계와 `direct` | 실습 서버의 로그가 1분 안에 ClickHouse에 보임, 회전·재시작·ClickHouse 정지 시험 통과. **됨**(2026-12-23 실습: prod·stg는 중계, dev는 `direct`. 만든 줄이 10초 안에 보임. slow log 이름 바꾸기 회전, agent 정지 중 쓰인 줄, ClickHouse 1분 정지 모두 빠짐없이 들어감. 정지 중 상태는 `failing`). `dbactl log status --audit`(11.2)는 L4로 미룸 |
-| L2 | 원격 텍스트 로그: RDS·Aurora 발견과 수집(CloudWatch, MSSQL audit), EC2 업로드 발견과 수집(`ec2` CloudWatch, `upload` S3). 담당 agent, `log_source_check`, IAM 문서 | 엔진마다(MySQL·PostgreSQL·MSSQL) RDS 인스턴스 하나와 업로드 출처 하나 수집, 내보내기를 끈 종류는 `absent`, 담당 교체 시 이어 읽기 |
+| L2 | 원격 텍스트 로그: RDS·Aurora 발견과 수집(CloudWatch, MSSQL audit), EC2 업로드 발견과 수집(`ec2` CloudWatch, `upload` S3). 담당 agent, `log_source_check`, IAM 문서 | 엔진마다(MySQL·PostgreSQL·MSSQL) RDS 인스턴스 하나와 업로드 출처 하나 수집, 내보내기를 끈 종류는 `absent`, 담당 교체 시 이어 읽기. **됨**(2026-12-23): 가짜 CloudWatch·RDS API와 S3로 시험(RDS MySQL·Aurora·PostgreSQL·MSSQL, `absent`, EC2 그룹·업로드, UTF-16, 담당 교체, `log_source_check`). 실습: SeaweedFS 업로드 출처에서 PostgreSQL `.gz`(stg)·UTF-16 ERRORLOG(dev) 수집, 담당 교체 뒤 이어 읽음(다시 읽은 줄은 `row_id`로 합쳐짐). **실제 AWS(RDS·CloudWatch·IAM) 확인은 남음** |
 | L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안 |
 | L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow 지문·쿼리 기록·변경량을 봄 |
 | L5 | 알림 요약(10장) | 실습에서 일부러 낸 장애 알림에 요약이 스레드로 붙음 |
@@ -786,7 +819,7 @@ dbactl log secret set slack.bot_token
 
 ### 15.2 L2 전에 사람이 할 일
 
-- **RDS MSSQL audit (LA31)**: 인스턴스마다 읽기 전용 로그인을 만들고 비밀번호를 vault에 넣는다(`dbactl log secret set rds.mssql.<인스턴스>`, 같은 이름의 로그인을 쓰면 env마다 하나. RDS SQL Server는 IAM 인증이 없음). 최소 권한(`rds_fn_get_audit_file` 실행)과 controller 서버 → 인스턴스 1433 접근을 확인한다. 옵션 그룹의 `RETENTION_TIME`을 켠다(꺼져 있으면 S3로 올라간 파일이 인스턴스에서 지워져 SQL로 읽을 수 없음).
+- **RDS MSSQL audit (LA31)**: `rds` 출처가 보는 MSSQL 인스턴스마다 같은 이름의 읽기 전용 로그인을 만들고(`--mssql-audit-user`), 비밀번호를 vault에 넣는다(`dbactl log secret set mssql.<출처 이름>`, 출처마다 하나. RDS SQL Server는 IAM 인증이 없음). 수집 agent 서버의 시스템 신뢰 저장소에 RDS CA 묶음(`global-bundle.pem`)을 넣는다(인증서 확인을 끄지 않음, 7.5). 최소 권한(`rds_fn_get_audit_file` 실행)과 controller 서버 → 인스턴스 1433 접근을 확인한다. 옵션 그룹의 `RETENTION_TIME`을 켠다(꺼져 있으면 S3로 올라간 파일이 인스턴스에서 지워져 SQL로 읽을 수 없음).
 - **S3 업로드 경로 바꾸기 (LA35)**: 업로드 스크립트를 `backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/`로 바꾸고, dba-agent가 없는 서버 Role에 그 경로의 `PutObject`를 더한다.
 - **CloudWatch 그룹 이름 바꾸기 (LQ25)**: `/aws/ec2/instance/{host}/{type}`이 아닌 그룹으로 올리는 서버(Windows 예: 그룹 `tup1-gamedb-02`)의 CloudWatch agent 설정(`C:\Program Files\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.json`)을 아래처럼 바꾸고 agent를 다시 읽힌다(`amazon-cloudwatch-agent-ctl.ps1 -a fetch-config -m ec2 -c file:<경로> -s`). 그룹 이름의 hostname은 소문자로, dba-agent·S3 경로에 쓰는 이름과 같게 적는다(`{hostname}` 변수는 Windows에서 대문자 컴퓨터 이름이 될 수 있어 쓰지 않는다).
 
