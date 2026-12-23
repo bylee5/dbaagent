@@ -1,6 +1,7 @@
 # 로그 분석 (2차) 설계
 
-- 상태: 설계 초안 v0.7 (2026-12-23). **구현 전.** 14장의 "정할 것"이 정해지면 v1.0으로 올리고 단계(13장)를 시작한다.
+- 상태: 설계 초안 v0.8 (2026-12-23). **구현 전.** 14장의 "정할 것"이 정해지면 v1.0으로 올리고 단계(13장)를 시작한다.
+  - v0.8: 수집 담당 agent는 controller 서버에 하나 두고 모든 env의 원격 출처를 맡으며, ClickHouse에 직접 넣는다(LA3·LA21·LA33). DB 서버 agent의 로그는 양이 적어 중계로 보낸다.
   - v0.7: 보내는 곳을 "중계"(기본)와 "ClickHouse 직접" 중에서 고른다(LA4). 중계는 dba-controller 프로세스 안의 기능으로, 기존 agent API(8443)에 받는다(5.5).
   - v0.6: RDS MSSQL audit은 수집 담당 agent가 SQL로 읽음(LA31), Vector는 지금 쓰지 않음(LA32).
   - v0.5: RDS MSSQL audit이 S3로 가는 방식 확인(3.4.2). LQ21·LQ22 제안대로(LA29·LA30). EC2 서버(MySQL·MSSQL·MongoDB·PostgreSQL)의 S3 업로드 반영(3.5). Vector 검토(1.2).
@@ -24,7 +25,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 |---|---|---|
 | LA1 | 로그를 **dba-agent가 직접 읽어 ClickHouse에 넣는다**. 별도 수집기(Vector·Fluent Bit 등)를 설치하지 않는다 | S3·CloudWatch까지 한 모델로 다룸. 정책·비밀·지표·상태 보고를 이미 있는 agent 구조로 씀. rpmbuilder 패키지·설정 템플릿이 늘지 않음 |
 | LA2 | **로컬 로그는 그 서버의 agent**가 읽는다 | 파일은 그 서버에만 있음 |
-| LA3 | **S3·CloudWatch 출처는 출처마다 수집 담당 agent 하나**를 controller가 정한다. 담당은 출처와 **같은 env**의 agent여야 한다 | 같은 로그를 여러 서버가 중복으로 읽지 않음. 읽기 IAM 권한을 담당 서버 몇 대에만 줌. env 경계(D18, `aws:PrincipalTag/env`)를 지킴 |
+| LA3 | **S3·CloudWatch 출처는 출처마다 수집 담당 agent 하나**를 controller가 정한다. 담당은 보통 controller 서버의 수집 agent이고(LA21), 그 agent는 **모든 env의 출처**를 맡는다. 줄의 env는 agent 인증서가 아니라 출처 정의의 env로 정한다 | 같은 로그를 여러 서버가 중복으로 읽지 않음. 읽기 IAM 권한을 controller 서버 한 곳에만 줌. controller 서버는 이미 CA·vault를 가진 가장 강하게 보호하는 서버 |
 | LA4 | agent가 보내는 곳은 **`relay`(로그 중계, 기본)와 `direct`(ClickHouse 직접) 중에서 고른다**. 중계는 **dba-controller 프로세스 안의 기능**이다. 따로 띄우는 바이너리·서비스·실행 옵션이 없고, 기존 agent API로 받아 agent 인증서로 env를 확인해 ClickHouse에 넣는다(5.5, 2026-12-23 결정) | 중계: ClickHouse 계정이 중계에만 있음, env 위조 불가, ClickHouse 접근을 한 곳에서만 엶. controller 하나·바이너리 하나로 운영. 직접: 한 번 거쳐 지연이 짧고 controller 부하가 없음. 양이 controller에 부담이면 env마다 direct로 바꿀 수 있게 둠 |
 | LA5 | **읽은 위치는 넣기가 성공한 뒤에만 앞으로 옮긴다.** agent에 별도 디스크 버퍼를 두지 않는다. 원본(로컬 파일·S3·CloudWatch)이 곧 버퍼다 | ClickHouse가 멈춰도 agent 디스크가 차지 않음. 다시 보내도 중복은 6.3의 `row_id`로 합침 |
 | LA6 | agent가 **줄을 구조로 나눠** 넣는다: 시각(UTC), 등급, 구성요소, 본문, slow query의 수치와 지문(fingerprint) | AI 요약과 집계가 SQL 한 번으로 끝남. 형식 지식이 Go 코드와 시험에 남음 |
@@ -41,7 +42,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA17 | slow 기준은 지금 값 그대로: MySQL `long_query_time = 2`초, MongoDB `slowms` 100ms(LQ11 답). 기준을 바꾸는 것은 서버 설정 변경이다 | 3.2 |
 | LA19 | ClickHouse는 **env마다 데이터베이스**를 둔다: `dba_logs_prod`·`dba_logs_stg`·`dba_logs_dev`(표 구조 같음), env 없는 controller 이벤트는 `dba_logs_global`, env를 넘는 조회는 `dba_logs_all`의 `merge` 뷰(LQ9 답, 6.1) | 넣기 계정이 자기 env 데이터베이스에만 `INSERT` 권한을 가져 쓰기가 격리됨. 읽기는 데이터베이스 권한으로 나눔. env마다 보존을 따로 둘 수 있음 |
 | LA20 | OS 로그는 journal에서 **커널 메시지 + warning 이상 + 유닛 시작·종료·실패 + 인증(sshd, sudo)**만 넣는다. 그 밖의 info·debug는 넣지 않는다. 등급과 더 넣을 유닛은 정책으로 바꿀 수 있다(LQ15 답, 3.2) | DB가 죽은 이유(OOM, 디스크 오류)와 누가 들어왔는지가 필요하고, 나머지는 양만 큼 |
-| LA21 | 수집 담당 agent는 **env마다 전용 작은 EC2**(엔진 없이 dba-agent만)에 둔다. RDS 발견·CloudWatch·S3 읽기 IAM은 이 서버에만 붙인다(LQ2 답, 7.3) | DB 서버에 부하와 넓은 권한을 주지 않음 |
+| LA21 | 수집 담당 agent는 **controller 서버에 dba-agent를 하나 설치**해 맡긴다(엔진 없음). RDS 발견·CloudWatch·S3 읽기 IAM은 controller 서버의 Instance Role에 붙인다(2026-12-23 변경, 7.3). 양이 늘면 같은 역할의 agent를 다른 EC2에 더 두고 출처를 나눈다 | 새 EC2가 필요 없음. DB 서버에 부하와 넓은 권한을 주지 않음 |
 | LA22 | 원격 출처는 **dba-agent와 같은 AWS 계정**만 읽는다. 리전은 여럿 둘 수 있다(LQ5 답, 7.4). 다른 계정은 필요할 때 assume-role로 더한다 | 1차 범위를 좁힘 |
 | LA23 | CloudWatch는 **끌어오기만** 한다. 구독 필터(밀어 넣기)는 만들지 않는다(LQ10 답, 7.0). 할당량 안에서 주기가 너무 길어지면 다시 본다 | AWS 쪽 구성이 늘지 않음 |
 | LA24 | binlog·oplog는 **요약만** 넣고(LA12), binlog 행 수는 Go 라이브러리 `go-mysql-org/go-mysql`(MIT)로 센다. PITR이 꺼진 MongoDB는 oplog 요약용 연결 하나를 더 쓴다(LQ12 답) | 행 수까지 정확히 셈. 의존성 하나 늘어남 |
@@ -52,6 +53,7 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 | LA29 | RDS·Aurora PostgreSQL 로그 머리는 **RDS API로 파라미터 그룹의 `log_line_prefix`를 읽어 맞춘다**. 읽지 못하면 RDS 기본(`%t:%r:%u@%d:[%p]:`)으로 보고, 맞지 않는 줄은 `text`로 넣는다(LQ21 답) | 인스턴스마다 다를 수 있음 |
 | LA31 | RDS MSSQL audit은 **수집 담당 agent가 그 인스턴스에 읽기 전용 로그인으로 접속해 `msdb.dbo.rds_fn_get_audit_file`을 SQL로 호출해** 읽는다. 위치는 마지막으로 읽은 `event_time`과 파일 이름. S3의 파일은 읽지 않고 그대로 보관된다(LQ23 답: A) | `.sqlaudit` 바이너리를 Linux에서 해석하지 않아도 됨. ClickHouse에서 감사 기록을 검색할 수 있음 |
 | LA32 | **Vector는 지금 쓰지 않는다.** dba-agent가 없는 EC2 서버의 로그는 S3 업로드를 dba-agent 수집 담당이 읽는다. 업로드 지연이 문제 되는 서버 무리가 생기면 그 서버에만 Vector를 다시 검토한다(LQ24 답, 1.2) | 수집 경로를 하나로 유지 |
+| LA33 | **보내는 곳은 agent의 역할로 기본값이 갈린다.** DB 서버 agent(로컬 출처)는 `relay`, 수집 agent(원격 출처)는 `direct`. 수집 agent는 넣기 계정 `ingest_collector`(모든 env 데이터베이스에 `INSERT`만)를 쓴다 | DB 서버의 로그는 양이 적어 controller 중계로 충분하고 ClickHouse 계정을 DB 서버에 두지 않음. S3·CloudWatch는 양이 많아 controller 프로세스를 거치지 않게 함. 수집 agent는 controller와 같은 서버라 계정을 둬도 노출 범위가 늘지 않음 |
 | LA30 | CloudWatch API는 **초당 3회**를 그룹마다 돌아가며 나눠 쓴다. 이벤트가 없는 그룹은 최대 5분까지 쉰다(LQ22 답, 7.0) | 같은 계정의 다른 도구와 할당량을 나눠 씀 |
 | LA18 | RDS·Aurora 로그는 **인스턴스(클러스터)마다 정해진 경로 규칙으로 CloudWatch·S3에서 찾고, 없으면 수집하지 않는다**. 로그 내보내기는 엔진·서버마다 선택이라 빠진 것은 오류가 아니다(3.4) | 로그 내보내기 옵션이 서버마다 다름(2026-12-23 답) |
 
@@ -90,15 +92,15 @@ DB 서버의 로그를 ClickHouse 한 곳에 모아 SQL로 찾고 묶어 보며,
 ## 2. 흐름
 
 ```
-DB 서버 agent                        수집 담당 agent(env마다)               controller
+DB 서버 agent                        수집 agent(controller 서버)             controller
  로컬 출처 루프(파일·journal마다)        원격 출처 루프(출처마다)                 ├ GET /v1/agents/{id}/log-plan ◀── agent 1분마다
   error·slow·general·audit·mongod       S3 목록·읽기 / CloudWatch 조회          │   (정책, 맡은 원격 출처, 접속 정보)
   OS journal, binlog·oplog 요약          RDS·Aurora 로그, aws cli 업로드         ├ POST /v1/agents/{id}/log-status ◀── 위치·지연·오류
    │ 읽기 → 구조 나누기 → 묶음          │ 읽기 → 구조 나누기 → 묶음           │   → log_status, 지연·실패 알림
-   ▼                                    ▼                                       ├ 이벤트 내보내기(Job·감사·변경·알림)
- controller의 로그 중계 (기본, agent API mTLS) ◀─────────────────────────── └ 알림 → 요약 Job(첫 기능, 10장)
-   │ 인증서로 env·서버 확인 → env 데이터베이스에 넣음      (direct로 고르면 agent가 ClickHouse에 바로 넣음)
-   ▼
+   ▼ (relay, 양 적음)                   │ (direct, 출처의 env로)               ├ 이벤트 내보내기(Job·감사·변경·알림)
+ controller의 로그 중계 (agent API mTLS) │ ◀──────────────────────────────────── └ 알림 → 요약 Job(첫 기능, 10장)
+   │ 인증서로 env·서버 확인             │
+   ▼                                    ▼
  ClickHouse  dba_logs_<env>.logs · slow_queries · query_events · change_events · events
 ```
 
@@ -315,14 +317,15 @@ log:
 ```
 
 ```yaml
-  sink: relay                                                 # relay(기본) | direct. env마다 바꾸려면 아래
-  sink_env: {}                                                # 예: {dev: direct}
+  sink: relay                                                 # DB 서버 agent: relay(기본) | direct
+  sink_env: {}                                                # env마다 바꾸려면. 예: {dev: direct}
+  collector_sink: direct                                      # 수집 agent: direct(기본) | relay (LA33)
   relay:
     max_inflight: 32                                          # 동시에 처리하는 묶음 수
     max_inflight_bytes: 256MiB                                # 받는 중인 본문 합계. 넘으면 503
 ```
 
-- 계정 비밀번호는 vault(`global_secrets`)에 둔다: `clickhouse.relay`(중계 넣기용), `clickhouse.events`(controller 이벤트 넣기용), `clickhouse.reader`(웹·요약 읽기용), `direct`를 쓰는 env만 `clickhouse.ingest.<env>`(agent 넣기용). `dbactl log secret set <이름>`으로 넣는다(Datadog API 키와 같은 방식).
+- 계정 비밀번호는 vault(`global_secrets`)에 둔다: `clickhouse.relay`(중계 넣기용), `clickhouse.events`(controller 이벤트 넣기용), `clickhouse.reader`(웹·요약 읽기용), `clickhouse.ingest.collector`(수집 agent 넣기용), `direct`를 쓰는 env만 `clickhouse.ingest.<env>`(DB 서버 agent 넣기용). `dbactl log secret set <이름>`으로 넣는다(Datadog API 키와 같은 방식).
 - `sink`를 바꾸면 agent가 다음 계획(1분 안)부터 새 곳으로 보낸다. 보내던 묶음은 끝까지 옛 곳으로 보낸다.
 
 ### 5.2 메타DB (마이그레이션 `00xx_log.sql`)
@@ -380,8 +383,9 @@ agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보�
 **확인 (묶음마다)**
 1. 인증서: 위 미들웨어. CN이 agent ID, OU가 env다.
 2. 표 이름이 넣을 수 있는 표(`logs`, `slow_queries`, `query_events`, `change_events`)인지.
-3. 줄마다 `env`가 인증서 env와 같은지. 로컬 출처의 줄은 `host`가 그 agent의 hostname과 같아야 한다. 원격 출처(`s3:`·`cw:`·`rds:`)의 줄은 그 agent가 그 출처의 수집 담당이어야 한다(메타DB `log_sources`, 1분 캐시). 어긋나면 묶음 전체를 403으로 거부한다.
-4. `dba_logs_<인증서 env>.<표>`에 `INSERT … FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`, 계정 `relay`(vault `clickhouse.relay`, 6.5). 여러 agent의 작은 묶음을 ClickHouse가 모아 큰 조각으로 쓴다.
+3. 로컬 출처의 줄은 `env`가 인증서 env와, `host`가 그 agent의 hostname과 같아야 한다. 원격 출처(`s3:`·`cw:`·`rds:`)의 줄은 그 agent가 그 출처의 수집 담당이고 `env`가 그 출처의 env여야 한다(메타DB `log_sources`, 1분 캐시). 어긋나면 묶음 전체를 403으로 거부한다.
+   - 넣을 데이터베이스는 그 줄의 env(위에서 확인한 값)로 정한다. 수집 agent는 기본이 `direct`라 보통 이 경로를 쓰지 않는다(LA33).
+4. `dba_logs_<줄의 env>.<표>`에 `INSERT … FORMAT JSONEachRow`, `async_insert=1`·`wait_for_async_insert=1`, 계정 `relay`(vault `clickhouse.relay`, 6.5). 여러 agent의 작은 묶음을 ClickHouse가 모아 큰 조각으로 쓴다.
 
 **지표·알림**: controller `/metrics`에 받은 묶음·줄·거부(이유별)·503·ClickHouse 오류·지연을 더한다. Prometheus 규칙: 중계의 ClickHouse 넣기 실패가 5분 이어지면 `DBALogRelayFailing`, 거부·503 급증은 경고(DESIGN 9.3). controller 자체가 멈추면 기존 controller 다운 알림이 간다.
 
@@ -399,8 +403,8 @@ agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보�
 | `dba_logs_all` | 조회용 뷰만: `CREATE VIEW dba_logs_all.logs AS SELECT * FROM merge('^dba_logs_(prod\|stg\|dev)$', '^logs$')` 등. env를 넘어 볼 사람만 권한을 받는다 |
 
 - 표 안의 `env` 열은 그대로 둔다(뷰에서 env를 구분하려고). agent·controller는 데이터베이스와 같은 env만 넣는다.
-- 네트워크: `relay`(기본)면 DB 서버·수집 담당 서버 → controller 8443(이미 열려 있음), controller → ClickHouse 8443. `direct`를 쓰는 env는 그 env의 DB 서버·수집 담당 서버 → ClickHouse 8443도 연다.
-- 접속은 HTTPS(8443)만 연다. 보안 그룹은 controller·운영자 접속 서버에서만(`direct` env는 그 env의 DB 서버·수집 담당 서버도).
+- 네트워크: DB 서버 → controller 8443(이미 열려 있음), controller 서버(중계·수집 agent) → ClickHouse 8443. `direct`를 쓰는 env만 그 env의 DB 서버 → ClickHouse 8443도 연다.
+- 접속은 HTTPS(8443)만 연다. 보안 그룹은 controller 서버·운영자 접속 서버에서만(`direct` env는 그 env의 DB 서버도).
 - 스키마는 `deploy/clickhouse/schema.sql`(env 이름을 변수로 둔 한 벌)과 번호 붙인 변경 파일로 둔다. 운영자가 env마다 `clickhouse-client --param_env=prod`처럼 적용한다. 보존(TTL)은 env마다 다르게 둘 수 있다. controller는 시작할 때 각 데이터베이스의 `schema_version`을 읽어 기대 버전과 다르면 경고 로그·알림을 남긴다(로그 분석만 멈추고 controller는 뜬다).
 
 ### 6.2 표
@@ -449,12 +453,13 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 | 계정 | 권한 | 쓰는 곳 |
 |---|---|---|
 | `relay` | 모든 env 데이터베이스의 `logs`, `slow_queries`, `query_events`, `change_events`에 `INSERT`만 | controller의 로그 중계(기본, 5.5). env는 controller가 인증서로 정한다 |
-| `ingest_prod`·`ingest_stg`·`ingest_dev` | 자기 env 데이터베이스의 같은 표에 `INSERT`만 | `direct`를 쓰는 env의 agent만. `relay`만 쓰면 만들지 않는다 |
+| `ingest_collector` | 모든 env 데이터베이스의 같은 표에 `INSERT`만 | controller 서버의 수집 agent(LA33) |
+| `ingest_prod`·`ingest_stg`·`ingest_dev` | 자기 env 데이터베이스의 같은 표에 `INSERT`만 | `direct`를 쓰는 env의 DB 서버 agent만. `relay`만 쓰면 만들지 않는다 |
 | `events` | 모든 env와 `dba_logs_global`의 `events`에 `INSERT` | controller |
 | `reader` | `dba_logs_*` 전부 `SELECT` | controller(화면·요약). 권한 판단은 controller API가 한다(9장) |
 | 사람 계정 | 볼 env의 데이터베이스에 `SELECT`. env를 넘어 볼 사람만 `dba_logs_all` | ClickHouse 클라이언트로 직접 조회 |
 
-- `relay`에서는 ClickHouse 계정이 controller에만 있고 DB 서버에는 없다. ClickHouse 8443은 controller·운영자 접속 서버에서만 열면 된다.
+- 기본 구성에서는 ClickHouse 넣기 계정이 controller 서버(중계의 `relay`, 수집 agent의 `ingest_collector`)에만 있고 DB 서버에는 없다. ClickHouse 8443은 controller 서버·운영자 접속 서버에서만 열면 된다.
 - `direct`에서는 dev 넣기 계정이 새어도 prod 데이터베이스에는 쓸 수 없다(LA19). 이때는 DB 서버·수집 담당 서버에서도 8443이 열려 있어야 한다.
 
 ## 7. 원격 출처 읽기
@@ -488,7 +493,10 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 
 ### 7.3 담당 agent
 
-- 담당은 출처마다 `collector_agent_id` 하나다. env마다 **수집 전용 EC2**(DB 엔진 없이 dba-agent만, 작은 인스턴스)를 두는 것을 권한다. 기존 DB 서버를 담당으로 써도 되지만 그 서버의 부하가 된다.
+- 담당은 출처마다 `collector_agent_id` 하나다. 기본 담당은 **controller 서버에 설치한 dba-agent**다(LA21). 이 agent는 엔진이 없고, 인벤토리에 `log_collector: true`로 표시된다(`dbactl log collector set <host>`, 감사 `log.collector`).
+- 수집 agent는 **모든 env의 출처**를 맡을 수 있다. 줄의 `env`는 출처 정의의 env를 쓴다. agent 자신의 env(인증서 OU)는 controller 서버가 속한 env로 등록한다(예: prod). 중계로 보낼 때(`collector_sink: relay`)는 중계가 "줄 env = 인증서 env" 대신 "줄 env = 그 출처의 env"를 확인한다(5.5 3번).
+- 수집 agent는 DB Job을 받지 않는다(엔진이 없음). OS 패치처럼 서버 단위 Job은 controller 서버에서는 하지 않는다(운영자가 직접).
+- controller 서버의 CPU·메모리에 수집 부하(S3 내려받기·압축 풀기·해석)가 더해진다. **systemd 자원 제한은 두지 않는다**(2026-12-23 결정). 대신 agent 코드가 사용량을 묶는다: 동시에 읽는 원격 출처는 4개, S3 객체는 내려받으며 흐름으로 풀고 해석(전체를 메모리에 올리지 않음), 묶음은 16MiB까지. agent `/metrics`의 CPU·메모리와 수집 지연을 보고, 부족하면 같은 역할의 agent를 다른 EC2에 더 두고 출처를 나눈다.
 - 담당이 오프라인이면 알림(5.3)을 보내고, 사람이 `dbactl log source set <이름> --collector <host>`로 바꾼다. 위치는 controller에 있으므로 새 담당이 이어서 읽는다. 자동 교체는 하지 않는다(두 대가 같은 출처를 읽는 시간을 피함).
 
 ### 7.4 IAM과 등록 확인
@@ -497,7 +505,7 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
   - S3: 출처 경로에 `s3:GetObject`, `s3:ListBucket`(prefix 조건). 쓰기·삭제는 없다.
   - CloudWatch: 출처 로그 그룹 ARN에 `logs:FilterLogEvents`, `logs:DescribeLogStreams`, `logs:DescribeLogGroups`.
   - RDS 발견(3.4): `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:ListTagsForResource`, `rds:DescribeDBParameters`(PostgreSQL 머리, LA29), `rds:DescribeOptionGroups`(MSSQL audit 버킷). 모두 읽기만.
-  - 조건 `aws:PrincipalTag/env`로 같은 env의 경로·그룹만 허용한다.
+  - controller 서버의 Instance Role에 붙인다. 모든 env의 출처를 읽으므로 env 태그 조건 대신 **출처로 등록할 버킷·prefix·로그 그룹을 정책에 나열**한다(`*` 금지). 쓰기·삭제는 없다.
 - 다른 AWS 계정의 로그는 1차 범위가 아니다(LQ5).
 - 등록할 때 controller는 `log_source_check` Job을 담당 agent에 보내 목록·첫 객체(또는 첫 이벤트) 읽기와 형식 해석을 시험한다. 실패하면 출처를 켜지 않는다(`storage_check`와 같은 방식).
 
@@ -602,7 +610,7 @@ dbactl log secret set clickhouse.ingest.prod
 | LQ1a | RDS는 MySQL·PostgreSQL·MSSQL, Aurora는 MySQL·PostgreSQL. 로그 내보내기는 엔진·서버마다 선택. 경로는 서버마다 규칙이 있으니 추정해서 찾고, 없으면 수집 안 함 | LA18, 3.4 |
 | LQ9 | env마다 데이터베이스 | LA19, 6.1 |
 | LQ15 | OS 로그 범위는 제안대로 | LA20, 3.2 |
-| LQ2 | 수집 담당은 env마다 전용 작은 EC2 | LA21 |
+| LQ2 | 수집 담당은 controller 서버의 dba-agent 하나(2026-12-23 변경. 처음 답은 env마다 전용 EC2) | LA21 |
 | LQ5 | 같은 AWS 계정만(리전은 여럿) | LA22 |
 | LQ10 | CloudWatch는 끌어오기만 | LA23 |
 | LQ12 | binlog·oplog 요약만, Go 라이브러리로 행 수 | LA24 |
@@ -697,7 +705,7 @@ AL2023 서버의 OS 로그는 systemd journal에 있다(`/var/log/messages` 없�
 
 **LQ18. Windows 이벤트 로그 형식** (정함, LA27) — `.evtx` 그대로면 Linux 담당 agent에 evtx 해석기가 필요하다. `wevtutil qe <채널> /f:xml`이나 `Get-WinEvent | ConvertTo-Json`으로 내보내 올리기를 권한다.
 
-**LQ2. 수집 담당 agent의 위치** (정함, LA21) — env마다 수집 전용 작은 EC2(엔진 없이 dba-agent만)를 권한다. RDS 발견에 `rds:Describe*`, 읽기에 CloudWatch·S3 읽기 권한이 이 서버에만 붙는다.
+**LQ2. 수집 담당 agent의 위치** (정함, LA21) — controller 서버에 dba-agent를 하나 설치해 맡긴다(처음에는 env마다 전용 EC2였으나 2026-12-23에 바꿈). RDS 발견에 `rds:Describe*`, 읽기에 CloudWatch·S3 읽기 권한이 controller 서버에만 붙는다.
 
 **LQ5. 다른 계정·리전** (정함, LA22) — 1차는 같은 계정. 리전은 규칙에 region을 여러 개 두면 된다. 다른 계정은 assume-role로 더한다.
 
