@@ -141,19 +141,23 @@
   var tour = [
     ['/servers', '서버 목록', '문제 칩, 업데이트 있음 표시, 열 고르기'],
     ['/servers?problem=offline&problem=backup&problem=cert&problem=exporter&problem=job', '문제 있는 서버만', '오프라인, DB백업 늦음, 인증서 만료 임박'],
-    ['/servers?group=env', 'env로 묶기', 'prod · stg · dev 카드 요약'],
-    ['/jobs/new?type=tool_update&host=db-prod-02', '도구 업데이트', 'mongodb-tools · mongosh, prod는 호스트 이름 확인'],
-    ['/jobs/new?type=update&host=db-prod-01', '엔진 업데이트', '버전 목록과 D15 DB백업 도구 호환'],
-    ['/jobs/new?type=restore_test&backup=20261210T180000Z-a1&source=db-prod-01', 'DB복구 시험', '원본 DB백업 고르기, 시험 서버'],
+    ['/servers/db-prod-01', '서버 상세', '프로그램 버전, 유지관리, DB백업·최근 오류 로그 카드'],
+    ['/servers/db-prod-01/edit', '서버 수정', '프로그램마다 설치·업그레이드·중지 고르기'],
+    ['/packages', '패키지', '패키지별 설치 서버, 롤아웃'],
     ['/jobs/j-running', '실행 중인 실행', '진행률과 이벤트 로그'],
-    ['/jobs/j-failed', '실패한 실행', '사전 점검에서 멈춘 update'],
     ['/backups', 'DB백업 · PITR', 'DB복구 가능 구간 막대, 시점 고르기'],
+    ['/restore', 'DB복구', '원본 → 대상·방식 → 사전 확인'],
     ['/config?engine=mysql&host=db-prod-01&view=diff', '파일백업', 'my.cnf 파일 diff'],
     ['/policies', '백업정책', '백업정책, 예약과 실행 기록'],
+    ['/diag', '서버진단', '서버별 수집 막대, 수집 상세'],
+    ['/logs', '로그분석', 'error 로그 검색, slow query, 로그인 실패, 변경 그래프'],
+    ['/logs?kind=security&tab=changes', '보안 사건', '계정 추가·권한 변경·DROP'],
+    ['/alerts', '얼럿로그', 'Slack으로 보낸 알림과 AI 요약'],
     ['/audit', '감사로그', '누가 무엇을 했는지']
   ];
   document.addEventListener('DOMContentLoaded', function () {
     var wrap = document.createElement('div');
+    wrap.id = 'demo-tour';
     wrap.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;font:14px/1.45 system-ui,sans-serif';
     var panel = document.createElement('div');
     panel.hidden = true;
@@ -165,7 +169,7 @@
     panel.appendChild(h);
     var note = document.createElement('div');
     note.style.cssText = 'color:#555;font-size:13px;margin-bottom:8px';
-    note.textContent = '시안 데이터로 그린 실제 화면입니다. admin(alice)으로 로그인한 상태이고, 버튼을 눌러도 아무것도 실행하지 않습니다.';
+    note.textContent = '예시 데이터로 그린 실제 화면입니다. admin(alice)으로 로그인한 상태이고, 버튼을 눌러도 아무것도 실행하지 않습니다.';
     panel.appendChild(note);
     tour.forEach(function (t) {
       var a = document.createElement('a');

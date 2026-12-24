@@ -1,0 +1,180 @@
+# dba-agent 개요
+
+> 상태: 초안 · 설계 문서 v0.5.66 (2026-12-24) 기준 · 실습 환경(컨테이너 3대)에서 동작 확인, 운영 배포 전
+>
+> 지난 판(v0.5.62) 이후 바뀐 것: 로그 분석 L2~L5 구현(원격 로그 출처, binlog·oplog 변경 요약과 보안 사건, '로그분석' 화면, 로그인 실패 급증 알림, 얼럿 요약), 메뉴 이름 정리(서버진단·로그분석·얼럿로그·감사로그)
+>
+> 같은 내용을 Confluence에도 둡니다. 사용법은 [웹 UI 사용 가이드](webui-guide.md)와 [운영자 매뉴얼](operator-manual.md)에 있습니다.
+
+## 1. 한 줄 요약
+
+AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB복구·설정 파일 관리·장애 진단·로그 분석까지 한 곳에서** 하는 도구입니다. 서버마다 agent를 깔고, 운영자는 **웹 화면** 또는 관리 서버의 `dbactl` **명령**으로 일합니다. 권한, 확인 절차, 감사로그는 웹과 명령이 같습니다.
+
+## 2. 왜 만드나
+
+- 서버마다 손으로 하던 설치·업그레이드·백업 설정을 **같은 절차와 같은 기록**으로 맞춥니다.
+- DB백업은 **controller가 멈춰도 agent가 계속** 뜹니다.
+- 누가 언제 무엇을 바꿨는지(패키지, 설정 파일, 백업 정책) **감사로그와 Slack**으로 남깁니다. Slack 알림은 글자만 씁니다(`[CRITICAL][prod] …` 형식, 이모지·이미지 없음).
+- prod에서 위험한 작업은 **admin 권한 + 서버 이름 직접 입력**이 있어야 실행됩니다.
+
+## 3. 구성
+
+```
+[웹 UI / dbactl] ──▶ [dba-controller (EC2 1대, 메타DB MySQL 8.4)] ◀── mTLS ── [dba-agent (모든 DB 서버)]
+                         │ Slack 알림, 감사로그, 비밀 보관소, 로그 중계, 얼럿 요약     │ ─▶ dnf (rpmbuilder 저장소)
+                         ├─▶ Prometheus · Alertmanager · Grafana                    │ ─▶ S3 DB백업 버킷 / 로컬 디스크
+                         └─▶ ClickHouse (로그 분석, DBA팀 운영)  ◀── 로그 ─────────┘
+```
+
+| 구성 요소 | 하는 일 |
+| --- | --- |
+| **dba-agent** | DB 서버마다 1개(systemd). 인벤토리 보고, 작업(실행) 수행, 자동 DB백업, binlog·oplog 수집, exporter 관리, 설정 파일 사본, 진단 수집, 로그 읽기 |
+| **dba-controller** | API, 예약, 실행 큐, DB백업 목록·보존 계산, 비밀 보관(암호화), 내부 CA, 알림, 로그 중계, 얼럿 요약. controller 1대가 prod·stg·dev를 모두 관리 |
+| **수집 agent** (로그 분석) | controller 서버에 dba-agent 하나를 더 두어 RDS·Aurora·EC2 업로드 로그(CloudWatch·S3)를 모든 env에서 읽음 |
+| **dbactl / 웹 UI** | 운영자용. dbactl은 관리 서버에 SSH로 접속해서 사용. 웹은 자체 계정(ID·비밀번호 + OTP) |
+
+- agent는 controller로 **나가는 연결만** 씁니다(인바운드는 exporter 포트뿐).
+- agent에는 **S3 삭제 권한이 없습니다.** DB백업 삭제는 controller만 합니다.
+- 패키지는 **rpmbuilder 저장소의 rpm**을 그대로 씁니다. 저장소 ID는 메이저 번호를 따릅니다(`dba-agent1`, `dba-controller1`).
+
+## 4. 할 수 있는 일
+
+### 4.1 서버·패키지 (메뉴: 서버, 패키지)
+
+- 서버 한 대의 프로그램(MySQL, MongoDB, exporter, 도구, datadog-agent)마다 **설치 · 업그레이드 · 삭제 · 중지 · 시작**을 골라 **배포** 하나로 실행합니다.
+    - 시점: **즉시** 또는 그 서버의 **유지관리 시간**(기본 매일 03:00–06:00 KST).
+    - 단계별로 하나씩 실행하고, 한 단계가 실패하면 남은 단계는 취소됩니다.
+    - **변경 전 파일백업**(기본 켬): 배포의 1단계로 그 서버의 설정 파일을 사본으로 남깁니다.
+- **롤아웃**: 패키지 하나를 여러 서버에 순서대로(dev → stg → prod) 겁니다.
+- **자동 마이너 업그레이드**: 서버별로 켜면 유지관리 시간에 권장 버전으로 올립니다.
+- **메이저 업그레이드 1차**: MySQL 8.4 → 9.7 → 26.10, MongoDB 8.3 → 9.0(한 번에 한 단계). 먼저 `upgrade_check`(점검만)를 돌리고 배포 단계로 `major`를 겁니다. prod는 admin.
+
+### 4.2 DB백업·DB복구 (메뉴: DB백업, DB복구, 스토리지, 백업정책)
+
+| 항목 | 내용 |
+| --- | --- |
+| 방식 | 논리: MySQL Shell(`dumpInstance`/`loadDump`), MongoDB `mongodump`/`mongorestore`. 물리: XtraBackup 8.4(MySQL 8.4 전용, 전체+증분) |
+| PITR | MySQL binlog, MongoDB oplog(5분 단위)를 계속 수집 → 최근 7일 안의 시점으로 DB복구 |
+| 자동 DB백업 | 서버별 백업정책(실행 시각 cron, 일·주·월 보존). 새 서버는 기본 꺼짐 |
+| 수동 DB백업 | 메모 필수, 지울 때까지 보관 |
+| 저장 위치 | S3 기본 버킷 · 이름 붙인 S3 저장소 · 서버 로컬(`/backup`) · 둘 다 |
+| 보존 | GFS(기본 일 7 · 주 4 · 월 12). controller가 매일 계산해 삭제. 로컬은 엔진마다 용량 상한(`local_max_gb`) |
+| DB복구 | new-host · in-place · partial(스키마·테이블) · PITR. 실행 전 사전 확인 |
+| DB복구 검증 | 시험 서버에 주 1회 `restore_test`로 실제 DB복구, 걸린 시간 측정, 목표 초과 시 알림 |
+
+**기본 목표 (논리 DB백업 기준, restore_test 실측으로 확정 예정)**
+
+|  | MySQL | MongoDB |
+| --- | --- | --- |
+| RPO | 5분 이하 | 5분 이하 |
+| PITR 기간 | 최근 7일 | 최근 7일 |
+| RTO ~500GB | 4시간 이하 | 4시간 이하 |
+| RTO 500GB~1TB | 8시간 이하 | 12시간 이하 |
+| RTO 1~3TB | 24시간 (best effort) | 24시간 이상 가능 (best effort) |
+
+### 4.3 파일백업 (메뉴: 파일백업, 백업정책 › 파일백업)
+
+엔진 설정 파일(my.cnf, mongod.conf)과 설치된 패키지(exporter, datadog-agent, dba-agent, prometheus 등)의 설정 파일을 관리합니다.
+
+- **자동 파일백업**: 정책 주기(기본 5분)마다 비교해서, 바뀌면 사본을 남깁니다. 누가 바꿨는지(실행 ID 또는 **직접 수정**)를 함께 기록하고, 직접 수정은 Slack으로 알립니다.
+- **수동 파일백업**, **비교**(옵션별·파일 diff), **파일 복원**(쓰기 전 검사, "복원 전" 사본, 재시작 실패 시 되돌림).
+- 비밀 값(`password`·`secret`·`token`·`api_key`)은 `***`로 가린 뒤 올립니다.
+
+### 4.4 서버진단 (메뉴: 서버진단)
+
+RainGauge(pt-stalk)를 대신합니다. 서버·엔진마다 정책(기본 꺼짐)으로 트리거를 1초마다 보고, N번 연속 넘으면 DB·OS 상태를 모아 올립니다. 수동 수집(`지금 수집`)도 됩니다. prod 수집 상세(쿼리 원문)는 operator 이상만 봅니다.
+
+### 4.5 모니터링과 얼럿
+
+- Prometheus(모니터링 EC2) + exporter(node, mysqld, mongodb). 알림은 Alertmanager → Slack, Grafana 대시보드는 **dba-fleet**입니다. Datadog도 같은 지표를 따로 수집합니다.
+- **얼럿로그**: controller가 Slack으로 보낸 알림마다 결과(보냄·실패·채널 없음 등)를 남깁니다. 웹 '얼럿로그', `dbactl alert list`, 90일 보관. Prometheus(Alertmanager) 알림은 여기에 남지 않습니다.
+- **얼럿 요약**: 서버가 지정된 warning·critical 알림마다, 그 서버의 알림 전 30분·뒤 2분 로그를 모델(기본 `claude-opus-5-5`)이 읽고 요약해 알림의 Slack 스레드에 답글로 붙입니다(같은 서버는 10분에 한 번). 모델 API 키를 넣어야 켜집니다.
+
+### 4.6 로그 분석 (메뉴: 로그분석)
+
+DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
+
+| 출처 | 읽는 것 | 누가 읽나 |
+| --- | --- | --- |
+| dba-agent가 있는 서버 | MySQL error·slow·general·audit, mongod log, OS journal, binlog·oplog 변경 요약 | 그 서버의 agent |
+| RDS·Aurora (MySQL·PostgreSQL·MSSQL) | CloudWatch로 내보낸 error·slow·general·audit 등 | 수집 agent |
+| dba-agent가 없는 EC2 서버 | CloudWatch 그룹 `/aws/ec2/instance/{hostname}/{type}`, 또는 백업 버킷에 올린 파일 | 수집 agent |
+
+- 데이터베이스는 env마다 따로(`dba_logs_prod`·`_stg`·`_dev`), 로그 수집은 서버마다 정책으로 켭니다(기본 꺼짐).
+- binlog·oplog에서 테이블별 쓰기량과 **보안 사건**(권한 변경, DROP, 계정 추가 등)을 뽑습니다. 비밀번호는 지웁니다.
+- 네 엔진의 로그인 실패를 `FAILED_CONNECT`로 맞추고, **급증하면 알림**을 보냅니다.
+- prod의 쿼리 원문은 prod operator 이상만 봅니다(감사 `log.view`).
+
+| 단계 | 내용 | 상태 |
+| --- | --- | --- |
+| L0~L1 | ClickHouse 스키마·계정, 로컬 Linux 로그, 중계 | 완료 |
+| L2 | RDS·Aurora·EC2 업로드(CloudWatch·S3), 수집 agent | 완료. 실제 AWS 확인 남음 |
+| L3 | binlog·oplog 변경 요약, 보안 사건 | 완료 |
+| L4 | 웹 '로그분석' 화면, 검색 명령, 로그인 실패 급증 알림 | 완료 |
+| L5 | 얼럿에 AI 요약 답글 | 완료. 실제 Slack·모델 API 확인 남음 |
+| L6 | Windows 로컬(MSSQL·이벤트 로그) | Windows dba-agent 뒤 |
+
+## 5. 권한과 안전 규칙
+
+- 역할: **viewer · operator · admin**, 환경별로 따로 줍니다(예: dev operator, prod viewer).
+
+| 작업 | dev | stg | prod |
+| --- | --- | --- | --- |
+| 설치·마이너 업그레이드 | operator | operator | operator + 서버 이름 입력 |
+| 메이저 업그레이드 | operator + 입력 | operator + 입력 | **admin** + 입력 |
+| DB복구 in-place | operator + 입력 | operator + 입력 | **admin** + 입력 |
+| 파일 복원 | operator | operator | **admin** + 입력 |
+| 자동 DB백업·파일백업 끄기 | operator | operator | **admin** |
+| 수동 백업 삭제 | operator | operator | **admin** |
+| 로그 수집 정책 | operator | operator | operator |
+| 원격 로그 출처 등록 | 모든 env의 admin |  |  |
+| prod → stg/dev DB복구 | admin만 |  |  |
+| dev/stg → prod DB복구 | **금지** |  |  |
+
+- DB 접속 비밀번호는 서버의 `/etc/dba-agent/secrets/`(root 0600)에 두고, controller에 암호화 사본을 보관합니다. 웹에서는 비밀을 조회할 수 없습니다.
+- 모든 변경은 **감사로그**(웹: 감사로그 메뉴, 명령: `dbactl audit list`)에 남습니다.
+
+## 6. 화면 메뉴
+
+`서버 | 패키지(목록 · 배포 · 실행이력) | DB백업 | DB복구 | 스토리지 | 파일백업 | 백업정책(DB백업 · 파일백업 · 예약) | 서버진단 | 로그분석 | 얼럿로그` · 오른쪽 끝 `감사로그`
+
+- 화면 용어: change → **배포**, Job → **실행**, 백업 → **DB백업**, 복구 → **DB복구**, conf 백업 → **파일백업**
+- 화면별 사용법은 [웹 UI 사용 가이드](webui-guide.md), 명령과 절차는 [운영자 매뉴얼](operator-manual.md)에 있습니다.
+
+## 7. 진행 상황
+
+| 단계 | 상태 |
+| --- | --- |
+| M0~M7 (설계, 골격, 패키지·메트릭, MySQL, MongoDB, 운영 강화, 설정 추적, 웹 UI) | 구현 완료, 실습 환경 확인 |
+| M8 서버진단 | 구현 완료 |
+| 백업 재설계(자동·수동, 저장 위치, 물리·증분, 로컬 용량 상한) | 구현 완료. **XtraBackup rpm이 rpmbuilder 저장소에 아직 없어** 물리 DB백업은 선택 불가 |
+| 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
+| 메이저 업그레이드 1차 | 구현 완료 |
+| 얼럿로그 | 구현 완료 |
+| 로그 분석 | L0~L5 완료, L6 대기(4.6) |
+| 운영 배포 | 예정 |
+
+**2차 (순서)**: 로그 분석(L6 남음) → 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → Windows(MSSQL) → 지표 장기 보관
+
+## 8. DBA 팀에 확인받고 싶은 것
+
+- [ ] 유지관리 시간 기본값(매일 03:00–06:00 KST)이 서비스별로 맞는지
+- [ ] 자동 DB백업 기본 보존(일 7 · 주 4 · 월 12)과 PITR 7일
+- [ ] 1TB 넘는 DB의 RTO 합의 대상 서비스
+- [ ] prod에서 admin을 받을 사람
+- [ ] 직접 수정 알림 수준(prod warning, 그 밖 info)과 Slack 채널
+- [ ] 로그 분석: EC2 서버의 CloudWatch agent 그룹 이름을 /aws/ec2/instance/{hostname}/{type}으로 맞추기
+- [ ] 로그 분석: RDS MSSQL audit을 읽을 읽기 전용 로그인과, 수집 agent 서버의 RDS CA 신뢰 설정
+- [ ] 로그 분석: controller 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가
+- [ ] 얼럿 요약: Slack bot(chat:write)과 env별 채널 ID, 모델 API 키 발급
+
+## 9. 자세한 문서
+
+- [webui-guide.md](webui-guide.md), [operator-manual.md](operator-manual.md): 웹 UI 사용 가이드, 운영자 매뉴얼
+- [DESIGN.md](DESIGN.md): 전체 설계와 변경 이력
+- [operations.md](operations.md): 운영 절차
+- [webui.md](webui.md): 화면 설계
+- [backup-redesign.md](backup-redesign.md), [conf-backup-redesign.md](conf-backup-redesign.md): DB백업·파일백업 설계
+- [major-upgrade.md](major-upgrade.md), [diag.md](diag.md), [log-analysis.md](log-analysis.md): 메이저 업그레이드, 서버진단, 로그 분석
+- [server-edit.md](server-edit.md), [server-maintenance.md](server-maintenance.md), [package-view.md](package-view.md): 서버 수정·유지관리·패키지 화면
+- [mysql-ops.md](mysql-ops.md), [mongodb-ops.md](mongodb-ops.md), [deploy-controller.md](deploy-controller.md), [deploy-monitoring.md](deploy-monitoring.md): 엔진별 운영, 배포

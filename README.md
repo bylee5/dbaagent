@@ -83,6 +83,8 @@ test/linux/     AL2023 컨테이너 시험과 실습 환경(lab.sh)
 docs/           설계·운영 문서
 ```
 
+사용 문서: [개요](docs/overview.md) · [운영자 매뉴얼](docs/operator-manual.md) · [웹 UI 사용 가이드](docs/webui-guide.md)(화면 그림 포함)
+
 ## 빌드와 시험
 
 Go 1.27 이상이 필요합니다.

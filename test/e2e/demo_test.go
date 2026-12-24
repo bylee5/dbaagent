@@ -16,6 +16,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/catalog"
+	ctrlcfg "github.com/bylee5/dbaagent/internal/controller/config"
 )
 
 // TestDemo writes a static, clickable copy of the web UI (docs/webui.md) filled with the
@@ -29,9 +30,19 @@ func TestDemo(t *testing.T) {
 	if out == "" {
 		t.Skip("DBA_DEMO_OUT not set")
 	}
-	e := startController(t)
+	// DBA_DEMO_CLICKHOUSE_URL: a ClickHouse for the demo alone (demo_logs_test.go)
+	chURL := os.Getenv("DBA_DEMO_CLICKHOUSE_URL")
+	var opts []func(*ctrlcfg.Config)
+	if chURL != "" {
+		opts = append(opts, demoLogConfig(chURL))
+	}
+	e := startController(t, opts...)
 	base := e.startWeb(t)
 	seedScreens(t, e)
+	seedDemoAlerts(t, e)
+	if chURL != "" {
+		seedDemoLogs(t, e, chURL)
+	}
 	w := e.newWebClient(t, base)
 	u, _ := url.Parse(base)
 	w.c.Jar.SetCookies(u, []*http.Cookie{{Name: "dba_session", Value: webSessionFor(t, e, "alice"), Path: "/"}})
@@ -45,16 +56,19 @@ func TestDemo(t *testing.T) {
 	seeds = append(seeds, "/backups/new", "/backups/new?host=db-prod-01", "/restore", "/storage",
 		"/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1",
 		"/servers?view=packages", "/packages", "/changes")
+	if chURL != "" {
+		seeds = append(seeds, "/logs", "/logs?tab=slow", "/logs?tab=queries", "/logs?tab=queries&op=FAILED_CONNECT&group=client",
+			"/logs?tab=changes", "/logs?tab=changes&kind=security")
+	}
 
 	reHref := regexp.MustCompile(`href="(/[^"#]*)`)
 	reCSS := regexp.MustCompile(`/static/app\.css\?v=[^"]*`)
 	reJS := regexp.MustCompile(`<script src="/static/app\.js\?v=[^"]*"></script>`)
-	reTitle := regexp.MustCompile(`</title>`)
 	pages := map[string]string{} // normalized path → file
 	order := []string{}
 	queue := append([]string{}, seeds...)
 	perPath := map[string]int{}
-	for len(queue) > 0 && len(order) < 220 {
+	for len(queue) > 0 && len(order) < 260 {
 		p := demoNorm(queue[0])
 		queue = queue[1:]
 		if _, done := pages[p]; done || skipDemo(p) {
@@ -86,7 +100,11 @@ func TestDemo(t *testing.T) {
 		}
 		body := reCSS.ReplaceAllString(w.body, "app.css")
 		body = reJS.ReplaceAllString(body, `<script src="demo-data.js"></script><script src="demo.js"></script><script src="app.js"></script>`)
-		body = reTitle.ReplaceAllLiteralString(body, `</title>`+"\n"+`<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, Job, DB백업, 파일백업, 정책을 관리하는 운영 콘솔을 시안 데이터로 눌러 볼 수 있다. 필터, 여러 대 선택, 새 Job 확인 창이 실제처럼 동작하지만 아무것도 실행하지 않는다.">`+"\n"+`<meta name="demo-path" content="`+html.EscapeString(final)+`">`)
+		// only the document's title: charts carry <title> elements too
+		if i := strings.Index(body, "</title>"); i >= 0 {
+			body = body[:i] + "</title>\n" + `<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, 패키지 배포, DB백업·DB복구, 파일백업, 서버진단, 로그분석, 얼럿로그를 관리하는 운영 콘솔을 예시 데이터로 눌러 볼 수 있다. 화면은 실제처럼 동작하지만 아무것도 실행하지 않는다.">` +
+				"\n" + `<meta name="demo-path" content="` + html.EscapeString(final) + `">` + body[i+len("</title>"):]
+		}
 		if err := os.WriteFile(filepath.Join(out, file), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
