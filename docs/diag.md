@@ -1,6 +1,6 @@
 # 진단 수집(diag) 상세 설계
 
-- 상태: 설계 v2.0 (2026-12-24). D0~D5는 구현 완료(2026-12-22, v1.1 기준). **v2.0: 수집 관점으로 범위를 좁힘**. 트리거·수집·정책·안전장치는 dba-agent에 그대로 두고, 저장은 메타DB에서 **ClickHouse**로 옮기며(원본 묶음 + 세션·status·OS 행), 요약·그래프·증상 안내·비교 화면은 지운다. 해석은 따로 만들 로그 분석 시스템의 몫이다([log-collection.md](log-collection.md) 16장). 바꾸는 구현 D6(14장)도 구현함(2026-12-24, 실습 확인 남음). DESIGN v0.5.69.
+- 상태: 설계 v2.0 (2026-12-24). D0~D5는 구현 완료(2026-12-22, v1.1 기준). **v2.0: 수집 관점으로 범위를 좁힘**. 트리거·수집·정책·안전장치는 dba-agent에 그대로 두고, 저장은 메타DB에서 **ClickHouse**로 옮기며(원본 묶음 + 세션·status·OS 행), 요약·그래프·증상 안내·비교 화면은 지운다. 해석은 따로 만들 로그 분석 시스템의 몫이다([log-collection.md](log-collection.md) 16장). 바꾸는 구현 D6(14장)도 구현함(2026-12-24, 실습 확인 마침). DESIGN v0.5.69.
 - 원본: https://github.com/bylee5/RainGauge (`develop`, Box RainGauge 포크). 원본 구조, 옮긴 함수, 옮기지 않은 보안 문제는 12장.
 - 관련: DESIGN 3.2(agent API), 4(메타DB), 5.1(Job), 8.3(진단 수집 저장), 9.2·9.6(지표·알림), [conf-backup-redesign.md](conf-backup-redesign.md)(정책·outbox 패턴), [webui.md](webui.md)
 
@@ -471,4 +471,4 @@ RainGauge 서버(PHP)의 역할은 controller가, 에이전트(Bash + pt-stalk)�
 | 단계 | 내용 | 끝났다는 기준 |
 |---|---|---|
 | D0~D5 | v1.1 구현(메타DB 저장, 화면 전부) | **됨**(2026-12-22) |
-| D6 | 저장을 ClickHouse로(Q6·Q7): 스키마 `deploy/clickhouse/0003_diag.sql`(env마다 다섯 표, `all` 뷰, 계정 권한), controller 받기·파싱·넣기, 읽기·내려받기·삭제를 ClickHouse에서, 메타DB `diag_blobs`·`diag_captures` 지움(Q10), ClickHouse 없으면 꺼짐(Q9). 화면·API·파서에서 해석 기능 지움(Q8) | 실습에서 트리거 수집이 다섯 표에 보이고 원문·검색·내려받기가 되며 메타DB에 진단 행이 없음. 수집 부하는 11.1과 같음. **구현함**(2026-12-24): 시험(`diag_test.go`, `diag_ch_test.go`, e2e) 통과, 실습 확인 남음 |
+| D6 | 저장을 ClickHouse로(Q6·Q7): 스키마 `deploy/clickhouse/0003_diag.sql`(env마다 다섯 표, `all` 뷰, 계정 권한), controller 받기·파싱·넣기, 읽기·내려받기·삭제를 ClickHouse에서, 메타DB `diag_blobs`·`diag_captures` 지움(Q10), ClickHouse 없으면 꺼짐(Q9). 화면·API·파서에서 해석 기능 지움(Q8) | 실습에서 트리거 수집이 다섯 표에 보이고 원문·검색·내려받기가 되며 메타DB에 진단 행이 없음. 수집 부하는 11.1과 같음. **구현함**(2026-12-24): 시험(`diag_test.go`, `diag_ch_test.go`, e2e) 통과. 실습 확인(2026-12-24): 수집·저장·CLI 검색·내려받기, 웹 수집 목록·상세의 파일 탭(목록·원문 보기)·검색 탭(앞뒤 줄·강조). 파일 원문이 목록 아래로 떨어지던 배치를 오른쪽 칸으로 고침 |

@@ -46,11 +46,10 @@
   {{if eq .Tab "files"}}
   <div class="diag-split">
     <ul class="diag-files small">{{range .Files}}<li><a href="?tab=files&file={{.Name}}" class="mono{{if .On}} b{{end}}"{{if .On}} aria-current="true"{{end}}>{{.Name}}</a> <span class="muted">{{bytes .Size}}</span></li>{{end}}</ul>
-    <div>{{if .File}}<p class="small"><span class="mono b">{{.File}}</span> · <a href="/api/v1/diag/captures/{{.D.ID}}/files/{{.File}}" download>원본 내려받기</a></p>{{else}}<p class="muted">왼쪽에서 파일을 고르세요.</p>{{end}}</div>
+    <div>{{if .File}}<p class="small"><span class="mono b">{{.File}}</span> · <a href="/api/v1/diag/captures/{{.D.ID}}/files/{{.File}}" download>원본 내려받기</a></p>{{else}}<p class="muted">왼쪽에서 파일을 고르세요.</p>{{end}}
+      {{if .Text}}<pre class="diag-text">{{.Text}}</pre>{{if .TextCut}}<p class="muted small">2MiB까지만 보입니다. 나머지는 내려받아 보세요.</p>{{end}}{{end}}</div>
   </div>
   {{end}}
-
-  {{if .Text}}<pre class="diag-text">{{.Text}}</pre>{{if .TextCut}}<p class="muted small">2MiB까지만 보입니다. 나머지는 내려받아 보세요.</p>{{end}}{{end}}
 
   {{if eq .Tab "search"}}
   <form method="get" class="row-form" role="search">

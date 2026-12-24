@@ -83,16 +83,13 @@ func TestScreenshots(t *testing.T) {
 		{"restore", "/restore?backup=20261210T180000Z-a1", "DB복구 · DB백업 골라 둠"},
 		{"storage", "/storage", "스토리지"},
 		{"storage-new", "/storage?new=1", "스토리지 · S3 저장소 추가"},
-		{"diag", "/diag?host=db-prod-01", "진단 · 수집 목록"},
-		{"diag-policies", "/diag?tab=policy", "진단 · 정책"},
-		{"diag-policy", "/diag/policy?host=db-prod-01&engine=mysql", "진단 · 정책 수정"},
-		{"diag-summary", "/diag/" + myDiag, "진단 · MySQL 요약"},
-		{"diag-processlist", "/diag/" + myDiag + "?tab=processlist&page=2", "진단 · processlist"},
-		{"diag-status", "/diag/" + myDiag + "?tab=status", "진단 · status 그래프"},
-		{"diag-innodb", "/diag/" + myDiag + "?tab=innodb", "진단 · InnoDB"},
-		{"diag-search", "/diag/" + myDiag + "?tab=search&q=Threads_running&context=1", "진단 · 검색"},
-		{"diag-mongo", "/diag/" + mgDiag + "?tab=serverstatus", "진단 · MongoDB serverStatus 그래프"},
-		{"diag-currentop", "/diag/" + mgDiag + "?tab=currentop", "진단 · currentOp"},
+		{"diag", "/diag?host=db-prod-01", "서버진단 · 수집 목록"},
+		{"diag-policies", "/diag?tab=policy", "서버진단 · 정책"},
+		{"diag-policy", "/diag/policy?host=db-prod-01&engine=mysql", "서버진단 · 정책 수정"},
+		{"diag-files", "/diag/" + myDiag, "서버진단 · 파일 목록"},
+		{"diag-file", "/diag/" + myDiag + "?tab=files&file=2026_12_21_23_03_57-processlist", "서버진단 · 파일 보기"},
+		{"diag-search", "/diag/" + myDiag + "?tab=search&q=Threads_running&context=1", "서버진단 · 검색"},
+		{"diag-mongo", "/diag/" + mgDiag, "서버진단 · MongoDB 파일 목록"},
 	}
 	type role struct{ user, label string }
 	roles := []role{{"alice", "admin (모든 env)"}, {"vic", "dev operator · prod viewer"}}

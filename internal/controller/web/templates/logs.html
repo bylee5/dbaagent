@@ -22,7 +22,7 @@
 </form>
 <div class="table-card">
   <table class="t">
-    <thead><tr><th scope="col">env</th><th scope="col">출처</th><th scope="col">정상</th><th scope="col">지연</th><th scope="col">오류</th><th scope="col">없음</th><th scope="col">정책 꺼짐</th><th scope="col">최근 1시간</th><th scope="col">오늘 행</th><th scope="col">오늘 본문</th></tr></thead>
+    <thead><tr><th scope="col">env</th><th scope="col">출처</th><th scope="col">정상</th><th scope="col">지연</th><th scope="col">오류</th><th scope="col">없음</th><th scope="col">정책 꺼짐</th><th scope="col" title="정시부터 지금까지 받은 행">이번 시간</th><th scope="col">오늘 행</th><th scope="col">오늘 본문</th></tr></thead>
     <tbody>
     {{range .Sums}}
       <tr><th scope="row"><span class="chip env-{{.Env}}">{{.Env}}</span></th><td class="num">{{.Sources}}</td><td class="num">{{.OK}}</td>
@@ -37,7 +37,7 @@
 <div class="table-card scroll">
   <table class="t">
     <caption class="small muted">문제가 있는 출처가 위에 옵니다. 지연은 마지막 보낸 뒤 15분이 넘은 것입니다. 받은 양은 24시간, 시간별 행 수입니다.</caption>
-    <thead><tr><th scope="col">서버</th><th scope="col">출처</th><th scope="col">상태</th><th scope="col">마지막 보냄</th><th scope="col">빠진 구간</th><th scope="col">24시간</th><th scope="col">최근 1시간</th><th scope="col">오늘</th><th scope="col">오류</th></tr></thead>
+    <thead><tr><th scope="col">서버</th><th scope="col">출처</th><th scope="col">상태</th><th scope="col">마지막 보냄</th><th scope="col">빠진 구간</th><th scope="col">24시간</th><th scope="col" title="정시부터 지금까지 받은 행">이번 시간</th><th scope="col">오늘</th><th scope="col">오류</th></tr></thead>
     <tbody>
     {{range .Rows}}
       <tr><th scope="row" class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
@@ -47,7 +47,7 @@
         <td class="num">{{if .Gaps}}<span class="chip warn">{{.Gaps}}</span>{{else}}0{{end}}</td>
         <td>{{bars .Hourly .HourlyMax "시간별 행 수"}}</td>
         <td class="num">{{.LastHour}}</td><td class="num">{{.TodayRows}}</td>
-        <td class="small err">{{.Error}}</td></tr>
+        <td class="small t-bad">{{.Error}}</td></tr>
     {{end}}
     </tbody>
   </table>

@@ -305,6 +305,7 @@ tr:target>*{background:var(--chip-bg)}
 .diag-text .ln{display:inline-block;min-width:4.5em;color:var(--muted);user-select:none}
 .diag-text mark{background:var(--warn-bg);color:var(--warn);font-weight:600}
 .diag-split{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:14px;align-items:start}
+.diag-split>div{min-width:0}
 .diag-files{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:3px}
 .diag-rows td{max-width:480px;overflow:hidden;text-overflow:ellipsis}
 .diag-hit .card-h a{text-decoration:none}
