@@ -25,10 +25,6 @@ func TestContractLogExport(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := s.CreateDiagCapture(ctx, api.DiagCapture{ID: "20261208T030000Z-abcdef", Engine: "mysql", Trigger: "manual", Status: "ok",
-			StartedAt: t0, FinishedAt: t0, AgentID: "a1", Hostname: "db1", Env: api.EnvDev, RecordedAt: t0}, nil); err != nil {
-			t.Fatal(err)
-		}
 
 		jobs, err := s.ListLogExport(ctx, api.LogEventJob, "", 1)
 		if err != nil || len(jobs) != 1 || jobs[0].State != string(api.JobRunning) || jobs[0].Host != "h" || jobs[0].Ref != "j1" {
@@ -57,10 +53,6 @@ func TestContractLogExport(t *testing.T) {
 		over := LogExportTimePos(t0.Add(-time.Minute), "")
 		if cf, _ = s.ListLogExport(ctx, api.LogEventConfChange, over, 10); len(cf) != 2 {
 			t.Fatalf("conf overlap: %+v", cf)
-		}
-		dg, _ := s.ListLogExport(ctx, api.LogEventDiag, "", 10)
-		if len(dg) != 1 || dg[0].Ref != "20261208T030000Z-abcdef" || dg[0].Action != "manual" {
-			t.Fatalf("diag %+v", dg)
 		}
 
 		if _, err := s.GetLogExportCursor(ctx, api.LogEventJob); !errors.Is(err, ErrNotFound) {

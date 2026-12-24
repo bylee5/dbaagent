@@ -163,50 +163,6 @@ TS 100.0 x
 	if !math.IsNaN(s.Get("Ssl_cipher")[0]) {
 		t.Error("empty value read as a number")
 	}
-	d := Delta([]float64{1, 3, 2, math.NaN(), 5})
-	if !math.IsNaN(d[0]) || d[1] != 2 || !math.IsNaN(d[2]) || !math.IsNaN(d[3]) || !math.IsNaN(d[4]) {
-		t.Errorf("Delta = %v", d)
-	}
-}
-
-func TestPresetResolve(t *testing.T) {
-	p := Preset{"x", []string{"a|b", "c", "d|e"}}
-	vars, missing := p.Resolve(func(v string) bool { return v == "b" || v == "c" || v == "a" })
-	if strings.Join(vars, ",") != "a,c" || strings.Join(missing, ",") != "d|e" {
-		t.Errorf("vars=%v missing=%v", vars, missing)
-	}
-}
-
-func TestMutexDeltas(t *testing.T) {
-	a := "Type\tName\tStatus\nInnoDB\tx\twaits=5\nInnoDB\ty\twaits=1\nInnoDB\ty\twaits=1\nbad line\n"
-	b := "Type\tName\tStatus\nInnoDB\ty\twaits=10\nInnoDB\tz\twaits=3\nInnoDB\tx\twaits=5\n"
-	md, err := MutexDeltas(strings.NewReader(a), strings.NewReader(b))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []MutexDelta{{"y", 2, 10, 8}, {"z", 0, 3, 3}, {"x", 5, 5, 0}}
-	if len(md) != 3 || md[0] != want[0] || md[1] != want[1] || md[2] != want[2] {
-		t.Errorf("got %v", md)
-	}
-}
-
-func TestLsofForm(t *testing.T) {
-	in := `COMMAND   PID  USER   FD   TYPE DEVICE SIZE/OFF   NODE NAME
-mysqld  100 mysql  cwd    DIR  259,1     4096    2 /data/mysql
-mysqld  100 mysql    3u   REG  259,1     1000    3 /data/mysql/ib_log (deleted)
-mysqld  100 mysql    4u  IPv4  12345      0t0  TCP *:mysql (LISTEN)
-mysqld  100 mysql    5r  FIFO    0,13     0t0  44 pipe
-`
-	s, err := Lsof(strings.NewReader(in))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.Total != 4 || s.Deleted != 1 || s.ByType[0] != (Count{"file", 2}) {
-		t.Errorf("got %+v", s)
-	}
-	if len(s.ByDir) != 2 {
-		t.Errorf("dirs = %v", s.ByDir)
-	}
 }
 
 func TestGrep(t *testing.T) {

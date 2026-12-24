@@ -86,6 +86,9 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /diag/{id}", s.handleDiagCapturePage)
 	page("GET /alerts", s.handleAlertsPage)
 	page("GET /logs", s.handleLogsPage)
+	page("GET /logs/policy", s.handleLogsPolicyPage)
+	page("GET /logs/search", s.handleLogsSearchPage)
+	page("GET /logs/storage", s.handleLogsStoragePage)
 	page("GET /audit", s.handleAuditPage)
 	page("GET /audit.csv", s.handleAuditCSV)
 }

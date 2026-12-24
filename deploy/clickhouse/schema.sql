@@ -1,4 +1,4 @@
--- dba-agent log analysis schema, version 1 (docs/log-collection.md 6).
+-- dba-agent log collection schema, version 1 (docs/log-collection.md 6). Later versions: 0002_*.sql …
 --
 -- One copy per env database: apply.sh replaces __ENV__ with prod, stg or dev
 -- and creates dba_logs___ENV__ (LA19). Every table keeps an env column so the

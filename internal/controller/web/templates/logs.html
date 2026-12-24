@@ -1,27 +1,135 @@
 {{define "title"}}로그수집{{end}}
 {{define "content"}}{{with .Data}}
+<div class="head-row">
+  <h1>로그수집</h1>
+  <span class="head-actions"><span class="muted small">ClickHouse에 모은 DB·OS 로그 · 시각은 KST · 분석은 별도 시스템</span></span>
+</div>
+<nav class="seg logs-tabs" aria-label="로그수집 메뉴">
+  <a href="/logs{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "status"}} primary{{end}}"{{if eq .Tab "status"}} aria-current="page"{{end}}>수집 현황</a>
+  <a href="/logs/policy{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>수집 정책</a>
+  <a href="/logs/search{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "search"}} primary{{end}}"{{if eq .Tab "search"}} aria-current="page"{{end}}>로그 조회</a>
+  <a href="/logs/storage{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "storage"}} primary{{end}}"{{if eq .Tab "storage"}} aria-current="page"{{end}}>저장소</a>
+</nav>
+{{if .Off}}<p class="muted">로그 수집이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>{{end}}
+{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+
+{{if eq .Tab "status"}}{{if not .Off}}
+<form method="get" action="/logs" class="filter-row" data-autosubmit>
+  <label class="field inline"><span class="fh">env</span><select class="input sm-input" name="env">
+    <option value=""{{if eq .Env ""}} selected{{end}}>볼 수 있는 전체</option>
+    <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option><option{{if eq .Env "global"}} selected{{end}}>global</option></select></label>
+  <noscript><button class="btn sm">보기</button></noscript>
+</form>
+<div class="table-card">
+  <table class="t">
+    <thead><tr><th scope="col">env</th><th scope="col">출처</th><th scope="col">정상</th><th scope="col">지연</th><th scope="col">오류</th><th scope="col">없음</th><th scope="col">정책 꺼짐</th><th scope="col">최근 1시간</th><th scope="col">오늘 행</th><th scope="col">오늘 본문</th></tr></thead>
+    <tbody>
+    {{range .Sums}}
+      <tr><th scope="row"><span class="chip env-{{.Env}}">{{.Env}}</span></th><td class="num">{{.Sources}}</td><td class="num">{{.OK}}</td>
+        <td class="num">{{if .Lag}}<span class="chip warn">{{.Lag}}</span>{{else}}0{{end}}</td><td class="num">{{if .Bad}}<span class="chip bad">{{.Bad}}</span>{{else}}0{{end}}</td>
+        <td class="num">{{.Wait}}</td><td class="num">{{.Off}}</td><td class="num">{{.LastHour}}</td><td class="num">{{.TodayRows}}</td><td class="num">{{ubytes .TodayBytes}}</td></tr>
+    {{else}}
+      <tr><td colspan="10" class="empty">아직 로그를 보낸 서버가 없습니다. 수집 정책에서 켜세요.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+<div class="table-card scroll">
+  <table class="t">
+    <caption class="small muted">문제가 있는 출처가 위에 옵니다. 지연은 마지막 보낸 뒤 15분이 넘은 것입니다. 받은 양은 24시간, 시간별 행 수입니다.</caption>
+    <thead><tr><th scope="col">서버</th><th scope="col">출처</th><th scope="col">상태</th><th scope="col">마지막 보냄</th><th scope="col">빠진 구간</th><th scope="col">24시간</th><th scope="col">최근 1시간</th><th scope="col">오늘</th><th scope="col">오류</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr><th scope="row" class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+        <td class="mono small">{{if eq .State "off"}}<span class="muted">{{.Source}}</span>{{else}}<a href="{{.SearchURL}}">{{.Source}}</a>{{end}}</td>
+        <td><span class="chip {{if eq .State "ok"}}ok{{else if eq .State "error"}}bad{{else if eq .State "lag"}}warn{{else}}off{{end}}">{{.StateText}}</span></td>
+        <td class="nowrap small">{{with .LastSent}}<span title="{{utc .}}">{{since .}}</span>{{else}}<span class="muted">-</span>{{end}}</td>
+        <td class="num">{{if .Gaps}}<span class="chip warn">{{.Gaps}}</span>{{else}}0{{end}}</td>
+        <td>{{bars .Hourly .HourlyMax "시간별 행 수"}}</td>
+        <td class="num">{{.LastHour}}</td><td class="num">{{.TodayRows}}</td>
+        <td class="small err">{{.Error}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{with .Collectors}}<p class="small muted">원격 수집 담당: {{range $i, $c := .}}{{if $i}}, {{end}}<span class="mono">{{$c.Hostname}}</span>{{end}} (S3·CloudWatch·RDS)</p>{{end}}
+{{end}}
+
+{{else if eq .Tab "policy"}}
+<section class="card pad-card" aria-labelledby="pol-h">
+  <h2 id="pol-h" class="card-h">서버 정책 <span class="muted small">서버마다 보낼 출처 · 기본은 꺼짐</span></h2>
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">서버</th><th scope="col">켬</th>{{range .AllSources}}<th scope="col" class="mono small">{{.}}</th>{{end}}<th scope="col">처음 읽을 시간</th><th scope="col">초당 줄</th><th scope="col">바꾼 사람</th><th scope="col"></th></tr></thead>
+      <tbody>
+      {{range .Policies}}{{$p := .}}
+        <tr data-log-policy="{{.Hostname}}">
+          <th scope="row" class="mono"><a href="/servers/{{.Hostname}}">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <td><input type="checkbox" name="enabled" aria-label="{{.Hostname}} 수집 켬"{{if .Enabled}} checked{{end}}{{if not .CanEdit}} disabled{{end}}></td>
+          {{range $.Data.AllSources}}<td><input type="checkbox" name="src" value="{{.}}" aria-label="{{$p.Hostname}} {{.}}"{{if index $p.On .}} checked{{end}}{{if not $p.CanEdit}} disabled{{end}}></td>{{end}}
+          <td><input class="input sm-input num" type="number" name="backfill_hours" min="0" max="168" value="{{.BackfillHours}}" aria-label="처음 읽을 시간"{{if not .CanEdit}} disabled{{end}}></td>
+          <td><input class="input sm-input num" type="number" name="max_lines_per_sec" min="0" max="100000" value="{{.MaxLinesPerSec}}" aria-label="초당 줄"{{if not .CanEdit}} disabled{{end}}></td>
+          <td class="small">{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} <span class="muted">{{since .UpdatedAt}}</span>{{end}}</td>
+          <td>{{if .CanEdit}}<button type="button" class="btn sm" data-log-policy-save>저장</button> <span class="err small" data-err hidden></span>{{end}}</td></tr>
+      {{else}}
+        <tr><td colspan="20" class="empty">등록된 서버가 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">general·audit는 엔진이 쓰고 있을 때만 읽습니다. 0은 기본값(처음 읽을 시간 0 = 지금부터, 초당 줄 0 = 출처마다 기본값)입니다. 저장은 그 env의 operator 이상만 할 수 있습니다.</p>
+</section>
+{{if not .Off}}
+<section class="card pad-card" aria-labelledby="rsrc-h">
+  <h2 id="rsrc-h" class="card-h">원격 출처 <span class="muted small">S3·CloudWatch·RDS · 바꾸기는 dbactl log-source</span></h2>
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">종류</th><th scope="col">위치</th><th scope="col">담당</th><th scope="col">상태</th><th scope="col">메모</th></tr></thead>
+      <tbody>
+      {{range .Sources}}
+        <tr><th scope="row" class="mono">{{.Name}}</th><td><span class="chip env-{{.Env}}">{{.Env}}</span></td><td class="mono small">{{.Kind}}{{if .Format}} · {{.Format}}{{end}}</td>
+          <td class="mono small">{{logWhere .Location}}</td>
+          <td class="mono small">{{.Collector}}</td><td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}</td><td class="small">{{.Note}}</td></tr>
+      {{else}}
+        <tr><td colspan="7" class="empty">원격 출처가 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{with .HostMap}}
+  <h3 class="small">호스트 대응 <span class="muted">로그의 이름 → env·엔진</span></h3>
+  <ul class="small mono">{{range .}}<li>{{.Hostname}} → {{.Env}} · {{.Engine}}{{if .PGPrefix}} · prefix {{.PGPrefix}}{{end}}{{if .Encoding}} · {{.Encoding}}{{end}}</li>{{end}}</ul>
+  {{end}}
+  <p class="small muted">담당 수집기: {{range $i, $c := .Collectors}}{{if $i}}, {{end}}<span class="mono">{{$c.Hostname}}</span>{{else}}없음{{end}}. 원격 출처는 키·권한을 함께 다루므로 웹에서는 보기만 합니다: <span class="mono">dbactl log-source put|enable|disable</span>, <span class="mono">dbactl log-host-map</span>, <span class="mono">dbactl log-collector</span>.</p>
+</section>
+{{end}}
+
+{{else if eq .Tab "search"}}
 <div class="split">
   <aside class="facets" aria-label="필터">
-    <form method="get" action="/logs" class="filter-form">
-      <input type="hidden" name="tab" value="{{.Tab}}">
+    <form method="get" action="/logs/search" class="filter-form">
+      <label class="field"><span class="fh">테이블</span><select class="input sm-input" name="table">
+        {{range .Tables}}<option value="{{.Key}}"{{if eq $.Data.Table .Key}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <label class="field"><span class="fh">env</span><select class="input sm-input" name="env">
         <option value=""{{if eq .Env ""}} selected{{end}}>볼 수 있는 전체</option>
-        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option></select></label>
+        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option><option{{if eq .Env "global"}} selected{{end}}>global</option></select></label>
       <label class="field"><span class="fh">서버</span><input class="input sm-input mono" name="host" value="{{.Host}}" maxlength="255" placeholder="db-prod-01"></label>
       <label class="field"><span class="fh">기간</span><select class="input sm-input" name="period">
         {{range .Periods}}<option value="{{.Value}}"{{if eq $.Data.Period .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <label class="field"><span class="fh">또는 시작</span><input class="input sm-input mono" name="since" value="{{.Since}}" maxlength="40" placeholder="2026-12-23 09:00"></label>
-      <label class="field"><span class="fh">끝</span><input class="input sm-input mono" name="until" value="{{.Until}}" maxlength="40" placeholder="비우면 지금"></label>
-      {{if eq .Tab "search"}}
-      <label class="field"><span class="fh">출처</span><input class="input sm-input mono" name="source" value="{{.Source}}" maxlength="200" placeholder="mysql_error, mongod, journal:system"></label>
+      <label class="field"><span class="fh">끝</span><input class="input sm-input mono" name="until" value="{{.Until}}" maxlength="40" placeholder="비우면 지금 · 최대 7일"></label>
+      <label class="field"><span class="fh">출처</span><input class="input sm-input mono" name="source" value="{{.Source}}" maxlength="200" placeholder="mysql_error, mongod"></label>
+      {{if eq .Table "logs"}}
       <label class="field"><span class="fh">등급</span><select class="input sm-input" name="level">
         <option value=""{{if eq .Level ""}} selected{{end}}>전체</option>
         <option value="fatal"{{if eq .Level "fatal"}} selected{{end}}>fatal</option>
         <option value="error"{{if eq .Level "error"}} selected{{end}}>error 이상</option>
         <option value="warning"{{if eq .Level "warning"}} selected{{end}}>warning 이상</option>
         <option value="info"{{if eq .Level "info"}} selected{{end}}>info 이상</option></select></label>
-      <label class="field"><span class="fh">포함 검색어</span><input class="input sm-input" name="q" value="{{.Q}}" maxlength="200" placeholder="Access denied"></label>
-      {{else if eq .Tab "queries"}}
+      {{else if eq .Table "slow"}}
+      <label class="field"><span class="fh">사용자</span><input class="input sm-input mono" name="user" value="{{.User}}" maxlength="255"></label>
+      <label class="field"><span class="fh">DB</span><input class="input sm-input mono" name="db" value="{{.DB}}" maxlength="255"></label>
+      {{else if eq .Table "queries"}}
       <label class="field"><span class="fh">종류</span><select class="input sm-input" name="kind">
         <option value=""{{if eq .Kind ""}} selected{{end}}>전체</option>
         <option value="general"{{if eq .Kind "general"}} selected{{end}}>general</option>
@@ -29,14 +137,11 @@
       <label class="field"><span class="fh">작업</span><input class="input sm-input mono" name="op" value="{{.Op}}" maxlength="64" placeholder="FAILED_CONNECT, QUERY"></label>
       <label class="field"><span class="fh">사용자</span><input class="input sm-input mono" name="user" value="{{.User}}" maxlength="255"></label>
       <label class="field"><span class="fh">접속 주소</span><input class="input sm-input mono" name="client" value="{{.Client}}" maxlength="255"></label>
-      <label class="field"><span class="fh">묶어 보기</span><select class="input sm-input" name="group">
-        <option value=""{{if eq .Group ""}} selected{{end}}>묶지 않음</option>
-        <option value="client"{{if eq .Group "client"}} selected{{end}}>접속 주소별</option>
-        <option value="user"{{if eq .Group "user"}} selected{{end}}>사용자별</option></select></label>
-      <p class="small"><a href="/logs?tab=queries&amp;op=FAILED_CONNECT&amp;group=client&amp;period=-24h{{if .Host}}&amp;host={{.Host}}{{end}}">로그인 실패만 보기</a></p>
-      {{else if eq .Tab "changes"}}
+      <label class="field"><span class="fh">DB</span><input class="input sm-input mono" name="db" value="{{.DB}}" maxlength="255"></label>
+      <p class="small"><a href="/logs/search?table=queries&amp;op=FAILED_CONNECT&amp;period=-24h{{if .Host}}&amp;host={{.Host}}{{end}}">로그인 실패만 보기</a></p>
+      {{else if eq .Table "changes"}}
       <label class="field"><span class="fh">종류</span><select class="input sm-input" name="kind">
-        <option value=""{{if eq .Kind ""}} selected{{end}}>그래프와 전체</option>
+        <option value=""{{if eq .Kind ""}} selected{{end}}>전체</option>
         <option value="summary"{{if eq .Kind "summary"}} selected{{end}}>요약</option>
         <option value="ddl"{{if eq .Kind "ddl"}} selected{{end}}>DDL</option>
         <option value="big_txn"{{if eq .Kind "big_txn"}} selected{{end}}>큰 트랜잭션</option>
@@ -46,26 +151,17 @@
         {{range .Categories}}<option{{if eq $.Data.Category .}} selected{{end}}>{{.}}</option>{{end}}</select></label>
       <label class="field"><span class="fh">테이블</span><input class="input sm-input mono" name="object" value="{{.Object}}" maxlength="255" placeholder="shop.orders"></label>
       {{end}}
+      <label class="field"><span class="fh">포함 검색어</span><input class="input sm-input" name="q" value="{{.Q}}" maxlength="200" placeholder="Access denied"></label>
+      <label class="field"><span class="fh">digest</span><input class="input sm-input mono" name="digest" value="{{.Digest}}" maxlength="40" placeholder="0x… 32자리"></label>
       <button class="btn primary">찾기</button>
-      <p class="small"><a href="/logs?tab={{.Tab}}">필터 지우기</a></p>
+      <p class="small"><a href="/logs/search?table={{.Table}}">필터 지우기</a></p>
     </form>
   </aside>
   <main class="main">
-    <div class="head-row">
-      <h1>로그수집</h1>
-      <span class="head-actions"><span class="muted small">ClickHouse에 모은 DB·OS 로그 · 시각은 KST</span></span>
-    </div>
-    <nav class="seg logs-tabs" aria-label="로그 메뉴">
-      <a href="/logs?tab=search" class="btn sm{{if eq .Tab "search"}} primary{{end}}"{{if eq .Tab "search"}} aria-current="page"{{end}}>검색</a>
-      <a href="/logs?tab=slow" class="btn sm{{if eq .Tab "slow"}} primary{{end}}"{{if eq .Tab "slow"}} aria-current="page"{{end}}>slow query</a>
-      <a href="/logs?tab=queries" class="btn sm{{if eq .Tab "queries"}} primary{{end}}"{{if eq .Tab "queries"}} aria-current="page"{{end}}>쿼리 기록</a>
-      <a href="/logs?tab=changes" class="btn sm{{if eq .Tab "changes"}} primary{{end}}"{{if eq .Tab "changes"}} aria-current="page"{{end}}>변경</a>
-    </nav>
-    {{if .Off}}<p class="muted">로그 수집이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>{{end}}
-    {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-    {{if .Res.Hidden}}<p class="muted small">prod 쿼리 원문은 prod operator 이상만 봅니다. 원문을 본 기록은 감사 로그(log.view)에 남습니다.</p>{{end}}
+    {{if .Res.Hidden}}<p class="muted small">prod 원문과 지문은 prod operator 이상만 봅니다. 검색어는 prod 원문에 걸지 않았습니다. 원문을 본 기록은 감사로그(log.view)에 남습니다.</p>{{end}}
+    {{if .Digest}}<p class="small">같은 digest <span class="mono">{{.Digest}}</span>만 봅니다. <a href="/logs/search?table={{.Table}}{{if .Host}}&amp;host={{.Host}}{{end}}&amp;period={{.Period}}">모두 보기</a></p>{{end}}
 
-    {{if eq .Tab "search"}}
+    {{if eq .Table "logs"}}
     <div class="table-card scroll">
       <table class="t">
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">출처</th><th scope="col">등급</th><th scope="col">코드</th><th scope="col">내용</th></tr></thead>
@@ -76,97 +172,54 @@
             <td class="mono small">{{.Source}}</td>
             <td><span class="chip {{if or (eq .Level "error") (eq .Level "fatal")}}bad{{else if eq .Level "warning"}}warn{{end}}">{{.Level}}</span></td>
             <td class="mono small">{{.Code}}</td>
-            <td><div class="pre-wrap log-msg">{{.Message}}</div></td></tr>
+            <td><div class="pre-wrap log-msg">{{.Message}}</div>{{template "lognorm" (pair $.Data .LogNorm)}}</td></tr>
         {{else}}
           <tr><td colspan="6" class="empty">조건에 맞는 로그가 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>
     </div>
-
-    {{else if eq .Tab "slow"}}
-    {{if .FP}}
-    <p class="small"><a href="/logs?tab=slow{{if .Host}}&amp;host={{.Host}}{{end}}&amp;period={{.Period}}">← 지문 목록</a> · 지문 <span class="mono">{{.FP}}</span></p>
+    {{else if eq .Table "slow"}}
     <div class="table-card scroll">
       <table class="t">
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">사용자</th><th scope="col">DB</th><th scope="col">시간(ms)</th><th scope="col">보낸 행</th><th scope="col">읽은 행</th><th scope="col">쿼리</th></tr></thead>
         <tbody>
-        {{range .Res.SlowRow}}
-          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono">{{.Host}}</td><td class="mono">{{.User}}</td><td class="mono">{{.DB}}</td>
-            <td class="num">{{printf "%.0f" .DurationMS}}</td><td class="num">{{.RowsSent}}</td><td class="num">{{.RowsExamined}}</td>
-            <td><div class="pre-wrap mono small log-msg">{{if .Query}}{{.Query}}{{else}}<span class="muted">(원문 숨김)</span>{{end}}</div></td></tr>
-        {{else}}
-          <tr><td colspan="8" class="empty">이 지문의 쿼리가 없습니다.</td></tr>
-        {{end}}
-        </tbody>
-      </table>
-    </div>
-    {{else}}
-    <div class="table-card scroll">
-      <table class="t">
-        <thead><tr><th scope="col">지문</th><th scope="col">건수</th><th scope="col">합계(ms)</th><th scope="col">p95(ms)</th><th scope="col">처음</th><th scope="col">마지막</th><th scope="col">서버</th></tr></thead>
-        <tbody>
         {{range .Res.Slow}}
-          <tr><th scope="row"><a href="{{call $.Data.FPURL .Fingerprint}}" class="mono small pre-wrap log-msg">{{.Text}}</a></th>
-            <td class="num">{{.Count}}</td><td class="num">{{printf "%.0f" .TotalMS}}</td><td class="num">{{printf "%.0f" .P95MS}}</td>
-            <td class="nowrap small">{{kst .First}}</td><td class="nowrap small">{{kst .Last}}</td><td class="mono">{{.Host}}</td></tr>
+          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td><td class="mono">{{.User}}</td><td class="mono">{{.DB}}{{if .NS}}{{.NS}}{{end}}</td>
+            <td class="num">{{printf "%.0f" .DurationMS}}</td><td class="num">{{.RowsSent}}</td><td class="num">{{.RowsExamined}}</td>
+            <td><div class="pre-wrap mono small log-msg">{{if .Query}}{{.Query}}{{else}}<span class="muted">(원문 숨김)</span>{{end}}</div>{{template "lognorm" (pair $.Data .LogNorm)}}</td></tr>
         {{else}}
-          <tr><td colspan="7" class="empty">이 기간에 slow query가 없습니다.</td></tr>
+          <tr><td colspan="8" class="empty">조건에 맞는 slow query가 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>
     </div>
-    {{end}}
-
-    {{else if eq .Tab "queries"}}
-    {{if .Group}}
-    <div class="table-card scroll">
-      <table class="t">
-        <thead><tr><th scope="col">{{if eq .Group "client"}}접속 주소{{else}}사용자{{end}}</th><th scope="col">건수</th><th scope="col">서버 수</th><th scope="col">사용자 수</th><th scope="col">마지막</th></tr></thead>
-        <tbody>
-        {{range .Res.Groups}}
-          <tr><th scope="row" class="mono">{{if .Key}}{{.Key}}{{else}}<span class="muted">(없음)</span>{{end}}</th><td class="num">{{.Count}}</td><td class="num">{{.Hosts}}</td><td class="num">{{.Users}}</td><td class="nowrap small">{{kst .Last}}</td></tr>
-        {{else}}
-          <tr><td colspan="5" class="empty">조건에 맞는 기록이 없습니다.</td></tr>
-        {{end}}
-        </tbody>
-      </table>
-    </div>
-    {{else}}
+    {{else if eq .Table "queries"}}
     <div class="table-card scroll">
       <table class="t">
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">종류</th><th scope="col">사용자</th><th scope="col">접속 주소</th><th scope="col">연결</th><th scope="col">작업</th><th scope="col">DB</th><th scope="col">결과</th><th scope="col">쿼리</th></tr></thead>
         <tbody>
         {{range .Res.Queries}}
-          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono">{{.Host}}</td><td>{{.Kind}}</td><td class="mono">{{.User}}</td><td class="mono">{{.Client}}</td>
+          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td><td>{{.Kind}}</td><td class="mono">{{.User}}</td><td class="mono">{{.Client}}</td>
             <td class="num">{{if .ConnID}}{{.ConnID}}{{end}}</td><td>{{if eq .Op "FAILED_CONNECT"}}<span class="chip bad">{{.Op}}</span>{{else}}{{.Op}}{{end}}</td><td class="mono">{{.DB}}</td><td class="num">{{.Retcode}}</td>
-            <td><div class="pre-wrap mono small log-msg">{{.Query}}</div></td></tr>
+            <td><div class="pre-wrap mono small log-msg">{{if .Query}}{{.Query}}{{else if ne .Op "FAILED_CONNECT"}}<span class="muted">(원문 숨김)</span>{{end}}</div>{{template "lognorm" (pair $.Data .LogNorm)}}</td></tr>
         {{else}}
           <tr><td colspan="10" class="empty">조건에 맞는 기록이 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>
     </div>
-    {{end}}
-
-    {{else if eq .Tab "changes"}}
-    {{if .Graph}}
-    <section class="card pad-card" aria-labelledby="chg-graph-h">
-      <h2 id="chg-graph-h" class="card-h">테이블별 분당 쓰기 행 수</h2>
-      {{.Graph}}
-      <ul class="chart-legend small">{{range .Legend}}<li><span class="sw {{.Class}}"></span><span class="mono">{{.Name}}</span> {{.Rows}}행</li>{{end}}</ul>
-    </section>
-    {{else if and (eq .Kind "") (not .Error) (not .Off)}}<p class="muted small">이 기간에 쓰기 요약이 없습니다.</p>{{end}}
+    {{else if eq .Table "changes"}}
     <div class="table-card scroll">
       <table class="t">
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">종류</th><th scope="col">대상</th><th scope="col">작업</th><th scope="col">행</th><th scope="col">연결·세션</th><th scope="col">문장</th></tr></thead>
         <tbody>
         {{range .Res.Changes}}
-          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono">{{.Host}}</td>
+          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <td>{{if eq .Kind "security"}}<span class="chip bad">{{.Category}}</span>{{else if eq .Kind "big_txn"}}<span class="chip warn">큰 트랜잭션</span>{{else}}{{.Kind}}{{end}}</td>
             <td class="mono">{{if .DB}}{{.DB}}.{{end}}{{.Object}}</td><td>{{.Op}}</td><td class="num">{{.Rows}}</td>
             <td class="mono small">{{if .ConnID}}{{.ConnID}}{{else}}{{.Session}}{{end}}</td>
-            <td><div class="pre-wrap mono small log-msg">{{.Statement}}</div></td></tr>
+            <td><div class="pre-wrap mono small log-msg">{{.Statement}}</div>{{template "lognorm" (pair $.Data .LogNorm)}}</td></tr>
         {{else}}
           <tr><td colspan="8" class="empty">조건에 맞는 변경이 없습니다.</td></tr>
         {{end}}
@@ -175,6 +228,33 @@
     </div>
     {{end}}
     <div class="pager">{{if .Res.More}}<span class="muted small">더 있습니다.</span>{{end}}{{if .NextURL}}<a href="{{.NextURL}}">이전 기록 →</a>{{end}}</div>
+    {{with .Res.SQL}}
+    <details class="small"><summary>이 조회의 SQL <span class="muted">clickhouse-client에서 그대로 실행</span></summary><pre class="mono pre-wrap">{{.}}</pre></details>
+    {{end}}
   </main>
 </div>
+
+{{else if eq .Tab "storage"}}{{if not .Off}}
+<div class="table-card scroll">
+  <table class="t">
+    <caption class="small muted">합계 {{.Total.Rows}}행 · 디스크 {{ubytes .Total.Bytes}} · 압축 전 {{ubytes .Total.Uncompressed}}. 1분마다 새로 읽습니다. 서버진단 표(diag_*)는 전체 100GiB 상한을 따로 지킵니다.</caption>
+    <thead><tr><th scope="col">데이터베이스</th><th scope="col">테이블</th><th scope="col">행</th><th scope="col">디스크</th><th scope="col">압축률</th><th scope="col">파트</th><th scope="col">가장 오래된</th><th scope="col">보존(TTL)</th><th scope="col">일별 행(최근 30)</th></tr></thead>
+    <tbody>
+    {{range .Tables}}
+      <tr><th scope="row" class="mono small">{{.Database}}</th><td class="mono">{{.Table}}{{if .Diag}} <span class="chip">서버진단</span>{{end}}</td>
+        <td class="num">{{.Rows}}</td><td class="num">{{ubytes .Bytes}}</td><td class="num">{{.Ratio}}</td><td class="num">{{.Parts}}</td>
+        <td class="nowrap small">{{with .Oldest}}{{.Format "2006-01-02"}}{{end}}</td><td class="mono small">{{.TTL}}</td>
+        <td>{{if .Daily}}{{bars (dailyRows .Daily) .DailyMax "일별 행 수"}}{{end}}</td></tr>
+    {{else}}
+      <tr><td colspan="9" class="empty">표가 없습니다. deploy/clickhouse/apply.sh schema를 먼저 실행하세요.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
 {{end}}{{end}}
+{{end}}{{end}}
+
+{{define "lognorm"}}{{$v := index . 0}}{{$n := index . 1}}{{if or $n.Fingerprint $n.Digest}}<details class="log-norm small"><summary class="muted">지문{{if $n.Digest}} · <span class="mono">0x{{short $n.Digest 8}}</span>{{end}}</summary>
+  {{if $n.Fingerprint}}<div class="pre-wrap mono">{{$n.Fingerprint}}</div>{{else}}<div class="muted">(지문 숨김)</div>{{end}}
+  {{if $n.Digest}}<div>digest <span class="mono">0x{{$n.Digest}}</span> · <a href="{{call $v.DigestURL $n.Digest}}">같은 digest만 보기</a> <span class="muted">v{{$n.NormVer}}</span></div>{{end}}
+</details>{{end}}{{end}}

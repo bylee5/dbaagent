@@ -40,7 +40,7 @@ type authFailRow struct {
 const authFailRows = 20000
 
 func (s *Server) runAuthFail(ctx context.Context) {
-	if !s.logOn() {
+	if !s.logOn() || !s.cfg.Log.AuthFail.Enabled {
 		return
 	}
 	t := time.NewTicker(s.cfg.Log.AuthFail.Every.D())

@@ -59,7 +59,7 @@ func TestSummaryValidate(t *testing.T) {
 	if err := base.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if s := base.Log.Summary; !s.On() || s.Model != "claude-opus-5-5" || s.Effort != "medium" || s.MaxInput != 64<<10 ||
+	if s := base.Log.Summary; s.On() || base.Log.AuthFail.Enabled || s.Model != "claude-opus-5-5" || s.Effort != "medium" || s.MaxInput != 64<<10 ||
 		s.PerHost.D().Minutes() != 10 || s.Window.D().Minutes() != 30 || s.MinSeverity != "warning" {
 		t.Fatalf("defaults %+v", s)
 	}

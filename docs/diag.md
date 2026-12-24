@@ -1,6 +1,6 @@
 # 진단 수집(diag) 상세 설계
 
-- 상태: 설계 v2.0 (2026-12-24). D0~D5는 구현 완료(2026-12-22, v1.1 기준). **v2.0: 수집 관점으로 범위를 좁힘**. 트리거·수집·정책·안전장치는 dba-agent에 그대로 두고, 저장은 메타DB에서 **ClickHouse**로 옮기며(원본 묶음 + 세션·status·OS 행), 요약·그래프·증상 안내·비교 화면은 지운다. 해석은 따로 만들 로그 분석 시스템의 몫이다([log-collection.md](log-collection.md) 16장). 바꾸는 구현은 D6(14장). DESIGN v0.5.68.
+- 상태: 설계 v2.0 (2026-12-24). D0~D5는 구현 완료(2026-12-22, v1.1 기준). **v2.0: 수집 관점으로 범위를 좁힘**. 트리거·수집·정책·안전장치는 dba-agent에 그대로 두고, 저장은 메타DB에서 **ClickHouse**로 옮기며(원본 묶음 + 세션·status·OS 행), 요약·그래프·증상 안내·비교 화면은 지운다. 해석은 따로 만들 로그 분석 시스템의 몫이다([log-collection.md](log-collection.md) 16장). 바꾸는 구현 D6(14장)도 구현함(2026-12-24, 실습 확인 남음). DESIGN v0.5.69.
 - 원본: https://github.com/bylee5/RainGauge (`develop`, Box RainGauge 포크). 원본 구조, 옮긴 함수, 옮기지 않은 보안 문제는 12장.
 - 관련: DESIGN 3.2(agent API), 4(메타DB), 5.1(Job), 8.3(진단 수집 저장), 9.2·9.6(지표·알림), [conf-backup-redesign.md](conf-backup-redesign.md)(정책·outbox 패턴), [webui.md](webui.md)
 
@@ -218,9 +218,9 @@ OS (공통, `/proc`를 직접 읽음)
 
 | 표 | 내용 | 주요 열 | 정렬 키 |
 |---|---|---|---|
-| `diag_captures` | 수집 한 건(목록) | `agent_id`, `trigger_name`, `trigger_values Map(String, Float64)`, `job_id`, `status`(`ok`·`failed`), `message`, `size`, `sha256`, `files Array(String)`, `dropped`, `errors`, `stopped`, `note`, `started_at`, `finished_at`, `recorded_at` | `(env, host, started_at, capture_id)`, `ReplacingMergeTree(recorded_at)` |
+| `diag_captures` | 수집 한 건(목록) | `agent_id`, `trigger_name`, `trigger_values Map(String, Float64)`, `job_id`, `status`(`ok`·`failed`), `message`, `size`, `sha256`, `files Array(String)`, `file_sizes Array(UInt64)`, `dropped`, `errors`, `stopped`, `note`, `started_at`, `finished_at`, `recorded_at` | `(env, host, started_at, capture_id)`, `ReplacingMergeTree(recorded_at)` |
 | `diag_bundles` | 원본 묶음 tar.gz(내려받기·원문 보기) | `started_at`, `size`, `sha256`, `data String CODEC(NONE)`(이미 gzip) | `(env, host, capture_id)` |
-| `diag_sessions` | 1초마다의 세션·작업 | `ts DateTime64(3)`, `kind`(`processlist`·`currentop`·`innodb_trx`·`lock_wait`), `sid`(thread id·opid), `user`, `client`, `db`, `command`, `state`, `time_sec Float64`, `waiting UInt8`(잠금 대기), `blocking_sid`(lock_wait), `plan`(MongoDB `planSummary`), `query`(원문, 64KiB), `fingerprint`(추상화 문장), `digest UInt64`, `norm_ver`, `attrs Map(String,String)` | `(env, host, capture_id, ts, kind, sid)` |
+| `diag_sessions` | 1초마다의 세션·작업 | `ts DateTime64(3)`, `kind`(`processlist`·`currentop`·`innodb_trx`·`lock_wait`), `sid`(thread id·opid), `user`, `client`, `db`, `command`, `state`, `time_sec Float64`, `waiting UInt8`(잠금 대기), `blocking_sid`(lock_wait), `plan`(MongoDB `planSummary`), `query`(원문, 64KiB), `fingerprint`(추상화 문장), `digest String`(32자리 hex, 로그와 같은 값), `norm_ver`, `attrs Map(String,String)` | `(env, host, capture_id, ts, kind, sid)` |
 | `diag_status` | 1초마다의 status·serverStatus 값 | `ts DateTime64(3)`, `name LowCardinality(String)`(MySQL `Threads_running`, MongoDB 점 경로 `opcounters.insert`), `value Float64`(**원래 값**. 카운터의 초당 변화량은 분석의 일이라 계산하지 않음) | `(env, host, capture_id, name, ts)` |
 | `diag_os` | 1초마다의 OS 값 | `ts DateTime64(3)`, `metric LowCardinality(String)`(`cpu.user`·`cpu.iowait`·`mem.available`·`swap.in`·`disk.<dev>.io_ms`·`net.<if>.rx_bytes`·`load.1` …), `value Float64`(원래 값) | `(env, host, capture_id, metric, ts)` |
 
@@ -243,7 +243,7 @@ OS (공통, `/proc`를 직접 읽음)
 
 ### 7.1 메타DB
 
-v1.1의 마이그레이션 `0022_diag.sql`이 만든 표 중 **`diag_policies`만 남는다**. D6의 마이그레이션(`00xx_diag_clickhouse.sql`)이 `diag_blobs`·`diag_captures`를 지운다(Q10). 수집 기록은 ClickHouse `diag_captures`(6.2)에 있다.
+v1.1의 마이그레이션 `0022_diag.sql`이 만든 표 중 **`diag_policies`만 남는다**. D6의 마이그레이션(`0030_diag_clickhouse.sql`)이 `diag_blobs`·`diag_captures`를 지운다(Q10). 수집 기록은 ClickHouse `diag_captures`(6.2)에 있다.
 
 ```
 diag_policies(env, hostname, engine, enabled, interval_sec, run_time_sec, cooldown_sec, max_per_hour,
@@ -314,9 +314,9 @@ agent (mTLS)
 
 ### 7.7 코드와 시험
 
-- 코드(v1.1 기준. D6에서 기록·묶음 store를 ClickHouse로 옮기고 `memdiag.go`·`mysqldiag.go`에는 정책만 남김): `internal/controller/store/diag.go`·`memdiag.go`·`mysqldiag.go`(마이그레이션 `0022_diag.sql`), `internal/controller/server/diag_handlers.go`(API)·`diag_store.go`(받기 확인, 전체 상한, Slack, 캐시, 보존), `internal/opclient`, `cmd/dbactl/diag.go`. Job 권한은 `policy.JobDiagCapture`(5.6).
+- 코드: `internal/controller/store/diag.go`·`memdiag.go`·`mysqldiag.go`(정책만, 마이그레이션 `0022_diag.sql`·`0030_diag_clickhouse.sql`), `internal/controller/server/diag_handlers.go`(API)·`diag_records.go`(기록·묶음·행 store: ClickHouse `chDiag`, 테스트용 메모리 `memDiag`)·`diag_store.go`(받기 확인, 전체 상한, Slack, 캐시, `expire_at`), `internal/diag/parse/rows.go`(행 만들기), `deploy/clickhouse/0003_diag.sql`, `internal/opclient`, `cmd/dbactl/diag.go`. Job 권한은 `policy.JobDiagCapture`(5.6).
 - store contract(메모리·MySQL 8.4): 정책, 수집 기록·묶음·필터·정렬, 묶음 지우기, 16MiB 묶음 저장(`max_allowed_packet`).
-- server(`diag_test.go`): 실측 샘플 묶음으로 보고, 재전송, 다른 agent, sha256·파일 목록 불일치, 413, 잘못된 값 거부. 권한(prod viewer 상세 403, dev viewer 허용, 다른 env 404), `diag.view` 하루 1번, 페이지·보기 8종·검색·다운로드, 삭제 권한(prod admin)과 캐시 정리, 정책 목록·검증·감사·agent 조회, 수동 수집 Job, 전체 상한과 Slack 경고·묶음 알림, 수동·failed는 알리지 않음, 보존(keep_days·7일·30일).
+- server(`diag_test.go`): 실측 샘플 묶음으로 보고, 재전송, 다른 agent, sha256·파일 목록 불일치, 413, 잘못된 값 거부. 권한(prod viewer 상세 403, dev viewer 허용, 다른 env 404), `diag.view` 하루 1번, 파일 페이지·검색·다운로드, 삭제 권한(prod admin)과 캐시 정리, 삭제 뒤 404, 정책 목록·검증·감사·agent 조회, 수동 수집 Job, 전체 상한과 Slack 경고·묶음 알림, 수동·failed는 알리지 않음, `expire_at`(keep_days 기본 30일, failed 7일), ClickHouse 없으면 410. `diag_ch_test.go`(`DBA_TEST_CLICKHOUSE_URL`): relay 계정으로 다섯 표에 넣고 reader로 읽기·목록·묶음·합계, 행 수가 파싱 결과와 같음, 세션 digest가 `logparse`의 값과 같음, failed의 `expire_at`, 삭제가 다섯 표에서 모두 지움.
 - e2e(`test/e2e/diag_test.go`): 실제 controller에 agent의 `diag.Capturer`가 mTLS로 보고 → opclient로 목록·다운로드·페이지·검색 → 수동 수집 Job 처리기 실행 → 삭제와 감사.
 
 ## 8. 권한
@@ -471,4 +471,4 @@ RainGauge 서버(PHP)의 역할은 controller가, 에이전트(Bash + pt-stalk)�
 | 단계 | 내용 | 끝났다는 기준 |
 |---|---|---|
 | D0~D5 | v1.1 구현(메타DB 저장, 화면 전부) | **됨**(2026-12-22) |
-| D6 | 저장을 ClickHouse로(Q6·Q7): 스키마 `deploy/clickhouse/0003_diag.sql`(env마다 다섯 표, `all` 뷰, 계정 권한), controller 받기·파싱·넣기, 읽기·내려받기·삭제를 ClickHouse에서, 메타DB `diag_blobs`·`diag_captures` 지움(Q10), ClickHouse 없으면 꺼짐(Q9). 화면·API·파서에서 해석 기능 지움(Q8) | 실습에서 트리거 수집이 다섯 표에 보이고 원문·검색·내려받기가 되며 메타DB에 진단 행이 없음. 수집 부하는 11.1과 같음 |
+| D6 | 저장을 ClickHouse로(Q6·Q7): 스키마 `deploy/clickhouse/0003_diag.sql`(env마다 다섯 표, `all` 뷰, 계정 권한), controller 받기·파싱·넣기, 읽기·내려받기·삭제를 ClickHouse에서, 메타DB `diag_blobs`·`diag_captures` 지움(Q10), ClickHouse 없으면 꺼짐(Q9). 화면·API·파서에서 해석 기능 지움(Q8) | 실습에서 트리거 수집이 다섯 표에 보이고 원문·검색·내려받기가 되며 메타DB에 진단 행이 없음. 수집 부하는 11.1과 같음. **구현함**(2026-12-24): 시험(`diag_test.go`, `diag_ch_test.go`, e2e) 통과, 실습 확인 남음 |

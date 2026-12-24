@@ -1293,7 +1293,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-diag-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var id = b.dataset.diagDelete, host = b.dataset.host;
-      var typed = prompt('수집 ' + id + '의 묶음을 지웁니다. 기록은 30일 남습니다.\n확인하려면 서버 이름(' + host + ')을 입력하세요.');
+      var typed = prompt('수집 ' + id + '의 묶음과 행을 모두 지웁니다. 되돌릴 수 없습니다.\n확인하려면 서버 이름(' + host + ')을 입력하세요.');
       if (typed === null) return;
       if (typed.trim() !== host) { alert('서버 이름이 맞지 않습니다'); return; }
       b.disabled = true;
@@ -1341,4 +1341,21 @@ document.addEventListener('DOMContentLoaded', function () {
         .catch(function (x) { showErr(err, x.message); btn.disabled = false; });
     });
   }
+});
+
+// ---------- 로그수집: 서버 정책 (docs/log-collection.md 9 ②) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  $$('[data-log-policy-save]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var tr = b.closest('tr'), host = tr.dataset.logPolicy, err = $('[data-err]', tr);
+      var num = function (n) { return parseInt($('[name=' + n + ']', tr).value || '0', 10); };
+      var p = { enabled: $('[name=enabled]', tr).checked, sources: [],
+        backfill_hours: num('backfill_hours'), max_lines_per_sec: num('max_lines_per_sec') };
+      $$('[name=src]', tr).forEach(function (c) { if (c.checked) p.sources.push(c.value); });
+      b.disabled = true; showErr(err, '');
+      api('PUT', '/v1/log-policies/' + encodeURIComponent(host), p)
+        .then(function () { location.reload(); })
+        .catch(function (x) { showErr(err, x.message); b.disabled = false; });
+    });
+  });
 });

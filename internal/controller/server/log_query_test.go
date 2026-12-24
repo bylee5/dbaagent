@@ -19,6 +19,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/clickhouse"
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
 // chEnv is a log server on the ClickHouse of DBA_TEST_CLICKHOUSE_URL (schema applied), with
@@ -67,6 +68,8 @@ func newCHEnv(t *testing.T) *chEnv {
 		exec("GRANT SELECT ON " + db + ".* TO " + reader)
 		exec("GRANT INSERT ON " + db + ".events TO " + events)
 	}
+	exec("GRANT SELECT ON dba_logs_all.* TO " + reader)
+	exec("GRANT SELECT ON system.tables, SELECT ON system.parts TO " + reader) // as deploy/clickhouse/accounts.sql
 	oldR, oldE := chUserReader, chUserEvents
 	chUserReader, chUserEvents = reader, events
 	t.Cleanup(func() { chUserReader, chUserEvents = oldR, oldE })
@@ -126,6 +129,7 @@ func (e *chEnv) row(env api.Env, ago time.Duration, id int, extra map[string]any
 func TestLogSearchAPI(t *testing.T) {
 	e := newCHEnv(t)
 	ctx := context.Background()
+	slowDigest := logparse.Digest("select * from t where id = ?")
 	_ = e.st.SetUserRole(ctx, api.UserRole{User: "pview", Env: api.EnvProd, Role: api.RoleViewer})
 	_ = e.st.SetUserRole(ctx, api.UserRole{User: "pop", Env: api.EnvProd, Role: api.RoleOperator})
 
@@ -135,9 +139,9 @@ func TestLogSearchAPI(t *testing.T) {
 		e.row(api.EnvProd, 3*time.Hour, 3, map[string]any{"level": "error", "message": "old error"}))
 	e.insert("dba_logs_dev", "logs", e.row(api.EnvDev, 5*time.Minute, 4, map[string]any{"level": "warning", "message": "dev warning"}))
 	e.insert("dba_logs_prod", "slow_queries",
-		e.row(api.EnvProd, 8*time.Minute, 5, map[string]any{"source": "mysql_slow", "fingerprint": uint64(18446744073709551000), "fp_text": "select * from t where id = ?",
+		e.row(api.EnvProd, 8*time.Minute, 5, map[string]any{"source": "mysql_slow", "fingerprint": "select * from t where id = ?", "digest": slowDigest, "norm_ver": 1,
 			"query": "SELECT * FROM t WHERE id = 42", "duration_ms": 1500.0, "user": "app", "db": "shop"}),
-		e.row(api.EnvProd, 7*time.Minute, 6, map[string]any{"source": "mysql_slow", "fingerprint": uint64(18446744073709551000), "fp_text": "select * from t where id = ?",
+		e.row(api.EnvProd, 7*time.Minute, 6, map[string]any{"source": "mysql_slow", "fingerprint": "select * from t where id = ?", "digest": slowDigest, "norm_ver": 1,
 			"query": "SELECT * FROM t WHERE id = 7", "duration_ms": 500.0, "user": "app", "db": "shop"}))
 	var fails []map[string]any
 	for i := range 25 {
@@ -170,17 +174,21 @@ func TestLogSearchAPI(t *testing.T) {
 	}
 
 	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/slow?since=-1h"+h, nil))
-	if len(got.Slow) != 1 || got.Slow[0].Count != 2 || got.Slow[0].TotalMS != 2000 || got.Slow[0].Fingerprint != "18446744073709551000" ||
-		got.Slow[0].Text == "" {
-		t.Fatalf("slow groups %+v", got.Slow)
-	}
-	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/slow?fingerprint=18446744073709551000"+h, nil))
-	if len(got.SlowRow) != 2 || got.SlowRow[0].Query != "" || !got.Hidden {
+	if len(got.Slow) != 2 || got.Slow[0].Query != "" || got.Slow[0].Fingerprint != "" || got.Slow[0].Digest != slowDigest || !got.Hidden {
 		t.Fatalf("viewer slow rows %+v", got)
 	}
-	got = okDecode[api.LogQueryResult](t, e.as("pop", "GET", "/v1/logs/slow?fingerprint=18446744073709551000"+h, nil))
-	if len(got.SlowRow) != 2 || got.SlowRow[0].Query != "SELECT * FROM t WHERE id = 7" || got.Hidden {
-		t.Fatalf("operator slow rows %+v", got)
+	if !strings.Contains(got.SQL, "FROM dba_logs_prod.slow_queries") || !strings.Contains(got.SQL, "'"+e.host+"'") {
+		t.Fatalf("slow SQL %q", got.SQL)
+	}
+	got = okDecode[api.LogQueryResult](t, e.as("pop", "GET", "/v1/logs/slow?digest=0x"+strings.ToLower(slowDigest)+h, nil))
+	if len(got.Slow) != 2 || got.Slow[0].Query != "SELECT * FROM t WHERE id = 7" || got.Slow[0].Fingerprint != "select * from t where id = ?" || got.Hidden {
+		t.Fatalf("operator slow rows by digest %+v", got)
+	}
+	if w := e.as("pop", "GET", "/v1/logs/slow?digest=abc"+h, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad digest: %d", w.Code)
+	}
+	if w := e.as("pop", "GET", "/v1/logs/slow?since=-8d"+h, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("more than 7 days: %d", w.Code)
 	}
 	_ = e.as("pop", "GET", "/v1/logs/changes?kind=security"+h, nil)
 	views, _ := e.st.ListAudit(ctx, store.AuditFilter{Action: "log.view"})
@@ -188,17 +196,26 @@ func TestLogSearchAPI(t *testing.T) {
 		t.Fatalf("log.view once a day: %+v", views)
 	}
 
-	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/queries?op=FAILED_CONNECT&group=client"+h, nil))
-	if len(got.Groups) != 1 || got.Groups[0].Key != "10.9.9.9" || got.Groups[0].Count != 25 || got.Groups[0].Users != 6 {
-		t.Fatalf("groups %+v", got.Groups)
+	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/queries?op=FAILED_CONNECT&client=10.9.9.9"+h, nil))
+	if len(got.Queries) != 25 || got.Queries[0].Fingerprint != "" || got.Queries[0].Retcode != 1045 {
+		t.Fatalf("failed logins %+v", got.Queries)
 	}
 	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/queries?kind=general"+h, nil))
 	if len(got.Queries) != 1 || got.Queries[0].Query != "" || !got.Hidden {
 		t.Fatalf("viewer general %+v", got)
 	}
-	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/changes?view=graph"+h, nil))
+	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/changes?kind=summary"+h, nil))
 	if len(got.Changes) != 2 || got.Changes[0].Rows+got.Changes[1].Rows != 125 {
-		t.Fatalf("graph %+v", got.Changes)
+		t.Fatalf("summary rows %+v", got.Changes)
+	}
+	// q does not reach hidden prod bodies: it skips prod and says so
+	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/queries?q=secret"+h, nil))
+	if len(got.Queries) != 0 || !got.Hidden {
+		t.Fatalf("viewer q on prod bodies %+v", got)
+	}
+	got = okDecode[api.LogQueryResult](t, e.as("pop", "GET", "/v1/logs/queries?q=secret"+h, nil))
+	if len(got.Queries) != 1 {
+		t.Fatalf("operator q %+v", got)
 	}
 	got = okDecode[api.LogQueryResult](t, e.as("pview", "GET", "/v1/logs/changes?kind=security"+h, nil))
 	if len(got.Changes) != 1 || got.Changes[0].Statement != "" || got.Changes[0].ConnID != 77 || !got.Hidden {
@@ -238,19 +255,53 @@ func TestLogSearchAPI(t *testing.T) {
 		return body
 	}
 	hq := "&host=" + e.host
-	page("pview", "/logs?tab=search"+hq, `href="/logs"`, "Access denied for user", "ready for connections")
-	page("pview", "/logs?tab=slow&period=-1h"+hq, "select * from t where id = ?")
-	b := page("pview", "/logs?tab=slow&fingerprint=18446744073709551000"+hq, "(원문 숨김)", "prod operator 이상만")
-	if strings.Contains(b, "id = 42") {
-		t.Fatal("a prod viewer sees a slow query body")
+	page("pview", "/logs/search?table=logs"+hq, `href="/logs/search"`, "Access denied for user", "ready for connections")
+	if w := call(hd, "GET", "/logs?tab=slow"+hq, cookies["pview"], nil); w.Code != http.StatusFound ||
+		!strings.HasPrefix(w.Header().Get("Location"), "/logs/search?") || !strings.Contains(w.Header().Get("Location"), "table=slow") {
+		t.Fatalf("old link: %d %s", w.Code, w.Header().Get("Location")) // the old links move to the search tab
 	}
-	page("pop", "/logs?tab=slow&fingerprint=18446744073709551000"+hq, "SELECT * FROM t WHERE id = 42")
-	page("pview", "/logs?tab=queries&op=FAILED_CONNECT&group=client"+hq, "10.9.9.9", "접속 주소")
-	page("pview", "/logs?tab=changes"+hq, `class="chart tall"`, "shop.orders", "dcl")
-	page("pop", "/logs?tab=changes&kind=security"+hq, "CREATE USER")
+	b := page("pview", "/logs/search?table=slow&period=-1h"+hq, "(원문 숨김)", "prod operator 이상만", "0x"+slowDigest[:8], "이 조회의 SQL")
+	if strings.Contains(b, "id = 42") || strings.Contains(b, "where id = ?") {
+		t.Fatal("a prod viewer sees a slow query body or fingerprint")
+	}
+	page("pop", "/logs/search?table=slow&digest=0x"+slowDigest+hq, "SELECT * FROM t WHERE id = 42", "select * from t where id = ?", "같은 digest만 보기")
+	page("pview", "/logs/search?table=queries&op=FAILED_CONNECT"+hq, "10.9.9.9", "FAILED_CONNECT")
+	page("pview", "/logs/search?table=changes"+hq, "shop.orders", "dcl")
+	page("pop", "/logs/search?table=changes&kind=security"+hq, "CREATE USER")
+	page("pview", "/logs/policy", "서버 정책", "원격 출처", "dbactl log-source")
+	page("pview", "/logs/storage", "dba_logs_prod", "slow_queries", "TTL")
+
+	vol := okDecode[[]api.LogVolume](t, e.as("pview", "GET", "/v1/logs/volume", nil))
+	var slowVol *api.LogVolume
+	for i, v := range vol {
+		if v.Host == e.host && v.Source == "mysql_slow" {
+			slowVol = &vol[i]
+		}
+		if v.Env == api.EnvDev && v.Host == e.host {
+			t.Fatalf("a prod viewer sees dev volume %+v", v)
+		}
+	}
+	if slowVol == nil || len(slowVol.Hourly) != 24 || slowVol.LastHour+slowVol.Hourly[22] != 2 {
+		t.Fatalf("volume %+v", vol)
+	}
+	sto := okDecode[[]api.LogStorageTable](t, e.as("pview", "GET", "/v1/logs/storage", nil))
+	found := false
+	for _, x := range sto {
+		if x.Database == "dba_logs_prod" && x.Table == "slow_queries" {
+			found = x.Rows >= 2 && x.Bytes > 0 && x.TTL != "" && x.Oldest != nil
+		}
+		if x.Env == api.EnvDev {
+			t.Fatalf("a prod viewer sees dev storage %+v", x)
+		}
+	}
+	if !found {
+		t.Fatalf("storage %+v", sto)
+	}
+	page("pview", "/logs", "수집 현황", e.host)
 
 	// login-failure surge: 25 failures in prod (warning → critical in prod), six users from one address
 	e.s.cfg.Log.AuthFail.Window = 5 * 60 * 1e9
+	e.s.cfg.Log.AuthFail.Enabled = true
 	if err := e.s.authFailPass(ctx); err != nil {
 		t.Fatal(err)
 	}

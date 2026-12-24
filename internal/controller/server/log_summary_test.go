@@ -94,6 +94,8 @@ func TestAlertSummary(t *testing.T) {
 	go sl.Run(rctx)
 	e.s.SetNotifier(sl)
 	e.s.summary = newSummaryState() // the test server is not made by New
+	sumOn := true
+	e.s.cfg.Log.Summary.Enabled = &sumOn // off by default (C3)
 
 	e.insert("dba_logs_prod", "logs",
 		e.row(api.EnvProd, 10*time.Minute, 1, map[string]any{"level": "error", "code": "MY-012639", "message": "InnoDB: Write to file ./ibdata1 failed: No space left on device"}),
@@ -102,7 +104,7 @@ func TestAlertSummary(t *testing.T) {
 		e.row(api.EnvProd, 7*time.Minute, 4, map[string]any{"level": "info", "message": "routine info line"}),
 		e.row(api.EnvProd, 2*time.Hour, 5, map[string]any{"level": "error", "message": "an old error outside the window"}))
 	e.insert("dba_logs_prod", "slow_queries", e.row(api.EnvProd, 5*time.Minute, 6, map[string]any{"source": "mysql_slow",
-		"duration_ms": 12000, "fingerprint": 77, "fp_text": "select * from orders where created_at > ?", "query": "select 1"}))
+		"duration_ms": 12000, "fingerprint": "select * from orders where created_at > ?", "query": "select 1"}))
 	e.insert("dba_logs_prod", "change_events",
 		e.row(api.EnvProd, 6*time.Minute, 7, map[string]any{"source": "mysql_binlog", "kind": "summary", "db": "shop", "object": "orders",
 			"op": "insert", "events": 40, "rows": 900000}),

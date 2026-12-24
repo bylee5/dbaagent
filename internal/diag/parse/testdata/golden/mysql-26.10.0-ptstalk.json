@@ -97,84 +97,8 @@
     "status_lines": 260
   },
   "interrupts_pages": 10,
-  "lsof": {
-    "total": 45,
-    "deleted": 4,
-    "by_type": [
-      {
-        "key": "file",
-        "n": 29
-      },
-      {
-        "key": "socket",
-        "n": 13
-      },
-      {
-        "key": "anon_inode",
-        "n": 2
-      },
-      {
-        "key": "device",
-        "n": 1
-      }
-    ],
-    "by_dir": [
-      {
-        "key": "/data/mysql/data/#innodb_temp",
-        "n": 10
-      },
-      {
-        "key": "/data/mysql/data",
-        "n": 5
-      },
-      {
-        "key": "/data/mysql/tmp",
-        "n": 4
-      },
-      {
-        "key": "/data/mysql/logs",
-        "n": 3
-      },
-      {
-        "key": "/data/mysql/binlog",
-        "n": 2
-      },
-      {
-        "key": "/data/mysql/data/#innodb_redo",
-        "n": 1
-      },
-      {
-        "key": "/data/mysql/data/diag_lab",
-        "n": 1
-      },
-      {
-        "key": "/data/mysql/data/majortest",
-        "n": 1
-      },
-      {
-        "key": "/data/mysql/data/shop",
-        "n": 1
-      },
-      {
-        "key": "/data/mysql/data/sys",
-        "n": 1
-      }
-    ]
-  },
   "meminfo_pages": 10,
   "mysqladmin": {
-    "Questions_delta": [
-      null,
-      736,
-      641,
-      725,
-      685,
-      729,
-      665,
-      707,
-      697,
-      703
-    ],
     "Threads_running": [
       13,
       10,
@@ -187,7 +111,6 @@
       12,
       10
     ],
-    "preset_vars_missing": {},
     "samples": 10,
     "variables": 513
   },

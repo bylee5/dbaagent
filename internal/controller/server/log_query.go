@@ -27,13 +27,7 @@ import (
 // statement bodies (slow query, general and audit query, change statement) go to operators of
 // prod only; viewing them is audited as log.view once a day per person and server.
 
-const (
-	logQueryTimeout = 30 * time.Second
-	logSlowTop      = 20
-	logSlowTopMax   = 200
-	logGraphRows    = 20000
-	logGraphObjects = 7 // the colors of the chart, then "(others)"
-)
+const logQueryTimeout = 30 * time.Second
 
 // ClickHouse accounts of reading and of the event export (6.5); tests use their own.
 var chUserReader, chUserEvents = "reader", "events"
@@ -43,6 +37,10 @@ type readerState struct {
 	client   *clickhouse.Client
 	clientAt time.Time
 	viewed   map[string]string // user|target → day (KST) of the last log.view audit
+	vol      []api.LogVolume   // GET /v1/logs/volume of every env, a minute old at most
+	volAt    time.Time
+	sto      []api.LogStorageTable // GET /v1/logs/storage, a minute old at most
+	stoAt    time.Time
 }
 
 // readerClient is the ClickHouse client of user reader, rebuilt every minute.
@@ -121,10 +119,10 @@ func (lq logQuery) params() map[string]string {
 }
 
 // readLogQuery reads env, host, since and until. Since defaults to an hour back and the span is
-// at most 31 days.
+// at most api.LogQueryMaxDays.
 func (s *Server) readLogQuery(w http.ResponseWriter, r *http.Request) (logQuery, bool) {
 	if !s.logOn() {
-		writeErr(w, http.StatusNotFound, "log analysis is off (log.clickhouse_url)")
+		writeErr(w, http.StatusNotFound, "log collection is off (log.clickhouse_url)")
 		return logQuery{}, false
 	}
 	o := opFrom(r)
@@ -148,8 +146,8 @@ func (s *Server) readLogQuery(w http.ResponseWriter, r *http.Request) (logQuery,
 	if lq.since.IsZero() {
 		lq.since = lq.until.Add(-time.Hour)
 	}
-	if !lq.since.Before(lq.until) || lq.until.Sub(lq.since) > 31*24*time.Hour {
-		writeErr(w, http.StatusBadRequest, "since must be before until, at most 31 days apart")
+	if !lq.since.Before(lq.until) || lq.until.Sub(lq.since) > api.LogQueryMaxDays*24*time.Hour {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("since must be before until, at most %d days apart", api.LogQueryMaxDays))
 		return lq, false
 	}
 	if e := api.Env(q.Get("env")); e != "" {
@@ -248,44 +246,153 @@ func levelsFrom(l string) []string {
 	return nil
 }
 
-// handleLogSearch: GET /v1/logs/search?env=&host=&source=&since=&until=&q=&level=&before=
-func (s *Server) handleLogSearch(w http.ResponseWriter, r *http.Request) {
-	lq, ok := s.readLogQuery(w, r)
-	if !ok {
-		return
-	}
+var reDigest = regexp.MustCompile(`^[0-9A-F]{32}$`)
+
+// ParseDigest reads a digest as people paste it: the pt-query-digest ID with or without 0x, any
+// case. It returns the 32 upper-case hex the tables hold.
+func ParseDigest(v string) (string, bool) {
+	v = strings.ToUpper(strings.TrimSpace(v))
+	v = strings.TrimPrefix(v, "0X")
+	return v, reDigest.MatchString(v)
+}
+
+// logSearch is one search of one table (9 ③): the rows of the period, newest first, with
+// fixed SQL and every value a query parameter.
+type logSearch struct {
+	table  string            // ClickHouse table
+	cols   string            // SELECT list
+	body   string            // the statement column hidden from prod viewers, "" when none
+	text   string            // the column q searches
+	eq     map[string]string // URL parameter → column compared with =
+	extra  []string          // more conditions
+	params map[string]string
+}
+
+// run builds the conditions, reads every env and calls each with a row. It returns the SQL for
+// the ClickHouse client and whether prod was left out of a body search.
+func (s *Server) runLogSearch(w http.ResponseWriter, r *http.Request, lq logQuery, ls logSearch,
+	each func(env api.Env, line []byte) error) (sqlText string, skipped bool, ok bool) {
+	o := opFrom(r)
 	p := lq.params()
-	cond := []string{"ts >= {since:DateTime64(6)}", "ts < {until:DateTime64(6)}", hostCond}
-	if v := lq.q["source"]; v != "" {
-		p["source"] = v
-		cond = append(cond, "source = {source:String}")
+	for k, v := range ls.params {
+		p[k] = v
 	}
+	cond := []string{"ts >= {since:DateTime64(6)}", "ts < {until:DateTime64(6)}", hostCond}
+	keys := make([]string, 0, len(ls.eq))
+	for k := range ls.eq {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if v := lq.q[k]; v != "" {
+			p[k] = v
+			cond = append(cond, ls.eq[k]+" = {"+k+":String}")
+		}
+	}
+	cond = append(cond, ls.extra...)
+	if v := lq.q["digest"]; v != "" {
+		d, good := ParseDigest(v)
+		if !good {
+			writeErr(w, http.StatusBadRequest, "digest: the 32-hex query ID (0x… as pt-query-digest prints it)")
+			return "", false, false
+		}
+		p["digest"] = d
+		cond = append(cond, "digest = {digest:String}")
+	}
+	envs := lq.envs
 	if v := lq.q["q"]; v != "" {
 		p["q"] = v
-		cond = append(cond, "positionCaseInsensitiveUTF8(message, {q:String}) > 0")
-	}
-	if v := lq.q["level"]; v != "" {
-		ls := levelsFrom(v)
-		if ls == nil {
-			writeErr(w, http.StatusBadRequest, "level: fatal, error, warning, info or debug")
-			return
+		cond = append(cond, "positionCaseInsensitiveUTF8("+ls.text+", {q:String}) > 0")
+		if ls.body != "" { // searching hidden bodies would tell what they hold
+			envs = nil
+			for _, e := range lq.envs {
+				if hiddenFor(o, e) {
+					skipped = true
+					continue
+				}
+				envs = append(envs, e)
+			}
 		}
-		p["levels"] = "['" + strings.Join(ls, "','") + "']"
-		cond = append(cond, "has({levels:Array(String)}, level)")
 	}
 	if v := lq.q["before"]; v != "" {
 		t, err := time.Parse(time.RFC3339Nano, v)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "before: RFC 3339")
-			return
+			return "", false, false
 		}
 		p["before"] = t.UTC().Format("2006-01-02 15:04:05.000000")
 		cond = append(cond, "ts < {before:DateTime64(6)}")
 	}
-	sql := `SELECT ts, env, host, source, level, component, code, message, attrs FROM {db}.logs WHERE ` + strings.Join(cond, " AND ") +
-		` ORDER BY ts DESC LIMIT ` + strconv.Itoa(api.LogQueryLimit+1) + ` SETTINGS final = 1 FORMAT JSONEachRow`
+	base := `SELECT ` + ls.cols + ` FROM {db}.` + ls.table + ` WHERE ` + strings.Join(cond, " AND ") +
+		` ORDER BY ts DESC LIMIT ` + strconv.Itoa(api.LogQueryLimit+1)
+	if err := s.chRows(r.Context(), envs, base+` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`, p, each); err != nil {
+		s.readerErr(w, err)
+		return "", false, false
+	}
+	return s.clientSQL(base+` SETTINGS final = 1`, p, envs), skipped, true
+}
+
+var reSQLParam = regexp.MustCompile(`\{(\w+):([A-Za-z0-9()]+)\}`)
+
+// clientSQL writes a search for the ClickHouse client: values in place of the parameters, the
+// env database (dba_logs_all when several envs were read).
+func (s *Server) clientSQL(sql string, p map[string]string, envs []api.Env) string {
+	db := s.cfg.Log.DatabasePrefix + "_all"
+	if len(envs) == 1 {
+		db = s.logDatabase(envs[0])
+	}
+	sql = strings.ReplaceAll(sql, "{db}", db)
+	return reSQLParam.ReplaceAllStringFunc(sql, func(m string) string {
+		g := reSQLParam.FindStringSubmatch(m)
+		v := p[g[1]]
+		if strings.HasPrefix(g[2], "Array") {
+			return v
+		}
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
+	})
+}
+
+// hide blanks a prod body and its fingerprint for a viewer, and says whether prod bodies were
+// shown (for the log.view audit).
+func hide(o operator, env api.Env, body *string, n *api.LogNorm, hidden, shown *bool) {
+	if *body == "" && n.Fingerprint == "" {
+		return
+	}
+	if hiddenFor(o, env) {
+		*body, n.Fingerprint, *hidden = "", "", true
+	} else if env == api.EnvProd {
+		*shown = true
+	}
+}
+
+func finish[T any](rows []T, ts func(T) time.Time) ([]T, bool) {
+	sort.SliceStable(rows, func(i, j int) bool { return ts(rows[i]).After(ts(rows[j])) })
+	if len(rows) > api.LogQueryLimit {
+		return rows[:api.LogQueryLimit], true
+	}
+	return rows, false
+}
+
+// handleLogSearch: GET /v1/logs/search?env=&host=&source=&since=&until=&q=&level=&digest=&before=
+// — the logs table (messages are not statement bodies: every viewer sees them).
+func (s *Server) handleLogSearch(w http.ResponseWriter, r *http.Request) {
+	lq, ok := s.readLogQuery(w, r)
+	if !ok {
+		return
+	}
+	ls := logSearch{table: "logs", text: "message", eq: map[string]string{"source": "source"},
+		cols: "ts, env, host, source, level, component, code, message, fingerprint, digest, norm_ver, attrs"}
+	if v := lq.q["level"]; v != "" {
+		lv := levelsFrom(v)
+		if lv == nil {
+			writeErr(w, http.StatusBadRequest, "level: fatal, error, warning, info or debug")
+			return
+		}
+		ls.params = map[string]string{"levels": "['" + strings.Join(lv, "','") + "']"}
+		ls.extra = append(ls.extra, "has({levels:Array(String)}, level)")
+	}
 	var out api.LogQueryResult
-	err := s.chRows(r.Context(), lq.envs, sql, p, func(_ api.Env, line []byte) error {
+	sqlText, _, ok := s.runLogSearch(w, r, lq, ls, func(_ api.Env, line []byte) error {
 		var row struct {
 			TS chTime `json:"ts"`
 			api.LogSearchRow
@@ -297,187 +404,65 @@ func (s *Server) handleLogSearch(w http.ResponseWriter, r *http.Request) {
 		out.Logs = append(out.Logs, row.LogSearchRow)
 		return nil
 	})
-	if err != nil {
-		s.readerErr(w, err)
+	if !ok {
 		return
 	}
-	sort.SliceStable(out.Logs, func(i, j int) bool { return out.Logs[i].TS.After(out.Logs[j].TS) })
-	if len(out.Logs) > api.LogQueryLimit {
-		out.Logs, out.More = out.Logs[:api.LogQueryLimit], true
-	}
+	out.Logs, out.More = finish(out.Logs, func(x api.LogSearchRow) time.Time { return x.TS })
+	out.SQL = sqlText
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleLogSlow: GET /v1/logs/slow?env=&host=&since=&until=&top=&fingerprint= — groups by
-// fingerprint, or the queries of one fingerprint.
+// handleLogSlow: GET /v1/logs/slow?env=&host=&source=&user=&db=&since=&until=&q=&digest=&before=
+// — slow queries, one row each. Counting them by digest is the analysis system's (LA43, 16).
 func (s *Server) handleLogSlow(w http.ResponseWriter, r *http.Request) {
 	lq, ok := s.readLogQuery(w, r)
 	if !ok {
 		return
 	}
 	o := opFrom(r)
-	p := lq.params()
-	cond := "ts >= {since:DateTime64(6)} AND ts < {until:DateTime64(6)} AND " + hostCond
+	ls := logSearch{table: "slow_queries", body: "query", text: "query",
+		eq:   map[string]string{"source": "source", "user": "user", "db": "db"},
+		cols: "ts, env, host, source, user, client, db, ns, op, duration_ms, lock_ms, rows_sent, rows_examined, query, fingerprint, digest, norm_ver"}
 	var out api.LogQueryResult
-	if fp := lq.q["fingerprint"]; fp != "" {
-		if _, err := strconv.ParseUint(fp, 10, 64); err != nil {
-			writeErr(w, http.StatusBadRequest, "fingerprint: a decimal number")
-			return
-		}
-		p["fp"] = fp
-		sql := `SELECT ts, host, user, client, db, duration_ms, lock_ms, rows_sent, rows_examined, query FROM {db}.slow_queries WHERE ` + cond +
-			` AND fingerprint = {fp:UInt64} ORDER BY ts DESC LIMIT ` + strconv.Itoa(api.LogQueryLimit+1) + ` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`
-		shown := false
-		err := s.chRows(r.Context(), lq.envs, sql, p, func(env api.Env, line []byte) error {
-			var row struct {
-				TS chTime `json:"ts"`
-				api.LogSlowRow
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			row.LogSlowRow.TS = row.TS.Time
-			if hiddenFor(o, env) {
-				row.Query, out.Hidden = "", true
-			} else if env == api.EnvProd {
-				shown = true
-			}
-			out.SlowRow = append(out.SlowRow, row.LogSlowRow)
-			return nil
-		})
-		if err != nil {
-			s.readerErr(w, err)
-			return
-		}
-		sort.SliceStable(out.SlowRow, func(i, j int) bool { return out.SlowRow[i].TS.After(out.SlowRow[j].TS) })
-		if len(out.SlowRow) > api.LogQueryLimit {
-			out.SlowRow, out.More = out.SlowRow[:api.LogQueryLimit], true
-		}
-		if shown {
-			s.auditView(r, o, "slow", lq.host)
-		}
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	top := logSlowTop
-	if v := lq.q["top"]; v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > logSlowTopMax {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("top: 1..%d", logSlowTopMax))
-			return
-		}
-		top = n
-	}
-	// aliases differ from column names: ClickHouse would read an alias in WHERE as the aggregate
-	sql := `SELECT toString(fingerprint) AS fp, any(fp_text) AS text, count() AS count, sum(duration_ms) AS total_ms,
-		quantile(0.95)(duration_ms) AS p95_ms, min(ts) AS first, max(ts) AS last, any(host) AS any_host, any(db) AS any_db
-		FROM {db}.slow_queries WHERE ` + cond + ` GROUP BY fingerprint ORDER BY total_ms DESC LIMIT ` + strconv.Itoa(top) +
-		` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`
-	err := s.chRows(r.Context(), lq.envs, sql, p, func(_ api.Env, line []byte) error {
+	shown := false
+	sqlText, skipped, ok := s.runLogSearch(w, r, lq, ls, func(env api.Env, line []byte) error {
 		var row struct {
-			FP    string `json:"fp"`
-			First chTime `json:"first"`
-			Last  chTime `json:"last"`
-			Host  string `json:"any_host"`
-			DB    string `json:"any_db"`
-			api.LogSlowGroup
+			TS chTime `json:"ts"`
+			api.LogSlowRow
 		}
 		if err := json.Unmarshal(line, &row); err != nil {
 			return err
 		}
-		row.LogSlowGroup.First, row.LogSlowGroup.Last = row.First.Time, row.Last.Time
-		row.LogSlowGroup.Fingerprint, row.LogSlowGroup.Host, row.LogSlowGroup.DB = row.FP, row.Host, row.DB
-		out.Slow = append(out.Slow, row.LogSlowGroup)
+		x := row.LogSlowRow
+		x.TS = row.TS.Time
+		hide(o, env, &x.Query, &x.LogNorm, &out.Hidden, &shown)
+		out.Slow = append(out.Slow, x)
 		return nil
 	})
-	if err != nil {
-		s.readerErr(w, err)
+	if !ok {
 		return
 	}
-	sort.SliceStable(out.Slow, func(i, j int) bool { return out.Slow[i].TotalMS > out.Slow[j].TotalMS })
-	if len(out.Slow) > top {
-		out.Slow = out.Slow[:top]
+	out.Slow, out.More = finish(out.Slow, func(x api.LogSlowRow) time.Time { return x.TS })
+	out.Hidden, out.SQL = out.Hidden || skipped, sqlText
+	if shown {
+		s.auditView(r, o, "slow", lq.host)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleLogQueries: GET /v1/logs/queries?env=&host=&kind=general|audit&user=&op=&db=&client=&since=&until=&before=&group=client|user
+// handleLogQueries: GET /v1/logs/queries?env=&host=&kind=general|audit&user=&op=&db=&client=&object=&since=&until=&q=&digest=&before=
 func (s *Server) handleLogQueries(w http.ResponseWriter, r *http.Request) {
 	lq, ok := s.readLogQuery(w, r)
 	if !ok {
 		return
 	}
 	o := opFrom(r)
-	p := lq.params()
-	cond := []string{"ts >= {since:DateTime64(6)}", "ts < {until:DateTime64(6)}", hostCond}
-	for _, f := range []struct{ name, col string }{{"kind", "kind"}, {"user", "user"}, {"op", "op"}, {"db", "db"}, {"client", "client"}, {"object", "object"}} {
-		if v := lq.q[f.name]; v != "" {
-			p[f.name] = v
-			cond = append(cond, f.col+" = {"+f.name+":String}")
-		}
-	}
+	ls := logSearch{table: "query_events", body: "query", text: "query",
+		eq:   map[string]string{"source": "source", "kind": "kind", "user": "user", "op": "op", "db": "db", "client": "client", "object": "object"},
+		cols: "ts, env, host, source, kind, user, client, conn_id, op, db, object, retcode, query, fingerprint, digest, norm_ver"}
 	var out api.LogQueryResult
-	if g := lq.q["group"]; g != "" {
-		if g != "client" && g != "user" {
-			writeErr(w, http.StatusBadRequest, "group: client or user")
-			return
-		}
-		sql := `SELECT ` + g + ` AS key, count() AS count, uniqExact(host) AS hosts, uniqExact(user) AS users, max(ts) AS last_ts
-			FROM {db}.query_events WHERE ` + strings.Join(cond, " AND ") + ` GROUP BY key ORDER BY count DESC LIMIT ` + strconv.Itoa(api.LogQueryLimit) +
-			` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`
-		merged := map[string]*api.LogQueryGroup{}
-		err := s.chRows(r.Context(), lq.envs, sql, p, func(_ api.Env, line []byte) error {
-			var row struct {
-				Last chTime `json:"last_ts"`
-				api.LogQueryGroup
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			row.LogQueryGroup.Last = row.Last.Time
-			if m, ok := merged[row.Key]; ok {
-				m.Count += row.Count
-				m.Hosts += row.Hosts
-				m.Users = max(m.Users, row.Users)
-				if row.Last.After(m.Last) {
-					m.Last = row.Last.Time
-				}
-			} else {
-				g := row.LogQueryGroup
-				merged[row.Key] = &g
-			}
-			return nil
-		})
-		if err != nil {
-			s.readerErr(w, err)
-			return
-		}
-		for _, g := range merged {
-			out.Groups = append(out.Groups, *g)
-		}
-		sort.Slice(out.Groups, func(i, j int) bool {
-			if out.Groups[i].Count != out.Groups[j].Count {
-				return out.Groups[i].Count > out.Groups[j].Count
-			}
-			return out.Groups[i].Key < out.Groups[j].Key
-		})
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	if v := lq.q["before"]; v != "" {
-		t, err := time.Parse(time.RFC3339Nano, v)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "before: RFC 3339")
-			return
-		}
-		p["before"] = t.UTC().Format("2006-01-02 15:04:05.000000")
-		cond = append(cond, "ts < {before:DateTime64(6)}")
-	}
-	sql := `SELECT ts, host, source, kind, user, client, conn_id, op, db, object, retcode, query FROM {db}.query_events WHERE ` +
-		strings.Join(cond, " AND ") + ` ORDER BY ts DESC LIMIT ` + strconv.Itoa(api.LogQueryLimit+1) +
-		` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`
 	shown := false
-	err := s.chRows(r.Context(), lq.envs, sql, p, func(env api.Env, line []byte) error {
+	sqlText, skipped, ok := s.runLogSearch(w, r, lq, ls, func(env api.Env, line []byte) error {
 		var row struct {
 			TS chTime `json:"ts"`
 			api.LogQueryRow
@@ -485,135 +470,40 @@ func (s *Server) handleLogQueries(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(line, &row); err != nil {
 			return err
 		}
-		row.LogQueryRow.TS = row.TS.Time
-		if row.Query != "" {
-			if hiddenFor(o, env) {
-				row.Query, out.Hidden = "", true
-			} else if env == api.EnvProd {
-				shown = true
-			}
-		}
-		out.Queries = append(out.Queries, row.LogQueryRow)
+		x := row.LogQueryRow
+		x.TS = row.TS.Time
+		hide(o, env, &x.Query, &x.LogNorm, &out.Hidden, &shown)
+		out.Queries = append(out.Queries, x)
 		return nil
 	})
-	if err != nil {
-		s.readerErr(w, err)
+	if !ok {
 		return
 	}
-	sort.SliceStable(out.Queries, func(i, j int) bool { return out.Queries[i].TS.After(out.Queries[j].TS) })
-	if len(out.Queries) > api.LogQueryLimit {
-		out.Queries, out.More = out.Queries[:api.LogQueryLimit], true
-	}
+	out.Queries, out.More = finish(out.Queries, func(x api.LogQueryRow) time.Time { return x.TS })
+	out.Hidden, out.SQL = out.Hidden || skipped, sqlText
 	if shown {
 		s.auditView(r, o, "queries", lq.host)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleLogChanges: GET /v1/logs/changes?env=&host=&since=&until=&kind=&category=&object=&before=&view=graph
-// view=graph sums summary rows per minute and table, for the busiest tables (9).
+// handleLogChanges: GET /v1/logs/changes?env=&host=&since=&until=&kind=&category=&object=&q=&digest=&before=
 func (s *Server) handleLogChanges(w http.ResponseWriter, r *http.Request) {
 	lq, ok := s.readLogQuery(w, r)
 	if !ok {
 		return
 	}
 	o := opFrom(r)
-	p := lq.params()
-	cond := []string{"ts >= {since:DateTime64(6)}", "ts < {until:DateTime64(6)}", hostCond}
+	ls := logSearch{table: "change_events", body: "statement", text: "statement",
+		eq:   map[string]string{"source": "source", "kind": "kind", "category": "category"},
+		cols: "ts, env, host, source, kind, category, db, object, op, events, rows, bytes, pos, conn_id, session, statement, fingerprint, digest, norm_ver"}
 	if v := lq.q["object"]; v != "" {
-		p["object"] = v
-		cond = append(cond, "(object = {object:String} OR concat(db, '.', object) = {object:String})")
+		ls.params = map[string]string{"object": v}
+		ls.extra = append(ls.extra, "(object = {object:String} OR concat(db, '.', object) = {object:String})")
 	}
 	var out api.LogQueryResult
-	if lq.q["view"] == "graph" {
-		cond = append(cond, "kind = 'summary'")
-		sql := `SELECT toStartOfMinute(ts) AS minute, any(host) AS any_host, db, object, sum(events) AS n_events, sum(rows) AS n_rows,
-			sum(bytes) AS n_bytes FROM {db}.change_events WHERE ` + strings.Join(cond, " AND ") + ` GROUP BY minute, db, object ORDER BY minute LIMIT ` + strconv.Itoa(logGraphRows) +
-			` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`
-		total := map[string]uint64{}
-		var rows []api.LogChangeRow
-		err := s.chRows(r.Context(), lq.envs, sql, p, func(_ api.Env, line []byte) error {
-			var row struct {
-				Minute chTime `json:"minute"`
-				Host   string `json:"any_host"`
-				Events uint64 `json:"n_events"`
-				Rows   uint64 `json:"n_rows"`
-				Bytes  uint64 `json:"n_bytes"`
-				api.LogChangeRow
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			c := &row.LogChangeRow
-			c.TS, c.Host, c.Events, c.Rows, c.Bytes, c.Kind = row.Minute.Time, row.Host, row.Events, row.Rows, row.Bytes, logparse.ChangeSummary
-			total[row.DB+"."+row.Object] += row.Rows
-			rows = append(rows, row.LogChangeRow)
-			return nil
-		})
-		if err != nil {
-			s.readerErr(w, err)
-			return
-		}
-		// keep the busiest tables; the rest add up under "(others)"
-		names := make([]string, 0, len(total))
-		for k := range total {
-			names = append(names, k)
-		}
-		sort.Slice(names, func(i, j int) bool {
-			if total[names[i]] != total[names[j]] {
-				return total[names[i]] > total[names[j]]
-			}
-			return names[i] < names[j]
-		})
-		keep := map[string]bool{}
-		for i, n := range names {
-			if i < logGraphObjects {
-				keep[n] = true
-			}
-		}
-		others := map[time.Time]*api.LogChangeRow{}
-		for _, row := range rows {
-			if keep[row.DB+"."+row.Object] {
-				out.Changes = append(out.Changes, row)
-				continue
-			}
-			o, ok := others[row.TS]
-			if !ok {
-				o = &api.LogChangeRow{TS: row.TS, Host: row.Host, Object: "(others)", Kind: logparse.ChangeSummary}
-				others[row.TS] = o
-			}
-			o.Events, o.Rows, o.Bytes = o.Events+row.Events, o.Rows+row.Rows, o.Bytes+row.Bytes
-		}
-		for _, o := range others {
-			out.Changes = append(out.Changes, *o)
-		}
-		sort.SliceStable(out.Changes, func(i, j int) bool { return out.Changes[i].TS.Before(out.Changes[j].TS) })
-		out.More = len(rows) >= logGraphRows
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	if v := lq.q["kind"]; v != "" {
-		p["kind"] = v
-		cond = append(cond, "kind = {kind:String}")
-	}
-	if v := lq.q["category"]; v != "" {
-		p["category"] = v
-		cond = append(cond, "category = {category:String}")
-	}
-	if v := lq.q["before"]; v != "" {
-		t, err := time.Parse(time.RFC3339Nano, v)
-		if err != nil {
-			writeErr(w, http.StatusBadRequest, "before: RFC 3339")
-			return
-		}
-		p["before"] = t.UTC().Format("2006-01-02 15:04:05.000000")
-		cond = append(cond, "ts < {before:DateTime64(6)}")
-	}
-	sql := `SELECT ts, host, source, kind, category, db, object, op, events, rows, bytes, pos, conn_id, session, statement
-		FROM {db}.change_events WHERE ` + strings.Join(cond, " AND ") + ` ORDER BY ts DESC LIMIT ` + strconv.Itoa(api.LogQueryLimit+1) +
-		` SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`
 	shown := false
-	err := s.chRows(r.Context(), lq.envs, sql, p, func(env api.Env, line []byte) error {
+	sqlText, skipped, ok := s.runLogSearch(w, r, lq, ls, func(env api.Env, line []byte) error {
 		var row struct {
 			TS chTime `json:"ts"`
 			api.LogChangeRow
@@ -621,25 +511,17 @@ func (s *Server) handleLogChanges(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(line, &row); err != nil {
 			return err
 		}
-		row.LogChangeRow.TS = row.TS.Time
-		if row.Statement != "" {
-			if hiddenFor(o, env) {
-				row.Statement, out.Hidden = "", true
-			} else if env == api.EnvProd {
-				shown = true
-			}
-		}
-		out.Changes = append(out.Changes, row.LogChangeRow)
+		x := row.LogChangeRow
+		x.TS = row.TS.Time
+		hide(o, env, &x.Statement, &x.LogNorm, &out.Hidden, &shown)
+		out.Changes = append(out.Changes, x)
 		return nil
 	})
-	if err != nil {
-		s.readerErr(w, err)
+	if !ok {
 		return
 	}
-	sort.SliceStable(out.Changes, func(i, j int) bool { return out.Changes[i].TS.After(out.Changes[j].TS) })
-	if len(out.Changes) > api.LogQueryLimit {
-		out.Changes, out.More = out.Changes[:api.LogQueryLimit], true
-	}
+	out.Changes, out.More = finish(out.Changes, func(x api.LogChangeRow) time.Time { return x.TS })
+	out.Hidden, out.SQL = out.Hidden || skipped, sqlText
 	if shown {
 		s.auditView(r, o, "changes", lq.host)
 	}

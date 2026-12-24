@@ -37,8 +37,9 @@ type diagState struct {
 	viewed    sync.Map   // user|capture|day: prod detail already audited
 	cacheMu   sync.Mutex // one extraction at a time
 	totalMu   sync.Mutex
-	warnedDay string // the day the total limit was last reported to Slack
-	limit     int64  // tests: the total limit in bytes instead of diag.max_total_gib
+	warnedDay string      // the day the total limit was last reported to Slack
+	limit     int64       // tests: the total limit in bytes instead of diag.max_total_gib
+	rec       diagRecords // tests: UseMemoryDiag; else ClickHouse (diag_records.go)
 
 	batchMu sync.Mutex
 	window  time.Duration // 0: diagNotifyWindow
@@ -56,9 +57,6 @@ const (
 	diagCacheIdle    = 24 * time.Hour
 	diagNotifyWindow = 10 * time.Minute
 	diagFailedKeep   = 7 * 24 * time.Hour
-	diagDeletedKeep  = 30 * 24 * time.Hour
-	diagMsgTotal     = "전체 상한"
-	diagMsgRetention = "보존 기간 지남"
 )
 
 // SetDiagNotifyWindow sets how long a server's capture alerts are gathered (tests).
@@ -70,48 +68,72 @@ func (s *Server) SetDiagNotifyWindow(d time.Duration) {
 
 // ---------- the total limit ----------
 
-// diagEnforceTotal deletes the oldest bundles while all of them are over diag.max_total_gib.
+// diagEnforceTotal deletes the oldest captures, every table's rows of them, while all bundles are
+// over diag.max_total_gib (docs/diag.md 6.3).
 func (s *Server) diagEnforceTotal(ctx context.Context) {
 	s.diag.totalMu.Lock()
 	defer s.diag.totalMu.Unlock()
+	rec, err := s.diagStore()
+	if err != nil {
+		return
+	}
 	limit := int64(s.cfg.Diag.MaxTotalGiB) << 30
 	if s.diag.limit > 0 {
 		limit = s.diag.limit
 	}
 	if limit <= 0 {
-		limit = 20 << 30
+		limit = 100 << 30
 	}
-	total, err := s.store.DiagBlobBytes(ctx)
+	total, err := rec.total(ctx)
 	if err != nil || total <= limit {
 		return
 	}
 	deleted, freed := 0, int64(0)
 	for total > limit {
-		old, err := s.store.ListDiagCaptures(ctx, store.DiagFilter{Status: api.DiagOK, Oldest: true, Limit: 100})
+		old, err := rec.list(ctx, store.DiagFilter{Status: api.DiagOK, Oldest: true, Limit: 100})
 		if err != nil || len(old) == 0 {
 			break
 		}
+		progress := false
 		for _, d := range old {
 			if total <= limit {
 				break
 			}
-			if err := s.store.DeleteDiagBlob(ctx, d.ID, diagMsgTotal, s.now()); err != nil {
+			if err := rec.remove(ctx, d); err != nil {
+				s.log.Error("diag total limit: delete", "id", d.ID, "err", err)
 				continue
 			}
+			progress = true
 			s.diagDropCache(d.ID)
 			total -= d.Size
 			freed += d.Size
 			deleted++
 		}
+		if !progress {
+			break
+		}
 	}
-	s.log.Warn("diag total limit: oldest bundles deleted", "deleted", deleted, "bytes", freed, "limit_gib", s.cfg.Diag.MaxTotalGiB)
+	s.log.Warn("diag total limit: oldest captures deleted", "deleted", deleted, "bytes", freed, "limit_gib", s.cfg.Diag.MaxTotalGiB)
 	day := s.now().Format("2006-01-02")
 	if deleted > 0 && s.diag.warnedDay != day {
 		s.diag.warnedDay = day
 		s.sendAlert(notify.Event{Env: api.EnvProd, Severity: notify.Warning, Text: fmt.Sprintf(
-			"진단 묶음이 전체 상한 %dGiB를 넘어 오래된 수집 %d건의 묶음을 지웠습니다(오늘 처음 알림). 수집 정책이나 diag.max_total_gib를 확인하세요.",
+			"진단 수집이 전체 상한 %dGiB를 넘어 오래된 수집 %d건을 지웠습니다(오늘 처음 알림). 수집 정책이나 diag.max_total_gib를 확인하세요.",
 			s.cfg.Diag.MaxTotalGiB, deleted)})
 	}
+}
+
+// diagExpire is when a capture's rows go: the policy's keep_days from its start, 7 days after
+// it was recorded for a failed one (docs/diag.md 7.5).
+func (s *Server) diagExpire(ctx context.Context, d api.DiagCapture) time.Time {
+	if d.Status != api.DiagOK {
+		return d.RecordedAt.Add(diagFailedKeep)
+	}
+	days := api.DefaultDiagPolicy(d.Env, d.Hostname, d.Engine).KeepDays
+	if p, err := s.store.GetDiagPolicy(ctx, d.Env, d.Hostname, d.Engine); err == nil && p.KeepDays > 0 {
+		days = p.KeepDays
+	}
+	return d.StartedAt.Add(time.Duration(days) * 24 * time.Hour)
 }
 
 // ---------- Slack ----------
@@ -201,7 +223,11 @@ func (s *Server) diagCache(ctx context.Context, d api.DiagCapture) (string, erro
 	if _, err := os.Stat(mark); err == nil {
 		return dir, nil
 	}
-	data, err := s.store.GetDiagBlob(ctx, d.ID)
+	rec, err := s.diagStore()
+	if err != nil {
+		return "", err
+	}
+	data, err := rec.blob(ctx, d)
 	if err != nil {
 		return "", err
 	}
@@ -303,81 +329,15 @@ func (s *Server) diagTrimCache(keep string) {
 
 // ---------- retention (docs/diag.md 7.5) ----------
 
-// DiagRetentionStats is what one diag retention pass removed.
+// DiagRetentionStats is what one diag retention pass removed. Since D6 the rows go by
+// ClickHouse TTL (expire_at); the pass only trims the controller's cache.
 type DiagRetentionStats struct {
-	Bundles int // bundles past keep_days
-	Records int // failed and deleted records removed
+	Bundles int
+	Records int
 }
 
-// DiagRetention deletes bundles past their policy's keep_days, failed records after 7 days and
-// deleted records 30 days after their bundle went.
+// DiagRetention trims the bundle cache (docs/diag.md 7.5).
 func (s *Server) DiagRetention(ctx context.Context) (DiagRetentionStats, error) {
-	var st DiagRetentionStats
-	now := s.now()
-	keep := map[[3]string]int{}
-	keepDays := func(d api.DiagCapture) int {
-		k := [3]string{string(d.Env), d.Hostname, d.Engine}
-		if n, ok := keep[k]; ok {
-			return n
-		}
-		n := api.DefaultDiagPolicy(d.Env, d.Hostname, d.Engine).KeepDays
-		if p, err := s.store.GetDiagPolicy(ctx, d.Env, d.Hostname, d.Engine); err == nil {
-			n = p.KeepDays
-		}
-		keep[k] = n
-		return n
-	}
-	var since time.Time
-	for {
-		// the shortest keep is a day: nothing newer can go
-		list, err := s.store.ListDiagCaptures(ctx, store.DiagFilter{Status: api.DiagOK, Oldest: true, Since: since, Until: now.Add(-24 * time.Hour), Limit: 500})
-		if err != nil {
-			return st, err
-		}
-		for _, d := range list {
-			if now.Sub(d.StartedAt) < time.Duration(keepDays(d))*24*time.Hour {
-				continue
-			}
-			if err := s.store.DeleteDiagBlob(ctx, d.ID, diagMsgRetention, now); err != nil && !errors.Is(err, store.ErrConflict) {
-				return st, err
-			}
-			s.diagDropCache(d.ID)
-			st.Bundles++
-		}
-		if len(list) < 500 {
-			break
-		}
-		since = list[len(list)-1].StartedAt.Add(time.Microsecond)
-	}
-	for _, rule := range []struct {
-		status string
-		after  time.Duration
-	}{{api.DiagFailed, diagFailedKeep}, {api.DiagDeleted, diagDeletedKeep}} {
-		for {
-			list, err := s.store.ListDiagCaptures(ctx, store.DiagFilter{Status: rule.status, Oldest: true, Until: now.Add(-rule.after), Limit: 500})
-			if err != nil {
-				return st, err
-			}
-			n := 0
-			for _, d := range list {
-				at := d.RecordedAt
-				if d.DeletedAt != nil {
-					at = *d.DeletedAt
-				}
-				if now.Sub(at) < rule.after {
-					continue
-				}
-				if err := s.store.DeleteDiagCapture(ctx, d.ID); err != nil {
-					return st, err
-				}
-				st.Records++
-				n++
-			}
-			if len(list) < 500 || n == 0 {
-				break
-			}
-		}
-	}
 	s.diagTrimCache("")
-	return st, nil
+	return DiagRetentionStats{}, ctx.Err()
 }

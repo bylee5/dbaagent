@@ -96,25 +96,6 @@ func (m *MySQL) ListLogExport(ctx context.Context, kind, pos string, limit int) 
 			out = append(out, confEvent(c))
 		}
 		return out, rows.Err()
-	case api.LogEventDiag:
-		at, key, err := ParseLogExportTimePos(pos)
-		if err != nil {
-			return nil, err
-		}
-		rows, err := m.db.QueryContext(ctx, "SELECT "+diagCaptureCols+` FROM diag_captures
-			WHERE recorded_at > ? OR (recorded_at = ? AND id > ?) ORDER BY recorded_at, id LIMIT ?`, ut(at), ut(at), key, limit)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			d, err := scanDiagCapture(rows)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, diagEvent(d))
-		}
-		return out, rows.Err()
 	}
 	return nil, ErrNotFound
 }

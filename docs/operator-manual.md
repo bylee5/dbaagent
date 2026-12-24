@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: dba-agent v0.5.68 (2026-12-24)
+> 대상: DBA 운영자 · 기준: dba-agent v0.5.69 (2026-12-24)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 관리 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
@@ -216,7 +216,7 @@ dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01
 
 ## 7. 서버진단
 
-> D6부터 진단 수집은 ClickHouse에 저장되고(ClickHouse가 없으면 서버진단은 꺼짐), 웹 상세는 파일 원문·검색·내려받기만 남습니다([diag.md](diag.md) v2.0).
+> 진단 수집은 ClickHouse에 저장됩니다(원본 묶음과 세션·status·OS 행). ClickHouse가 설정되지 않으면 서버진단은 꺼집니다. 웹 상세는 파일 원문·검색·내려받기만 있습니다([diag.md](diag.md) v2.0).
 
 ```bash
 dbactl diag policy set db-prod-01 --engine mysql --enable              # 기본 트리거로 감시
@@ -227,12 +227,13 @@ dbactl diag search <capture-id> '<쿼리 일부>'
 dbactl diag download <capture-id>
 ```
 
-- 정책이 꺼져 있어도 수동 수집은 됩니다. 수집은 14일(`keep_days`) 보관합니다. D6(ClickHouse 저장)부터 기본 보존은 30일, 전체 상한은 100GiB로 바뀝니다.
+- 정책이 꺼져 있어도 수동 수집은 됩니다. 보존은 정책의 `keep_days`(기본 30일, failed는 7일)이고 ClickHouse TTL이 지웁니다. 전체 상한은 `diag.max_total_gib`(기본 100GiB)이며 넘으면 오래된 수집부터 지우고 Slack에 경고합니다.
+- 옛 메타DB 수집(v1.1)은 옮기지 않습니다. 메타DB 마이그레이션 `0030`이 지우므로 필요한 것은 올리기 전에 `dbactl diag download`로 받아 둡니다.
 - prod 수집 내용은 operator 이상만 보고, 처음 열 때 감사 `diag.view`가 남습니다.
 
 ## 8. 로그 수집
 
-> 로그 수집은 수집·저장까지 맡습니다. 집계 조회(`slow --top`, `queries --group`, `changes --per-table`)와 로그인 실패 급증 알림은 C3에서 빠지거나 기본 꺼짐이 됩니다([log-collection.md](log-collection.md) LA47).
+> 로그 수집은 수집·저장까지 맡습니다. 집계 조회는 없고, 로그인 실패 급증 알림과 알림 요약은 기본 꺼짐입니다(`log.auth_fail.enabled`, `log.summary.enabled`, [log-collection.md](log-collection.md) LA47).
 
 ### 8.1 수집 켜기
 
@@ -249,14 +250,15 @@ dbactl log status                      # 출처마다 상태·지연·오류
 
 ```bash
 dbactl log search --host db-prod-01 --since -1h --level error
-dbactl log slow --host db-prod-01 --since -24h --top 20
-dbactl log slow --host db-prod-01 --fingerprint <지문>      # C1부터 --digest 0x<16자>(pt-query-digest의 query ID)
-dbactl log queries --env prod --op FAILED_CONNECT --since -1h --group client     # 로그인 실패를 접속 주소별로
-dbactl log changes --host db-prod-01 --per-table                                  # 테이블별 쓰기량
-dbactl log changes --host db-prod-01 --kind security --since -7d                  # 권한 변경·DROP·계정 추가
+dbactl log slow --host db-prod-01 --since -24h --wide                    # fingerprint·digest도 보임
+dbactl log slow --host db-prod-01 --digest 0x<32자>                       # pt-query-digest의 query ID로
+dbactl log queries --env prod --op FAILED_CONNECT --since -1h             # 로그인 실패
+dbactl log changes --host db-prod-01 --kind security --since -7d          # 권한 변경·DROP·계정 추가
+dbactl log search --host db-prod-01 --q 'Access denied' --before <시각>    # 다음 100건
 ```
 
-- prod 쿼리 원문은 prod operator 이상만 보고, 감사 `log.view`가 남습니다.
+- 기간은 최대 7일, 최신순 100건입니다. 더 있으면 끝에 `--before` 값이 나옵니다.
+- prod 쿼리 원문과 fingerprint는 prod operator 이상만 보고, 감사 `log.view`가 남습니다.
 - 반복되는 정상 로그인 실패(모니터링 계정 등)는 `dbactl log auth-exception`으로 급증 알림에서 뺍니다.
 
 ## 9. 얼럿 (Slack 알림)

@@ -89,11 +89,7 @@ func TestRealProc(t *testing.T) {
 		kindOf(t, files, k)
 	}
 	if eng.Process != "" {
-		l, err := parse.Lsof(bytes.NewReader(kindOf(t, files, "lsof")))
-		if err != nil || l.Total == 0 {
-			t.Fatalf("lsof %v %+v", err, l)
-		}
-		t.Logf("lsof total %d deleted %d", l.Total, l.Deleted)
+		kindOf(t, files, "lsof")
 	}
 	for n, b := range files {
 		t.Logf("%-50s %8d", n, len(b))

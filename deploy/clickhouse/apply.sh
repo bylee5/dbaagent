@@ -1,9 +1,12 @@
 #!/bin/sh
 # Apply the log analysis schema to ClickHouse (docs/log-collection.md 6.1, 6.5).
 #
-#   apply.sh schema            env databases (prod, stg, dev), dba_logs_global, dba_logs_all views
+#   apply.sh schema            env databases (prod, stg, dev), dba_logs_global, dba_logs_all views;
+#                              then each numbered change file (0002_*.sql …) an env database has
+#                              not had yet (its schema_version is lower than the file's number)
 #   apply.sh accounts          relay, ingest_collector, events, reader
-#                              passwords from CH_PW_RELAY, CH_PW_COLLECTOR, CH_PW_EVENTS, CH_PW_READER
+#                              passwords from CH_PW_RELAY, CH_PW_COLLECTOR, CH_PW_EVENTS, CH_PW_READER;
+#                              analyzer (the log analysis system, SELECT only) when CH_PW_ANALYZER is set
 #   apply.sh direct <env>      ingest_<env> for agents set to sink "direct" (CH_PW_INGEST)
 #
 # clickhouse-client options come from CH_CLIENT (default "clickhouse-client"),
@@ -16,6 +19,9 @@ client=${CH_CLIENT:-clickhouse-client}
 envs=${CH_ENVS:-"prod stg dev"}
 
 run() { $client --multiquery; }
+
+# version prints the schema_version of database $1 (0 when it has none).
+version() { $client --query "SELECT max(version) FROM $1.schema_version" 2>/dev/null || echo 0; }
 
 need() {
 	eval "v=\${$1:-}"
@@ -41,6 +47,15 @@ schema)
 	for e in $envs; do
 		sed "s/__ENV__/$e/g" "$here/schema.sql" | run
 		echo "applied schema to dba_logs_$e"
+		for f in "$here"/[0-9][0-9][0-9][0-9]_*.sql; do
+			[ -e "$f" ] || continue
+			n=$(basename "$f" | cut -c1-4 | sed 's/^0*//')
+			have=$(version "dba_logs_$e")
+			if [ "${have:-0}" -lt "$n" ]; then
+				sed "s/__ENV__/$e/g" "$f" | run
+				echo "applied $(basename "$f") to dba_logs_$e"
+			fi
+		done
 	done
 	run <"$here/global.sql"
 	echo "applied schema to dba_logs_global"
@@ -57,6 +72,10 @@ accounts)
 		fill __PW_EVENTS__ CH_PW_EVENTS |
 		fill __PW_READER__ CH_PW_READER | run
 	echo "applied accounts"
+	if [ -n "${CH_PW_ANALYZER:-}" ]; then
+		fill __PW_ANALYZER__ CH_PW_ANALYZER <"$here/accounts_analyzer.sql" | run
+		echo "applied analyzer"
+	fi
 	;;
 direct)
 	e=${2:?usage: apply.sh direct <env>}
@@ -65,7 +84,7 @@ direct)
 	echo "applied ingest_$e"
 	;;
 *)
-	sed -n '2,12p' "$0"
+	sed -n '2,15p' "$0"
 	exit 2
 	;;
 esac

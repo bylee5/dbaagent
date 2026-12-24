@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
-	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/diag/parse"
+	"github.com/bylee5/dbaagent/internal/opclient"
 )
 
 // seedDiag stores diagnostic captures for the 진단 screens: the sample bundles of
@@ -21,6 +21,7 @@ import (
 func seedDiag(t *testing.T, e *env) {
 	t.Helper()
 	ctx, st := e.ctx, e.store
+	e.srv.UseMemoryDiag() // ClickHouse in production (docs/diag.md 6)
 	now := time.Now().UTC().Truncate(time.Second)
 	load := func(file string) ([]byte, []api.DiagFile) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "internal", "diag", "parse", "testdata", file))
@@ -55,7 +56,7 @@ func seedDiag(t *testing.T, e *env) {
 		} else {
 			d.Size, d.SHA256, d.Files = int64(len(data)), sum(data), files
 		}
-		if err := st.CreateDiagCapture(ctx, d, data); err != nil {
+		if err := e.srv.SeedDiagCapture(ctx, d, data); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -81,7 +82,7 @@ func seedDiag(t *testing.T, e *env) {
 // diagShotID is the newest capture seedDiag stores on a host, for the detail screens.
 func diagShotID(t *testing.T, e *env, host string) string {
 	t.Helper()
-	list, err := e.store.ListDiagCaptures(e.ctx, store.DiagFilter{Hostname: host, Status: api.DiagOK, Limit: 1})
+	list, err := e.op.ListDiagCaptures(e.ctx, opclient.DiagFilter{Host: host, Status: api.DiagOK, Limit: 1})
 	if err != nil || len(list) == 0 {
 		t.Fatalf("no capture: %v", err)
 	}

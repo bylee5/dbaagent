@@ -74,11 +74,25 @@ func newDiagEnv(t *testing.T) *diagEnv {
 			_ = e.st.SetUserRole(context.Background(), api.UserRole{User: u, Env: env, Role: r})
 		}
 	}
+	e.s.UseMemoryDiag()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/agents/{id}/diag-policy", e.s.handleAgentDiagPolicy)
 	mux.HandleFunc("POST /v1/agents/{id}/diag-captures", e.s.handleAgentDiagCapture)
 	e.agent = mux
 	return e
+}
+
+// cap is a stored capture record.
+func (e *diagEnv) cap(id string) (api.DiagCapture, error) {
+	return e.s.diag.rec.get(context.Background(), id)
+}
+
+// rows are the table rows stored with a capture.
+func (e *diagEnv) rows(id string) parse.BundleRows {
+	m := e.s.diag.rec.(*memDiag)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rows[id]
 }
 
 func (e *diagEnv) asAgent(a api.Agent, method, path string, body any) *httptest.ResponseRecorder {
@@ -148,9 +162,15 @@ func TestDiagReport(t *testing.T) {
 	if w := e.asAgent(e.prod, "POST", "/v1/agents/a-prod/diag-captures", d); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	got, err := e.st.GetDiagCapture(context.Background(), idMy)
+	got, err := e.cap(idMy)
 	if err != nil || got.Status != api.DiagOK || got.Hostname != "db-prod-01" || got.Env != api.EnvProd || got.Data != nil || len(got.Files) != 25 {
 		t.Fatalf("%+v %v", got, err)
+	}
+	if rw := e.rows(idMy); len(rw.Sessions) == 0 || len(rw.Status) == 0 || len(rw.OS) == 0 || len(rw.Errs) != 0 {
+		t.Fatalf("rows: %d sessions, %d status, %d os, %v", len(rw.Sessions), len(rw.Status), len(rw.OS), rw.Errs)
+	}
+	if exp := e.s.diagExpire(context.Background(), got); !exp.Equal(got.StartedAt.Add(30 * 24 * time.Hour)) {
+		t.Fatalf("expire %v: the default keep_days is 30", exp)
 	}
 	if w := e.asAgent(e.prod, "POST", "/v1/agents/a-prod/diag-captures", d); w.Code != 200 {
 		t.Fatalf("again: %d", w.Code)
@@ -163,13 +183,13 @@ func TestDiagReport(t *testing.T) {
 	if w := e.asAgent(e.prod, "POST", "/v1/agents/a-prod/diag-captures", bad); w.Code != 200 {
 		t.Fatalf("bad sha: %d", w.Code)
 	}
-	if got, _ := e.st.GetDiagCapture(context.Background(), bad.ID); got.Status != api.DiagFailed || !strings.Contains(got.Message, "sha256") {
+	if got, _ := e.cap(bad.ID); got.Status != api.DiagFailed || !strings.Contains(got.Message, "sha256") {
 		t.Fatalf("bad sha recorded %+v", got)
 	}
 	extra := d
 	extra.ID, extra.Files = "20261222T010002Z-dddddd", d.Files[1:]
 	e.asAgent(e.prod, "POST", "/v1/agents/a-prod/diag-captures", extra)
-	if got, _ := e.st.GetDiagCapture(context.Background(), extra.ID); got.Status != api.DiagFailed {
+	if got, _ := e.cap(extra.ID); got.Status != api.DiagFailed {
 		t.Fatalf("unreported file: %+v", got)
 	}
 	big := d
@@ -235,35 +255,6 @@ func TestDiagReadAndPermissions(t *testing.T) {
 		t.Fatalf("dev viewer reads files: %d", w.Code)
 	}
 
-	// parsed views
-	st := decode[DiagSeries](t, e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/status", nil))
-	if len(st.Times) != 10 || len(st.Values["Questions"]) != 10 || !st.Counter["Questions"] || len(st.Presets) == 0 {
-		t.Fatalf("status: %d times, %d presets", len(st.Times), len(st.Presets))
-	}
-	pl := decode[[]DiagPage](t, e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/processlist", nil))
-	if len(pl) != 10 || len(pl[0].Rows) == 0 || pl[0].Rows[0].Get("Id") == "" {
-		t.Fatalf("processlist %d", len(pl))
-	}
-	if m := decode[[]parse.MutexDelta](t, e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/mutex", nil)); len(m) == 0 {
-		t.Fatal("mutex")
-	}
-	if l := decode[parse.LsofSummary](t, e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/lsof", nil)); l.Total != 45 {
-		t.Fatalf("lsof %+v", l)
-	}
-	if w := e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/currentop", nil); w.Code != 404 {
-		t.Fatalf("mysql has no currentop: %d", w.Code)
-	}
-	if w := e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/nope", nil); w.Code != 400 {
-		t.Fatalf("unknown view: %d", w.Code)
-	}
-	ss := decode[DiagSeries](t, e.as("viewer", "GET", "/v1/diag/captures/"+idMongo+"/view/serverstatus", nil))
-	if len(ss.Times) == 0 || len(ss.Names) < 1000 {
-		t.Fatalf("serverstatus %d %d", len(ss.Times), len(ss.Names))
-	}
-	if ops := decode[[]parse.OpPage](t, e.as("viewer", "GET", "/v1/diag/captures/"+idMongo+"/view/currentop", nil)); len(ops) == 0 || len(ops[0].Ops) == 0 {
-		t.Fatal("currentop")
-	}
-
 	// search and download
 	res := decode[[]api.DiagSearchFile](t, e.as("op", "GET", "/v1/diag/captures/"+idMy+"/search?q=buffer+pool&context=1", nil))
 	if len(res) == 0 || len(res[0].Lines) == 0 {
@@ -291,11 +282,14 @@ func TestDiagReadAndPermissions(t *testing.T) {
 	if _, err := os.Stat(cache); !os.IsNotExist(err) {
 		t.Fatalf("cache left: %v", err)
 	}
-	if w := e.as("admin", "DELETE", "/v1/diag/captures/"+idMy, nil); w.Code != 409 {
+	if w := e.as("admin", "DELETE", "/v1/diag/captures/"+idMy, nil); w.Code != 404 {
 		t.Fatalf("again: %d", w.Code)
 	}
-	if w := e.as("op", "GET", "/v1/diag/captures/"+idMy+"/view/status", nil); w.Code != http.StatusGone {
-		t.Fatalf("deleted bundle: %d", w.Code)
+	if w := e.as("op", "GET", "/v1/diag/captures/"+idMy+"/files/"+name, nil); w.Code != 404 {
+		t.Fatalf("deleted capture's file: %d", w.Code)
+	}
+	if _, err := e.cap(idMy); err == nil || len(e.rows(idMy).Status) != 0 {
+		t.Fatal("the record or rows outlived the delete")
 	}
 	if w := e.as("devop", "DELETE", "/v1/diag/captures/"+idMongo, nil); w.Code != 204 {
 		t.Fatalf("dev operator delete: %d", w.Code)
@@ -358,7 +352,7 @@ func TestDiagPoliciesAndJob(t *testing.T) {
 
 func TestDiagTotalNotifyRetention(t *testing.T) {
 	e := newDiagEnv(t)
-	e.s.SetDiagNotifyWindow(50 * time.Millisecond)
+	e.s.SetDiagNotifyWindow(time.Second) // receiving parses the bundle: wide enough for three under load
 	ctx := context.Background()
 	pol := api.DefaultDiagPolicy(api.EnvProd, "db-prod-01", api.EngineMySQL)
 	pol.Builtin, pol.KeepDays, pol.UpdatedBy, pol.UpdatedAt = false, 3, "op", e.clock
@@ -374,14 +368,13 @@ func TestDiagTotalNotifyRetention(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	first, _ := e.st.GetDiagCapture(ctx, ids[0])
-	if first.Status != api.DiagDeleted || first.Message != diagMsgTotal {
-		t.Fatalf("total: %+v", first)
+	if _, err := e.cap(ids[0]); err == nil {
+		t.Fatal("total: the oldest capture is still there")
 	}
-	if n, _ := e.st.DiagBlobBytes(ctx); n != 2*size {
+	if n, _ := e.s.diag.rec.total(ctx); n != 2*size {
 		t.Fatalf("bytes %d", n)
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond)
 	var slack []notify.Event
 	for _, ev := range e.rec.events() {
 		slack = append(slack, ev)
@@ -411,21 +404,26 @@ func TestDiagTotalNotifyRetention(t *testing.T) {
 		t.Fatalf("manual told Slack: %d", n)
 	}
 
-	// retention: keep_days 3 for this server; failed records after 7 days; deleted after 30
-	e.clock = e.clock.Add(4 * 24 * time.Hour)
-	ds, err := e.s.DiagRetention(ctx)
-	if err != nil || ds.Bundles != 3 || ds.Records != 0 {
-		t.Fatalf("day 4: %+v %v", ds, err)
+	// retention is ClickHouse's TTL on expire_at: keep_days 3 for this server, failed after 7 days
+	got, _ := e.cap(m.ID)
+	if exp := e.s.diagExpire(ctx, got); !exp.Equal(m.StartedAt.Add(3 * 24 * time.Hour)) {
+		t.Fatalf("expire %v", exp)
 	}
-	e.clock = e.clock.Add(4 * 24 * time.Hour)
-	if ds, _ = e.s.DiagRetention(ctx); ds.Records != 1 {
-		t.Fatalf("day 8: %+v", ds)
+	got, _ = e.cap(f.ID)
+	if exp := e.s.diagExpire(ctx, got); !exp.Equal(got.RecordedAt.Add(7 * 24 * time.Hour)) {
+		t.Fatalf("failed expire %v", exp)
 	}
-	e.clock = e.clock.Add(30 * 24 * time.Hour)
-	if ds, _ = e.s.DiagRetention(ctx); ds.Records != 4 {
-		t.Fatalf("day 38: %+v", ds)
+}
+
+// Without ClickHouse captures are not kept: the agent drops them on 410 (docs/diag.md Q9).
+func TestDiagNoClickHouse(t *testing.T) {
+	e := newDiagEnv(t)
+	e.s.diag.rec = nil
+	d := sample(t, "mysql-9.7.4-ptstalk.tar.gz", idMy, api.EngineMySQL, "threads_running", e.clock)
+	if w := e.asAgent(e.prod, "POST", "/v1/agents/a-prod/diag-captures", d); w.Code != http.StatusGone {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if l, _ := e.st.ListDiagCaptures(ctx, store.DiagFilter{}); len(l) != 0 {
-		t.Fatalf("left %+v", l)
+	if l := decode[[]api.DiagCapture](t, e.as("op", "GET", "/v1/diag/captures", nil)); len(l) != 0 {
+		t.Fatalf("list %+v", l)
 	}
 }

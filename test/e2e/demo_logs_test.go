@@ -12,6 +12,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/clickhouse"
 	ctrlcfg "github.com/bylee5/dbaagent/internal/controller/config"
+	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
 // The demo's log pages read a ClickHouse of their own (DBA_DEMO_CLICKHOUSE_URL, with an admin
@@ -136,7 +137,7 @@ func seedDemoLogs(t *testing.T, e *env, raw string) {
 	for _, f := range fps {
 		for i := range f.n {
 			slow = append(slow, p1(time.Duration(55-i*2)*m, "mysql_slow", map[string]any{"user": "app", "client": "10.0.3.21", "db": "shop",
-				"fingerprint": f.fp, "fp_text": f.text, "query": f.q(i), "duration_ms": f.ms + float64(i*53%400), "lock_ms": 0.2,
+				"fingerprint": f.text, "digest": logparse.Digest(f.text), "norm_ver": 1, "query": f.q(i), "duration_ms": f.ms + float64(i*53%400), "lock_ms": 0.2,
 				"rows_sent": 50, "rows_examined": 180000 + i*1000}))
 		}
 	}

@@ -68,39 +68,27 @@ func TestDiagWebPages(t *testing.T) {
 	}
 
 	base := "/diag/" + idMy
-	b := get("op", base, "트리거 값", "처음 → 끝", "Threads_running", "내려받기", `rel="prev"`, "mysqladmin")
+	b := get("op", base, "threads_running", "내려받기", `rel="prev"`, "mysqladmin", "분석 시스템")
 	if strings.Contains(b, "data-diag-delete") {
 		t.Fatal("an operator deletes a prod capture")
 	}
 	get("admin", base, "data-diag-delete")
-	get("op", base+"?tab=processlist", "Command", "Sleep", "1 / ")
-	get("op", base+"?tab=processlist&page=3&all=1", "모든 연결")
-	get("op", base+"?tab=status", "<polyline", `class="ln0"`)
-	get("op", base+"?tab=innodb", "diag-text", "TRANSACTIONS")
-	get("op", base+"?tab=innodb&which=2", "diag-text")
-	get("op", base+"?tab=lock")
-	get("op", base+"?tab=lock&view=trx")
-	get("op", base+"?tab=mutex")
-	get("op", base+"?tab=os", "diag-text")
-	get("op", base+"?tab=os&kind=meminfo", "MemTotal")
-	get("op", base+"?tab=files")
-	get("op", base+"?tab=files&file=2026_12_21_23_03_57-processlist", "원본 내려받기", "Command:")
+	get("op", base+"?tab=files&file=2026_12_21_23_03_57-processlist", "원본 내려받기", "Command:", "1 / 10")
+	get("op", base+"?tab=files&file=2026_12_21_23_03_57-processlist&page=3", "3 / 10")
+	get("op", base+"?tab=files&file=2026_12_21_23_03_57-innodbstatus1", "TRANSACTIONS")
 	get("op", base+"?tab=search&q=Threads_running&context=1", "<mark>")
+	get("op", base+"?tab=status") // an old link: the files tab
 	get("op", "/diag/20261221T010000Z-cccccc", `rel="next"`)
 
-	// a prod viewer sees the summary values and the file list only
-	b = get("viewer", base+"?tab=status", "operator 이상만", "트리거 값")
-	if strings.Contains(b, "<polyline") || strings.Contains(b, "내려받기") || strings.Contains(b, "data-diag-delete") {
+	// a prod viewer sees the record and the file list only
+	b = get("viewer", base+"?tab=files&file=2026_12_21_23_03_57-processlist", "operator 이상만", "threads_running")
+	if strings.Contains(b, "Command:") || strings.Contains(b, "내려받기") || strings.Contains(b, "data-diag-delete") {
 		t.Fatal("a prod viewer sees the capture's content")
 	}
 
 	mb := "/diag/" + idMongo
-	get("op", mb, "connections.current")
-	get("op", mb+"?tab=currentop", "opid")
-	get("op", mb+"?tab=serverstatus", "<polyline")
-	get("op", mb+"?tab=top")
-	get("op", mb+"?tab=os")
-	get("op", mb+"?tab=search&q=insert")
+	get("op", mb, "serverstatus")
+	get("op", mb+"?tab=search&q=insert", "<mark>")
 
 	if w := call(h, "GET", "/diag/20990101T000000Z-ffffff", cookies["op"], nil); w.Code != 404 {
 		t.Fatalf("missing capture: %d", w.Code)
@@ -109,7 +97,7 @@ func TestDiagWebPages(t *testing.T) {
 	get("op", "/servers/db-prod-01", `id="diag-h"`, idMy, "지금 수집…")
 }
 
-// TestDiagWebBundles renders every tab and file of real bundles, e.g. the lab's (docs/diag.md 11, D5):
+// TestDiagWebBundles renders every file of real bundles, e.g. the lab's (docs/diag.md 11, D5):
 // DBA_DIAG_BUNDLES=<dir> of dbactl diag download files, named <host>-<engine>-<id>.tar.gz.
 func TestDiagWebBundles(t *testing.T) {
 	dir := os.Getenv("DBA_DIAG_BUNDLES")
@@ -131,9 +119,9 @@ func TestDiagWebBundles(t *testing.T) {
 	cookie, _ := e.s.testSessionFor(t, "admin", "full")
 	for i, p := range paths {
 		name := strings.TrimSuffix(filepath.Base(p), ".tar.gz")
-		engine, tabs, a := api.EngineMySQL, diagTabsMySQL, e.prod
+		engine, a := api.EngineMySQL, e.prod
 		if strings.Contains(name, "-mongodb-") {
-			engine, tabs, a = api.EngineMongoDB, diagTabsMongo, e.dev
+			engine, a = api.EngineMongoDB, e.dev
 		}
 		id := name[strings.LastIndex(name, "-"+engine+"-")+len(engine)+2:]
 		d := bundleCapture(t, p, id, engine, "manual", e.clock.Add(-time.Duration(i)*time.Minute))
@@ -153,21 +141,10 @@ func TestDiagWebBundles(t *testing.T) {
 			return body
 		}
 		base := "/diag/" + id
-		// what each tab must show for a bundle of a few seconds or more
-		want := map[string]string{"summary": "처음 → 끝", "status": "<polyline", "serverstatus": "<polyline",
-			"processlist": "2 / ", "currentop": "2 / ", "innodb": "TRANSACTIONS", "top": "diag-text", "os": "diag-text"}
-		for _, tab := range tabs {
-			b := get(base + "?tab=" + tab.Key)
-			if w, ok := want[tab.Key]; ok && !strings.Contains(b, w) {
-				t.Errorf("%s %s: no %q", name, tab.Key, w)
-			}
-		}
-		for _, k := range diagOSKinds {
-			get(base + "?tab=os&kind=" + k)
-		}
+		get(base + "?tab=search&q=a")
 		for _, f := range d.Files {
 			get(base + "?tab=files&file=" + f.Name)
 		}
-		t.Logf("%s: %d files, %d bytes, %d tabs rendered", name, len(d.Files), d.Size, len(tabs))
+		t.Logf("%s: %d files, %d bytes rendered", name, len(d.Files), d.Size)
 	}
 }

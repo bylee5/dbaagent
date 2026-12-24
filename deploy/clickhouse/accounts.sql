@@ -14,3 +14,9 @@ GRANT INSERT ON dba_logs_dev.logs, INSERT ON dba_logs_dev.slow_queries, INSERT O
 GRANT INSERT ON dba_logs_prod.events, INSERT ON dba_logs_stg.events, INSERT ON dba_logs_dev.events, INSERT ON dba_logs_global.events TO events;
 
 GRANT SELECT ON dba_logs_prod.*, SELECT ON dba_logs_stg.*, SELECT ON dba_logs_dev.*, SELECT ON dba_logs_global.*, SELECT ON dba_logs_all.* TO reader;
+GRANT SELECT ON system.tables, SELECT ON system.parts TO reader; -- the storage tab (9 ④)
+
+-- diagnostic captures (docs/diag.md 6.1, schema version 3): the controller inserts and deletes as relay
+GRANT INSERT, ALTER DELETE ON dba_logs_prod.diag_captures, INSERT, ALTER DELETE ON dba_logs_prod.diag_bundles, INSERT, ALTER DELETE ON dba_logs_prod.diag_sessions, INSERT, ALTER DELETE ON dba_logs_prod.diag_status, INSERT, ALTER DELETE ON dba_logs_prod.diag_os TO relay;
+GRANT INSERT, ALTER DELETE ON dba_logs_stg.diag_captures, INSERT, ALTER DELETE ON dba_logs_stg.diag_bundles, INSERT, ALTER DELETE ON dba_logs_stg.diag_sessions, INSERT, ALTER DELETE ON dba_logs_stg.diag_status, INSERT, ALTER DELETE ON dba_logs_stg.diag_os TO relay;
+GRANT INSERT, ALTER DELETE ON dba_logs_dev.diag_captures, INSERT, ALTER DELETE ON dba_logs_dev.diag_bundles, INSERT, ALTER DELETE ON dba_logs_dev.diag_sessions, INSERT, ALTER DELETE ON dba_logs_dev.diag_status, INSERT, ALTER DELETE ON dba_logs_dev.diag_os TO relay;

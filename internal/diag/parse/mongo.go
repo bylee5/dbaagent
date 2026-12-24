@@ -152,30 +152,6 @@ func ejsonNumber(m map[string]any) (float64, bool) {
 	return 0, false
 }
 
-// MongoPresets are the serverStatus graphs of the detail page (docs/diag.md 9.3). A path a
-// server version lacks is left out of the graph.
-var MongoPresets = []Preset{
-	{"Connections", []string{"connections.current", "connections.active"}},
-	{"Opcounters", []string{"opcounters.insert", "opcounters.query", "opcounters.update", "opcounters.delete", "opcounters.getmore", "opcounters.command"}},
-	{"Queue", []string{"globalLock.currentQueue.total", "globalLock.currentQueue.readers", "globalLock.currentQueue.writers", "globalLock.activeClients.total"}},
-	{"Tickets", []string{"queues.execution.read.normalPriority.out|queues.execution.read.out", "queues.execution.write.normalPriority.out|queues.execution.write.out"}},
-	{"WiredTiger_cache", []string{"wiredTiger.cache.bytes currently in the cache", "wiredTiger.cache.tracked dirty bytes in the cache"}},
-	{"Network", []string{"network.bytesIn", "network.bytesOut"}},
-}
-
-// mongoCounters are the preset paths drawn as a change per second.
-var mongoCounterPrefixes = []string{"opcounters.", "network.bytes"}
-
-// MongoCounter reports whether a serverStatus path is a counter drawn as a change.
-func MongoCounter(path string) bool {
-	for _, p := range mongoCounterPrefixes {
-		if strings.HasPrefix(path, p) {
-			return true
-		}
-	}
-	return false
-}
-
 // Op is one entry of $currentOp, reduced to what the detail page shows.
 type Op struct {
 	Opid           string  `json:"opid"`

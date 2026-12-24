@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,13 @@ func (rs *relayState) caPEM(path string) (string, error) {
 // relayClient is the ClickHouse client of user relay, rebuilt every minute so a changed password
 // takes effect.
 func (s *Server) relayClient(r *http.Request) (*clickhouse.Client, error) {
+	return s.relayClientCtx(r.Context())
+}
+
+// chUserRelay is the ClickHouse user the controller writes as (tests change it).
+var chUserRelay = "relay"
+
+func (s *Server) relayClientCtx(ctx context.Context) (*clickhouse.Client, error) {
 	rs := &s.relay
 	rs.mu.Lock()
 	c, at := rs.client, rs.clientAt
@@ -79,7 +87,7 @@ func (s *Server) relayClient(r *http.Request) (*clickhouse.Client, error) {
 	if c != nil && s.now().Sub(at) < time.Minute {
 		return c, nil
 	}
-	pw, err := s.logSecret(r.Context(), logSecretRelay)
+	pw, err := s.logSecret(ctx, logSecretRelay)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +95,7 @@ func (s *Server) relayClient(r *http.Request) (*clickhouse.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err = clickhouse.New(s.cfg.Log.ClickHouseURL, "relay", pw, ca)
+	c, err = clickhouse.New(s.cfg.Log.ClickHouseURL, chUserRelay, pw, ca)
 	if err != nil {
 		return nil, err
 	}

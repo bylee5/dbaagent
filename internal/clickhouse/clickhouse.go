@@ -129,6 +129,38 @@ func (c *Client) Insert(ctx context.Context, db, table string, gz []byte) error 
 	return c.do(req, io.Discard)
 }
 
+// Write runs one writing statement whose data is the body: INSERT … SELECT … FROM input(…)
+// FORMAT JSONEachRow, for values JSON cannot carry as they are (a diag bundle goes as base64 and
+// is decoded by the statement). Values in params as with Query.
+func (c *Client) Write(ctx context.Context, sql string, params map[string]string, body []byte) error {
+	q := url.Values{}
+	for k, v := range params {
+		q.Set("param_"+k, v)
+	}
+	q.Set("query", sql)
+	q.Set("date_time_input_format", "best_effort")
+	q.Set("input_format_skip_unknown_fields", "0")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/?"+q.Encode(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-ndjson")
+	return c.do(req, io.Discard)
+}
+
+// ExecParams runs a writing statement with {name:Type} values (a lightweight DELETE).
+func (c *Client) ExecParams(ctx context.Context, sql string, params map[string]string) error {
+	q := url.Values{}
+	for k, v := range params {
+		q.Set("param_"+k, v)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+"/?"+q.Encode(), strings.NewReader(sql))
+	if err != nil {
+		return err
+	}
+	return c.do(req, io.Discard)
+}
+
 // Query runs a read query and returns its body (format chosen in the query). Values go in params
 // as {name:Type} placeholders, never into the SQL text.
 func (c *Client) Query(ctx context.Context, sql string, params map[string]string) ([]byte, error) {

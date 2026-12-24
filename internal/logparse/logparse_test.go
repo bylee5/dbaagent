@@ -31,6 +31,9 @@ func parseFile(t *testing.T, path string, src Source) (rows []Row, failed int) {
 			failed++
 			t.Logf("%s: parse failed at %d: %.120q", path, x.Offset, x.Text)
 		}
+		for _, r := range rs {
+			Normalize(r) // as Batch.Add does
+		}
 		rows = append(rows, rs...)
 	}
 	sc := bufio.NewScanner(f)
@@ -127,7 +130,7 @@ func TestMySQLSlow(t *testing.T) {
 		}
 		for _, r := range rows {
 			s := r.(*SlowRow)
-			if s.DurationMS <= 0 || s.User == "" || s.Query == "" || s.Fingerprint == 0 {
+			if s.DurationMS <= 0 || s.User == "" || s.Query == "" || s.Fingerprint == "" || len(s.Digest) != 32 || s.NormVer != NormVersion {
 				t.Errorf("%s: incomplete slow row %+v", dir, s)
 			}
 			if strings.Contains(s.Query, "SET timestamp") {
@@ -141,8 +144,8 @@ func TestMySQLSlow(t *testing.T) {
 		s.TS.Format(time.RFC3339Nano) != "2026-12-21T23:01:41.604097Z" {
 		t.Errorf("first slow row %+v", s)
 	}
-	if s.FPText != "select sleep(?)" {
-		t.Errorf("fp %q", s.FPText)
+	if s.Fingerprint != "select sleep(?)" || s.Digest != Digest("select sleep(?)") {
+		t.Errorf("fp %q %q", s.Fingerprint, s.Digest)
 	}
 }
 
@@ -214,7 +217,7 @@ func TestMongod(t *testing.T) {
 		for _, r := range tb[TableSlow] {
 			x := r.(*SlowRow)
 			// a command mongod did not know has no ns and no command
-			if x.Op == "" || x.Query != "" && (x.NS == "" || x.Fingerprint == 0) {
+			if x.Op == "" || x.Query != "" && (x.NS == "" || x.Fingerprint == "" || x.Digest == "") {
 				t.Errorf("%s: slow %+v", dir, x)
 			}
 		}
@@ -277,22 +280,24 @@ func TestRowsMarshal(t *testing.T) {
 
 func TestFingerprint(t *testing.T) {
 	for in, want := range map[string]string{
-		"SELECT * FROM t WHERE id = 1":                             "select * from t where id = ?",
-		"select * from t where id in (1, 2,3)":                     "select * from t where id in(?+)",
-		"INSERT INTO t VALUES (1,'a'),(2,'b');":                    "insert into t values(?+)",
-		"select /* hint */ a from `T1` where b='x''y' and c=\"z\"": "select a from t1 where b=? and c=?",
-		"SELECT col1, t2.x FROM t2 WHERE v > 1.5e3 -- trailing\n":  "select col1, t2.x from t2 where v > ?",
-		"select 0xFF, abc123 from t":                               "select ?, abc123 from t",
-		"UPDATE  la_sample.t1\n SET v=\"c\"   WHERE id=1":          "update la_sample.t1 set v=? where id=?",
+		"SELECT * FROM t WHERE id = 1":                    "select * from t where id = ?",
+		"INSERT INTO t VALUES (1,'a'),(2,'b');":           "insert into t values(?+)",
+		"  select sleep(2) ;\n":                           "select sleep(?)",
+		"UPDATE  la_sample.t1\n SET v=\"c\"   WHERE id=1": "update la_sample.t? set v=? where id=?",
+		"": "",
 	} {
-		if _, got := Fingerprint(in); got != want {
+		if got := Fingerprint(in); got != want {
 			t.Errorf("Fingerprint(%q) = %q, want %q", in, got, want)
 		}
 	}
-	a, _ := MongoFingerprint(json.RawMessage(`{"find":"c","filter":{"a":1,"b":{"$in":[1,2]}},"lsid":{"id":"x"},"$db":"d"}`))
-	b, tb := MongoFingerprint(json.RawMessage(`{"find":"c","filter":{"b":{"$in":[7]},"a":9},"$db":"d"}`))
-	if a != b || tb != "find c {filter:{a:?,b:{$in:[?]}}}" {
-		t.Errorf("mongo fp %q", tb)
+	a := MongoFingerprint(json.RawMessage(`{"find":"c","filter":{"a":1,"b":{"$in":[1,2]}},"lsid":{"id":"x"},"$db":"d"}`))
+	b := MongoFingerprint(json.RawMessage(`{"find":"c","filter":{"b":{"$in":[7]},"a":9},"$db":"d"}`))
+	if a != b || b != "find c {filter: {a: ?, b: {$in: [?]}}}" {
+		t.Errorf("mongo fp %q", b)
+	}
+	// pt-query-digest 3.7.2 printed ID 0xBDE465C77EDED11314F15BCC7A491124 for this class
+	if d := Digest("select a from t where id=?"); d != "BDE465C77EDED11314F15BCC7A491124" {
+		t.Errorf("digest %s", d)
 	}
 }
 

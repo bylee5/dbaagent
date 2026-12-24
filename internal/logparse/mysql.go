@@ -131,7 +131,6 @@ func (p *mysqlSlow) Parse(rec Record) ([]Row, bool) {
 	r.Query, r.Truncated = Clip(q, MaxStatement)
 	r.Truncated = r.Truncated || rec.Truncated
 	r.Op = firstWord(q)
-	r.Fingerprint, r.FPText = Fingerprint(q)
 	return []Row{r}, true
 }
 
@@ -225,8 +224,6 @@ func (p *mysqlGeneral) Parse(rec Record) ([]Row, bool) {
 		}
 	case "Quit":
 		delete(p.conns, id)
-	case "Query", "Execute", "Prepare":
-		r.Fingerprint, _ = Fingerprint(arg)
 	}
 	if c != nil && r.User == "" {
 		r.User, r.Client, r.DB = c.user, c.client, c.db
@@ -264,7 +261,6 @@ func (p *mysqlAudit) Parse(rec Record) ([]Row, bool) {
 	}
 	if strings.HasPrefix(r.Op, "QUERY") {
 		r.Query, r.Truncated = Clip(object, MaxStatement)
-		r.Fingerprint, _ = Fingerprint(object)
 	} else {
 		r.Object = object
 	}

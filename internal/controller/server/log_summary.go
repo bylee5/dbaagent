@@ -384,7 +384,7 @@ func (s *Server) sumLogs(ctx context.Context, env api.Env, p map[string]string) 
 func (s *Server) sumSlow(ctx context.Context, env api.Env, p map[string]string) ([]string, error) {
 	var out []string
 	err := s.sumRows(ctx, env, `SELECT count() AS n, round(sum(duration_ms)) AS sum_ms, round(max(duration_ms)) AS top_ms,
-		any(fp_text) AS sample FROM {db}.slow_queries WHERE `+sumWhere+` GROUP BY fingerprint ORDER BY sum_ms DESC LIMIT 10
+		any(fingerprint) AS sample FROM {db}.slow_queries WHERE `+sumWhere+` GROUP BY fingerprint ORDER BY sum_ms DESC LIMIT 10
 		SETTINGS final = 1, output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow`, p, func(line []byte) error {
 		var r struct {
 			N      int64   `json:"n"`

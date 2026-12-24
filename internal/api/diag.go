@@ -77,7 +77,7 @@ type DiagPolicy struct {
 // as a starting point (docs/diag.md 4.3).
 func DefaultDiagPolicy(env Env, host, engine string) DiagPolicy {
 	p := DiagPolicy{Env: env, Hostname: host, Engine: engine, IntervalSec: 1, RunTimeSec: 30, CooldownSec: 300,
-		MaxPerHour: 4, KeepDays: 14, Notify: DiagNotifyInfo, Builtin: true}
+		MaxPerHour: 4, KeepDays: 30, Notify: DiagNotifyInfo, Builtin: true}
 	switch engine {
 	case EngineMySQL:
 		p.Triggers = []DiagTrigger{

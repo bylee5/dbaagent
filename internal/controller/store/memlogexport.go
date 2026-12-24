@@ -54,21 +54,15 @@ func (m *Mem) ListLogExport(_ context.Context, kind, pos string, limit int) ([]a
 			}
 		}
 		return out, nil
-	case api.LogEventConfChange, api.LogEventDiag:
+	case api.LogEventConfChange:
 		at, key, err := ParseLogExportTimePos(pos)
 		if err != nil {
 			return nil, err
 		}
 		var all []api.LogEvent
-		if kind == api.LogEventConfChange {
-			for _, c := range m.conf().copies {
-				if c.Change != "" {
-					all = append(all, confEvent(c))
-				}
-			}
-		} else {
-			for _, d := range m.diag().captures {
-				all = append(all, diagEvent(d))
+		for _, c := range m.conf().copies {
+			if c.Change != "" {
+				all = append(all, confEvent(c))
 			}
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i].Pos < all[j].Pos })

@@ -29,10 +29,11 @@ type LogConfig struct {
 	Summary     LogSummaryConfig  `yaml:"summary"`
 }
 
-// LogSummaryConfig is the alert summary (10): it runs when the model API key is in the vault
-// (anthropic.api_key) and Enabled is not false.
+// LogSummaryConfig is the alert summary (10): off unless Enabled is true, and then it runs when
+// the model API key is in the vault (anthropic.api_key). Off by default since v0.5.68 (C3): the
+// analysis belongs to the analysis system.
 type LogSummaryConfig struct {
-	Enabled     *bool    `yaml:"enabled"`      // default true (still needs the key)
+	Enabled     *bool    `yaml:"enabled"`      // default false (and needs the key)
 	Model       string   `yaml:"model"`        // claude-opus-5-5
 	Effort      string   `yaml:"effort"`       // low, medium (default), high, xhigh, max
 	MinSeverity string   `yaml:"min_severity"` // warning (default) or critical: info alerts are not summarized
@@ -44,10 +45,12 @@ type LogSummaryConfig struct {
 }
 
 // On says whether summaries are wanted.
-func (c LogSummaryConfig) On() bool { return c.Enabled == nil || *c.Enabled }
+func (c LogSummaryConfig) On() bool { return c.Enabled != nil && *c.Enabled }
 
-// LogAuthFailConfig is the login-failure surge alert (11.4).
+// LogAuthFailConfig is the login-failure surge alert (11.4). Off by default since v0.5.68 (C3):
+// the rows are collected either way.
 type LogAuthFailConfig struct {
+	Enabled     bool     `yaml:"enabled"`      // default false
 	Every       Duration `yaml:"every"`        // 1m
 	Window      Duration `yaml:"window"`       // 5m
 	Warning     int      `yaml:"warning"`      // failures per server in window (20)

@@ -76,10 +76,11 @@ type Row interface {
 // LogRow is a row of logs.
 type LogRow struct {
 	Meta
-	Level     string            `json:"level"`
-	Component string            `json:"component"`
-	Code      string            `json:"code"`
-	Message   string            `json:"message"`
+	Level     string `json:"level"`
+	Component string `json:"component"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Norm
 	Attrs     map[string]string `json:"attrs"`
 	Truncated bool              `json:"truncated"`
 }
@@ -98,27 +99,26 @@ type SlowRow struct {
 	RowsExamined uint64  `json:"rows_examined"`
 	KeysExamined uint64  `json:"keys_examined"`
 	Plan         string  `json:"plan"`
-	Fingerprint  uint64  `json:"fingerprint"`
-	FPText       string  `json:"fp_text"`
-	Query        string  `json:"query"`
-	Truncated    bool    `json:"truncated"`
+	Norm
+	Query     string `json:"query"`
+	Truncated bool   `json:"truncated"`
 }
 
 // QueryRow is a row of query_events.
 type QueryRow struct {
 	Meta
-	Kind        string `json:"kind"`
-	User        string `json:"user"`
-	Client      string `json:"client"`
-	ConnID      uint64 `json:"conn_id"`
-	QueryID     uint64 `json:"query_id"`
-	Op          string `json:"op"`
-	DB          string `json:"db"`
-	Object      string `json:"object"`
-	Retcode     int32  `json:"retcode"`
-	Fingerprint uint64 `json:"fingerprint"`
-	Query       string `json:"query"`
-	Truncated   bool   `json:"truncated"`
+	Kind    string `json:"kind"`
+	User    string `json:"user"`
+	Client  string `json:"client"`
+	ConnID  uint64 `json:"conn_id"`
+	QueryID uint64 `json:"query_id"`
+	Op      string `json:"op"`
+	DB      string `json:"db"`
+	Object  string `json:"object"`
+	Retcode int32  `json:"retcode"`
+	Norm
+	Query     string `json:"query"`
+	Truncated bool   `json:"truncated"`
 }
 
 // ChangeRow is a row of change_events.
@@ -136,7 +136,8 @@ type ChangeRow struct {
 	ConnID    uint64 `json:"conn_id"`
 	Session   string `json:"session"`
 	Statement string `json:"statement"`
-	Truncated bool   `json:"truncated"`
+	Norm
+	Truncated bool `json:"truncated"`
 }
 
 func (r *LogRow) Table() string    { return TableLogs }

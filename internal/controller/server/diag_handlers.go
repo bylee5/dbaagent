@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,8 +21,9 @@ import (
 	"github.com/bylee5/dbaagent/internal/diag/parse"
 )
 
-// Diagnostic capture (docs/diag.md 7): agents report captures with their bundle; the
-// controller keeps them in the metadata database and serves them, parsed, to people.
+// Diagnostic capture (docs/diag.md 7, v2.0): agents report captures with their bundle; the
+// controller reads the bundle into rows and keeps both in ClickHouse, and serves the files as
+// they are. Reading them (graphs, verdicts) is the analysis system's.
 
 func validDiagEngine(e string) bool { return e == api.EngineMySQL || e == api.EngineMongoDB }
 
@@ -79,7 +79,12 @@ func (s *Server) handleAgentDiagCapture(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ctx := r.Context()
-	if old, err := s.store.GetDiagCapture(ctx, d.ID); err == nil {
+	rec, err := s.diagStore()
+	if err != nil {
+		writeErr(w, http.StatusGone, err.Error())
+		return
+	}
+	if old, err := rec.get(ctx, d.ID); err == nil {
 		if old.AgentID != a.ID {
 			writeErr(w, http.StatusConflict, "capture "+d.ID+" was reported by another agent")
 			return
@@ -88,12 +93,19 @@ func (s *Server) handleAgentDiagCapture(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	data := s.acceptDiag(&d, a)
-	if err := s.store.CreateDiagCapture(ctx, d, data); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			writeJSON(w, http.StatusOK, map[string]string{"id": d.ID})
-			return
+	var rows parse.BundleRows
+	if data != nil {
+		if rows, err = parse.ReadRows(data, parse.DefaultLimits, d.StartedAt); err != nil {
+			d.Status, d.Message, d.Size, d.SHA256, d.Files, data = api.DiagFailed, "묶음 읽기 실패: "+err.Error(), 0, "", nil, nil
+			rows = parse.BundleRows{}
 		}
-		s.storeErr(w, err)
+		for _, e := range rows.Errs {
+			d.Errors = append(d.Errors, truncRunes("행 만들기: "+e, 500))
+		}
+	}
+	if err := rec.create(ctx, d, data, rows, s.diagExpire(ctx, d)); err != nil {
+		s.log.Error("diag capture: storing failed", "id", d.ID, "err", err)
+		writeErr(w, http.StatusServiceUnavailable, "storing the capture failed; send it again: "+err.Error())
 		return
 	}
 	s.log.Info("diag capture", "id", d.ID, "host", a.Hostname, "engine", d.Engine, "trigger", d.Trigger, "status", d.Status, "bytes", d.Size)
@@ -201,7 +213,12 @@ func canDiagDetail(o operator, env api.Env) bool {
 // audited for prod (once a day per person and capture).
 func (s *Server) diagCapture(w http.ResponseWriter, r *http.Request, detail bool) (api.DiagCapture, bool) {
 	o := opFrom(r)
-	d, err := s.store.GetDiagCapture(r.Context(), r.PathValue("id"))
+	rec, err := s.diagStore()
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return api.DiagCapture{}, false
+	}
+	d, err := rec.get(r.Context(), r.PathValue("id"))
 	if err != nil || !o.can(d.Env, api.RoleViewer) {
 		writeErr(w, http.StatusNotFound, "no capture "+r.PathValue("id"))
 		return d, false
@@ -248,9 +265,14 @@ func (s *Server) handleListDiagCaptures(w http.ResponseWriter, r *http.Request) 
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 200
 	}
-	list, err := s.store.ListDiagCaptures(r.Context(), f)
+	rec, err := s.diagStore()
 	if err != nil {
-		s.storeErr(w, err)
+		writeJSON(w, http.StatusOK, []api.DiagCapture{})
+		return
+	}
+	list, err := rec.list(r.Context(), f)
+	if err != nil {
+		s.readerErr(w, err)
 		return
 	}
 	out := []api.DiagCapture{}
@@ -359,7 +381,12 @@ func (s *Server) handleDiagDownload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.store.GetDiagBlob(r.Context(), d.ID)
+	rec, err := s.diagStore()
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	data, err := rec.blob(r.Context(), d)
 	if err != nil {
 		s.diagCacheErr(w, err)
 		return
@@ -441,146 +468,6 @@ func diagKind(d api.DiagCapture, kind string) string {
 	return ""
 }
 
-// DiagPage is one TS page of rows.
-type DiagPage struct {
-	TS   time.Time   `json:"ts"`
-	Rows []parse.Row `json:"rows"`
-}
-
-// DiagSeries is a status or serverStatus time series with the presets that apply. A sample
-// without the value is null.
-type DiagSeries struct {
-	Times   []time.Time           `json:"times"`
-	Names   []string              `json:"names"`
-	Values  map[string][]*float64 `json:"values"`
-	Presets []DiagPreset          `json:"presets"`
-	Counter map[string]bool       `json:"counter"` // series shown as a rate (per second)
-}
-
-// DiagPreset is a preset resolved against the capture's variables.
-type DiagPreset struct {
-	Name    string   `json:"name"`
-	Vars    []string `json:"vars"`
-	Missing []string `json:"missing,omitempty"` // entries no variable of the capture answers
-}
-
-// diagViews are the parsed views: the files they read.
-var diagViews = map[string][]string{
-	"status":       {"mysqladmin"},
-	"processlist":  {"processlist"},
-	"innodb-trx":   {"innodb-trx"},
-	"lock-waits":   {"lock-waits"},
-	"mutex":        {"mutex-status1", "mutex-status2"},
-	"lsof":         {"lsof"},
-	"serverstatus": {"serverstatus"},
-	"currentop":    {"currentop"},
-}
-
-// handleDiagView: GET /v1/diag/captures/{id}/view/{kind} is a file parsed for the screens.
-func (s *Server) handleDiagView(w http.ResponseWriter, r *http.Request) {
-	d, ok := s.diagCapture(w, r, true)
-	if !ok {
-		return
-	}
-	kind := r.PathValue("kind")
-	need, known := diagViews[kind]
-	if !known {
-		names := make([]string, 0, len(diagViews))
-		for k := range diagViews {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-		writeErr(w, http.StatusBadRequest, "kind: one of "+strings.Join(names, ", "))
-		return
-	}
-	var files []*os.File
-	defer func() {
-		for _, f := range files {
-			f.Close()
-		}
-	}()
-	for _, k := range need {
-		name := diagKind(d, k)
-		if name == "" {
-			writeErr(w, http.StatusNotFound, fmt.Sprintf("capture %s has no %s file", d.ID, k))
-			return
-		}
-		f, ok := s.diagFile(w, r, d, name)
-		if !ok {
-			return
-		}
-		files = append(files, f)
-	}
-	out, err := diagParse(kind, files)
-	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func diagParse(kind string, files []*os.File) (any, error) {
-	switch kind {
-	case "status":
-		sr, err := parse.Mysqladmin(files[0])
-		if err != nil {
-			return nil, err
-		}
-		return seriesView(sr, parse.MySQLPresets, func(n string) bool { return !parse.MySQLGauge(n) }), nil
-	case "serverstatus":
-		sr, err := parse.ServerStatusSeries(files[0])
-		if err != nil {
-			return nil, err
-		}
-		return seriesView(sr, parse.MongoPresets, parse.MongoCounter), nil
-	case "processlist", "innodb-trx", "lock-waits":
-		pages, err := parse.SplitPages(files[0])
-		if err != nil {
-			return nil, err
-		}
-		out := make([]DiagPage, 0, len(pages))
-		for _, p := range pages {
-			rows := parse.Vertical(p.Lines)
-			if rows == nil {
-				rows = []parse.Row{}
-			}
-			out = append(out, DiagPage{TS: p.TS, Rows: rows})
-		}
-		return out, nil
-	case "mutex":
-		return parse.MutexDeltas(files[0], files[1])
-	case "lsof":
-		return parse.Lsof(files[0])
-	case "currentop":
-		return parse.CurrentOps(files[0])
-	}
-	return nil, fmt.Errorf("kind %q", kind)
-}
-
-func seriesView(sr *parse.Series, presets []parse.Preset, counter func(string) bool) DiagSeries {
-	has := func(n string) bool { _, ok := sr.Values[n]; return ok }
-	v := DiagSeries{Times: sr.Times, Names: sr.Names, Values: map[string][]*float64{}, Counter: map[string]bool{}}
-	for n, vals := range sr.Values {
-		out := make([]*float64, len(vals))
-		for i := range vals {
-			if !math.IsNaN(vals[i]) && !math.IsInf(vals[i], 0) {
-				out[i] = &vals[i]
-			}
-		}
-		v.Values[n] = out
-	}
-	for _, p := range presets {
-		vars, missing := p.Resolve(has)
-		v.Presets = append(v.Presets, DiagPreset{Name: p.Name, Vars: vars, Missing: missing})
-	}
-	for _, n := range sr.Names {
-		if counter(n) {
-			v.Counter[n] = true
-		}
-	}
-	return v
-}
-
 // handleDeleteDiagCapture: DELETE /v1/diag/captures/{id} removes the bundle (operator; admin
 // in prod). The record stays as deleted.
 func (s *Server) handleDeleteDiagCapture(w http.ResponseWriter, r *http.Request) {
@@ -597,8 +484,12 @@ func (s *Server) handleDeleteDiagCapture(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusForbidden, fmt.Sprintf("%s role required in %s to delete a capture", need, d.Env))
 		return
 	}
-	if err := s.store.DeleteDiagBlob(r.Context(), d.ID, "삭제: "+o.User, s.now()); err != nil {
-		s.storeErr(w, err)
+	rec, err := s.diagStore()
+	if err == nil {
+		err = rec.remove(r.Context(), d)
+	}
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "deleting the capture failed: "+err.Error())
 		return
 	}
 	s.diagDropCache(d.ID)

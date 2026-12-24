@@ -49,7 +49,8 @@ func (p *mongod) Parse(rec Record) ([]Row, bool) {
 	}
 	msg, cut := Clip(l.Msg, MaxLine)
 	rows := []Row{&LogRow{Meta: p.src.meta(ts, rec.Key, TableLogs), Level: level(l.S), Component: l.C,
-		Code: strconv.FormatInt(l.ID, 10), Message: msg, Attrs: attrs, Truncated: cut || rec.Truncated}}
+		Code: strconv.FormatInt(l.ID, 10), Message: msg, Norm: Norm{Fingerprint: MongoMessagePrint(l.Msg, l.Attr)},
+		Attrs: attrs, Truncated: cut || rec.Truncated}}
 	switch l.ID {
 	case mongoSlowQuery:
 		rows = append(rows, p.slow(ts, rec, l.Attr))
@@ -76,7 +77,6 @@ func (p *mongod) slow(ts time.Time, rec Record, a map[string]json.RawMessage) Ro
 			r.Op = op
 		}
 		r.Query, r.Truncated = Clip(string(cmd), MaxStatement)
-		r.Fingerprint, r.FPText = MongoFingerprint(cmd)
 	}
 	r.Truncated = r.Truncated || rec.Truncated
 	return r

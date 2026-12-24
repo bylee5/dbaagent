@@ -94,8 +94,8 @@ func TestWebPermissionTable(t *testing.T) {
 		{"diag delete", "DELETE", "/v1/diag/captures/20261210T090000Z-aaaaaa", "", 0},
 		{"diag policies", "GET", "/v1/diag/policies", "", 0},
 		{"diag policy dev", "GET", "/v1/diag/policies/db-dev?engine=mysql", "", 0},
-		{"diag policy put dev", "PUT", "/v1/diag/policies/db-dev?engine=mysql", `{"enabled":false,"interval_sec":1,"run_time_sec":30,"cooldown_sec":300,"max_per_hour":4,"keep_days":14,"notify":"info","triggers":[]}`, 0},
-		{"diag policy put prod", "PUT", "/v1/diag/policies/db-prod?engine=mysql", `{"enabled":false,"interval_sec":1,"run_time_sec":30,"cooldown_sec":300,"max_per_hour":4,"keep_days":14,"notify":"info","triggers":[]}`, 0},
+		{"diag policy put dev", "PUT", "/v1/diag/policies/db-dev?engine=mysql", `{"enabled":false,"interval_sec":1,"run_time_sec":30,"cooldown_sec":300,"max_per_hour":4,"keep_days":30,"notify":"info","triggers":[]}`, 0},
+		{"diag policy put prod", "PUT", "/v1/diag/policies/db-prod?engine=mysql", `{"enabled":false,"interval_sec":1,"run_time_sec":30,"cooldown_sec":300,"max_per_hour":4,"keep_days":30,"notify":"info","triggers":[]}`, 0},
 		{"diag_capture job dev", "POST", "/v1/jobs", `{"hostname":"db-dev","type":"diag_capture","params":{"engine":"mysql"}}`, http.StatusForbidden}, // the web uses /v1/diag/captures
 		{"audit", "GET", "/v1/audit", "", 0},
 		{"alerts", "GET", "/v1/alerts", "", 0},

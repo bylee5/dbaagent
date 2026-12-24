@@ -103,19 +103,3 @@ func confEvent(c api.ConfCopy) api.LogEvent {
 	return api.LogEvent{TS: c.DetectedAt.UTC(), Env: c.Env, Host: c.Hostname, Kind: api.LogEventConfChange, Ref: c.Key,
 		Action: c.Change, Text: c.Path, Attrs: attrs, Key: c.Key, Pos: LogExportTimePos(c.DetectedAt, c.Key)}
 }
-
-func diagEvent(d api.DiagCapture) api.LogEvent {
-	attrs := map[string]string{"engine": d.Engine}
-	if d.JobID != "" {
-		attrs["job_id"] = d.JobID
-	}
-	for k, v := range d.Values {
-		attrs["value."+k] = strconv.FormatFloat(v, 'g', -1, 64)
-	}
-	text := d.Message
-	if text == "" {
-		text = d.Note
-	}
-	return api.LogEvent{TS: d.StartedAt.UTC(), Env: d.Env, Host: d.Hostname, Kind: api.LogEventDiag, Ref: d.ID, Action: d.Trigger,
-		State: d.Status, Text: text, Attrs: attrs, Key: d.ID, Pos: LogExportTimePos(d.RecordedAt, d.ID)}
-}

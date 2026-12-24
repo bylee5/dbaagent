@@ -160,32 +160,8 @@ func TestMySQLSamples(t *testing.T) {
 			if _, ok := st.Values["MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA"]; ok {
 				t.Error("a line of a multi-line value was read as a variable")
 			}
-			missing := map[string][]string{}
-			for _, p := range MySQLPresets {
-				if _, m := p.Resolve(func(v string) bool { return st.Get(v) != nil }); m != nil {
-					missing[p.Name] = m
-				}
-			}
 			out["mysqladmin"] = map[string]any{"samples": len(st.Times), "variables": len(st.Names),
-				"Threads_running": num(st.Get("Threads_running")), "Questions_delta": num(Delta(st.Get("Questions"))),
-				"preset_vars_missing": missing}
-
-			if files["mutex-status1"] != nil {
-				md, err := MutexDeltas(bytes.NewReader(files["mutex-status1"]), bytes.NewReader(files["mutex-status2"]))
-				if err != nil {
-					t.Fatal(err)
-				}
-				out["mutex"] = md
-			}
-
-			ls, err := Lsof(bytes.NewReader(files["lsof"]))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ls.Total == 0 || ls.Deleted == 0 {
-				t.Errorf("lsof = %+v", ls)
-			}
-			out["lsof"] = ls
+				"Threads_running": num(st.Get("Threads_running"))}
 
 			g, full, err := Grep(bytes.NewReader(files["processlist"]), "DIAG_LAB WAITER", 2, 12)
 			if err != nil || !full {
@@ -251,27 +227,13 @@ func TestMongoDBSample(t *testing.T) {
 	if len(ss.Times) != 10 {
 		t.Fatalf("serverstatus samples = %d", len(ss.Times))
 	}
-	missing := map[string][]string{}
-	graphs := map[string]map[string][]any{}
-	for _, p := range MongoPresets {
-		graphs[p.Name] = map[string][]any{}
-		vars, m := p.Resolve(func(v string) bool { return ss.Get(v) != nil })
-		if m != nil {
-			missing[p.Name] = m
+	for _, v := range []string{"connections.current", "opcounters.insert", "wiredTiger.cache.bytes currently in the cache"} {
+		if ss.Get(v) == nil {
+			t.Errorf("9.0 serverStatus lacks %s", v)
 		}
-		for _, v := range vars {
-			vals := ss.Get(v)
-			if MongoCounter(v) {
-				vals = Delta(vals)
-			}
-			graphs[p.Name][v] = num(vals)
-		}
-	}
-	if len(missing["Connections"]) > 0 || len(missing["WiredTiger_cache"]) > 0 {
-		t.Errorf("9.0 serverStatus lacks %v", missing)
 	}
 	out["serverstatus"] = map[string]any{"samples": len(ss.Times), "first_ts": ts(ss.Times[0]), "paths_over_1000": len(ss.Names) > 1000,
-		"graphs": graphs, "preset_paths_missing": missing}
+		"connections.current": num(ss.Get("connections.current"))}
 
 	for _, k := range []string{"top", "rs-status", "hostinfo", "buildinfo", "cmdline"} {
 		p, err := EJSONPages(bytes.NewReader(files[k]))

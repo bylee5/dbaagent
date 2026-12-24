@@ -13,3 +13,14 @@ CREATE OR REPLACE VIEW dba_logs_all.change_events AS
     SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev)$'), '^change_events$');
 CREATE OR REPLACE VIEW dba_logs_all.events AS
     SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev|global)$'), '^events$');
+-- diagnostic captures (docs/diag.md 6.2, schema version 3)
+CREATE OR REPLACE VIEW dba_logs_all.diag_captures AS
+    SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev)$'), '^diag_captures$');
+CREATE OR REPLACE VIEW dba_logs_all.diag_bundles AS
+    SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev)$'), '^diag_bundles$');
+CREATE OR REPLACE VIEW dba_logs_all.diag_sessions AS
+    SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev)$'), '^diag_sessions$');
+CREATE OR REPLACE VIEW dba_logs_all.diag_status AS
+    SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev)$'), '^diag_status$');
+CREATE OR REPLACE VIEW dba_logs_all.diag_os AS
+    SELECT * FROM merge(REGEXP('^dba_logs_(prod|stg|dev)$'), '^diag_os$');

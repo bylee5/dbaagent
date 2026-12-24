@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -9,30 +10,34 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 )
 
-func TestChangeGraph(t *testing.T) {
-	t0 := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
-	rows := []api.LogChangeRow{
-		{TS: t0, DB: "shop", Object: "orders", Rows: 10},
-		{TS: t0.Add(time.Minute), DB: "shop", Object: "orders", Rows: 30},
-		{TS: t0.Add(5 * time.Minute), DB: "shop", Object: "orders", Rows: 5},
-		{TS: t0.Add(2 * time.Minute), DB: "shop", Object: "items", Rows: 1},
-		{TS: t0.Add(2 * time.Minute), Object: "(others)", Rows: 2},
-	}
-	svg, legend := changeGraph(rows)
-	s := string(svg)
-	if !strings.Contains(s, `<polyline fill="none" class="ln0"`) || !strings.Contains(s, `<circle`) || !strings.Contains(s, ">30<") ||
+func TestBarsAndStates(t *testing.T) {
+	s := string(barsSVG([]uint64{0, 5, 10}, 10, "rows <x>"))
+	if !strings.Contains(s, `<rect x="4" y="9.0" width="3" height="9.0">`) || !strings.Contains(s, `aria-label="rows &lt;x&gt;"`) ||
 		strings.Contains(s, "style=") {
 		t.Fatalf("svg %s", s)
 	}
-	if len(legend) != 3 || legend[0].Name != "shop.orders" || legend[0].Rows != 45 || legend[2].Name != "(others)" || legend[2].Class != "ln7" {
-		t.Fatalf("legend %+v", legend)
+	if barsSVG(nil, 0, "") != "" {
+		t.Fatal("empty bars")
 	}
-	// a gap of minutes without writes drops to zero between the points
-	if !strings.Contains(s, "390.4,196.0 724.8,196.0") {
-		t.Fatalf("points %s", s)
+	for _, c := range []struct {
+		st   api.LogStatus
+		want string
+	}{
+		{api.LogStatus{State: api.LogStateOK, LagSec: 10}, "ok"},
+		{api.LogStatus{State: api.LogStateOK, LagSec: 3600}, "lag"},
+		{api.LogStatus{State: api.LogStateFailing}, "error"},
+		{api.LogStatus{State: api.LogStateStopped}, "error"},
+		{api.LogStatus{State: api.LogStateWaiting}, "waiting"},
+	} {
+		if got, _ := logStateOf(c.st); got != c.want {
+			t.Errorf("%+v: %s, want %s", c.st, got, c.want)
+		}
 	}
-	if g, l := changeGraph(nil); g != "" || l != nil {
-		t.Fatal("empty graph")
+	for src, table := range map[string]string{"mysql_slow": "slow", "mysql_general": "queries", "mysql_audit": "queries",
+		"mysql_binlog": "changes", "mongod_oplog": "changes", "mysql_error": "logs", "journal:system": "logs"} {
+		if q := logSearchQuery(src, url.Values{}); q != "table="+table {
+			t.Errorf("%s: %s", src, q)
+		}
 	}
 }
 

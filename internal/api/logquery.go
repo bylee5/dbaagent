@@ -28,12 +28,12 @@ const (
 	LogEventAudit      = "audit"
 	LogEventConfChange = "conf_change"
 	LogEventAlert      = "alert"
-	LogEventDiag       = "diag"
+	LogEventDiag       = "diag" // old rows only: exported until D6, diag_captures is in ClickHouse itself
 	LogEventController = "controller_log"
 )
 
 // LogExportKinds are the kinds read from the metadata database, in export order.
-var LogExportKinds = []string{LogEventJob, LogEventAudit, LogEventConfChange, LogEventAlert, LogEventDiag}
+var LogExportKinds = []string{LogEventJob, LogEventAudit, LogEventConfChange, LogEventAlert}
 
 // LogAuthException leaves known repeated login failures out of the surge alert (11.4).
 type LogAuthException struct {
@@ -70,49 +70,55 @@ func (e LogAuthException) Matches(env Env, host, user, client string, now time.T
 // LogQueryLimit is the page size of the search API (9).
 const LogQueryLimit = 100
 
-// LogSearchRow is one row of GET /v1/logs/search.
+// LogQueryMaxDays bounds the period of one search (9).
+const LogQueryMaxDays = 7
+
+// LogNorm is the fingerprint and digest of a row (docs/log-collection.md 6.4). Digest is the
+// pt-query-digest query ID without "0x" (32 upper-case hex); both are "" on rows written before
+// C1 (NormVer 0). The fingerprint of a prod statement is hidden like its body (9).
+type LogNorm struct {
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Digest      string `json:"digest,omitempty"`
+	NormVer     uint8  `json:"norm_ver,omitempty"`
+}
+
+// LogSearchRow is one row of GET /v1/logs/search (the logs table).
 type LogSearchRow struct {
-	TS        time.Time         `json:"ts"`
-	Env       Env               `json:"env"`
-	Host      string            `json:"host"`
-	Source    string            `json:"source"`
-	Level     string            `json:"level"`
-	Component string            `json:"component,omitempty"`
-	Code      string            `json:"code,omitempty"`
-	Message   string            `json:"message"`
-	Attrs     map[string]string `json:"attrs,omitempty"`
+	TS        time.Time `json:"ts"`
+	Env       Env       `json:"env"`
+	Host      string    `json:"host"`
+	Source    string    `json:"source"`
+	Level     string    `json:"level"`
+	Component string    `json:"component,omitempty"`
+	Code      string    `json:"code,omitempty"`
+	Message   string    `json:"message"`
+	LogNorm
+	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
-// LogSlowGroup is one fingerprint of GET /v1/logs/slow.
-type LogSlowGroup struct {
-	Fingerprint string    `json:"fingerprint"` // decimal UInt64
-	Text        string    `json:"text"`        // fp_text; "" when hidden (9)
-	Count       uint64    `json:"count"`
-	TotalMS     float64   `json:"total_ms"`
-	P95MS       float64   `json:"p95_ms"`
-	First       time.Time `json:"first"`
-	Last        time.Time `json:"last"`
-	Host        string    `json:"host"`
-	DB          string    `json:"db,omitempty"`
-}
-
-// LogSlowRow is one slow query of GET /v1/logs/slow?fingerprint=.
+// LogSlowRow is one row of GET /v1/logs/slow.
 type LogSlowRow struct {
 	TS           time.Time `json:"ts"`
+	Env          Env       `json:"env"`
 	Host         string    `json:"host"`
+	Source       string    `json:"source"`
 	User         string    `json:"user,omitempty"`
 	Client       string    `json:"client,omitempty"`
 	DB           string    `json:"db,omitempty"`
+	NS           string    `json:"ns,omitempty"`
+	Op           string    `json:"op,omitempty"`
 	DurationMS   float64   `json:"duration_ms"`
 	LockMS       float64   `json:"lock_ms"`
 	RowsSent     uint64    `json:"rows_sent"`
 	RowsExamined uint64    `json:"rows_examined"`
 	Query        string    `json:"query,omitempty"` // "" when hidden (9)
+	LogNorm
 }
 
 // LogQueryRow is one row of GET /v1/logs/queries.
 type LogQueryRow struct {
 	TS      time.Time `json:"ts"`
+	Env     Env       `json:"env"`
 	Host    string    `json:"host"`
 	Source  string    `json:"source"`
 	Kind    string    `json:"kind"`
@@ -124,20 +130,13 @@ type LogQueryRow struct {
 	Object  string    `json:"object,omitempty"`
 	Retcode int32     `json:"retcode"`
 	Query   string    `json:"query,omitempty"` // "" when hidden (9)
-}
-
-// LogQueryGroup is one group of GET /v1/logs/queries?group=client|user.
-type LogQueryGroup struct {
-	Key   string    `json:"key"`
-	Count uint64    `json:"count"`
-	Hosts uint64    `json:"hosts"`
-	Users uint64    `json:"users"`
-	Last  time.Time `json:"last"`
+	LogNorm
 }
 
 // LogChangeRow is one row of GET /v1/logs/changes.
 type LogChangeRow struct {
 	TS        time.Time `json:"ts"`
+	Env       Env       `json:"env"`
 	Host      string    `json:"host"`
 	Source    string    `json:"source"`
 	Kind      string    `json:"kind"`
@@ -152,17 +151,52 @@ type LogChangeRow struct {
 	ConnID    uint64    `json:"conn_id,omitempty"`
 	Session   string    `json:"session,omitempty"`
 	Statement string    `json:"statement,omitempty"` // "" when hidden (9)
+	LogNorm
 }
 
-// LogQueryResult is what the search API returns. Hidden says the prod statement bodies were
-// left out: the caller is not an operator of prod (9).
+// LogQueryResult is what the search API returns: the rows of one table, newest first. Hidden
+// says prod statement bodies were left out (the caller is not an operator of prod) or, with a
+// search word on bodies, prod was not searched. SQL is the same search written for the
+// ClickHouse client, to copy (never run by the controller for the caller).
 type LogQueryResult struct {
-	Logs    []LogSearchRow  `json:"logs,omitempty"`
-	Slow    []LogSlowGroup  `json:"slow,omitempty"`
-	SlowRow []LogSlowRow    `json:"slow_rows,omitempty"`
-	Queries []LogQueryRow   `json:"queries,omitempty"`
-	Groups  []LogQueryGroup `json:"groups,omitempty"`
-	Changes []LogChangeRow  `json:"changes,omitempty"`
-	Hidden  bool            `json:"hidden,omitempty"`
-	More    bool            `json:"more,omitempty"`
+	Logs    []LogSearchRow `json:"logs,omitempty"`
+	Slow    []LogSlowRow   `json:"slow,omitempty"`
+	Queries []LogQueryRow  `json:"queries,omitempty"`
+	Changes []LogChangeRow `json:"changes,omitempty"`
+	Hidden  bool           `json:"hidden,omitempty"`
+	More    bool           `json:"more,omitempty"`
+	SQL     string         `json:"sql,omitempty"`
+}
+
+// LogVolume is one server and source of GET /v1/logs/volume: rows by hour over the last 24
+// hours (oldest first, 24 numbers) and today's (KST) rows and body bytes, from ClickHouse.
+type LogVolume struct {
+	Env       Env      `json:"env"`
+	Host      string   `json:"host"`
+	Source    string   `json:"source"`
+	Hourly    []uint64 `json:"hourly"`
+	LastHour  uint64   `json:"last_hour"`
+	TodayRows uint64   `json:"today_rows"`
+	TodayByte uint64   `json:"today_bytes"`
+}
+
+// LogStorageTable is one table of GET /v1/logs/storage (system.parts and system.tables).
+type LogStorageTable struct {
+	Database     string     `json:"database"`
+	Table        string     `json:"table"`
+	Env          Env        `json:"env,omitempty"`
+	Rows         uint64     `json:"rows"`
+	Bytes        uint64     `json:"bytes"`              // on disk, compressed
+	Uncompressed uint64     `json:"uncompressed_bytes"` // data before compression
+	Parts        uint64     `json:"parts"`
+	Oldest       *time.Time `json:"oldest,omitempty"`
+	TTL          string     `json:"ttl,omitempty"`
+	Daily        []LogDaily `json:"daily,omitempty"` // the last 30 days by partition
+}
+
+// LogDaily is the rows of one day's partition.
+type LogDaily struct {
+	Day   string `json:"day"` // YYYY-MM-DD (or YYYY-MM for monthly tables)
+	Rows  uint64 `json:"rows"`
+	Bytes uint64 `json:"bytes"`
 }

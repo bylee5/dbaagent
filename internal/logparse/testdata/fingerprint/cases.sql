@@ -1,0 +1,36 @@
+SELECT name, password FROM user WHERE id='12823';
+select name,   password from user where id=5;
+select a from t where id = 7;
+SELECT * FROM `products` ORDER BY name ASC, shape ASC;
+SELECT * FROM products ORDER BY name, shape;
+select /* app:42 */ 1;
+select 1 -- trailing comment
+from dual;
+select * from t where id in (1, 2, 3) and x in ('a','b');
+insert into t values (1,'a'),(2,'b'),(3,'c');
+INSERT INTO t (a,b) VALUES (1, 'x');
+REPLACE INTO t VALUES (1), (2);
+select * from db1.users_2009 where catch22 = 7;
+use shop;
+select a from t where x=1 union select a from t where x=2;
+select a from t where x=1 union all select a from t where x=2 union all select a from t where x=3;
+SELECT /*!40001 SQL_NO_CACHE */ * FROM `orders`;
+REPLACE /*foo.bar:3/3*/ INTO checksum.checksum (db, tbl) VALUES ('a', 'b');
+CALL sp_refresh(1, 'x');
+select * from t where flag is null and ok = true and bad = FALSE;
+select 0x1F, 1.5e10, -3, +4 from t;
+select * from t limit 10;
+select * from t limit 10, 20;
+select * from t limit 10 offset 20;
+SELECT  Name
+ FROM   User   WHERE  Id  =  0xDEADBEEF;
+update accounts set balance = balance - 100 where id = 5;
+delete from sessions where expires < '2026-12-24 10:00:00';
+select * from t where s = 'it\'s' and d = "say \"hi\"";
+select md5_col from t where h = 'fbc5e685a5d3d45aa1d0347fdb7c4d35';
+select * from t1 join t2 on t1.id = t2.t1_id where t2.v between 1 and 10 order by t1.id desc, t2.v asc;
+SELECT COUNT(*) FROM orders WHERE created_at >= NOW() - INTERVAL 1 DAY;
+select sleep(2);
+show /*!50002 GLOBAL */ status;
+select a, b from t where (a, b) in ((1, 2), (3, 4));
+insert into t (a) values (1) on duplicate key update a = a + 1;

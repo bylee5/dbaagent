@@ -199,7 +199,6 @@ func (p *postgres) Parse(rec Record) ([]Row, bool) {
 			q := strings.TrimSpace(d[2])
 			r.Query, r.Truncated = Clip(q, MaxStatement)
 			r.Op = firstWord(q)
-			r.Fingerprint, r.FPText = PGFingerprint(q)
 			return []Row{r}, true
 		}
 		if s := rePGStmt.FindStringSubmatch(body); s != nil {
@@ -207,7 +206,6 @@ func (p *postgres) Parse(rec Record) ([]Row, bool) {
 			r := &QueryRow{Meta: p.src.meta(ts, rec.Key, TableQuery), Kind: KindGeneral, User: user, Client: client, DB: db,
 				ConnID: pid, Op: firstWord(q)}
 			r.Query, r.Truncated = Clip(q, MaxStatement)
-			r.Fingerprint, _ = PGFingerprint(q)
 			return []Row{r}, true
 		}
 		if a := rePGAudit.FindStringSubmatch(body); a != nil {
@@ -239,13 +237,6 @@ func (p *postgres) Parse(rec Record) ([]Row, bool) {
 	}
 	q.Query, _ = Clip(body, MaxLine)
 	return append(rows, q), true
-}
-
-// PGFingerprint is the MySQL fingerprint with $n placeholders and '…'::type casts folded (6.4).
-func PGFingerprint(q string) (uint64, string) {
-	q = rePGCast.ReplaceAllString(q, "$1")
-	q = rePGParam.ReplaceAllString(q, "?")
-	return Fingerprint(q)
 }
 
 var (
@@ -355,23 +346,8 @@ func (p *mssqlAudit) Parse(rec Record) ([]Row, bool) {
 		}
 	}
 	r.Query, r.Truncated = Clip(a.Statement, MaxStatement)
-	if r.Query != "" && op != OpFailedConnect {
-		r.Fingerprint, _ = MSSQLFingerprint(r.Query)
-	}
 	return []Row{r}, true
 }
-
-// MSSQLFingerprint is the MySQL fingerprint with N'…' strings and @variables folded (6.4).
-func MSSQLFingerprint(q string) (uint64, string) {
-	q = reMSSQLN.ReplaceAllString(q, "$1'")
-	q = reMSSQLVar.ReplaceAllString(q, "?")
-	return Fingerprint(q)
-}
-
-var (
-	reMSSQLN   = regexp.MustCompile(`(^|[^\w])N'`)
-	reMSSQLVar = regexp.MustCompile(`@@?\w+`)
-)
 
 // ---------- syslog (/var/log/messages) ----------
 

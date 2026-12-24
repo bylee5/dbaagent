@@ -29,6 +29,9 @@ func parseText(t *testing.T, text string, src Source) (rows []Row, failed int) {
 			failed++
 			t.Logf("parse failed at %d: %.120q", x.Offset, x.Text)
 		}
+		for _, r := range rs {
+			Normalize(r)
+		}
 		rows = append(rows, rs...)
 	}
 	var off int64
@@ -65,7 +68,7 @@ func TestPostgreSQL(t *testing.T) {
 	}
 	s := tb[TableSlow][1].(*SlowRow)
 	if s.DurationMS != 1500.001 || s.User != "app" || s.DB != "appdb" || s.Client != "10.3.0.7" || s.Op != "update" ||
-		!strings.Contains(s.Query, "WHERE id = $2") || s.FPText != "update accounts set balance = balance - ? where id = ?" {
+		!strings.Contains(s.Query, "WHERE id = $2") || s.Fingerprint != "update accounts set balance = balance ? ? where id = ?" {
 		t.Errorf("slow = %+v", s)
 	}
 	var failedConn, connect bool

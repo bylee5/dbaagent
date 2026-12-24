@@ -32,6 +32,7 @@ func (b *Batch) Add(r Row) error {
 	if r.Table() != b.Table {
 		return fmt.Errorf("logparse: %s row in a %s batch", r.Table(), b.Table)
 	}
+	Normalize(r)
 	j, err := json.Marshal(r)
 	if err != nil {
 		return err

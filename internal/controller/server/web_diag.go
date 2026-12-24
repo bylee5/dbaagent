@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -223,6 +222,8 @@ func describeTrigger(t api.DiagTrigger) string {
 }
 
 // ---------- detail (/diag/{id}) ----------
+// v2.0 (docs/diag.md 9.3): the capture's record, its files as they are and a search over them.
+// Graphs, summaries and verdicts are the analysis system's.
 
 type diagTab struct {
 	Key, Label string
@@ -233,39 +234,6 @@ type diagFileRow struct {
 	api.DiagFile
 	Kind string
 	On   bool
-}
-
-type diagChart struct {
-	Title   string
-	Lines   []diagLine
-	Missing []string
-	YMax    string
-	From    string
-	To      string
-	Rate    bool
-}
-
-type diagLine struct {
-	Name   string
-	Points string
-	Class  string
-	Last   string
-	Peak   string
-}
-
-type diagTable struct {
-	Cols []string
-	Rows [][]diagCell
-}
-
-type diagCell struct {
-	Text  string
-	Title string // the whole value when Text is cut
-	Num   bool
-}
-
-type diagQuery struct {
-	Who, Time, Text, Title string
 }
 
 type diagStat struct {
@@ -282,43 +250,23 @@ type diagView struct {
 	Prev, Next  string
 	Base        string // /diag/{id}
 	Errors      []string
-	Notes       []string   // what the capture lacks: not an error
+	Notes       []string
 	Values      []diagStat // trigger values
-	Stats       []diagStat // first and last of key series
-	Slow        []diagQuery
-	Charts      []diagChart
-	Presets     []string
-	Preset      string
-	Table       *diagTable
 	Pages       []int
 	Page        int
 	PagePrev    int
 	PageNext    int
-	PageTS      string
-	ShowAll     bool // processlist Sleep / currentOp background
-	Hidden      int  // rows hidden by !ShowAll
 	Files       []diagFileRow
 	File        string
 	Text        string
 	TextCut     bool
-	Mutex       []parse.MutexDelta
-	Lsof        *parse.LsofSummary
 	Q           string
 	Ctx         int
 	Results     []api.DiagSearchFile
 	Searched    bool
-	OSKinds     []string
-	OSKind      string
 }
 
-var diagTabsMySQL = []diagTab{{"summary", "요약", false}, {"processlist", "processlist", false}, {"status", "status 그래프", false},
-	{"innodb", "InnoDB", false}, {"lock", "lock 대기", false}, {"mutex", "mutex", false}, {"os", "OS", false}, {"files", "파일", false}, {"search", "검색", false}}
-
-var diagTabsMongo = []diagTab{{"summary", "요약", false}, {"currentop", "currentOp", false}, {"serverstatus", "serverStatus 그래프", false},
-	{"top", "top", false}, {"os", "OS", false}, {"files", "파일", false}, {"search", "검색", false}}
-
-// diagOSKinds are the server files of the OS tab, in the order shown.
-var diagOSKinds = []string{"loadavg", "meminfo", "top", "vmstat", "df", "ps", "diskstats", "procstat", "procvmstat", "netdev", "netsnmp", "interrupts", "lsof", "pmap", "output"}
+var diagTabs = []diagTab{{"files", "파일", false}, {"search", "검색", false}}
 
 const diagTextMax = 2 << 20 // a file shown in a page is cut here
 
@@ -333,7 +281,7 @@ func (s *Server) handleDiagCapturePage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	v := diagView{D: d, TriggerText: triggerText(d), Tab: q.Get("tab"), Detail: canDiagDetail(o, d.Env) && d.Status == api.DiagOK,
 		Base: "/diag/" + url.PathEscape(d.ID)}
-	v.CanDelete = d.Status == api.DiagOK && (o.can(d.Env, api.RoleOperator) && d.Env != api.EnvProd || o.can(d.Env, api.RoleAdmin))
+	v.CanDelete = o.can(d.Env, api.RoleOperator) && d.Env != api.EnvProd || o.can(d.Env, api.RoleAdmin)
 	for _, k := range sortedKeysF(d.Values) {
 		v.Values = append(v.Values, diagStat{Name: k, Last: fmtNum(d.Values[k])})
 	}
@@ -356,18 +304,10 @@ func (s *Server) handleDiagCapturePage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	tabs := diagTabsMySQL
-	if d.Engine == api.EngineMongoDB {
-		tabs = diagTabsMongo
+	if v.Tab != "search" {
+		v.Tab = "files"
 	}
-	known := false
-	for _, t := range tabs {
-		known = known || t.Key == v.Tab
-	}
-	if !known || !v.Detail {
-		v.Tab = "summary"
-	}
-	for _, t := range tabs {
+	for _, t := range diagTabs {
 		t.On = t.Key == v.Tab
 		v.Tabs = append(v.Tabs, t)
 	}
@@ -386,29 +326,16 @@ func sortedKeysF(m map[string]float64) []string {
 	return out
 }
 
-func (v *diagView) fileOf(kind string) string {
-	for _, f := range v.Files {
-		if f.Kind == kind {
-			return f.Name
-		}
-	}
-	return ""
-}
-
 func (v *diagView) err(err error) {
 	if err != nil {
 		v.Errors = append(v.Errors, err.Error())
 	}
 }
 
-func (s *Server) diagView(r *http.Request, v *diagView, kind string, out any) error {
-	return s.apiGet(r, v.Base0()+"/view/"+kind, out)
-}
-
 // Base0 is the capture's operator API path.
 func (v *diagView) Base0() string { return "/v1/diag/captures/" + url.PathEscape(v.D.ID) }
 
-// page picks the ?page= of n pages (1 the first; default the last).
+// page picks the ?page= of n pages (1 the first; default def).
 func (v *diagView) page(r *http.Request, n int, def int) int {
 	p, err := strconv.Atoi(r.URL.Query().Get("page"))
 	if err != nil || p < 1 || p > n {
@@ -430,115 +357,14 @@ func (v *diagView) page(r *http.Request, n int, def int) int {
 
 func (s *Server) diagTabData(r *http.Request, v *diagView) {
 	q := r.URL.Query()
-	v.ShowAll = q.Get("all") == "1"
 	switch v.Tab {
-	case "summary":
-		s.diagSummary(r, v)
-	case "processlist", "lock":
-		kind := map[string]string{"processlist": "processlist", "lock": "lock-waits"}[v.Tab]
-		if v.Tab == "lock" && q.Get("view") == "trx" {
-			kind = "innodb-trx"
-		}
-		if v.fileOf(kind) == "" {
-			v.Notes = append(v.Notes, "이 수집에는 "+kind+" 파일이 없습니다.")
-			return
-		}
-		var pages []DiagPage
-		if err := s.diagView(r, v, kind, &pages); err != nil {
-			v.err(err)
-			return
-		}
-		if len(pages) == 0 {
-			return
-		}
-		p := v.page(r, len(pages), 1)
-		pg := pages[p-1]
-		v.PageTS = kstSec(pg.TS)
-		v.Table = rowsTable(pg.Rows, func(row parse.Row) bool {
-			return v.Tab == "processlist" && !v.ShowAll && (row.Get("Command") == "Sleep" || row.Get("Command") == "Daemon" && row.Get("User") == "event_scheduler")
-		}, &v.Hidden)
-	case "status", "serverstatus":
-		var sr DiagSeries
-		if err := s.diagView(r, v, v.Tab, &sr); err != nil {
-			v.err(err)
-			return
-		}
-		v.Preset = q.Get("preset")
-		for _, p := range sr.Presets {
-			v.Presets = append(v.Presets, p.Name)
-		}
-		for _, p := range sr.Presets {
-			if v.Preset != "" && p.Name != v.Preset {
-				continue
-			}
-			v.Charts = append(v.Charts, seriesChart(p, sr))
-		}
-	case "currentop":
-		var pages []parse.OpPage
-		if err := s.diagView(r, v, "currentop", &pages); err != nil {
-			v.err(err)
-			return
-		}
-		if len(pages) == 0 {
-			return
-		}
-		p := v.page(r, len(pages), 1)
-		pg := pages[p-1]
-		v.PageTS = kstSec(pg.TS)
-		v.Table = &diagTable{Cols: []string{"opid", "client", "user", "op", "ns", "secs", "plan", "lock 대기", "yields", "command"}}
-		for _, op := range pg.Ops {
-			if op.Background && !v.ShowAll {
-				v.Hidden++
-				continue
-			}
-			v.Table.Rows = append(v.Table.Rows, []diagCell{{Text: op.Opid, Num: true}, cell(op.Client), cell(op.User), cell(op.Op), cell(op.NS),
-				{Text: strconv.FormatFloat(op.Secs, 'f', 3, 64), Num: true}, cell(op.PlanSummary), cell(yesNoKo(op.WaitingForLock)),
-				{Text: strconv.FormatInt(op.NumYields, 10), Num: true}, cutCell(op.Command, 300)})
-		}
-	case "innodb":
-		n := "1"
-		if q.Get("which") == "2" {
-			n = "2"
-		}
-		v.File = v.fileOf("innodbstatus" + n)
-		s.diagText(r, v, 0)
-	case "mutex":
-		if v.fileOf("mutex-status1") == "" || v.fileOf("mutex-status2") == "" {
-			v.Notes = append(v.Notes, "이 수집에는 mutex 파일(시작·끝)이 없습니다.")
-			return
-		}
-		v.err(s.diagView(r, v, "mutex", &v.Mutex))
-	case "top":
-		// "top" in the samples of docs/diag.md 2, taken before the OS collector wrote its own "top"
-		if v.File = v.fileOf("mongotop"); v.File == "" {
-			v.File = v.fileOf("top")
-		}
-		s.diagText(r, v, -1)
-	case "os":
-		for _, k := range diagOSKinds {
-			if v.fileOf(k) != "" {
-				v.OSKinds = append(v.OSKinds, k)
-			}
-		}
-		kind := q.Get("kind")
-		if v.fileOf(kind) == "" && len(v.OSKinds) > 0 {
-			kind = v.OSKinds[0]
-		}
-		v.OSKind, v.File = kind, v.fileOf(kind)
-		if kind == "lsof" {
-			var l parse.LsofSummary
-			if err := s.diagView(r, v, "lsof", &l); err == nil {
-				v.Lsof = &l
-			}
-		}
-		s.diagText(r, v, -1)
 	case "files":
 		v.File = q.Get("file")
 		for i := range v.Files {
 			v.Files[i].On = v.Files[i].Name == v.File
 		}
 		if v.File != "" {
-			s.diagText(r, v, -1)
+			s.diagText(r, v)
 		}
 	case "search":
 		v.Q, v.File = strings.TrimSpace(q.Get("q")), q.Get("file")
@@ -557,283 +383,31 @@ func (s *Server) diagTabData(r *http.Request, v *diagView) {
 	}
 }
 
-// diagText loads v.File: a TS page of it (page -1: the page asked for, else the first one;
-// a file without TS pages is shown whole), cut at diagTextMax.
-func (s *Server) diagText(r *http.Request, v *diagView, page int) {
-	if v.File == "" {
-		v.Notes = append(v.Notes, "이 수집에는 그 파일이 없습니다.")
-		return
-	}
+// diagText loads v.File: the TS page asked for (a file of several pages), else the whole file,
+// cut at diagTextMax.
+func (s *Server) diagText(r *http.Request, v *diagView) {
 	path := v.Base0() + "/files/" + url.PathEscape(v.File)
-	if page != 0 {
-		// the number of pages comes with the first one
-		p, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if p < 1 {
-			p = 1
-		}
-		b, h, err := s.apiRaw(r, path+"?page="+strconv.Itoa(p), diagTextMax)
-		if err == nil {
-			n, _ := strconv.Atoi(h.Get("X-Pages"))
-			if n > 1 {
-				v.page(r, n, 1)
-			}
-			if n == 1 { // one page: the whole file reads better, TS line included
-				b, _, err = s.apiRaw(r, path, diagTextMax)
-			}
+	p, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if p < 1 {
+		p = 1
+	}
+	b, h, err := s.apiRaw(r, path+"?page="+strconv.Itoa(p), diagTextMax)
+	if err == nil {
+		if n, _ := strconv.Atoi(h.Get("X-Pages")); n > 1 {
+			v.page(r, n, 1)
 			v.Text, v.TextCut = string(b), len(b) >= diagTextMax
 			return
 		}
-		if e, ok := err.(*apiError); !ok || e.Status != http.StatusNotFound {
-			v.err(err)
-			return
-		}
+	} else if e, ok := err.(*apiError); !ok || e.Status != http.StatusNotFound {
+		v.err(err)
+		return
 	}
-	b, _, err := s.apiRaw(r, path, diagTextMax)
+	b, _, err = s.apiRaw(r, path, diagTextMax)
 	if err != nil {
 		v.err(err)
 		return
 	}
 	v.Text, v.TextCut = string(b), len(b) >= diagTextMax
-}
-
-func cell(s string) diagCell { return diagCell{Text: s} }
-
-func cutCell(s string, n int) diagCell {
-	if len([]rune(s)) <= n {
-		return diagCell{Text: s}
-	}
-	return diagCell{Text: string([]rune(s)[:n]) + "…", Title: truncRunes(s, 4000)}
-}
-
-func yesNoKo(b bool) string {
-	if b {
-		return "예"
-	}
-	return ""
-}
-
-// rowsTable makes a table of vertical rows; hide drops rows and counts them in hidden.
-func rowsTable(rows []parse.Row, hide func(parse.Row) bool, hidden *int) *diagTable {
-	t := &diagTable{}
-	idx := map[string]int{}
-	for _, row := range rows {
-		for _, f := range row {
-			if _, ok := idx[f.Name]; !ok {
-				idx[f.Name] = len(t.Cols)
-				t.Cols = append(t.Cols, f.Name)
-			}
-		}
-	}
-	for _, row := range rows {
-		if hide != nil && hide(row) {
-			*hidden++
-			continue
-		}
-		cells := make([]diagCell, len(t.Cols))
-		for _, f := range row {
-			c := cutCell(f.Value, 300)
-			if _, err := strconv.ParseFloat(f.Value, 64); err == nil {
-				c.Num = true
-			}
-			cells[idx[f.Name]] = c
-		}
-		t.Rows = append(t.Rows, cells)
-	}
-	return t
-}
-
-// diagSummary fills the 요약 tab: key series first and last, and the longest queries.
-func (s *Server) diagSummary(r *http.Request, v *diagView) {
-	if v.D.Engine == api.EngineMySQL {
-		if v.fileOf("mysqladmin") != "" {
-			var sr DiagSeries
-			if err := s.diagView(r, v, "status", &sr); err == nil {
-				for _, n := range []string{"Threads_running", "Threads_connected", "Innodb_row_lock_current_waits", "Questions", "Innodb_buffer_pool_wait_free"} {
-					if st, ok := firstLast(sr, n); ok {
-						v.Stats = append(v.Stats, st)
-					}
-				}
-			}
-		}
-		if v.fileOf("processlist") != "" {
-			var pages []DiagPage
-			if err := s.diagView(r, v, "processlist", &pages); err == nil {
-				best := map[string]diagQuery{}
-				secs := map[string]float64{}
-				for _, p := range pages {
-					for _, row := range p.Rows {
-						if row.Get("Command") == "Sleep" || row.Get("Info") == "" || strings.EqualFold(row.Get("Info"), "SHOW FULL PROCESSLIST") {
-							continue
-						}
-						t, _ := strconv.ParseFloat(row.Get("Time"), 64)
-						id := row.Get("Id")
-						if t >= secs[id] {
-							secs[id] = t
-							c := cutCell(row.Get("Info"), 200)
-							best[id] = diagQuery{Who: row.Get("User") + "@" + row.Get("db"), Time: fmtNum(t) + "초", Text: c.Text, Title: c.Title}
-						}
-					}
-				}
-				v.Slow = topQueries(best, secs)
-			}
-		}
-		return
-	}
-	if v.fileOf("serverstatus") != "" {
-		var sr DiagSeries
-		if err := s.diagView(r, v, "serverstatus", &sr); err == nil {
-			for _, n := range []string{"connections.current", "connections.active", "globalLock.currentQueue.total", "wiredTiger.cache.bytes currently in the cache", "opcounters.query"} {
-				if st, ok := firstLast(sr, n); ok {
-					v.Stats = append(v.Stats, st)
-				}
-			}
-		}
-	}
-	if v.fileOf("currentop") != "" {
-		var pages []parse.OpPage
-		if err := s.diagView(r, v, "currentop", &pages); err == nil {
-			best := map[string]diagQuery{}
-			secs := map[string]float64{}
-			for _, p := range pages {
-				for _, op := range p.Ops {
-					if op.Background || op.Opid == "" {
-						continue
-					}
-					if op.Secs >= secs[op.Opid] {
-						secs[op.Opid] = op.Secs
-						c := cutCell(op.Command, 200)
-						best[op.Opid] = diagQuery{Who: op.User + " " + op.Client, Time: strconv.FormatFloat(op.Secs, 'f', 2, 64) + "초", Text: op.NS + " " + c.Text, Title: c.Title}
-					}
-				}
-			}
-			v.Slow = topQueries(best, secs)
-		}
-	}
-}
-
-func topQueries(best map[string]diagQuery, secs map[string]float64) []diagQuery {
-	ids := make([]string, 0, len(best))
-	for id := range best {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		if secs[ids[i]] != secs[ids[j]] {
-			return secs[ids[i]] > secs[ids[j]]
-		}
-		return ids[i] < ids[j]
-	})
-	var out []diagQuery
-	for _, id := range ids {
-		if len(out) == 5 {
-			break
-		}
-		out = append(out, best[id])
-	}
-	return out
-}
-
-func firstLast(sr DiagSeries, name string) (diagStat, bool) {
-	vals := sr.Values[name]
-	var first, last *float64
-	for _, x := range vals {
-		if x == nil {
-			continue
-		}
-		if first == nil {
-			first = x
-		}
-		last = x
-	}
-	if first == nil {
-		return diagStat{}, false
-	}
-	return diagStat{Name: name, First: fmtNum(*first), Last: fmtNum(*last)}, true
-}
-
-// chart geometry (viewBox units)
-const (
-	chartW, chartH = 600, 140
-	chartPad       = 8 // above the highest value
-	chartLines     = 8
-)
-
-// seriesChart draws a preset: counters as a rate per second between samples.
-func seriesChart(p DiagPreset, sr DiagSeries) diagChart {
-	c := diagChart{Title: p.Name, Missing: p.Missing}
-	if len(sr.Times) > 0 && !sr.Times[0].IsZero() {
-		c.From, c.To = sr.Times[0].In(kstZone).Format("15:04:05"), sr.Times[len(sr.Times)-1].In(kstZone).Format("15:04:05")
-	}
-	type line struct {
-		name string
-		y    []float64 // NaN: no value
-	}
-	var lines []line
-	ymax := 0.0
-	for _, name := range p.Vars {
-		raw := sr.Values[name]
-		y := make([]float64, len(raw))
-		for i, x := range raw {
-			y[i] = math.NaN()
-			if x == nil {
-				continue
-			}
-			if !sr.Counter[name] {
-				y[i] = *x
-				continue
-			}
-			c.Rate = true
-			if i == 0 || raw[i-1] == nil || *x < *raw[i-1] {
-				continue
-			}
-			dt := 1.0
-			if i < len(sr.Times) && !sr.Times[i].IsZero() && !sr.Times[i-1].IsZero() {
-				if d := sr.Times[i].Sub(sr.Times[i-1]).Seconds(); d > 0 {
-					dt = d
-				}
-			}
-			y[i] = (*x - *raw[i-1]) / dt
-		}
-		for _, x := range y {
-			if !math.IsNaN(x) {
-				ymax = math.Max(ymax, x)
-			}
-		}
-		lines = append(lines, line{name, y})
-		if len(lines) == chartLines {
-			break
-		}
-	}
-	if ymax <= 0 {
-		ymax = 1
-	}
-	c.YMax = fmtNum(math.Round(ymax*100) / 100)
-	for i, l := range lines {
-		n := len(l.y)
-		var pts []string
-		var last, peak float64
-		has := false
-		for j, y := range l.y {
-			if math.IsNaN(y) {
-				continue
-			}
-			x := 0.0
-			if n > 1 {
-				x = float64(j) * chartW / float64(n-1)
-			}
-			pts = append(pts, fmt.Sprintf("%.1f,%.1f", x, chartH-y/ymax*(chartH-chartPad)))
-			last = y
-			if !has || y > peak {
-				peak = y
-			}
-			has = true
-		}
-		dl := diagLine{Name: l.name, Points: strings.Join(pts, " "), Class: "ln" + strconv.Itoa(i)}
-		if has {
-			dl.Last, dl.Peak = fmtNum(math.Round(last*100)/100), fmtNum(math.Round(peak*100)/100)
-		}
-		c.Lines = append(c.Lines, dl)
-	}
-	return c
 }
 
 // ---------- policy edit (/diag/policy) ----------

@@ -154,7 +154,7 @@ func (s *Server) logExportPass(ctx context.Context) error {
 	return s.exportControllerLog(ctx, c)
 }
 
-func timeKind(kind string) bool { return kind == api.LogEventConfChange || kind == api.LogEventDiag }
+func timeKind(kind string) bool { return kind == api.LogEventConfChange }
 
 func (s *Server) exportKind(ctx context.Context, c *clickhouse.Client, kind string) error {
 	pos, err := s.store.GetLogExportCursor(ctx, kind)

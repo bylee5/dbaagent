@@ -98,10 +98,10 @@
   {{end}}
   {{with $.Data.Logs}}
   <section class="card pad-card" aria-labelledby="logs-h">
-    <h2 id="logs-h" class="card-h">최근 오류 로그 <span class="muted small">24시간, error 이상</span></h2>
+    <h2 id="logs-h" class="card-h">최근 오류 로그 <span class="muted small">24시간, warning 이상 20줄</span></h2>
     {{if .Error}}<p class="err small">{{.Error}}</p>{{end}}
-    {{range .Rows}}<div class="small"><span class="nowrap" title="{{utc .TS}}">{{kst .TS}}</span> <span class="mono">{{.Source}}</span> <span class="chip bad">{{.Level}}</span> <span class="pre-wrap">{{.Message}}</span></div>{{else}}{{if not .Error}}<p class="muted small">없음</p>{{end}}{{end}}
-    <p class="small"><a href="/logs?tab=search&amp;host={{.Host}}&amp;level=error&amp;period=-24h">모두 보기</a> · <a href="/logs?tab=changes&amp;host={{.Host}}&amp;period=-1h">변경</a> · <a href="/logs?tab=slow&amp;host={{.Host}}&amp;period=-24h">slow query</a></p>
+    {{range .Rows}}<div class="small"><span class="nowrap" title="{{utc .TS}}">{{kst .TS}}</span> <span class="mono">{{.Source}}</span> <span class="chip {{if or (eq .Level "error") (eq .Level "fatal")}}bad{{else}}warn{{end}}">{{.Level}}</span> <span class="pre-wrap">{{.Message}}</span></div>{{else}}{{if not .Error}}<p class="muted small">없음</p>{{end}}{{end}}
+    <p class="small"><a href="/logs/search?table=logs&amp;host={{.Host}}&amp;level=warning&amp;period=-24h">모두 보기</a> · <a href="/logs/search?table=changes&amp;host={{.Host}}&amp;period=-1h">변경</a> · <a href="/logs/search?table=slow&amp;host={{.Host}}&amp;period=-24h">slow query</a> · <a href="/logs?env=">수집 현황</a></p>
   </section>
   {{end}}
   {{with .Diag}}

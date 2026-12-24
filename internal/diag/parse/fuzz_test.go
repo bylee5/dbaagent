@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // FuzzReadBundle feeds arbitrary bytes as a capture bundle: no panic, and fn only ever sees
@@ -90,11 +91,15 @@ func FuzzText(f *testing.F) {
 			t.Fatal(err)
 		}
 		checkSeries(t, s)
-		if _, err := MutexDeltas(strings.NewReader(in), strings.NewReader(in)); err != nil {
-			t.Fatal(err)
+		for _, k := range []string{"processlist", "lock-waits", "innodb-trx"} {
+			if _, err := Sessions(k, strings.NewReader(in), time.Time{}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if _, err := Lsof(strings.NewReader(in)); err != nil {
-			t.Fatal(err)
+		for k := range OSKinds {
+			if _, err := OSMetrics(k, strings.NewReader(in), time.Time{}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

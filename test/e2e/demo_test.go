@@ -57,8 +57,8 @@ func TestDemo(t *testing.T) {
 		"/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1",
 		"/servers?view=packages", "/packages", "/changes")
 	if chURL != "" {
-		seeds = append(seeds, "/logs", "/logs?tab=slow", "/logs?tab=queries", "/logs?tab=queries&op=FAILED_CONNECT&group=client",
-			"/logs?tab=changes", "/logs?tab=changes&kind=security")
+		seeds = append(seeds, "/logs", "/logs/policy", "/logs/storage", "/logs/search", "/logs/search?table=slow", "/logs/search?table=queries",
+			"/logs/search?table=queries&op=FAILED_CONNECT", "/logs/search?table=changes", "/logs/search?table=changes&kind=security")
 	}
 
 	reHref := regexp.MustCompile(`href="(/[^"#]*)`)

@@ -44,23 +44,6 @@ func (s *Series) set(name string, v float64) {
 // Get returns a series, or nil.
 func (s *Series) Get(name string) []float64 { return s.Values[name] }
 
-// Delta returns the change between samples of a counter: entry 0 is NaN, and so is a drop
-// (server restart) or a gap.
-func Delta(vals []float64) []float64 {
-	out := make([]float64, len(vals))
-	for i := range vals {
-		out[i] = math.NaN()
-		if i == 0 {
-			continue
-		}
-		d := vals[i] - vals[i-1]
-		if !math.IsNaN(d) && d >= 0 {
-			out[i] = d
-		}
-	}
-	return out
-}
-
 var statusName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Mysqladmin reads "mysqladmin ext -i1" output (RainGauge parse_mysqladmin): one table per
@@ -114,59 +97,3 @@ func Mysqladmin(r io.Reader) (*Series, error) {
 	}
 	return s, nil
 }
-
-// Preset is a named group of series drawn on one graph (RainGauge status_presets). An entry
-// "a|b" names alternatives across server versions: the first one present is drawn.
-type Preset struct {
-	Name string   `json:"name"`
-	Vars []string `json:"vars"`
-}
-
-// Resolve returns the series to draw: for each entry the first alternative has reports
-// present. Entries with none present are returned in missing.
-func (p Preset) Resolve(has func(string) bool) (vars, missing []string) {
-	for _, v := range p.Vars {
-		found := ""
-		for _, alt := range strings.Split(v, "|") {
-			if has(alt) {
-				found = alt
-				break
-			}
-		}
-		if found == "" {
-			missing = append(missing, v)
-			continue
-		}
-		vars = append(vars, found)
-	}
-	return vars, missing
-}
-
-// MySQLPresets are RainGauge's status_presets with the variables MySQL 8.4 and later still have
-// (docs/diag.md 9.3).
-var MySQLPresets = []Preset{
-	{"Bandwidth", []string{"Bytes_sent", "Bytes_received"}},
-	{"Threads", []string{"Threads_connected", "Threads_running"}},
-	{"DML", []string{"Questions", "Com_select", "Com_insert", "Com_update", "Com_delete", "Com_replace"}},
-	{"Select_Types", []string{"Select_full_join", "Select_full_range_join", "Select_range", "Select_range_check", "Select_scan"}},
-	{"Row_Lock", []string{"Innodb_row_lock_current_waits", "Innodb_row_lock_waits", "Innodb_row_lock_time"}},
-	{"LSN", []string{"Innodb_redo_log_current_lsn", "Innodb_redo_log_flushed_to_disk_lsn", "Innodb_redo_log_checkpoint_lsn"}},
-	{"Log", []string{"Innodb_log_writes", "Innodb_log_write_requests", "Innodb_log_waits"}},
-	{"Pages", []string{"Innodb_pages_created", "Innodb_pages_read", "Innodb_pages_written"}},
-	{"Rows", []string{"Innodb_rows_read", "Innodb_rows_updated", "Innodb_rows_inserted", "Innodb_rows_deleted"}},
-	{"Pending", []string{"Innodb_data_pending_fsyncs", "Innodb_data_pending_writes", "Innodb_data_pending_reads"}},
-	{"Binlog", []string{"Binlog_cache_use", "Binlog_cache_disk_use"}},
-}
-
-// mysqlGauges are the status variables drawn as they are, not as a change per second
-// (RainGauge non_delta_status_vars and the gauges this design added).
-var mysqlGauges = map[string]bool{
-	"Threads_running": true, "Threads_connected": true,
-	"Innodb_data_pending_fsyncs": true, "Innodb_data_pending_writes": true, "Innodb_data_pending_reads": true,
-	"Innodb_os_log_pending_fsyncs": true, "Innodb_os_log_pending_writes": true,
-	"Innodb_row_lock_current_waits": true,
-	"Innodb_redo_log_current_lsn":   true, "Innodb_redo_log_flushed_to_disk_lsn": true, "Innodb_redo_log_checkpoint_lsn": true,
-}
-
-// MySQLGauge reports whether a status variable is drawn as it is rather than as a change.
-func MySQLGauge(name string) bool { return mysqlGauges[name] }

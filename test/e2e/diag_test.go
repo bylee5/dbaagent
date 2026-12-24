@@ -40,6 +40,7 @@ func (fakeMySQL) Close()                                       {}
 // parsed; the manual capture job, policies and the prod rules.
 func TestDiag(t *testing.T) {
 	e := startController(t)
+	e.srv.UseMemoryDiag() // ClickHouse in production (docs/diag.md 6)
 	ag := e.enrolledClient(t, "db-n")
 	proc := t.TempDir()
 	for name, body := range map[string]string{"stat": "cpu  1 0 1 8 0 0 0 0 0 0\n", "meminfo": "MemTotal: 1 kB\n", "loadavg": "0 0 0 1/1 1\n"} {
@@ -157,11 +158,10 @@ func TestDiag(t *testing.T) {
 		if err := e.op.DeleteDiagCapture(e.ctx, id); err != nil {
 			t.Fatal(err)
 		}
-		d, _ := e.op.GetDiagCapture(e.ctx, id)
-		if d.Status != api.DiagDeleted || d.DeletedAt == nil {
-			t.Fatalf("%+v", d)
+		if _, err := e.op.GetDiagCapture(e.ctx, id); status(err) != http.StatusNotFound {
+			t.Fatalf("deleted capture: %v", err)
 		}
-		if err := e.op.DiagDownload(e.ctx, id, io.Discard); status(err) != http.StatusGone {
+		if err := e.op.DiagDownload(e.ctx, id, io.Discard); status(err) != http.StatusNotFound {
 			t.Fatalf("download deleted: %v", err)
 		}
 		audit, _ := e.op.ListAudit(e.ctx, opclient.AuditQuery{Action: "diag.delete"})

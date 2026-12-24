@@ -4,7 +4,7 @@
   <div class="head-row">
     <span class="head-actions"><h1 class="mono">{{.D.ID}}</h1>
     <a href="/servers/{{.D.Hostname}}" class="mono">{{.D.Hostname}}</a> <span class="chip env-{{.D.Env}}">{{.D.Env}}</span> <span class="chip">{{.D.Engine}}</span>
-    {{if eq .D.Status "ok"}}<span class="chip ok">완료</span>{{else if eq .D.Status "deleted"}}<span class="chip off">지움</span>{{else}}<span class="chip bad">실패</span>{{end}}</span>
+    {{if eq .D.Status "ok"}}<span class="chip ok">완료</span>{{else}}<span class="chip bad">실패</span>{{end}}</span>
     <span class="head-actions">
       {{if .Prev}}<a href="{{.Prev}}" class="btn sm" rel="prev">← 이전</a>{{else}}<span class="btn sm" aria-disabled="true">← 이전</span>{{end}}
       {{if .Next}}<a href="{{.Next}}" class="btn sm" rel="next">다음 →</a>{{else}}<span class="btn sm" aria-disabled="true">다음 →</span>{{end}}
@@ -21,93 +21,27 @@
   </dl>
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
 
-  {{if eq .D.Status "ok"}}
-  {{if not .Detail}}<p class="note">수집 내용(파일·그래프·검색)은 {{.D.Env}}에서 operator 이상만 볼 수 있습니다.</p>{{end}}
-  {{if .Detail}}<nav class="seg diag-tabs" aria-label="진단 보기">{{range .Tabs}}<a href="{{$.Data.Base}}?tab={{.Key}}" class="btn sm{{if .On}} primary{{end}}"{{if .On}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
+  {{if .Values}}<dl class="kv small">{{range .Values}}<dt class="mono">{{.Name}}</dt><dd>{{.Last}}</dd>{{end}}</dl>{{end}}
 
-  {{if eq .Tab "summary"}}
-  <div class="maint-grid">
-    {{if .Values}}<section class="card pad-card"><h2 class="card-h">트리거 값</h2><dl class="kv">{{range .Values}}<dt class="mono">{{.Name}}</dt><dd>{{.Last}}</dd>{{end}}</dl></section>{{end}}
-    {{if .Stats}}<section class="card pad-card"><h2 class="card-h">처음 → 끝</h2><dl class="kv">{{range .Stats}}<dt class="mono">{{.Name}}</dt><dd>{{.First}} → {{.Last}}</dd>{{end}}</dl></section>{{end}}
-  </div>
-  {{if .Slow}}
-  <h2>오래 걸린 쿼리</h2>
-  <div class="table-card scroll"><table class="t">
-    <thead><tr><th scope="col">시간</th><th scope="col">누가</th><th scope="col">쿼리</th></tr></thead>
-    <tbody>{{range .Slow}}<tr><td class="nowrap">{{.Time}}</td><td class="mono small">{{.Who}}</td><td class="mono small"{{if .Title}} title="{{.Title}}"{{end}}>{{.Text}}</td></tr>{{end}}</tbody>
-  </table></div>
-  {{end}}
-  <h2>파일</h2>
+  {{if eq .D.Status "ok"}}
+  {{if not .Detail}}<p class="note">수집 파일과 검색은 {{.D.Env}}에서 operator 이상만 볼 수 있습니다(쿼리 원문이 들어 있음).</p>
   <div class="table-card scroll"><table class="t">
     <thead><tr><th scope="col">파일</th><th scope="col">크기</th></tr></thead>
-    <tbody>{{range .Files}}<tr><td class="mono small">{{if $.Data.Detail}}<a href="{{$.Data.Base}}?tab=files&file={{.Name}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td><td>{{bytes .Size}}</td></tr>{{end}}</tbody>
-  </table></div>
-  {{end}}
+    <tbody>{{range .Files}}<tr><td class="mono small">{{.Name}}</td><td>{{bytes .Size}}</td></tr>{{end}}</tbody>
+  </table></div>{{end}}
+  {{if .Detail}}<nav class="seg diag-tabs" aria-label="진단 보기">{{range .Tabs}}<a href="{{$.Data.Base}}?tab={{.Key}}" class="btn sm{{if .On}} primary{{end}}"{{if .On}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>
+  <p class="small muted">수집 원본을 그대로 보입니다. 세션·status·OS 값은 ClickHouse diag_sessions·diag_status·diag_os에도 있으며, 그래프와 해석은 분석 시스템에서 봅니다.</p>{{end}}
 
   {{if .Pages}}
   <form method="get" class="pager diag-pager">
-    <input type="hidden" name="tab" value="{{.Tab}}">{{if .ShowAll}}<input type="hidden" name="all" value="1">{{end}}
-    {{if .File}}{{if eq .Tab "os"}}<input type="hidden" name="kind" value="{{.OSKind}}">{{end}}{{if eq .Tab "files"}}<input type="hidden" name="file" value="{{.File}}">{{end}}{{end}}
-    {{if .PageTS}}<span class="mono">{{.PageTS}}</span>{{end}}
-    {{if .PagePrev}}<a href="?tab={{.Tab}}&page={{.PagePrev}}{{if .ShowAll}}&all=1{{end}}{{if eq .Tab "files"}}&file={{.File}}{{end}}{{if eq .Tab "os"}}&kind={{.OSKind}}{{end}}">← 앞 초</a>{{end}}
+    <input type="hidden" name="tab" value="files"><input type="hidden" name="file" value="{{.File}}">
+    {{if .PagePrev}}<a href="?tab=files&file={{.File}}&page={{.PagePrev}}">← 앞 초</a>{{end}}
     <select name="page" data-autosubmit-select aria-label="몇 번째 수집">{{range .Pages}}<option value="{{.}}"{{if eq . $.Data.Page}} selected{{end}}>{{.}} / {{len $.Data.Pages}}</option>{{end}}</select>
-    {{if .PageNext}}<a href="?tab={{.Tab}}&page={{.PageNext}}{{if .ShowAll}}&all=1{{end}}{{if eq .Tab "files"}}&file={{.File}}{{end}}{{if eq .Tab "os"}}&kind={{.OSKind}}{{end}}">다음 초 →</a>{{end}}
+    {{if .PageNext}}<a href="?tab=files&file={{.File}}&page={{.PageNext}}">다음 초 →</a>{{end}}
     <noscript><button class="btn sm">이동</button></noscript>
   </form>
   {{end}}
-
-  {{if or (eq .Tab "processlist") (eq .Tab "currentop")}}
-  <p class="small muted">{{if .ShowAll}}모든 연결을 보입니다 · <a href="?tab={{.Tab}}&page={{.Page}}">{{if eq .Tab "processlist"}}Sleep 숨기기{{else}}내부 작업 숨기기{{end}}</a>{{else}}{{if .Hidden}}{{if eq .Tab "processlist"}}Sleep{{else}}내부 작업{{end}} {{.Hidden}}개 숨김 · <a href="?tab={{.Tab}}&page={{.Page}}&all=1">모두 보기</a>{{end}}{{end}}</p>
-  {{end}}
-  {{if eq .Tab "lock"}}
-  <nav class="seg" aria-label="lock 보기"><a href="?tab=lock" class="btn sm">lock 대기</a><a href="?tab=lock&view=trx" class="btn sm">InnoDB 트랜잭션</a></nav>
-  {{end}}
   {{range .Notes}}<p class="muted">{{.}}</p>{{end}}
-  {{with .Table}}
-  <div class="table-card scroll diag-rows"><table class="t">
-    <thead><tr>{{range .Cols}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
-    <tbody>{{range .Rows}}<tr>{{range .}}<td class="mono small{{if .Num}} num{{end}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Text}}</td>{{end}}</tr>{{else}}<tr><td colspan="{{len .Cols}}" class="muted">보일 행이 없습니다.</td></tr>{{end}}</tbody>
-  </table></div>
-  {{end}}
-
-  {{if or (eq .Tab "status") (eq .Tab "serverstatus")}}
-  {{if .Presets}}<nav class="seg" aria-label="그래프 묶음"><a href="?tab={{.Tab}}" class="btn sm{{if not .Preset}} primary{{end}}">전체</a>{{range .Presets}}<a href="?tab={{$.Data.Tab}}&preset={{.}}" class="btn sm{{if eq . $.Data.Preset}} primary{{end}}">{{.}}</a>{{end}}</nav>{{end}}
-  <div class="diag-charts">
-  {{range .Charts}}
-    <section class="card pad-card diag-chart">
-      <div class="head-row"><h2 class="card-h">{{.Title}}</h2><span class="muted small">{{if .Rate}}카운터는 초당 변화량 · {{end}}최대 {{.YMax}}</span></div>
-      <svg class="chart" viewBox="0 0 600 140" preserveAspectRatio="none" role="img" aria-label="{{.Title}} 그래프">
-        <line x1="0" y1="140" x2="600" y2="140" class="axis"/><line x1="0" y1="0" x2="600" y2="0" class="grid"/><line x1="0" y1="70" x2="600" y2="70" class="grid"/>
-        {{range .Lines}}{{if .Points}}<polyline points="{{.Points}}" class="{{.Class}}" fill="none" vector-effect="non-scaling-stroke"/>{{end}}{{end}}
-      </svg>
-      <div class="chart-axis muted small"><span>{{.From}}</span><span>{{.To}}</span></div>
-      <ul class="chart-legend small">{{range .Lines}}<li><span class="sw {{.Class}}"></span><span class="mono">{{.Name}}</span> {{if .Last}}<span class="muted">끝 {{.Last}} · 최대 {{.Peak}}</span>{{else}}<span class="muted">값 없음</span>{{end}}</li>{{end}}</ul>
-      {{if .Missing}}<p class="muted small">이 수집에 없는 항목: {{join .Missing ", "}}</p>{{end}}
-    </section>
-  {{else}}
-    <p class="muted">그릴 값이 없습니다.</p>
-  {{end}}
-  </div>
-  {{end}}
-
-  {{if eq .Tab "innodb"}}
-  <nav class="seg" aria-label="InnoDB 상태"><a href="?tab=innodb" class="btn sm">시작</a><a href="?tab=innodb&which=2" class="btn sm">끝</a></nav>
-  {{end}}
-
-  {{if eq .Tab "mutex"}}
-  <div class="table-card scroll"><table class="t">
-    <thead><tr><th scope="col">mutex</th><th scope="col" class="num">시작</th><th scope="col" class="num">끝</th><th scope="col" class="num">늘어난 수</th></tr></thead>
-    <tbody>{{range .Mutex}}<tr><td class="mono small">{{.Name}}</td><td class="num">{{.Start}}</td><td class="num">{{.End}}</td><td class="num b">{{.Delta}}</td></tr>{{else}}<tr><td colspan="4" class="muted">바뀐 mutex가 없습니다.</td></tr>{{end}}</tbody>
-  </table></div>
-  {{end}}
-
-  {{if eq .Tab "os"}}
-  <nav class="seg diag-tabs" aria-label="OS 파일">{{range .OSKinds}}<a href="?tab=os&kind={{.}}" class="btn sm{{if eq . $.Data.OSKind}} primary{{end}}">{{.}}</a>{{end}}</nav>
-  {{with .Lsof}}
-  <section class="card pad-card"><h2 class="card-h">열린 파일 {{.Total}}개{{if .Deleted}} · <span class="t-warn">지워졌는데 열린 파일 {{.Deleted}}개</span>{{end}}</h2>
-    <dl class="kv small">{{range .ByType}}<dt>{{.Key}}</dt><dd>{{.N}}</dd>{{end}}{{range .ByDir}}<dt class="mono">{{.Key}}</dt><dd>{{.N}}</dd>{{end}}</dl></section>
-  {{end}}
-  {{end}}
 
   {{if eq .Tab "files"}}
   <div class="diag-split">
@@ -121,7 +55,7 @@
   {{if eq .Tab "search"}}
   <form method="get" class="row-form" role="search">
     <input type="hidden" name="tab" value="search">
-    <label class="inline-field"><span class="muted small">찾을 말 (정규식)</span><input class="input sm-input mono" name="q" value="{{.Q}}" required autocomplete="off"></label>
+    <label class="inline-field"><span class="muted small">찾을 말 (대소문자 무시)</span><input class="input sm-input mono" name="q" value="{{.Q}}" required autocomplete="off"></label>
     <label class="inline-field"><span class="muted small">파일</span><select class="input sm-input" name="file"><option value="">전체</option>{{range .Files}}<option value="{{.Name}}"{{if eq .Name $.Data.File}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
     <label class="inline-field"><span class="muted small">앞뒤 줄</span><input class="input sm-input" type="number" name="context" min="0" max="10" value="{{.Ctx}}"></label>
     <button class="btn primary sm">찾기</button>

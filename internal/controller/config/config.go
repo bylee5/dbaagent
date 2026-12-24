@@ -96,7 +96,7 @@ type Config struct {
 
 // DiagConfig bounds diagnostic captures.
 type DiagConfig struct {
-	// MaxTotalGiB is the most bundle bytes kept; past it the oldest bundles go (default 20).
+	// MaxTotalGiB is the most bundle bytes kept; past it the oldest captures go (default 100, docs/diag.md Q11).
 	MaxTotalGiB int `yaml:"max_total_gib"`
 }
 
@@ -204,7 +204,7 @@ func Default() Config {
 		Web:               WebConfig{SessionMax: Duration(12 * time.Hour)},
 		Maintenance:       MaintenanceConfig{Default: change.DefaultWindow},
 		Datadog:           DatadogConfig{Site: "datadoghq.com"},
-		Diag:              DiagConfig{MaxTotalGiB: 20},
+		Diag:              DiagConfig{MaxTotalGiB: 100},
 		Log:               defaultLog(),
 		Store: StoreConfig{
 			Type:     "mysql",
