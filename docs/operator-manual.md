@@ -2,13 +2,13 @@
 
 > 대상: DBA 운영자 · 기준: dba-agent v0.5.69 (2026-12-24)
 >
-> 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 관리 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
+> 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
 ## 1. 시작하기
 
 ### 1.1 dbactl 쓰는 법
 
-- 관리 서버(controller 서버)에 **본인 OS 계정**으로 SSH 접속해서 씁니다. `ec2-user` 같은 공용 계정은 쓰지 않습니다. 감사로그에 OS 계정 이름이 남습니다.
+- 컨트롤 서버(dba-controller가 도는 서버)에 **본인 OS 계정**으로 SSH 접속해서 씁니다. `ec2-user` 같은 공용 계정은 쓰지 않습니다. 감사로그에 OS 계정 이름이 남습니다.
 - 명령은 controller의 로컬 소켓(`/run/dba-controller/api.sock`)으로 갑니다. 비밀번호 입력은 없습니다.
 - 모든 명령은 `--json`으로 JSON을 출력할 수 있고, `dbactl <명령> --help`로 옵션을 봅니다.
 - 시간 인자(`--since`, `--until`)는 `-30m`, `-1h`, `-24h`, RFC 3339, `"YYYY-MM-DD HH:MM"`(KST)를 받습니다. 감사로그는 `h·m·s` 단위만 받습니다(`-168h`는 되고 `-7d`는 안 됨).

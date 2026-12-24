@@ -2,13 +2,13 @@
 
 > 상태: 초안 · 설계 문서 v0.5.69 (2026-12-24) 기준 · 실습 환경(컨테이너 3대)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.66) 이후 바뀐 것: '로그분석' 메뉴를 '로그수집'으로 바꾸고 범위를 수집·저장으로 좁힘(분석은 별도 시스템의 추후 과제), 서버진단도 수집 관점으로 바꿈(ClickHouse 저장, 해석 화면 정리, D6 구현함), 쿼리·메시지에 fingerprint·digest(Percona Toolkit 정의)
+> 지난 판(v0.5.66) 이후 바뀐 것: '로그분석' 메뉴를 '로그수집'으로 바꾸고 범위를 수집·저장으로 좁힘(분석은 별도 시스템의 추후 과제), 서버진단도 수집 관점으로 바꿈(ClickHouse 저장, 해석 화면 정리, D6 구현함), 쿼리·메시지에 fingerprint·digest(Percona Toolkit 정의, C1~C3 구현함), 클라우드별 아키텍처(컨트롤 서버에 ClickHouse를 함께 둠, 분석 서버는 새로 만들 시스템)
 >
 > 같은 내용을 Confluence에도 둡니다. 사용법은 [웹 UI 사용 가이드](webui-guide.md)와 [운영자 매뉴얼](operator-manual.md)에 있습니다.
 
 ## 1. 한 줄 요약
 
-AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB복구·설정 파일 관리·장애 진단·로그 수집까지 한 곳에서** 하는 도구입니다. 서버마다 agent를 깔고, 운영자는 **웹 화면** 또는 관리 서버의 `dbactl` **명령**으로 일합니다. 권한, 확인 절차, 감사로그는 웹과 명령이 같습니다.
+AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB복구·설정 파일 관리·장애 진단·로그 수집까지 한 곳에서** 하는 도구입니다. 서버마다 agent를 깔고, 운영자는 폐쇄망 VDI에서 **웹 화면** 또는 컨트롤 서버의 `dbactl` **명령**으로 일합니다. 권한, 확인 절차, 감사로그는 웹과 명령이 같습니다.
 
 ## 2. 왜 만드나
 
@@ -19,23 +19,37 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 
 ## 3. 구성
 
-```
-[웹 UI / dbactl] ──▶ [dba-controller (EC2 1대, 메타DB MySQL 8.4)] ◀── mTLS ── [dba-agent (모든 DB 서버)]
-                         │ Slack 알림, 감사로그, 비밀 보관소, 로그 중계, 얼럿 요약     │ ─▶ dnf (rpmbuilder 저장소)
-                         ├─▶ Prometheus · Alertmanager · Grafana                    │ ─▶ S3 DB백업 버킷 / 로컬 디스크
-                         └─▶ ClickHouse (로그 저장, DBA팀 운영)  ◀── 로그 ─────────┘
-```
+클라우드(AWS, 알리바바 클라우드)마다 **컨트롤 서버** 1대와 DB 서버마다 **dba-agent**로 이뤄집니다. 컨트롤 서버에는 dba-controller, dbactl, 메타DB, 로그·쿼리를 저장하는 ClickHouse를 함께 둡니다. 서버 사이의 연결은 3.1에 있습니다.
 
 | 구성 요소 | 하는 일 |
 | --- | --- |
-| **dba-agent** | DB 서버마다 1개(systemd). 인벤토리 보고, 작업(실행) 수행, 자동 DB백업, binlog·oplog 수집, exporter 관리, 설정 파일 사본, 진단 수집, 로그 읽기 |
-| **dba-controller** | API, 예약, 실행 큐, DB백업 목록·보존 계산, 비밀 보관(암호화), 내부 CA, 알림, 로그 중계, 얼럿 요약. controller 1대가 prod·stg·dev를 모두 관리 |
-| **수집 agent** (로그 수집) | controller 서버에 dba-agent 하나를 더 두어 RDS·Aurora·EC2 업로드 로그(CloudWatch·S3)를 모든 env에서 읽음 |
-| **dbactl / 웹 UI** | 운영자용. dbactl은 관리 서버에 SSH로 접속해서 사용. 웹은 자체 계정(ID·비밀번호 + OTP) |
+| **dba-agent** | DB 서버마다 1개(systemd). 인벤토리 보고, 작업(실행) 수행, 자동 DB백업, binlog·oplog 수집, exporter 관리, 설정 파일 사본, 진단 수집, 로그 읽기. 컨트롤 서버에도 하나를 두어 RDS·Aurora·EC2 업로드 로그(CloudWatch·S3)를 모든 env에서 읽음(4.6의 수집 agent) |
+| **dba-controller** | API, 예약, 실행 큐, DB백업 목록·보존 계산, 비밀 보관(암호화), 내부 CA, 알림, 로그 중계. controller 1대가 prod·stg·dev를 모두 관리 |
+| **메타DB · ClickHouse** | 메타DB(MySQL 8.4): 서버·작업·정책·감사로그. ClickHouse: DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 둘 다 컨트롤 서버에 둠 |
+| **dbactl / 웹 UI** | 운영자용, 폐쇄망 VDI에서만 씀. dbactl은 컨트롤 서버에 SSH로 접속해서 사용. 웹은 자체 계정(ID·비밀번호 + OTP) |
+| **분석 서버** (새로 만들 시스템) | ClickHouse를 읽기만 해서 로그분석·이상탐지·진단분석. Anthropic API를 부르는 곳은 이 서버뿐 |
 
 - agent는 controller로 **나가는 연결만** 씁니다(인바운드는 exporter 포트뿐).
 - agent에는 **S3 삭제 권한이 없습니다.** DB백업 삭제는 controller만 합니다.
 - 패키지는 **rpmbuilder 저장소의 rpm**을 그대로 씁니다. 저장소 ID는 메이저 번호를 따릅니다(`dba-agent1`, `dba-controller1`).
+- 지표 모니터링(Prometheus·Alertmanager·Grafana)은 컨트롤 서버가 아니라 모니터링 EC2에서 돕니다(4.5).
+
+### 3.1 AWS 아키텍처
+
+아키텍처 그림은 Confluence 개요 페이지에만 둡니다(내부 망 구성이 드러나므로 저장소에는 올리지 않음).
+
+클라우드마다 컨트롤 서버 하나를 두고, 로그·쿼리를 저장하는 ClickHouse도 그 서버에 함께 둡니다. 웹 UI 접속은 폐쇄망 VDI에서만 합니다. DB 서버의 agent는 컨트롤 서버로 나가는 연결(mTLS :8443)만 씁니다. 인터넷으로 나가는 곳은 Slack과 Anthropic API뿐입니다.
+
+| 구성 | 하는 일 |
+| --- | --- |
+| **폐쇄망 VDI 영역** | 브라우저로 관리 웹 UI(HTTPS :8444, ID·비밀번호 + OTP)와 분석 웹 UI에 접속 |
+| **(EC2) 컨트롤 서버** | dba-controller: DB 엔진·툴 설치·업그레이드, 백업, 설정 적용 Job, 롤아웃·예약·실행 큐·승인, API·비밀 보관·내부 CA·로그 중계. dbactl(운영자 CLI), 메타DB(MySQL 8.4), 관리 웹 UI :8444. Slack으로 얼럿(글자만)<br>dba-agent: S3 로그 버킷에서 수집, CloudWatch Logs에서 로그 수집. 읽은 로그를 ClickHouse에 INSERT<br>로그/쿼리 저장(ClickHouse): DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 원문 + 지문(fingerprint)·digest, env별 데이터베이스, 보존 TTL. dba-controller(로그 중계·진단 행)와 dba-agent(S3·CloudWatch 로그)가 INSERT |
+| **(EC2) DB 서버 × N** | dba-agent: 설치·업그레이드·백업·설정 적용·수집(쿼리, 메시지). DB 엔진·관련 툴(MySQL, MongoDB, exporter 등). 로그는 agent → 중계, CloudWatch agent → CloudWatch Logs |
+| **S3** | rpm/msi 레포지토리 버킷, DB백업 버킷(SSE-S3 기본, KMS 선택. agent는 PutObject만, 삭제 권한 없음), 로그 버킷(EC2·RDS가 올린 로그. 컨트롤 서버의 dba-agent가 읽음) |
+| **CloudWatch Logs** | `/aws/ec2/instance/{host}/{type}`, RDS·Aurora 로그. 컨트롤 서버의 dba-agent가 읽어 ClickHouse에 INSERT |
+| **(EC2) 분석 서버** (새로 만들 시스템) | 컨트롤 서버의 ClickHouse를 analyzer 계정으로 읽기만 함. 로그분석 → 이상탐지·진단분석·얼럿 요약, 웹 UI(이상탐지·진단 설정과 보기). Anthropic API(요약 요청, prod 로그 원문 포함)를 부르는 곳은 이 서버뿐. Slack으로 얼럿(글자만) |
+| **인터넷 영역** | Slack: 컨트롤 서버와 분석 서버가 얼럿(글자만)을 보냄. Anthropic API: 분석 서버만 부름 |
+| **다른 AWS 계정·VPC의 DB 서버** | PrivateLink(권장) 또는 TGW·피어링으로 컨트롤 서버 :8443에 연결. 엔드포인트 이름을 `controller.yaml` `server_names`와 그 서버의 `agent.yaml` `controller_url`에 둠. 그 계정의 DB백업 버킷 정책에 컨트롤 서버 역할(목록·읽기·삭제)을 허용. dba-agent 없는 서버의 원격 로그는 지금 같은 계정만 읽음(다른 계정은 assume-role 읽기를 새로 만들어야 함) |
 
 ## 4. 할 수 있는 일
 
@@ -82,7 +96,14 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 
 ### 4.4 서버진단 (메뉴: 서버진단)
 
-RainGauge(pt-stalk)를 대신합니다. 서버·엔진마다 정책(기본 꺼짐)으로 트리거를 1초마다 보고, N번 연속 넘으면 DB·OS 상태를 모아 올립니다. 수동 수집(`지금 수집`)도 됩니다. prod 수집 상세(쿼리 원문)는 operator 이상만 봅니다. 2026-12-24에 서버진단도 **수집 관점**으로 바꿨습니다: 모은 것은 ClickHouse에 원본 묶음과 세션·status·OS 행으로 저장하고(메타DB에는 저장하지 않음), 보존 기본 30일·전체 상한 기본 100GiB, 요약·그래프·증상 안내 화면은 지워 원문 보기·검색·내려받기만 남겼습니다(D6, [diag.md](diag.md) v2.0). ClickHouse가 없으면 서버진단은 꺼집니다. 해석은 로그 분석 시스템의 추후 과제입니다.
+RainGauge(pt-stalk)를 대신합니다. 서버·엔진마다 정책(기본 꺼짐)으로 트리거를 1초마다 보고, N번 연속 넘으면 DB·OS 상태를 모아 올립니다. 수동 수집(`지금 수집`)도 됩니다. prod 수집 상세(쿼리 원문)는 operator 이상만 봅니다.
+
+2026-12-24에 서버진단을 **수집 관점**으로 바꿨습니다(D6 구현함, [diag.md](diag.md) v2.0).
+
+- 트리거·수집·정책·안전장치는 dba-agent에 그대로 둡니다.
+- 모은 것은 ClickHouse에 원본 묶음과 세션·status·OS 행으로 저장합니다(메타DB에는 정책만). 세션 쿼리에도 fingerprint·digest가 붙습니다.
+- 보존 기본 30일(실패한 수집은 7일), 전체 상한 기본 100GiB입니다. ClickHouse가 없으면 서버진단은 꺼집니다.
+- 요약·그래프·증상 안내·비교 화면은 지우고 원문 보기·검색·내려받기만 남겼습니다. 해석은 분석 서버의 추후 과제입니다.
 
 ### 4.5 모니터링과 얼럿
 
@@ -92,7 +113,11 @@ RainGauge(pt-stalk)를 대신합니다. 서버·엔진마다 정책(기본 꺼�
 
 ### 4.6 로그 수집 (메뉴: 로그수집)
 
-DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니다. 2026-12-24에 범위를 **수집·저장**으로 좁혔습니다: 모든 행에 원문·fingerprint(값을 `?`로 바꾼 문장, pt-fingerprint 규칙)·digest(pt-query-digest의 query ID와 같은 해시)를 함께 두고, 웹은 수집 현황·수집 정책·로그 조회·저장소 네 탭입니다(C1~C3 구현함). 패턴 묶기·이상 탐지·원인 분석·AI 요약은 따로 만들 로그 분석 시스템의 추후 과제입니다([log-collection.md](log-collection.md) 16장).
+DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니다. 2026-12-24에 범위를 **수집·저장**으로 좁혔습니다(C1~C3 구현함).
+
+- 모든 행에 원문과 함께 **fingerprint**(값을 `?`로 바꾼 문장, pt-fingerprint 규칙)와 **digest**(fingerprint의 MD5, 32자리 16진수. pt-query-digest의 query ID와 같은 값)를 둡니다.
+- 웹은 수집 현황·수집 정책·로그 조회·저장소 네 탭입니다.
+- 패턴 묶기·이상 탐지·원인 분석·AI 요약은 따로 만들 로그 분석 시스템(분석 서버)의 추후 과제입니다([log-collection.md](log-collection.md) 16장).
 
 | 출처 | 읽는 것 | 누가 읽나 |
 | --- | --- | --- |
@@ -111,7 +136,8 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | L2 | RDS·Aurora·EC2 업로드(CloudWatch·S3), 수집 agent | 완료. 실제 AWS 확인 남음 |
 | L3 | binlog·oplog 변경 요약, 보안 사건 | 완료 |
 | L4 | 웹 '로그수집' 화면, 검색 명령, 로그인 실패 급증 알림 | 완료 |
-| L5 | 얼럿에 AI 요약 답글 | 완료. 실제 Slack·모델 API 확인 남음 |
+| L5 | 얼럿에 AI 요약 답글 | 완료(기본 꺼짐). 실제 Slack·모델 API 확인 남음 |
+| C1~C3 | fingerprint·digest, 웹 4탭, 분석 기능 정리 | 완료. 실습 환경에서 digest 저장과 웹 4탭 확인(2026-12-24) |
 | L6 | Windows 로컬(MSSQL·이벤트 로그) | Windows dba-agent 뒤 |
 
 ## 5. 권한과 안전 규칙
@@ -146,15 +172,16 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 단계 | 상태 |
 | --- | --- |
 | M0~M7 (설계, 골격, 패키지·메트릭, MySQL, MongoDB, 운영 강화, 설정 추적, 웹 UI) | 구현 완료, 실습 환경 확인 |
-| M8 서버진단 | 구현 완료, D6(ClickHouse 저장·해석 화면 정리) 구현·실습 확인 마침(2026-12-24) |
+| M8 서버진단 | 구현 완료. D6(ClickHouse 저장·해석 화면 정리) 완료, 실습 환경에서 수집·저장·검색·내려받기와 웹 화면(수집 목록, 상세의 파일·검색 탭) 확인(2026-12-24) |
 | 백업 재설계(자동·수동, 저장 위치, 물리·증분, 로컬 용량 상한) | 구현 완료. **XtraBackup rpm이 rpmbuilder 저장소에 아직 없어** 물리 DB백업은 선택 불가 |
 | 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
 | 메이저 업그레이드 1차 | 구현 완료 |
 | 얼럿로그 | 구현 완료 |
-| 로그 수집 | L0~L5 완료, C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 구현·실습 확인 마침(2026-12-24), L6 대기(4.6) |
+| 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6 대기(4.6) |
+| 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
 | 운영 배포 | 예정 |
 
-**2차 (순서)**: 로그 수집(L6 남음) → 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → Windows(MSSQL) → 지표 장기 보관
+**2차 (순서)**: 로그 수집(L6 남음) → 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → Windows(MSSQL) → 지표 장기 보관. 로그분석·진단분석은 분석 서버로 따로 만듭니다.
 
 ## 8. DBA 팀에 확인받고 싶은 것
 
@@ -165,7 +192,7 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 - [ ] 직접 수정 알림 수준(prod warning, 그 밖 info)과 Slack 채널
 - [ ] 로그 수집: EC2 서버의 CloudWatch agent 그룹 이름을 /aws/ec2/instance/{hostname}/{type}으로 맞추기
 - [ ] 로그 수집: RDS MSSQL audit을 읽을 읽기 전용 로그인과, 수집 agent 서버의 RDS CA 신뢰 설정
-- [ ] 로그 수집: controller 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가
+- [ ] 로그 수집: 컨트롤 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가
 - [ ] 얼럿 요약: Slack bot(chat:write)과 env별 채널 ID, 모델 API 키 발급
 
 ## 9. 자세한 문서

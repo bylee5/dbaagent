@@ -301,7 +301,7 @@ tr:target>*{background:var(--chip-bg)}
 .chart .ln5{stroke:#1F9FB3}.sw.ln5{background:#1F9FB3}
 .chart .ln6{stroke:#B58A1A}.sw.ln6{background:#B58A1A}
 .chart .ln7{stroke:#7A7F87}.sw.ln7{background:#7A7F87}
-.diag-text{max-height:70vh;overflow:auto;font-family:'Consolas','D2Coding',ui-monospace,monospace;font-size:12px;line-height:1.45;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:8px 10px;white-space:pre;margin:8px 0}
+.diag-text{max-height:70vh;overflow:auto;color:var(--ink);font-family:'Consolas','D2Coding',ui-monospace,monospace;font-size:12px;line-height:1.45;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:8px 10px;white-space:pre;margin:8px 0}
 .diag-text .ln{display:inline-block;min-width:4.5em;color:var(--muted);user-select:none}
 .diag-text mark{background:var(--warn-bg);color:var(--warn);font-weight:600}
 .diag-split{display:grid;grid-template-columns:minmax(200px,280px) 1fr;gap:14px;align-items:start}

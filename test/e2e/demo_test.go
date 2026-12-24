@@ -56,6 +56,9 @@ func TestDemo(t *testing.T) {
 	seeds = append(seeds, "/backups/new", "/backups/new?host=db-prod-01", "/restore", "/storage",
 		"/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1",
 		"/servers?view=packages", "/packages", "/changes")
+	diagID := diagShotID(t, e, "db-prod-01")
+	seeds = append(seeds, "/diag", "/diag/"+diagID+"?tab=files&file=2026_12_21_23_03_57-processlist",
+		"/diag/"+diagID+"?tab=search&q=Threads_running&context=1")
 	if chURL != "" {
 		seeds = append(seeds, "/logs", "/logs/policy", "/logs/storage", "/logs/search", "/logs/search?table=slow", "/logs/search?table=queries",
 			"/logs/search?table=queries&op=FAILED_CONNECT", "/logs/search?table=changes", "/logs/search?table=changes&kind=security")
