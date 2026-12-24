@@ -12,7 +12,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// log analysis (docs/log-analysis.md 12).
+// log analysis (docs/log-collection.md 12).
 
 func logCmd() *cobra.Command {
 	c := &cobra.Command{Use: "log", Short: "Log analysis: which logs each server sends to ClickHouse, and how it goes"}
@@ -180,7 +180,7 @@ func logStatusCmd() *cobra.Command {
 }
 
 func logSecretCmd() *cobra.Command {
-	c := &cobra.Command{Use: "secret", Short: "ClickHouse account passwords, the Slack bot token and the model API key kept in the vault (docs/log-analysis.md 5.1, 6.5, 10)"}
+	c := &cobra.Command{Use: "secret", Short: "ClickHouse account passwords, the Slack bot token and the model API key kept in the vault (docs/log-collection.md 5.1, 6.5, 10)"}
 	print := func(list []api.LogSecretStatus) error {
 		w := table()
 		fmt.Fprintln(w, "NAME\tSET\tVERSION\tBY\tAT")

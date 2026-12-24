@@ -1,4 +1,4 @@
--- alert summaries (log-analysis.md 10, step L5): the alert's server and Slack thread, and the
+-- alert summaries (log-collection.md 10, step L5): the alert's server and Slack thread, and the
 -- model's summary of the logs around it.
 
 ALTER TABLE alert_log

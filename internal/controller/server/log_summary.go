@@ -1,6 +1,6 @@
 package server
 
-// Alert summaries (docs/log-analysis.md 10, step L5): when the controller sends a warning or
+// Alert summaries (docs/log-collection.md 10, step L5): when the controller sends a warning or
 // critical alert about one server, it reads that server's logs around the alert from
 // ClickHouse, asks the model for a short summary and replies it in the alert's Slack thread.
 // It only reads and summarizes: no tools are given to the model, no job or setting changes.

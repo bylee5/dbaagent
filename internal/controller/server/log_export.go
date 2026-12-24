@@ -20,7 +20,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// The controller event export (docs/log-analysis.md 8): every export_every one controller (the
+// The controller event export (docs/log-collection.md 8): every export_every one controller (the
 // holder of the lease in log_export_cursor) reads the metadata rows after each kind's position,
 // inserts them into the events table of their env (dba_logs_global without one) as user events,
 // and moves the position only after ClickHouse took them. Time-keyed kinds are read again from

@@ -18,12 +18,12 @@ type AlertRecord struct {
 	Error    string     `json:"error,omitempty"`
 	DoneAt   *time.Time `json:"done_at,omitempty"` // when the delivery ended
 	// SlackChannel and SlackTS locate the posted message (bot token delivery only): the
-	// summary is replied in its thread (log-analysis.md 10).
+	// summary is replied in its thread (log-collection.md 10).
 	SlackChannel string `json:"slack_channel,omitempty"`
 	SlackTS      string `json:"slack_ts,omitempty"`
 }
 
-// AlertSummary is the model's summary of an alert (log-analysis.md 10, step L5): the prompt
+// AlertSummary is the model's summary of an alert (log-collection.md 10, step L5): the prompt
 // sent and the answer, kept with the alert log row. Status is running, done, failed, refused
 // or skipped; Posted says whether it went to the alert's Slack thread.
 type AlertSummary struct {

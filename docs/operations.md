@@ -233,11 +233,11 @@ dbactl alert list --since -24h
 dbactl alert list --status failed            # 재시도까지 실패한 것 (오류 문구가 STATUS에 붙는다)
 dbactl alert list --env prod --q db-prod-01  # 내용 포함 검색
 dbactl alert list --env global               # env 없는 알림 (보존 주기, vault 등)
-dbactl alert summary 1234                    # 알림 요약(서버가 있는 warning·critical, 로그 분석 L5)
+dbactl alert summary 1234                    # 알림 요약(서버가 있는 warning·critical, 로그 수집 L5, C3부터 기본 꺼짐)
 dbactl alert summary 1234 --prompt           # 모델에 보낸 로그까지 (prod는 prod operator 이상)
 ```
 
-알림 요약을 켜려면 ([log-analysis.md](log-analysis.md) 10.1):
+알림 요약을 켜려면 ([log-collection.md](log-collection.md) 10.1):
 
 ```bash
 read -rs K && printf %s "$K" | dbactl log secret set anthropic.api_key   # 모델 API 키. 넣으면 켜짐

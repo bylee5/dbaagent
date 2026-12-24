@@ -13,7 +13,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// The log page (docs/log-analysis.md 9, docs/webui.md): search, slow queries by fingerprint,
+// The log page (docs/log-collection.md 9, docs/webui.md): search, slow queries by fingerprint,
 // query records (general, audit, login failures) and changes (writes per table, DDL, security
 // events). It reads through the operator API, so a viewer gets what the API gives a viewer:
 // prod statement bodies take an operator of prod.

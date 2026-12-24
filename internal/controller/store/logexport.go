@@ -10,7 +10,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// LogExportStore feeds the controller event export (docs/log-analysis.md 8) and keeps the
+// LogExportStore feeds the controller event export (docs/log-collection.md 8) and keeps the
 // login-failure exceptions (11.4).
 type LogExportStore interface {
 	// ListLogExport lists up to limit events of kind after pos ("" from the start), oldest

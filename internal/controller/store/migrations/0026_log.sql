@@ -1,4 +1,4 @@
--- log analysis L1 (docs/log-analysis.md 5.2): local log policies per server and the source
+-- log analysis L1 (docs/log-collection.md 5.2): local log policies per server and the source
 -- states agents report. Remote sources, the EC2 host map, auth exceptions and the export cursor
 -- come with the stages that use them.
 

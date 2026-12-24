@@ -88,7 +88,7 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #  session_max: 12h             # 기본: 12h
 #  trusted_proxies: []          # 기본: 없음 — 앞에 LB를 둘 때만. X-Forwarded-For 를 믿을 주소
 
-# ── 로그 분석 (docs/log-analysis.md 5.1) ──────────────────────────────────────────
+# ── 로그 분석 (docs/log-collection.md 5.1) ──────────────────────────────────────────
 # 비우면 꺼짐. ClickHouse 스키마·계정은 deploy/clickhouse/apply.sh 로 먼저 만듭니다.
 # 계정 비밀번호는 vault 에 둡니다: clickhouse.relay(중계), clickhouse.events(이벤트 내보내기), clickhouse.reader(화면·검색),
 # direct 를 쓰는 env 는 clickhouse.ingest.<env>.

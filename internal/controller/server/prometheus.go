@@ -157,7 +157,7 @@ var (
 	descRetOK  = prometheus.NewDesc("dba_controller_retention_last_run_success", "1 if the last retention run deleted everything it meant to.", nil, nil)
 	descRetDel = prometheus.NewDesc("dba_controller_retention_deleted_total", "Objects retention deleted since the controller started, by kind (backup, binlog, config, diag).", []string{"kind"}, nil)
 
-	// log relay (docs/log-analysis.md 5.5)
+	// log relay (docs/log-collection.md 5.5)
 	descRelayBatches = prometheus.NewDesc("dba_controller_log_relay_batches_total", "Log batches the relay inserted into ClickHouse.", nil, nil)
 	descRelayRows    = prometheus.NewDesc("dba_controller_log_relay_rows_total", "Rows the relay inserted into ClickHouse.", nil, nil)
 	descRelayBusy    = prometheus.NewDesc("dba_controller_log_relay_busy_total", "Batches answered 503 because the relay was full.", nil, nil)

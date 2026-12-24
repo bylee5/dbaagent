@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// Formats of remote sources (docs/log-analysis.md 3.4-3.6).
+// Formats of remote sources (docs/log-collection.md 3.4-3.6).
 const (
 	FormatPostgreSQL  = "postgresql"
 	FormatMSSQLError  = "mssql_error"

@@ -234,7 +234,7 @@ func seedDemoAlerts(t *testing.T, e *env) {
 	sum(id1, "db-prod-01", "claude-opus-5-5", `무슨 일: 10.0.9.9에서 root, admin, mysql, test 계정으로 10분 동안 18번 로그인에 실패했습니다. 계정 이름을 바꿔 가며 시도하는 모양입니다.
 근거: 접속 실패(FAILED_CONNECT, 1045) 18건이 모두 10.0.9.9에서 왔고, 같은 주소의 이름 풀이 실패 경고(MY-010055)가 6번 있습니다. 같은 시간대에 SYN flooding 커널 경고가 1건 있습니다.
 같은 시간대의 작업: 12분 전 tmp_admin 계정이 만들어지고 GRANT ALL ... WITH GRANT OPTION이 실행됐고, 5분 전 coupons_backup 테이블이 지워졌습니다(같은 연결 5602).
-볼 곳: 로그분석 > 쿼리 기록에서 10.0.9.9를 접속 주소로 거르기, 로그분석 > 변경의 보안 사건, 감사로그에서 tmp_admin을 만든 사람. 10.0.9.9가 사내 주소가 아니면 보안 그룹에서 막습니다.`)
+볼 곳: 로그수집 > 쿼리 기록에서 10.0.9.9를 접속 주소로 거르기, 로그수집 > 변경의 보안 사건, 감사로그에서 tmp_admin을 만든 사람. 10.0.9.9가 사내 주소가 아니면 보안 그룹에서 막습니다.`)
 	sum(id2, "db-prod-02", "claude-opus-5-5", `무슨 일: db-prod-02 mongod의 복제 heartbeat가 재시도 끝에 실패했습니다(HostUnreachable).
 근거: REPL 21283 오류 1건, 그 26분 전 shop.carts의 COLLSCAN slow query(1840ms)가 있었습니다.
 같은 시간대의 작업: 이 서버에 진행 중인 실행이나 배포는 없습니다.

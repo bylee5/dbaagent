@@ -16,7 +16,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
-// Remote log sources (docs/log-analysis.md 3.4-3.6, 5.4, 7.3): registered by admins, read by a
+// Remote log sources (docs/log-collection.md 3.4-3.6, 5.4, 7.3): registered by admins, read by a
 // collector agent, whose positions the controller keeps so another collector can go on.
 
 // logSecretMSSQL + source name is the password of an rds source's MSSQL audit login (LA31).

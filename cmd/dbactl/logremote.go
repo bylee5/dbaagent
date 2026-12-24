@@ -15,7 +15,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// Remote log sources (docs/log-analysis.md 3.4-3.6, 7.3, 12).
+// Remote log sources (docs/log-collection.md 3.4-3.6, 7.3, 12).
 
 type sourceFlags struct {
 	env, kind, region, endpoint, bucket, prefix, groupPrefix, streamPrefix string

@@ -1,5 +1,5 @@
 -- dba_logs_global: controller events with no env (vault, retention, controller log).
--- Same events table as schema.sql (docs/log-analysis.md 6.1).
+-- Same events table as schema.sql (docs/log-collection.md 6.1).
 
 CREATE DATABASE IF NOT EXISTS dba_logs_global;
 

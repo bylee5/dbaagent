@@ -18,7 +18,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
-// Remote sources (docs/log-analysis.md 3.4-3.6, 4.3, 7): the collector agent reads CloudWatch
+// Remote sources (docs/log-collection.md 3.4-3.6, 4.3, 7): the collector agent reads CloudWatch
 // Logs and S3 for every env. Each registered source finds its streams (an instance's log type,
 // an EC2 host's group, an uploaded host's log type) and reads them in rounds. Positions are kept
 // in logship.db and reported to the controller, which hands them to a new collector (7.3).

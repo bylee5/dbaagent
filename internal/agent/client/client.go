@@ -559,7 +559,7 @@ func (c *Client) PostDiagCapture(ctx context.Context, d api.DiagCapture) error {
 	return do(ctx, c.http(), http.MethodPost, c.base+"/v1/agents/"+c.AgentID+"/diag-captures", body, nil)
 }
 
-// LogPlan fetches what to collect and where to send it (docs/log-analysis.md 4.1).
+// LogPlan fetches what to collect and where to send it (docs/log-collection.md 4.1).
 func (c *Client) LogPlan(ctx context.Context) (api.LogPlan, error) {
 	var out api.LogPlan
 	return out, do(ctx, c.http(), http.MethodGet, c.base+"/v1/agents/"+c.AgentID+"/log-plan", nil, &out)

@@ -1,5 +1,5 @@
 // Package logship reads the server's logs and sends them to ClickHouse, through the controller's
-// relay or directly (docs/log-analysis.md 4).
+// relay or directly (docs/log-collection.md 4).
 package logship
 
 import (

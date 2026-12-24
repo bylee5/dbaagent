@@ -21,7 +21,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// The log relay (docs/log-analysis.md 5.5): agents POST gzip JSONEachRow batches over the agent
+// The log relay (docs/log-collection.md 5.5): agents POST gzip JSONEachRow batches over the agent
 // API; the controller checks every row belongs to the agent and inserts the batch into ClickHouse
 // as user relay. Nothing is kept on disk: the agent hears success only after ClickHouse has the
 // rows, so it moves its position only then (LA5).

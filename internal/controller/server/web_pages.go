@@ -22,7 +22,7 @@ var webNav = []navItem{
 	{Href: "/config", Label: "파일백업"},
 	{Href: "/policies", Label: "백업정책"},
 	{Href: "/diag", Label: "서버진단"},
-	{Href: "/logs", Label: "로그분석"},
+	{Href: "/logs", Label: "로그수집"},
 	{Href: "/alerts", Label: "얼럿로그"},
 	{Href: "/audit", Label: "감사로그", Right: true},
 }

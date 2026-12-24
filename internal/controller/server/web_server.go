@@ -147,7 +147,7 @@ type serverPageView struct {
 	CanOperate bool
 	Errors     []string
 	Maint      maintView
-	Logs       *serverLogsCard // 최근 오류 로그 (docs/log-analysis.md 9)
+	Logs       *serverLogsCard // 최근 오류 로그 (docs/log-collection.md 9)
 	// edit
 	Query    string
 	Down     bool

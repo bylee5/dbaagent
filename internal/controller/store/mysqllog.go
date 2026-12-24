@@ -9,7 +9,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// ---------- log analysis (docs/log-analysis.md 5.2) ----------
+// ---------- log analysis (docs/log-collection.md 5.2) ----------
 
 const logPolicyCols = "env, hostname, enabled, sources, backfill_hours, max_lines_per_sec, updated_by, updated_at"
 

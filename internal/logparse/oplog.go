@@ -10,7 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// MongoDB oplog summary (docs/log-analysis.md 3.2, 6.2, 11.1). Documents are never kept: writes
+// MongoDB oplog summary (docs/log-collection.md 3.2, 6.2, 11.1). Documents are never kept: writes
 // add to per-minute counts of (db, collection, op); commands become ddl rows; drops and renames,
 // and writes to admin.system.users and admin.system.roles, become security rows without
 // credentials.

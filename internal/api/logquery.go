@@ -2,7 +2,7 @@ package api
 
 import "time"
 
-// Log analysis L4 (docs/log-analysis.md 5.4, 8, 9, 11.4): controller events, the search API and
+// Log analysis L4 (docs/log-collection.md 5.4, 8, 9, 11.4): controller events, the search API and
 // login-failure exceptions.
 
 // LogEvent is one controller event bound for the events table (8). Pos is where the export

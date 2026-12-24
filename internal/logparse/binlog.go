@@ -10,7 +10,7 @@ import (
 	"github.com/go-mysql-org/go-mysql/replication"
 )
 
-// MySQL binlog summary (docs/log-analysis.md 3.2, 6.2, 11.1, LA12, LA39). Row values are never
+// MySQL binlog summary (docs/log-collection.md 3.2, 6.2, 11.1, LA12, LA39). Row values are never
 // kept: rows events only add to per-minute counts of (db, table, op). DDL, big transactions and
 // security events become rows of their own. Statements lose their passwords (Redact).
 

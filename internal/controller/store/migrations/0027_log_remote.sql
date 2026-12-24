@@ -1,4 +1,4 @@
--- log analysis L2 (docs/log-analysis.md 5.2, 7): remote sources, the EC2 host map, collector
+-- log analysis L2 (docs/log-collection.md 5.2, 7): remote sources, the EC2 host map, collector
 -- agents and the positions of remote streams. Positions live in their own table, not only in
 -- log_status, so a new collector goes on where the old one stopped (7.3).
 

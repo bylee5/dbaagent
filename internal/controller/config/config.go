@@ -90,7 +90,7 @@ type Config struct {
 	Datadog DatadogConfig `yaml:"datadog"`
 	// Diag bounds the diagnostic bundles kept in the metadata database (docs/diag.md 6.2).
 	Diag DiagConfig `yaml:"diag"`
-	// Log is log analysis: the ClickHouse endpoint and where agents send (docs/log-analysis.md 5.1).
+	// Log is log analysis: the ClickHouse endpoint and where agents send (docs/log-collection.md 5.1).
 	Log LogConfig `yaml:"log"`
 }
 
@@ -174,7 +174,7 @@ type SlackConfig struct {
 	WebhooksFile string `yaml:"webhooks_file"`
 	// BotChannels maps default/prod/stg/dev to channel IDs for bot token delivery
 	// (chat.postMessage). It returns the message's thread, where alert summaries go
-	// (log-analysis.md 10). Not with WebhooksFile.
+	// (log-collection.md 10). Not with WebhooksFile.
 	BotChannels map[string]string `yaml:"bot_channels"`
 }
 

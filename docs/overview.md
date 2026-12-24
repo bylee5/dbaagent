@@ -2,13 +2,13 @@
 
 > 상태: 초안 · 설계 문서 v0.5.66 (2026-12-24) 기준 · 실습 환경(컨테이너 3대)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.62) 이후 바뀐 것: 로그 분석 L2~L5 구현(원격 로그 출처, binlog·oplog 변경 요약과 보안 사건, '로그분석' 화면, 로그인 실패 급증 알림, 얼럿 요약), 메뉴 이름 정리(서버진단·로그분석·얼럿로그·감사로그)
+> 지난 판(v0.5.62) 이후 바뀐 것: 로그 분석 L2~L5 구현(원격 로그 출처, binlog·oplog 변경 요약과 보안 사건, '로그수집' 화면, 로그인 실패 급증 알림, 얼럿 요약), 메뉴 이름 정리(서버진단·로그수집·얼럿로그·감사로그)
 >
 > 같은 내용을 Confluence에도 둡니다. 사용법은 [웹 UI 사용 가이드](webui-guide.md)와 [운영자 매뉴얼](operator-manual.md)에 있습니다.
 
 ## 1. 한 줄 요약
 
-AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB복구·설정 파일 관리·장애 진단·로그 분석까지 한 곳에서** 하는 도구입니다. 서버마다 agent를 깔고, 운영자는 **웹 화면** 또는 관리 서버의 `dbactl` **명령**으로 일합니다. 권한, 확인 절차, 감사로그는 웹과 명령이 같습니다.
+AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB복구·설정 파일 관리·장애 진단·로그 수집까지 한 곳에서** 하는 도구입니다. 서버마다 agent를 깔고, 운영자는 **웹 화면** 또는 관리 서버의 `dbactl` **명령**으로 일합니다. 권한, 확인 절차, 감사로그는 웹과 명령이 같습니다.
 
 ## 2. 왜 만드나
 
@@ -23,14 +23,14 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 [웹 UI / dbactl] ──▶ [dba-controller (EC2 1대, 메타DB MySQL 8.4)] ◀── mTLS ── [dba-agent (모든 DB 서버)]
                          │ Slack 알림, 감사로그, 비밀 보관소, 로그 중계, 얼럿 요약     │ ─▶ dnf (rpmbuilder 저장소)
                          ├─▶ Prometheus · Alertmanager · Grafana                    │ ─▶ S3 DB백업 버킷 / 로컬 디스크
-                         └─▶ ClickHouse (로그 분석, DBA팀 운영)  ◀── 로그 ─────────┘
+                         └─▶ ClickHouse (로그 저장, DBA팀 운영)  ◀── 로그 ─────────┘
 ```
 
 | 구성 요소 | 하는 일 |
 | --- | --- |
 | **dba-agent** | DB 서버마다 1개(systemd). 인벤토리 보고, 작업(실행) 수행, 자동 DB백업, binlog·oplog 수집, exporter 관리, 설정 파일 사본, 진단 수집, 로그 읽기 |
 | **dba-controller** | API, 예약, 실행 큐, DB백업 목록·보존 계산, 비밀 보관(암호화), 내부 CA, 알림, 로그 중계, 얼럿 요약. controller 1대가 prod·stg·dev를 모두 관리 |
-| **수집 agent** (로그 분석) | controller 서버에 dba-agent 하나를 더 두어 RDS·Aurora·EC2 업로드 로그(CloudWatch·S3)를 모든 env에서 읽음 |
+| **수집 agent** (로그 수집) | controller 서버에 dba-agent 하나를 더 두어 RDS·Aurora·EC2 업로드 로그(CloudWatch·S3)를 모든 env에서 읽음 |
 | **dbactl / 웹 UI** | 운영자용. dbactl은 관리 서버에 SSH로 접속해서 사용. 웹은 자체 계정(ID·비밀번호 + OTP) |
 
 - agent는 controller로 **나가는 연결만** 씁니다(인바운드는 exporter 포트뿐).
@@ -90,9 +90,9 @@ RainGauge(pt-stalk)를 대신합니다. 서버·엔진마다 정책(기본 꺼�
 - **얼럿로그**: controller가 Slack으로 보낸 알림마다 결과(보냄·실패·채널 없음 등)를 남깁니다. 웹 '얼럿로그', `dbactl alert list`, 90일 보관. Prometheus(Alertmanager) 알림은 여기에 남지 않습니다.
 - **얼럿 요약**: 서버가 지정된 warning·critical 알림마다, 그 서버의 알림 전 30분·뒤 2분 로그를 모델(기본 `claude-opus-5-5`)이 읽고 요약해 알림의 Slack 스레드에 답글로 붙입니다(같은 서버는 10분에 한 번). 모델 API 키를 넣어야 켜집니다.
 
-### 4.6 로그 분석 (메뉴: 로그분석)
+### 4.6 로그 수집 (메뉴: 로그수집)
 
-DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
+DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니다. 2026-12-24에 범위를 **수집·저장**으로 좁혔습니다: 모든 행에 원문·정규화 문장(값은 `?`)·지문을 함께 두고, 웹은 수집 현황·수집 정책·로그 조회·저장소 네 탭으로 바꿉니다(구현 C1~C3 예정). 패턴 묶기·이상 탐지·원인 분석·AI 요약은 따로 만들 로그 분석 시스템의 추후 과제입니다([log-collection.md](log-collection.md) 16장).
 
 | 출처 | 읽는 것 | 누가 읽나 |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
 
 - 데이터베이스는 env마다 따로(`dba_logs_prod`·`_stg`·`_dev`), 로그 수집은 서버마다 정책으로 켭니다(기본 꺼짐).
 - binlog·oplog에서 테이블별 쓰기량과 **보안 사건**(권한 변경, DROP, 계정 추가 등)을 뽑습니다. 비밀번호는 지웁니다.
-- 네 엔진의 로그인 실패를 `FAILED_CONNECT`로 맞추고, **급증하면 알림**을 보냅니다.
+- 네 엔진의 로그인 실패를 `FAILED_CONNECT`로 맞춰 저장합니다. 급증 알림은 있으나 C3부터 기본 꺼짐입니다.
 - prod의 쿼리 원문은 prod operator 이상만 봅니다(감사 `log.view`).
 
 | 단계 | 내용 | 상태 |
@@ -110,7 +110,7 @@ DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
 | L0~L1 | ClickHouse 스키마·계정, 로컬 Linux 로그, 중계 | 완료 |
 | L2 | RDS·Aurora·EC2 업로드(CloudWatch·S3), 수집 agent | 완료. 실제 AWS 확인 남음 |
 | L3 | binlog·oplog 변경 요약, 보안 사건 | 완료 |
-| L4 | 웹 '로그분석' 화면, 검색 명령, 로그인 실패 급증 알림 | 완료 |
+| L4 | 웹 '로그수집' 화면, 검색 명령, 로그인 실패 급증 알림 | 완료 |
 | L5 | 얼럿에 AI 요약 답글 | 완료. 실제 Slack·모델 API 확인 남음 |
 | L6 | Windows 로컬(MSSQL·이벤트 로그) | Windows dba-agent 뒤 |
 
@@ -136,7 +136,7 @@ DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
 
 ## 6. 화면 메뉴
 
-`서버 | 패키지(목록 · 배포 · 실행이력) | DB백업 | DB복구 | 스토리지 | 파일백업 | 백업정책(DB백업 · 파일백업 · 예약) | 서버진단 | 로그분석 | 얼럿로그` · 오른쪽 끝 `감사로그`
+`서버 | 패키지(목록 · 배포 · 실행이력) | DB백업 | DB복구 | 스토리지 | 파일백업 | 백업정책(DB백업 · 파일백업 · 예약) | 서버진단 | 로그수집 | 얼럿로그` · 오른쪽 끝 `감사로그`
 
 - 화면 용어: change → **배포**, Job → **실행**, 백업 → **DB백업**, 복구 → **DB복구**, conf 백업 → **파일백업**
 - 화면별 사용법은 [웹 UI 사용 가이드](webui-guide.md), 명령과 절차는 [운영자 매뉴얼](operator-manual.md)에 있습니다.
@@ -151,10 +151,10 @@ DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
 | 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
 | 메이저 업그레이드 1차 | 구현 완료 |
 | 얼럿로그 | 구현 완료 |
-| 로그 분석 | L0~L5 완료, L6 대기(4.6) |
+| 로그 수집 | L0~L5 완료, C1~C3(정규화·지문, 웹 4탭, 분석 기능 정리) 예정, L6 대기(4.6) |
 | 운영 배포 | 예정 |
 
-**2차 (순서)**: 로그 분석(L6 남음) → 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → Windows(MSSQL) → 지표 장기 보관
+**2차 (순서)**: 로그 수집(C1~C3·L6 남음) → 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → Windows(MSSQL) → 지표 장기 보관
 
 ## 8. DBA 팀에 확인받고 싶은 것
 
@@ -163,9 +163,9 @@ DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
 - [ ] 1TB 넘는 DB의 RTO 합의 대상 서비스
 - [ ] prod에서 admin을 받을 사람
 - [ ] 직접 수정 알림 수준(prod warning, 그 밖 info)과 Slack 채널
-- [ ] 로그 분석: EC2 서버의 CloudWatch agent 그룹 이름을 /aws/ec2/instance/{hostname}/{type}으로 맞추기
-- [ ] 로그 분석: RDS MSSQL audit을 읽을 읽기 전용 로그인과, 수집 agent 서버의 RDS CA 신뢰 설정
-- [ ] 로그 분석: controller 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가
+- [ ] 로그 수집: EC2 서버의 CloudWatch agent 그룹 이름을 /aws/ec2/instance/{hostname}/{type}으로 맞추기
+- [ ] 로그 수집: RDS MSSQL audit을 읽을 읽기 전용 로그인과, 수집 agent 서버의 RDS CA 신뢰 설정
+- [ ] 로그 수집: controller 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가
 - [ ] 얼럿 요약: Slack bot(chat:write)과 env별 채널 ID, 모델 API 키 발급
 
 ## 9. 자세한 문서
@@ -175,6 +175,6 @@ DB·OS 로그를 **ClickHouse**에 모아 검색·집계합니다.
 - [operations.md](operations.md): 운영 절차
 - [webui.md](webui.md): 화면 설계
 - [backup-redesign.md](backup-redesign.md), [conf-backup-redesign.md](conf-backup-redesign.md): DB백업·파일백업 설계
-- [major-upgrade.md](major-upgrade.md), [diag.md](diag.md), [log-analysis.md](log-analysis.md): 메이저 업그레이드, 서버진단, 로그 분석
+- [major-upgrade.md](major-upgrade.md), [diag.md](diag.md), [log-collection.md](log-collection.md): 메이저 업그레이드, 서버진단, 로그 수집
 - [server-edit.md](server-edit.md), [server-maintenance.md](server-maintenance.md), [package-view.md](package-view.md): 서버 수정·유지관리·패키지 화면
 - [mysql-ops.md](mysql-ops.md), [mongodb-ops.md](mongodb-ops.md), [deploy-controller.md](deploy-controller.md), [deploy-monitoring.md](deploy-monitoring.md): 엔진별 운영, 배포

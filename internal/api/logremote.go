@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Remote log sources (docs/log-analysis.md 3.4-3.6, 7): read by the collector agent.
+// Remote log sources (docs/log-collection.md 3.4-3.6, 7): read by the collector agent.
 
 // Kinds of remote source (3.6).
 const (

@@ -228,7 +228,9 @@ dbactl diag download <capture-id>
 - 정책이 꺼져 있어도 수동 수집은 됩니다. 수집은 14일(`keep_days`) 보관합니다.
 - prod 수집 내용은 operator 이상만 보고, 처음 열 때 감사 `diag.view`가 남습니다.
 
-## 8. 로그 분석
+## 8. 로그 수집
+
+> 로그 수집은 수집·저장까지 맡습니다. 집계 조회(`slow --top`, `queries --group`, `changes --per-table`)와 로그인 실패 급증 알림은 C3에서 빠지거나 기본 꺼짐이 됩니다([log-collection.md](log-collection.md) LA47).
 
 ### 8.1 수집 켜기
 

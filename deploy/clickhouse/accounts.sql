@@ -1,4 +1,4 @@
--- ClickHouse accounts for log analysis (docs/log-analysis.md 6.5).
+-- ClickHouse accounts for log analysis (docs/log-collection.md 6.5).
 -- apply.sh fills the __PW_*__ placeholders from environment variables and
 -- never writes them to disk. Insert accounts get INSERT only, no SELECT.
 

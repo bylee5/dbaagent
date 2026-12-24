@@ -15,7 +15,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
-// Log analysis (docs/log-analysis.md 5): local log policies, the plan agents read every minute,
+// Log analysis (docs/log-collection.md 5): local log policies, the plan agents read every minute,
 // the states they report, and the ClickHouse account passwords kept in the vault.
 
 // logOn says whether log analysis is configured.

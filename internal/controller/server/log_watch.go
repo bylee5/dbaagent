@@ -11,7 +11,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 )
 
-// Log source watch (docs/log-analysis.md 5.3): every minute the controller reads the reported
+// Log source watch (docs/log-collection.md 5.3): every minute the controller reads the reported
 // source states and alerts, in plain text (DESIGN 9.6):
 //   - a source failing, or lagging over 15 minutes, for 15 minutes: warning, once; info when it
 //     recovers;

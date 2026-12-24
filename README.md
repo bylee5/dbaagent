@@ -141,4 +141,4 @@ GitHub 릴리즈(`v<버전>` 태그)에 위 파일을 올리면, `packaging/rpm/
 ## 알려진 제한
 
 - MySQL 물리 DB백업(XtraBackup)은 XtraBackup rpm이 패키지 저장소에 아직 없어 고를 수 없습니다. 논리 DB백업(MySQL Shell)은 지금 씁니다.
-- Windows(MSSQL), PostgreSQL, 다른 서버로 옮겨 올리는 메이저 업그레이드, 로그 분석은 2차 로드맵입니다(DESIGN 11.2).
+- Windows(MSSQL), PostgreSQL, 다른 서버로 옮겨 올리는 메이저 업그레이드, 로그 수집·저장은 2차 로드맵입니다(DESIGN 11.2).

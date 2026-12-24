@@ -221,7 +221,7 @@ func alertCmd() *cobra.Command {
 	var prompt bool
 	summary := &cobra.Command{
 		Use:     "summary <alert-id>",
-		Short:   "Show the model's summary of an alert: what happened, evidence lines, jobs at the time, where to look (log-analysis.md 10)",
+		Short:   "Show the model's summary of an alert: what happened, evidence lines, jobs at the time, where to look (log-collection.md 10)",
 		Example: "  dbactl alert summary 1234\n  dbactl alert summary 1234 --prompt   # also the log lines sent to the model",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

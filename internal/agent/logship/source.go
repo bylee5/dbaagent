@@ -11,7 +11,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// Batch limits (docs/log-analysis.md 4.2 step 3).
+// Batch limits (docs/log-collection.md 4.2 step 3).
 const (
 	batchRows  = 1000
 	batchBytes = 4 << 20

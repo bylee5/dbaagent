@@ -1,4 +1,4 @@
-// Package logparse turns log records into ClickHouse rows (docs/log-analysis.md 3, 6).
+// Package logparse turns log records into ClickHouse rows (docs/log-collection.md 3, 6).
 //
 // A Framer groups lines into records (a slow log entry spans several lines); a Parser turns one
 // record into zero or more rows. Rows marshal to the JSONEachRow form the ClickHouse tables of
@@ -13,7 +13,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 )
 
-// Tables a row can go to (docs/log-analysis.md 6.2). events is written by the controller only.
+// Tables a row can go to (docs/log-collection.md 6.2). events is written by the controller only.
 const (
 	TableLogs    = "logs"
 	TableSlow    = "slow_queries"

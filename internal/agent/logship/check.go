@@ -18,7 +18,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// log_source_check (docs/log-analysis.md 7.4): before a remote source is turned on, its collector
+// log_source_check (docs/log-collection.md 7.4): before a remote source is turned on, its collector
 // finds the source's streams and reads a sample of each (the last day, a few objects, at most
 // checkRows rows a stream) without sending or saving anything. It shows that IAM lets the agent
 // list and read, and that the format is understood.

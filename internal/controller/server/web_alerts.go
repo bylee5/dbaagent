@@ -19,7 +19,7 @@ const alertsPerPage = 100
 type alertRow struct {
 	api.AlertRecord
 	StatusText, StatusClass, SevClass string
-	Summary                           *api.AlertSummary // the newest model summary (log-analysis.md 10)
+	Summary                           *api.AlertSummary // the newest model summary (log-collection.md 10)
 }
 
 type alertsView struct {

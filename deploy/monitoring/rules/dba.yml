@@ -26,7 +26,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "로그 중계가 ClickHouse에 넣지 못함"
-          description: "5분 넘게 controller의 로그 중계가 ClickHouse 넣기에 실패하고 성공한 묶음이 없습니다. agent는 위치를 옮기지 않고 기다립니다. ClickHouse 상태와 vault clickhouse.relay를 확인하세요 (docs/log-analysis.md 5.5)."
+          description: "5분 넘게 controller의 로그 중계가 ClickHouse 넣기에 실패하고 성공한 묶음이 없습니다. agent는 위치를 옮기지 않고 기다립니다. ClickHouse 상태와 vault clickhouse.relay를 확인하세요 (docs/log-collection.md 5.5)."
 
       - alert: DBALogRelayRejecting
         expr: sum(increase(dba_controller_log_relay_rejected_total[10m])) + sum(increase(dba_controller_log_relay_busy_total[10m])) > 20
@@ -34,16 +34,16 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "로그 중계가 묶음을 많이 거부함"
-          description: "10분 동안 로그 중계가 거부하거나(env·서버 불일치, 형식 오류) 꽉 차서 돌려보낸(503) 묶음이 20개를 넘었습니다. 양이 많으면 그 env를 log.sink_env로 direct로 바꾸세요 (docs/log-analysis.md 5.5)."
+          description: "10분 동안 로그 중계가 거부하거나(env·서버 불일치, 형식 오류) 꽉 차서 돌려보낸(503) 묶음이 20개를 넘었습니다. 양이 많으면 그 env를 log.sink_env로 direct로 바꾸세요 (docs/log-collection.md 5.5)."
 
-      # MySQL login failures while server_audit is off (docs/log-analysis.md 11.4): counts only,
+      # MySQL login failures while server_audit is off (docs/log-collection.md 11.4): counts only,
       # no user or address. aborted_connects also counts connections dropped before the login.
       - alert: DBAMySQLAbortedConnects
         expr: increase(mysql_global_status_aborted_connects{job="mysqld"}[5m]) >= 100
         labels: {severity: critical}
         annotations:
           summary: "{{ $labels.hostname }}: MySQL 접속 실패 5분 {{ $value | printf \"%.0f\" }}건"
-          description: "5분 동안 접속 실패·중단(aborted_connects)이 100건을 넘었습니다. 무차별 대입이나 비밀번호가 바뀐 계정을 의심하세요. error log의 Access denied 줄(dbactl log search --host {{ $labels.hostname }} --q 'Access denied')을 보세요 (docs/log-analysis.md 11.4)."
+          description: "5분 동안 접속 실패·중단(aborted_connects)이 100건을 넘었습니다. 무차별 대입이나 비밀번호가 바뀐 계정을 의심하세요. error log의 Access denied 줄(dbactl log search --host {{ $labels.hostname }} --q 'Access denied')을 보세요 (docs/log-collection.md 11.4)."
 
       - alert: DBAMySQLAbortedConnects
         expr: increase(mysql_global_status_aborted_connects{job="mysqld"}[5m]) >= 20 < 100
@@ -51,7 +51,7 @@ groups:
           severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
         annotations:
           summary: "{{ $labels.hostname }}: MySQL 접속 실패 5분 {{ $value | printf \"%.0f\" }}건"
-          description: "5분 동안 접속 실패·중단(aborted_connects)이 20건을 넘었습니다. 무차별 대입이나 비밀번호가 바뀐 계정을 의심하세요. error log의 Access denied 줄(dbactl log search --host {{ $labels.hostname }} --q 'Access denied')을 보세요 (docs/log-analysis.md 11.4)."
+          description: "5분 동안 접속 실패·중단(aborted_connects)이 20건을 넘었습니다. 무차별 대입이나 비밀번호가 바뀐 계정을 의심하세요. error log의 Access denied 줄(dbactl log search --host {{ $labels.hostname }} --q 'Access denied')을 보세요 (docs/log-collection.md 11.4)."
 
       - alert: DBAServiceDiscoveryFailing
         expr: increase(prometheus_sd_http_failures_total[10m]) > 0

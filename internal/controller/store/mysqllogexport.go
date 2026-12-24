@@ -10,7 +10,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// ---------- controller event export and auth exceptions (docs/log-analysis.md 8, 11.4) ----------
+// ---------- controller event export and auth exceptions (docs/log-collection.md 8, 11.4) ----------
 
 func (m *MySQL) ListLogExport(ctx context.Context, kind, pos string, limit int) ([]api.LogEvent, error) {
 	limit = exportLimit(limit)

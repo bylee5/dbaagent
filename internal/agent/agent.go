@@ -126,7 +126,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	var oplogShip *mongoeng.Shipper
 	var scheds []*backupScheduler
 	var diagRuns []func(context.Context) // diag policy fetches and trigger watchers
-	var logs *logship.Manager            // log analysis (docs/log-analysis.md 4)
+	var logs *logship.Manager            // log analysis (docs/log-collection.md 4)
 	for _, b := range loadLastBackups(cfg.StateDir) {
 		m.BackupDone(b.Manifest.Engine, b.Manifest.StartedAt, b.Manifest.FinishedAt, b.Manifest.StoredBytes)
 	}
@@ -289,7 +289,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		runner.Register("upgrade_check", mj)
 		runner.Register("mongodb_fcv", mongoeng.FCV{Engine: mg})
 
-		// log analysis (docs/log-analysis.md 4): file locations come from the engines' conf files
+		// log analysis (docs/log-collection.md 4): file locations come from the engines' conf files
 		logFiles := func(src string) (string, error) {
 			switch api.LogSourceEngine(src) {
 			case api.EngineMySQL:

@@ -19,7 +19,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// MySQL binlog source (docs/log-analysis.md 3.2, 11.1, LA12): the agent reads the server's
+// MySQL binlog source (docs/log-collection.md 3.2, 11.1, LA12): the agent reads the server's
 // binlog files in index order with its own position (apart from PITR shipping) and sends a
 // per-minute change summary, DDL, big transactions and security events. Row values are dropped
 // as soon as they are counted.

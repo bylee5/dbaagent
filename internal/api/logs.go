@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// Log analysis (docs/log-analysis.md): agents read logs and send rows to ClickHouse, through the
+// Log analysis (docs/log-collection.md): agents read logs and send rows to ClickHouse, through the
 // controller's relay or directly.
 
-// Local log sources (docs/log-analysis.md 3.2).
+// Local log sources (docs/log-collection.md 3.2).
 const (
 	LogSrcMySQLError    = "mysql_error"
 	LogSrcMySQLSlow     = "mysql_slow"
@@ -39,7 +39,7 @@ func LogSourceEngine(src string) string {
 	return ""
 }
 
-// Sinks: where an agent sends rows (docs/log-analysis.md 4.4, 5.1).
+// Sinks: where an agent sends rows (docs/log-collection.md 4.4, 5.1).
 const (
 	LogSinkRelay  = "relay"
 	LogSinkDirect = "direct"

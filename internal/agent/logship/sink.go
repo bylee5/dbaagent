@@ -12,7 +12,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/clickhouse"
 )
 
-// Sink sends one gzip JSONEachRow batch of one table (docs/log-analysis.md 4.4). It returns only
+// Sink sends one gzip JSONEachRow batch of one table (docs/log-collection.md 4.4). It returns only
 // after ClickHouse has the rows.
 type Sink interface {
 	Send(ctx context.Context, table string, gz []byte) error

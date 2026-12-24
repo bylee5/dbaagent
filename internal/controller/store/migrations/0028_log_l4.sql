@@ -1,4 +1,4 @@
--- log analysis L4 (docs/log-analysis.md 5.2, 8, 11.4): where the controller event export
+-- log analysis L4 (docs/log-collection.md 5.2, 8, 11.4): where the controller event export
 -- stands, and the known login failures the surge alert leaves out.
 
 CREATE TABLE log_export_cursor (

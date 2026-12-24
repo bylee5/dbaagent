@@ -16,7 +16,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// Login-failure surge alerts (docs/log-analysis.md 11.4): every log.auth_fail.every the
+// Login-failure surge alerts (docs/log-collection.md 11.4): every log.auth_fail.every the
 // controller counts each server's FAILED_CONNECT rows of the last window (reader account, a
 // fixed SQL template), leaves out the known failures of log_auth_exceptions, and alerts:
 // warning at `warning` failures, critical at `critical`, warning when one address failed as

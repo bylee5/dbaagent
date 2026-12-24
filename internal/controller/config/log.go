@@ -12,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// LogConfig is log analysis (docs/log-analysis.md 5.1). An empty ClickHouseURL turns it off.
+// LogConfig is log analysis (docs/log-collection.md 5.1). An empty ClickHouseURL turns it off.
 type LogConfig struct {
 	ClickHouseURL  string            `yaml:"clickhouse_url"`
 	DatabasePrefix string            `yaml:"database_prefix"` // dba_logs → dba_logs_prod … (LA19)

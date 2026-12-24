@@ -150,7 +150,7 @@
     ['/config?engine=mysql&host=db-prod-01&view=diff', '파일백업', 'my.cnf 파일 diff'],
     ['/policies', '백업정책', '백업정책, 예약과 실행 기록'],
     ['/diag', '서버진단', '서버별 수집 막대, 수집 상세'],
-    ['/logs', '로그분석', 'error 로그 검색, slow query, 로그인 실패, 변경 그래프'],
+    ['/logs', '로그수집', 'error 로그 검색, slow query, 로그인 실패, 변경 그래프'],
     ['/logs?kind=security&tab=changes', '보안 사건', '계정 추가·권한 변경·DROP'],
     ['/alerts', '얼럿로그', 'Slack으로 보낸 알림과 AI 요약'],
     ['/audit', '감사로그', '누가 무엇을 했는지']

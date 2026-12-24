@@ -128,7 +128,7 @@ func CheckChannels(c Channels) error {
 }
 
 // Bot is bot token delivery (chat.postMessage): unlike incoming webhooks it returns the
-// message's ts, so a reply can go to its thread (log-analysis.md 10, LA37).
+// message's ts, so a reply can go to its thread (log-collection.md 10, LA37).
 type Bot struct {
 	// Token returns the bot token (xoxb-…); it is read on every post, so a new token in the
 	// vault takes effect without a restart.

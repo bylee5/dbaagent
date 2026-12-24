@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// LogFiles are the log files my.cnf names, by log source (docs/log-analysis.md 3.2). Relative
+// LogFiles are the log files my.cnf names, by log source (docs/log-collection.md 3.2). Relative
 // names are under datadir, and unset ones get mysqld's own defaults, so a file the server does
 // not write (general or audit off) is still named: the reader waits for it to appear.
 func (e *Engine) LogFiles() (map[string]string, error) {
@@ -36,7 +36,7 @@ func (e *Engine) LogFiles() (map[string]string, error) {
 	}, nil
 }
 
-// BinlogIndex is the binlog index file my.cnf names (docs/log-analysis.md 3.2), "" when binlog
+// BinlogIndex is the binlog index file my.cnf names (docs/log-collection.md 3.2), "" when binlog
 // is off. A relative log_bin is under datadir, as for PITR shipping.
 func (e *Engine) BinlogIndex() (string, error) {
 	opts, err := e.serverOptions()
@@ -75,7 +75,7 @@ func BinlogFiles(index string) ([]string, error) {
 	return files, nil
 }
 
-// AuditVars reads the server_audit variables as they are (docs/log-analysis.md 11.2): the agent
+// AuditVars reads the server_audit variables as they are (docs/log-collection.md 11.2): the agent
 // reports them and never changes them. An empty map means the plugin is not loaded.
 func (e *Engine) AuditVars(ctx context.Context) (map[string]string, error) {
 	db, err := e.open()

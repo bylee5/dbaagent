@@ -10,7 +10,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// ---------- remote log sources (docs/log-analysis.md 5.2, L2) ----------
+// ---------- remote log sources (docs/log-collection.md 5.2, L2) ----------
 
 const logSourceCols = "name, env, kind, location, format, variant, encoding, host_from, skip_managed, collector_agent_id, " +
 	"start_at, enabled, note, updated_by, updated_at"

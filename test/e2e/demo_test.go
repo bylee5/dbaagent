@@ -102,7 +102,7 @@ func TestDemo(t *testing.T) {
 		body = reJS.ReplaceAllString(body, `<script src="demo-data.js"></script><script src="demo.js"></script><script src="app.js"></script>`)
 		// only the document's title: charts carry <title> elements too
 		if i := strings.Index(body, "</title>"); i >= 0 {
-			body = body[:i] + "</title>\n" + `<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, 패키지 배포, DB백업·DB복구, 파일백업, 서버진단, 로그분석, 얼럿로그를 관리하는 운영 콘솔을 예시 데이터로 눌러 볼 수 있다. 화면은 실제처럼 동작하지만 아무것도 실행하지 않는다.">` +
+			body = body[:i] + "</title>\n" + `<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, 패키지 배포, DB백업·DB복구, 파일백업, 서버진단, 로그수집, 얼럿로그를 관리하는 운영 콘솔을 예시 데이터로 눌러 볼 수 있다. 화면은 실제처럼 동작하지만 아무것도 실행하지 않는다.">` +
 				"\n" + `<meta name="demo-path" content="` + html.EscapeString(final) + `">` + body[i+len("</title>"):]
 		}
 		if err := os.WriteFile(filepath.Join(out, file), []byte(body), 0o644); err != nil {

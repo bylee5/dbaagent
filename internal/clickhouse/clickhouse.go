@@ -1,5 +1,5 @@
 // Package clickhouse is the small ClickHouse HTTP client log analysis needs: inserting gzip
-// JSONEachRow batches and running fixed read queries (docs/log-analysis.md 4.4, 5.5).
+// JSONEachRow batches and running fixed read queries (docs/log-collection.md 4.4, 5.5).
 package clickhouse
 
 import (

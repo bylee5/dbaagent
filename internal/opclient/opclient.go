@@ -482,7 +482,7 @@ type AlertQuery struct {
 	Limit                       int
 }
 
-// AlertSummaries reads the model summaries of an alert (log-analysis.md 10). The prompt is
+// AlertSummaries reads the model summaries of an alert (log-collection.md 10). The prompt is
 // empty for prod rows unless the caller is a prod operator.
 func (c *Client) AlertSummaries(ctx context.Context, id int64) ([]api.AlertSummary, error) {
 	var out []api.AlertSummary
@@ -726,7 +726,7 @@ func (c *Client) PutDiagPolicy(ctx context.Context, p api.DiagPolicy) (api.DiagP
 	return out, c.do(ctx, http.MethodPut, "/v1/diag/policies/"+url.PathEscape(p.Hostname)+"?engine="+url.QueryEscape(p.Engine), p, &out)
 }
 
-// ListLogPolicies lists every server's log policy, or one server's (docs/log-analysis.md 5.4).
+// ListLogPolicies lists every server's log policy, or one server's (docs/log-collection.md 5.4).
 func (c *Client) ListLogPolicies(ctx context.Context, host string) ([]api.LogPolicy, error) {
 	var out []api.LogPolicy
 	return out, c.do(ctx, http.MethodGet, "/v1/log-policies?host="+url.QueryEscape(host), nil, &out)
@@ -760,7 +760,7 @@ func (c *Client) SetLogSecret(ctx context.Context, name, value string) ([]api.Lo
 	return out, c.do(ctx, http.MethodPut, "/v1/log/secrets/"+url.PathEscape(name), api.PutSecretRequest{Value: value}, &out)
 }
 
-// ListLogSources lists the remote log sources (docs/log-analysis.md 3.6, 5.4).
+// ListLogSources lists the remote log sources (docs/log-collection.md 3.6, 5.4).
 func (c *Client) ListLogSources(ctx context.Context) ([]api.LogSource, error) {
 	var out []api.LogSource
 	return out, c.do(ctx, http.MethodGet, "/v1/log-sources", nil, &out)
@@ -842,7 +842,7 @@ func (c *Client) stream(ctx context.Context, path string, w io.Writer) error {
 	return err
 }
 
-// LogQuery runs one of the log searches (docs/log-analysis.md 5.4): what is search, slow,
+// LogQuery runs one of the log searches (docs/log-collection.md 5.4): what is search, slow,
 // queries or changes; q holds its filters.
 func (c *Client) LogQuery(ctx context.Context, what string, q url.Values) (api.LogQueryResult, error) {
 	var out api.LogQueryResult

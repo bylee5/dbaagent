@@ -1,4 +1,4 @@
--- dba_logs_all: read-only views across env databases (docs/log-analysis.md 6.1).
+-- dba_logs_all: read-only views across env databases (docs/log-collection.md 6.1).
 -- Grant SELECT here only to people who may read every env.
 
 CREATE DATABASE IF NOT EXISTS dba_logs_all;

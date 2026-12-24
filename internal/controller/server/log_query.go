@@ -21,7 +21,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// The log search API (docs/log-analysis.md 5.4, 9). The controller reads ClickHouse as user
+// The log search API (docs/log-collection.md 5.4, 9). The controller reads ClickHouse as user
 // reader with fixed SQL templates; values travel as query parameters, never in the SQL text.
 // Every env the caller may view is read (its own database), unless env narrows it. The prod
 // statement bodies (slow query, general and audit query, change statement) go to operators of

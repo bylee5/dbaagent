@@ -132,7 +132,7 @@ type Object struct {
 	Key          string
 	Size         int64
 	LastModified time.Time
-	ETag         string // changes when the object is written again (log objects, docs/log-analysis.md 7.1)
+	ETag         string // changes when the object is written again (log objects, docs/log-collection.md 7.1)
 }
 
 // ErrNotFound is returned by Get for a missing key.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Apply the log analysis schema to ClickHouse (docs/log-analysis.md 6.1, 6.5).
+# Apply the log analysis schema to ClickHouse (docs/log-collection.md 6.1, 6.5).
 #
 #   apply.sh schema            env databases (prod, stg, dev), dba_logs_global, dba_logs_all views
 #   apply.sh accounts          relay, ingest_collector, events, reader

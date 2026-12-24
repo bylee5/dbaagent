@@ -14,7 +14,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/logparse"
 )
 
-// MongoDB oplog source (docs/log-analysis.md 3.2, 11.1, LA12): the agent reads local.oplog.rs
+// MongoDB oplog source (docs/log-collection.md 3.2, 11.1, LA12): the agent reads local.oplog.rs
 // with its own position (apart from PITR shipping, which reads it only when PITR is on) and sends
 // a per-minute change summary, commands and security events. Documents are dropped as soon as
 // they are counted.

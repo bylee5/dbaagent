@@ -15,7 +15,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// Log searches and login-failure exceptions (docs/log-analysis.md 5.4, 9, 11.4, 12).
+// Log searches and login-failure exceptions (docs/log-collection.md 5.4, 9, 11.4, 12).
 
 // logFilters are the flags every search takes.
 type logFilters struct {

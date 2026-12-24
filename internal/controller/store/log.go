@@ -6,7 +6,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// LogStore keeps log policies and the source states agents report (docs/log-analysis.md 5.2).
+// LogStore keeps log policies and the source states agents report (docs/log-collection.md 5.2).
 type LogStore interface {
 	// PutLogPolicy inserts or replaces the policy of (env, hostname).
 	PutLogPolicy(ctx context.Context, p api.LogPolicy) error

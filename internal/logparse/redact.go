@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Passwords in statements (docs/log-analysis.md 11.1, 11.2): CREATE USER, ALTER USER, SET
+// Passwords in statements (docs/log-collection.md 11.1, 11.2): CREATE USER, ALTER USER, SET
 // PASSWORD and GRANT … IDENTIFIED keep the account but lose the secret or its hash, wherever the
 // statement shows up (binlog DDL, audit, general, slow, PostgreSQL ALTER ROLE … PASSWORD).
 

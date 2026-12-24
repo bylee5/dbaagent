@@ -1,4 +1,4 @@
-{{define "title"}}로그분석{{end}}
+{{define "title"}}로그수집{{end}}
 {{define "content"}}{{with .Data}}
 <div class="split">
   <aside class="facets" aria-label="필터">
@@ -52,7 +52,7 @@
   </aside>
   <main class="main">
     <div class="head-row">
-      <h1>로그분석</h1>
+      <h1>로그수집</h1>
       <span class="head-actions"><span class="muted small">ClickHouse에 모은 DB·OS 로그 · 시각은 KST</span></span>
     </div>
     <nav class="seg logs-tabs" aria-label="로그 메뉴">
@@ -61,7 +61,7 @@
       <a href="/logs?tab=queries" class="btn sm{{if eq .Tab "queries"}} primary{{end}}"{{if eq .Tab "queries"}} aria-current="page"{{end}}>쿼리 기록</a>
       <a href="/logs?tab=changes" class="btn sm{{if eq .Tab "changes"}} primary{{end}}"{{if eq .Tab "changes"}} aria-current="page"{{end}}>변경</a>
     </nav>
-    {{if .Off}}<p class="muted">로그 분석이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>{{end}}
+    {{if .Off}}<p class="muted">로그 수집이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>{{end}}
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
     {{if .Res.Hidden}}<p class="muted small">prod 쿼리 원문은 prod operator 이상만 봅니다. 원문을 본 기록은 감사 로그(log.view)에 남습니다.</p>{{end}}
 
