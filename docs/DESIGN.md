@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.67 (2026-12-24)
+- 상태: 초안 v0.5.68 (2026-12-24)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 수집·저장, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.68 | **서버진단도 수집 관점으로**([diag.md](diag.md) v2.0, [log-collection.md](log-collection.md) v2.1).<br>- 트리거·수집·정책·안전장치는 dba-agent에 그대로. 저장은 메타DB에서 **ClickHouse**로: 원본 묶음 `diag_bundles`와 구조화 행 `diag_sessions`(processlist·currentOp·INNODB_TRX·lock 대기, 쿼리에 fingerprint·digest)·`diag_status`(status·serverStatus 1초 원래 값)·`diag_os`(OS 1초 원래 값)·`diag_captures`. 메타DB에는 `diag_policies`만 남고 `diag_blobs`·`diag_captures`는 지운다(옛 수집은 옮기지 않음). 보존은 `expire_at` TTL로 기본 30일, 전체 상한 기본 100GiB(v1.1은 14일·20GiB). ClickHouse가 없으면 서버진단은 꺼진다.<br>- 요약·그래프·증상 안내·수집 간 비교 화면과 `view` API를 지운다. 화면은 목록·정책·파일 원문·검색·내려받기·삭제. 해석은 로그 분석 시스템의 추후 과제(log-collection.md 16장).<br>- 용어를 Percona Toolkit에 맞춤(log-collection.md 6.4): **fingerprint**는 값을 `?`로 바꾼 추상화 문장(pt-fingerprint와 같은 규칙, 골든은 pt-fingerprint 출력), **digest**는 fingerprint의 MD5 마지막 64비트로 pt-query-digest의 query ID와 같은 값. 모든 표(slow·general·audit·DDL·메시지·진단 세션)에 `fingerprint String`·`digest UInt64`. C1에서 `slow_queries`의 `fp_text`→`fingerprint`, `fingerprint`(xxhash64)→`digest`로 이름을 바꾼다. 단계 D6, 구현 전 |
 | v0.5.67 | **로그 수집·저장으로 범위를 좁힘**([log-collection.md](log-collection.md) v2.0, 옛 `log-analysis.md`).<br>- dba-agent는 수집·저장·수집 감시·원문 조회와 분석 시스템과의 계약까지만 맡는다. 패턴 묶기·이상 탐지·원인 분석·AI 요약은 따로 만들 로그 분석 시스템으로 넘기고 추후 과제로 남긴다(LA43, 16장).<br>- 모든 행에 원문·정규화 문장·지문: `logs.msg_norm`·`msg_fp`, `query_events`·`change_events`의 `fingerprint`·`fp_text`, `norm_ver`. 메시지 정규화 규칙(날짜·숫자·UUID·GTID·주소·따옴표 값을 `?`로, 오류 코드는 남김), agent가 넣을 때 계산, 옛 행은 다시 계산하지 않음(LA44·LA45, 6.4). 읽기 전용 계정 `analyzer`(LA46).<br>- 웹 메뉴 '로그분석'을 '로그수집'으로. 탭: 수집 현황(기본)·수집 정책·로그 조회·저장소(LA48, 9장). 웹의 집계(p95·그래프·묶음)는 빼고, 로그인 실패 급증 알림과 알림 요약은 코드를 남기되 기본 꺼짐(LA47).<br>- 단계 C1(정규화·지문)→C2(웹 4탭)→C3(분석 기능 정리), 구현 전 |
 | v0.5.66 | **로그 분석 L5 구현: 알림 요약**([log-collection.md](log-collection.md) v1.6, 10.1).<br>- 서버가 있는 warning·critical 알림마다, 그 서버의 알림 전 30분과 뒤 2분 로그(경고 이상 줄, slow 지문, 쓰기량, DDL·보안 사건, 로그인 실패, controller 사건)를 ClickHouse에서 64KiB 안으로 읽어 모델(기본 `claude-opus-5-5`)에 보내고, 요약(무슨 일·근거·같은 시간대의 작업·볼 곳, 글자만)을 알림의 Slack 스레드에 붙인다. 같은 서버는 10분에 한 번, 읽고 요약만 한다.<br>- Slack bot token 전송(`slack.bot_channels`, vault `slack.bot_token`, `chat.postMessage`). 모델 키는 vault `anthropic.api_key`이며 없으면 요약하지 않는다.<br>- 메타DB 0029(`alert_log.host`·`slack_channel`·`slack_ts`, `alert_summary`). `GET /v1/alerts/{id}/summaries`, `dbactl alert summary`, 웹 '알림 이력'의 요약 펼치기 |
 | v0.5.65 | **로그 분석 L4 구현**([log-collection.md](log-collection.md) v1.5, 7.7). 웹 '로그' 메뉴(검색·slow query 지문·쿼리 기록·변경 그래프)와 서버 상세 "최근 오류 로그" 카드([webui.md](webui.md) 6.14). API `GET /v1/logs/search·slow·queries·changes`(계정 reader, 고정 SQL 틀, prod 원문은 prod operator 이상, 감사 `log.view`). controller 이벤트(job·audit·conf_change·alert·diag·controller 로그)를 ClickHouse `events`로 내보냄(임대 행으로 한 대만). 로그인 실패 급증 알림(`log.auth_fail`)과 예외 `log_auth_exceptions`(`dbactl log auth-exception`), Prometheus `DBAMySQLAbortedConnects`. `dbactl log search·slow·queries·changes`, `log status --audit`. 메타DB 0028 |
@@ -404,7 +405,7 @@ conf_copies(object_key, env, hostname, engine, package, path, kind, set_id, chan
             deleted_at, location, storage, local_path, bytes, local_copy)          -- 사본마다 한 행
 conf_sets(id, env, hostname, note, job_id, created_by, created_at, deleted_by, deleted_at)  -- 수동 파일백업 묶음
 
--- 진단 수집 (8.3)
+-- 진단 수집 (8.3). v0.5.68(D6): diag_captures·diag_blobs는 ClickHouse로 옮기며 지운다(diag.md 6장)
 diag_policies(env, hostname, engine, enabled, interval_sec, run_time_sec, cooldown_sec, max_per_hour, keep_days,
               notify, triggers JSON, options JSON, updated_by, updated_at)            -- PK(env, hostname, engine)
 diag_captures(id, agent_id, hostname, env, engine, trigger_name, trigger_values JSON, job_id, status[ok|failed|deleted],
@@ -845,9 +846,9 @@ backup_id = 20261208T030000Z-<short_uuid>
 - **트리거**: agent가 서버·엔진별 정책(`diag_policies`, 기본 꺼짐)을 1분마다 받아, `interval_sec`(기본 1초)마다 트리거 값을 읽는다. 값: MySQL `performance_schema.global_status`의 변수(초당 차이 가능), `SHOW REPLICA STATUS`의 지연, MongoDB `serverStatus` 점 경로, `/proc/stat` CPU. `cycles`번 연속 넘으면 수집하고 `cooldown_sec`(기본 300초) 쉰다. 시간당 최대 `max_per_hour`(기본 4).
 - **수집**: `run_time_sec`(기본 30초) 동안 1초마다 processlist·global status·lock 대기·InnoDB 트랜잭션(MySQL), serverStatus·currentOp·top(MongoDB), `/proc` 지표를 쓴다. 시작·끝에 variables, InnoDB status·mutex, replica status, buildInfo·hostInfo·replSetGetStatus 등. mysql·mongosh 클라이언트와 pt-stalk는 쓰지 않는다. 파일 이름과 `TS` 구분 형식은 pt-stalk와 같다.
 - **안전장치**: 동시 1개, 상태 디렉터리 여유 1GiB·10% 이상, 압축 전 200MiB 상한, 인스턴스 잠금 없음.
-- **저장**: tar.gz(sha256)를 보고에 실어 outbox로 보내고, controller가 메타DB `diag_blobs`에 둔다. S3는 쓰지 않는다. 묶음 하나는 압축 16MiB(넘으면 agent가 큰 반복 파일부터 뺌), 전체는 `diag.max_total_gib`(기본 20GiB, 넘으면 오래된 것부터 지움). controller가 멈춰 있으면 agent outbox에 최대 10개·500MiB까지 묶음을 둔다.
-- **보존**: controller 보존 주기가 `keep_days`(기본 14일)가 지난 묶음을 지운다. 메타DB 백업·binlog가 그만큼 커지며, 전체 상한이 그 크기도 묶는다.
-- **보기**: controller가 메타DB에서 읽어 검증한 뒤 캐시에 안전하게 풀고(링크·경로·크기 거부) Go 파서로 표·그래프를 만든다. 웹 메뉴 "진단", dbactl `diag`.
+- **저장**(v0.5.68, D6에서 바꿈): tar.gz(sha256)를 보고에 실어 outbox로 보내고, controller가 풀어 ClickHouse `dba_logs_<env>`의 `diag_bundles`(원본)와 `diag_sessions`·`diag_status`·`diag_os`(구조화 행)·`diag_captures`에 넣는다. 메타DB에는 정책만. ClickHouse가 없으면 서버진단은 꺼진다. 그전(v1.1)에는 메타DB `diag_blobs`였다. 묶음 하나는 압축 16MiB(넘으면 agent가 큰 반복 파일부터 뺌), 전체는 `diag.max_total_gib`(기본 100GiB, v1.1은 20GiB, 넘으면 오래된 것부터 지움). controller가 멈춰 있으면 agent outbox에 최대 10개·500MiB까지 묶음을 둔다.
+- **보존**: 받을 때 `keep_days`(기본 30일, v1.1은 14일)로 `expire_at`을 정하고 ClickHouse TTL이 지운다. 전체 상한은 받을 때 확인한다.
+- **보기**: controller가 ClickHouse에서 묶음을 읽어 검증한 뒤 캐시에 안전하게 풀고(링크·경로·크기 거부) 파일 원문·검색·내려받기를 준다. 표·그래프 같은 해석은 v0.5.68에서 지웠다(분석 시스템의 몫). 웹 메뉴 "서버진단", dbactl `diag`.
 - **권한**: 목록은 viewer. prod 상세(쿼리 원문)·검색·다운로드는 operator 이상, 처음 열 때 감사 `diag.view`. dev·stg 상세는 viewer. 수동 수집·정책은 operator, prod 수집 삭제는 admin.
 
 ---
@@ -1072,7 +1073,7 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 수집·저장 | 로그를 ClickHouse에 원문·정규화 문장·지문과 함께 모은다(D22). 설계는 [log-collection.md](log-collection.md)(v2.0). L0~L5 됨, C1~C3 남음. 정밀 분석(패턴·이상 탐지·원인 분석·AI 요약)은 따로 만들 로그 분석 시스템의 추후 과제다(16장). 아래는 처음 계획: dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
+| 1 | 로그 수집·저장 | 로그를 ClickHouse에 원문·fingerprint·digest와 함께 모은다(D22). 설계는 [log-collection.md](log-collection.md)(v2.0). L0~L5 됨, C1~C3 남음. 정밀 분석(패턴·이상 탐지·원인 분석·AI 요약)은 따로 만들 로그 분석 시스템의 추후 과제다(16장). 아래는 처음 계획: dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
 | 2 | 비밀번호·vault | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 첫 적용 대상은 MySQL audit 켜기(`server_audit.cnf`, [log-collection.md](log-collection.md) 11.2). 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
 | 4 | 메이저 업그레이드 2차 | 1차(기존 서버에서 바로 올림)는 구현됨([major-upgrade.md](major-upgrade.md)). 남은 것: 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용), 변경 전 수동 DB백업(지금은 선택 항목만 두고 켜면 막음), 복제·다중 멤버 순차 업그레이드, dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`) | D20, [major-upgrade.md](major-upgrade.md) 9 |

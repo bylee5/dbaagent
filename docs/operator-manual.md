@@ -216,6 +216,8 @@ dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01
 
 ## 7. 서버진단
 
+> D6부터 진단 수집은 ClickHouse에 저장되고(ClickHouse가 없으면 서버진단은 꺼짐), 웹 상세는 파일 원문·검색·내려받기만 남습니다([diag.md](diag.md) v2.0).
+
 ```bash
 dbactl diag policy set db-prod-01 --engine mysql --enable              # 기본 트리거로 감시
 dbactl diag policy set db-prod-01 --engine mysql --trigger 'qps:status:Questions/s>20000x3'
@@ -225,7 +227,7 @@ dbactl diag search <capture-id> '<쿼리 일부>'
 dbactl diag download <capture-id>
 ```
 
-- 정책이 꺼져 있어도 수동 수집은 됩니다. 수집은 14일(`keep_days`) 보관합니다.
+- 정책이 꺼져 있어도 수동 수집은 됩니다. 수집은 14일(`keep_days`) 보관합니다. D6(ClickHouse 저장)부터 기본 보존은 30일, 전체 상한은 100GiB로 바뀝니다.
 - prod 수집 내용은 operator 이상만 보고, 처음 열 때 감사 `diag.view`가 남습니다.
 
 ## 8. 로그 수집
@@ -248,7 +250,7 @@ dbactl log status                      # 출처마다 상태·지연·오류
 ```bash
 dbactl log search --host db-prod-01 --since -1h --level error
 dbactl log slow --host db-prod-01 --since -24h --top 20
-dbactl log slow --host db-prod-01 --fingerprint <지문>
+dbactl log slow --host db-prod-01 --fingerprint <지문>      # C1부터 --digest 0x<16자>(pt-query-digest의 query ID)
 dbactl log queries --env prod --op FAILED_CONNECT --since -1h --group client     # 로그인 실패를 접속 주소별로
 dbactl log changes --host db-prod-01 --per-table                                  # 테이블별 쓰기량
 dbactl log changes --host db-prod-01 --kind security --since -7d                  # 권한 변경·DROP·계정 추가

@@ -416,6 +416,8 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 6.12 서버진단 (`/diag`, [diag.md](diag.md) 9)
 
+> 아래는 지금(v1.1) 화면이다. D6에서 서버별 막대, 상세의 요약·processlist·그래프·InnoDB·lock 대기·mutex·OS 탭과 이전/다음을 지우고 `파일`·`검색` 탭만 남긴다([diag.md](diag.md) Q8).
+
 - 수집 목록(필터, 서버별 14일 막대, `지금 수집`), 상세(`/diag/{id}`: 요약·processlist·그래프·InnoDB·lock 대기·mutex·OS·파일·검색), 정책 목록·수정(`/diag/policy`: 트리거 이름·변수 칸은 추천 목록이 펼쳐지는 입력, 고르면 줄이 채워짐), 서버 상세 "진단" 카드. prod 수집 내용은 operator 이상만 본다.
 
 ### 6.13 얼럿로그 (`/alerts`, [DESIGN.md](DESIGN.md) 9.6)
