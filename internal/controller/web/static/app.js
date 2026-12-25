@@ -725,12 +725,9 @@ document.addEventListener('DOMContentLoaded', function () {
       if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
     }
     if (!e.note.value.trim()) stop.push('메모를 적으세요 (왜 DB백업하는지)');
-    var roll = others().length > 0;
-    if (roll && e.not_before.value) stop.push('롤아웃은 시작 칸을 비우고 다음 화면에서 시작 시점(즉시·각 서버의 유지관리 시간)을 고르세요');
     showErr(msg, stop.concat(warn).join(' · '));
     msg.className = stop.length ? 'err' : 'note-warn';
     next.disabled = stop.length > 0;
-    next.textContent = roll ? '다음: 롤아웃 확인 (' + (others().length + 1) + '대)' : '다음: 확인';
 
     var req = build(), p = req.params;
     var parts = ['dbactl backup run --host ' + req.hostname, '--engine ' + p.engine, "--note '" + p.note.replace(/'/g, '') + "'"];
@@ -873,9 +870,12 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     if (ps.bad.length) stop.push('이름=값 형식이 아닌 줄: ' + ps.bad.join(', '));
     else if (!Object.keys(ps.set).length) stop.push('바꿀 값을 적으세요');
+    var roll = others().length > 0;
+    if (roll && e.not_before.value) stop.push('롤아웃은 시작 칸을 비우고 다음 화면에서 시작 시점(즉시·각 서버의 유지관리 시간)을 고르세요');
     showErr(msg, stop.concat(warn).join(' · '));
     msg.className = stop.length ? 'err' : 'note-warn';
     next.disabled = stop.length > 0;
+    next.textContent = roll ? '다음: 롤아웃 확인 (' + (others().length + 1) + '대)' : '다음: 확인';
 
     var req = build(), p = req.params;
     var parts = ['dbactl conf apply ' + req.hostname, '--engine ' + p.engine];
