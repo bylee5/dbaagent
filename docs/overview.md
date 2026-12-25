@@ -1,8 +1,10 @@
 # dba-agent 개요
 
-> 상태: 초안 · 설계 문서 v0.5.78 (2026-12-25) 기준 · 실습 환경(컨테이너 3대)에서 동작 확인, 운영 배포 전
+> 상태: 초안 · 설계 문서 v0.5.82 (2026-12-26) 기준 · 실습 환경(컨테이너 6대)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.69) 이후 바뀐 것: Windows(MSSQL) 구현(v0.5.70), DB 계정 비밀번호 교체 구현(v0.5.71), PostgreSQL 엔진 구현(v0.5.72), 비밀 복원·재설정·vault 봉인 구현(v0.5.73), 설정 적용 `config_apply`(MySQL) 구현(v0.5.74), 메이저 업그레이드 2차(변경 전 DB백업, dba-agent 메이저 교체, v0.5.75), 이중화 1단계(복제 상태 보기·알림, v0.5.76), 다른 환경 DB복구 마스킹(v0.5.77), PostgreSQL 서버진단·복제 상태·메이저 업그레이드와 지표 장기 보관(Thanos) 설계·설정(v0.5.78). 실습 환경에서 비밀번호 교체(MySQL·MongoDB·PostgreSQL)와 PostgreSQL 설치·DB백업·시점 복구·partial 복구·로그 수집을 확인함
+> 지난 판(v0.5.78) 이후 바뀐 것: 설정 적용을 PostgreSQL·MongoDB·MSSQL과 웹 화면·여러 서버 롤아웃으로 넓힘(v0.5.79·v0.5.81), MSSQL 마스킹과 마스킹 규칙 묶음 화면(v0.5.79), MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환(v0.5.80), MongoDB 전환·멤버 제거·replica에서 DB백업·MySQL 순차 메이저 업그레이드(v0.5.81), MongoDB replica set 순차 메이저 업그레이드·MSSQL 설정 재시작(v0.5.82). 2차 로드맵 1~9번이 모두 구현됨
+>
+> 그 전 판(v0.5.69) 이후 바뀐 것: Windows(MSSQL) 구현(v0.5.70), DB 계정 비밀번호 교체 구현(v0.5.71), PostgreSQL 엔진 구현(v0.5.72), 비밀 복원·재설정·vault 봉인 구현(v0.5.73), 설정 적용 `config_apply`(MySQL) 구현(v0.5.74), 메이저 업그레이드 2차(변경 전 DB백업, dba-agent 메이저 교체, v0.5.75), 이중화 1단계(복제 상태 보기·알림, v0.5.76), 다른 환경 DB복구 마스킹(v0.5.77), PostgreSQL 서버진단·복제 상태·메이저 업그레이드와 지표 장기 보관(Thanos) 설계·설정(v0.5.78). 실습 환경에서 비밀번호 교체(MySQL·MongoDB·PostgreSQL)와 PostgreSQL 설치·DB백업·시점 복구·partial 복구·로그 수집을 확인함
 >
 > 같은 내용을 Confluence에도 둡니다. 사용법은 [웹 UI 사용 가이드](webui-guide.md)와 [운영자 매뉴얼](operator-manual.md)에 있습니다.
 
@@ -61,7 +63,8 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
     - **변경 전 파일백업**(기본 켬): 배포의 1단계로 그 서버의 설정 파일을 사본으로 남깁니다.
 - **롤아웃**: 패키지 하나를 여러 서버에 순서대로(dev → stg → prod) 겁니다.
 - **자동 마이너 업그레이드**: 서버별로 켜면 유지관리 시간에 권장 버전으로 올립니다.
-- **메이저 업그레이드 1차**: MySQL 8.4 → 9.7 → 26.10, MongoDB 8.3 → 9.0(한 번에 한 단계). 먼저 `upgrade_check`(점검만)를 돌리고 배포 단계로 `major`를 겁니다. prod는 admin.
+- **메이저 업그레이드**: MySQL 8.4 → 9.7 → 26.10, MongoDB 8.3 → 9.0(한 번에 한 단계), PostgreSQL(`pg_upgrade --link`). 먼저 `upgrade_check`(점검만)를 돌리고 배포 단계로 `major`를 겁니다. 변경 전 수동 DB백업을 단계로 넣을 수 있습니다. prod는 admin.
+    - 복제 중인 서버는 **순차 메이저 업그레이드**(4.8)로 replica(SECONDARY)부터 올리고 전환한 뒤 원본을 올립니다.
 
 ### 4.2 DB백업·DB복구 (메뉴: DB백업, DB복구, 스토리지, 백업정책)
 
@@ -75,6 +78,8 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 | 보존 | GFS(기본 일 7 · 주 4 · 월 12). controller가 매일 계산해 삭제. 로컬은 엔진마다 용량 상한(`local_max_gb`) |
 | DB복구 | new-host · in-place · partial(스키마·테이블) · PITR. 실행 전 사전 확인 |
 | DB복구 검증 | 시험 서버에 주 1회 `restore_test`로 실제 DB복구, 걸린 시간 측정, 목표 초과 시 알림 |
+| 다른 환경 DB복구 마스킹 | prod DB백업을 stg·dev 서버에 복구할 때 마스킹 규칙 묶음(또는 `no_mask`와 사유)이 필수. 복구한 같은 실행 안에서 개인정보 컬럼을 바꿉니다(해시·고정값·지우기 등). 규칙 묶음은 DB복구 화면의 '규칙 묶음 보기·고치기'(`/masks`)에서 관리, prod admin만 저장 ([masking.md](masking.md)) |
+| replica에서 DB백업 | MySQL replica에서 논리 DB백업을 하면 덤프 동안만 SQL 스레드를 멈춰 잠금 없이 일관된 DB백업을 만듭니다. 그동안 복제 알림은 보내지 않습니다 |
 
 **기본 목표 (논리 DB백업 기준, restore_test 실측으로 확정 예정)**
 
@@ -140,6 +145,44 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | C1~C3 | fingerprint·digest, 웹 4탭, 분석 기능 정리 | 완료. 실습 환경에서 digest 저장과 웹 4탭 확인(2026-12-24) |
 | L6 | Windows 로컬(MSSQL·이벤트 로그) | 완료(v0.5.70). 실제 Windows Server 확인 남음 |
 
+### 4.7 설정 적용 (서버 상세 › 설정 적용)
+
+DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-apply.md](config-apply.md)).
+
+| 엔진 | 쓰는 곳 | 바로 반영 | 재시작이 필요한 것 |
+| --- | --- | --- | --- |
+| MySQL | my.cnf `[mysqld]` | `SET GLOBAL` | 그 밖의 옵션 |
+| PostgreSQL | `conf.d/zz-config-apply.conf` | reload | `shared_buffers`·`max_connections` 등 |
+| MongoDB | mongod.conf(점 표기 키) | `setParameter`·로그·프로파일 | 그 밖의 키 |
+| MSSQL | `sp_configure` | `RECONFIGURE` | `user connections` 등(SQL Server Agent도 함께 재시작) |
+
+- 재시작은 **재시작 허락**을 켠 경우에만 하고, 그때는 서버 이름 입력이 필요합니다. 허락하지 않으면 재시작이 필요한 값은 거절합니다.
+- 경로·포트·복제·보안처럼 서버를 망가뜨릴 수 있는 설정은 막습니다. 실패하면 바꾼 값을 되돌립니다.
+- 바꾼 값은 파일백업 이력에 실행 ID와 함께 남습니다.
+- 같은 엔진 서버를 여럿 고르면 **롤아웃**으로 dev → stg → prod 순서로 겁니다.
+- 프리셋 `mysql-audit`(감사 로그 켜기)가 있습니다.
+
+### 4.8 이중화 (명령: `dbactl replica`)
+
+자동 failover는 하지 않습니다. 사람이 계획해서 거는 작업만 합니다([ha.md](ha.md)).
+
+| 기능 | MySQL | MongoDB | PostgreSQL |
+| --- | --- | --- | --- |
+| 복제 상태 보기·알림(서버 목록 칩, 서버 상세 카드, 멈춤·지연 Slack) | 됨 | 됨 | 보기만 |
+| replica 만들기·멤버 추가(`replica setup`) | DB백업 → DB복구 → 복제 시작 | 새 멤버를 initial sync | 예정 |
+| 계획된 전환(`replica switchover`) | 쓰기 멈춤 → 따라잡기 → 승격, 실패하면 되돌림 | 대상 priority를 올리고 stepDown | 예정 |
+| 멤버 제거(`replica remove`) | — | PRIMARY·과반 잃는 제거는 거절 | — |
+| 순차 메이저 업그레이드(`replica upgrade`) | replica → 전환 → 옛 원본 → 복제 다시 | SECONDARY 모두 → 전환 → 옛 PRIMARY | 예정 |
+
+- 여러 서버에 걸친 작업은 실행(Job)을 앞 실행이 끝나야 시작하도록 묶어서 만들고, 하나가 실패하면 뒤는 취소됩니다.
+- 복제 계정 비밀번호는 controller vault에 두고, 실행마다 그 서버의 키로 암호화해 넘깁니다.
+- 전환 동안 쓰기는 몇 초 멈춥니다. 시험한 전환은 8~9초였습니다.
+
+### 4.9 DB 계정 비밀번호 (명령: `dbactl credential`, 웹: 서버 상세)
+
+- **교체**: agent·exporter·복제 계정 비밀번호를 새로 만들어 DB와 서버 비밀 파일, controller vault에 함께 바꿉니다. 수동 또는 주기(기본 꺼짐) ([credential-rotate.md](credential-rotate.md)).
+- **복원·재설정**: 서버 비밀 파일이 망가지면 vault 값으로 되돌리고, vault 값도 틀리면 인증 없는 임시 기동으로 다시 정합니다. vault는 passphrase로 여는 봉인 모드를 고를 수 있습니다([credential-reset.md](credential-reset.md)).
+
 ## 5. 권한과 안전 규칙
 
 - 역할: **viewer · operator · admin**, 환경별로 따로 줍니다(예: dev operator, prod viewer).
@@ -150,6 +193,10 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 메이저 업그레이드 | operator + 입력 | operator + 입력 | **admin** + 입력 |
 | DB복구 in-place | operator + 입력 | operator + 입력 | **admin** + 입력 |
 | 파일 복원 | operator | operator | **admin** + 입력 |
+| 설정 적용 | operator | operator | **admin** + 입력 |
+| 설정 적용(재시작 허락) | operator + 입력 | operator + 입력 | **admin** + 입력 |
+| replica 만들기·전환·멤버 제거·순차 업그레이드 | operator(업그레이드는 + 입력) | operator(업그레이드는 + 입력) | **admin** + 입력 |
+| 마스킹 규칙 묶음 저장·삭제 | | | **prod admin**만 |
 | 자동 DB백업·파일백업 끄기 | operator | operator | **admin** |
 | 수동 백업 삭제 | operator | operator | **admin** |
 | 로그 수집 정책 | operator | operator | operator |
@@ -176,9 +223,9 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 백업 재설계(자동·수동, 저장 위치, 물리·증분, 로컬 용량 상한) | 구현 완료. **XtraBackup rpm이 rpmbuilder 저장소에 아직 없어** 물리 DB백업은 선택 불가 |
 | 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
 | 메이저 업그레이드 1차 | 구현 완료 |
-| 메이저 업그레이드 2차 | 변경 전 수동 DB백업, dba-agent 메이저 교체 구현(v0.5.75). 새 서버 전환·복제 순차 업그레이드는 이중화 연동으로 |
-| 이중화 연동 | 1단계 복제 상태 보기·알림 구현(v0.5.76). replica 만들기·전환은 다음 단계, 자동 failover는 하지 않음 |
-| 다른 환경 DB복구 마스킹 | 구현(v0.5.77). prod → stg/dev 복구는 마스킹 규칙 묶음 또는 `no_mask` 필수 |
+| 메이저 업그레이드 2차 | 변경 전 수동 DB백업, dba-agent 메이저 교체 구현(v0.5.75). 복제 순차 업그레이드는 이중화에서 구현(MySQL v0.5.81, MongoDB v0.5.82). 새 서버로 옮겨 올리는 방식은 손 절차 |
+| 이중화 연동 | 구현(v0.5.76~v0.5.82): 복제 상태·알림, MySQL replica 만들기·전환, MongoDB 멤버 추가·제거·전환, replica에서 DB백업, MySQL·MongoDB 순차 메이저 업그레이드. 실습 환경에서 모두 확인. PostgreSQL 복제 구성·전환은 다음, 자동 failover는 하지 않음 |
+| 다른 환경 DB복구 마스킹 | 구현(v0.5.77, MSSQL·규칙 묶음 화면 v0.5.79). prod → stg/dev 복구는 마스킹 규칙 묶음 또는 `no_mask` 필수 |
 | 얼럿로그 | 구현 완료 |
 | 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70) |
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
@@ -186,10 +233,11 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 비밀번호 교체 | 구현 완료(v0.5.71, [credential-rotate.md](credential-rotate.md)): MySQL·MongoDB·MSSQL·PostgreSQL, 수동(웹·dbactl)과 주기 교체(기본 꺼짐). 실습 환경 db-stg-01(MySQL)·db-dev-01(MongoDB)에서 확인(2026-12-25) |
 | 비밀 복원·재설정·vault 봉인 | 구현 완료(v0.5.73, [credential-reset.md](credential-reset.md)): `secret_restore`(vault 값으로 서버 비밀 파일 복원), `credential_reset`(vault도 틀렸을 때, MySQL·MongoDB는 인증 없는 임시 기동), vault `sealed` 모드(passphrase로 unseal). 실습 환경에서 확인(2026-12-25) |
 | PostgreSQL | 구현 완료(v0.5.72, [postgresql.md](postgresql.md)): 설치·업데이트, physical(`pg_basebackup`)·logical(`pg_dump`) DB백업, WAL 전송과 시점 복구, DB 단위 partial 복구, 비밀번호 교체, 서버 로그 수집, postgres_exporter, 서버진단·복제 상태·메이저 업그레이드(`pg_upgrade --link`, v0.5.78). PostgreSQL 17 컨테이너와 실습 환경 db-dev-01(PostgreSQL 19.0 rpm)에서 확인(2026-12-25) |
-| 설정 적용 | 구현 완료(v0.5.74, [config-apply.md](config-apply.md)): MySQL my.cnf 옵션을 쓰고 `SET GLOBAL`·재시작으로 반영, audit 켜기 프리셋. dbactl만(웹은 다음). 실습 환경 db-stg-01에서 확인(2026-12-25) |
+| 설정 적용 | 구현 완료(v0.5.74·v0.5.79·v0.5.81·v0.5.82, [config-apply.md](config-apply.md)): MySQL·PostgreSQL·MongoDB·MSSQL, 웹 화면, 여러 서버 롤아웃, MSSQL 재시작(SQL Server Express에서 실제 재시작 확인) |
+| 지표 장기 보관 | 구현(v0.5.78, [metrics-longterm.md](metrics-longterm.md)): Thanos 설정·알림, 실습 S3에서 동작 확인. **운영 설치용 `thanos0` rpm은 rpmbuilder에 아직 없음** |
 | 운영 배포 | 예정 |
 
-**2차 (순서)**: 비밀번호·vault(v0.5.71·v0.5.73 구현) → 설정 적용(v0.5.74, MySQL) → 메이저 업그레이드 2차(v0.5.75) → 이중화 연동(1단계 v0.5.76) → 다른 환경 DB복구 마스킹(v0.5.77) → 지표 장기 보관(v0.5.78 설계·설정, Thanos 패키지 대기). Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. 로그분석·진단분석은 분석 서버로 따로 만듭니다.
+**2차 (순서)**: 비밀번호·vault(v0.5.71·v0.5.73) → 설정 적용(v0.5.74~v0.5.82) → 메이저 업그레이드 2차(v0.5.75) → 이중화 연동(v0.5.76~v0.5.82) → 다른 환경 DB복구 마스킹(v0.5.77·v0.5.79) → 지표 장기 보관(v0.5.78, Thanos 패키지 대기). Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. **모두 구현됨.** 남은 것: PostgreSQL 복제 구성·전환, rpmbuilder 패키지(thanos0, PostgreSQL 다음 메이저). 로그분석·진단분석은 분석 서버로 따로 만듭니다.
 
 ## 8. DBA 팀에 확인받고 싶은 것
 

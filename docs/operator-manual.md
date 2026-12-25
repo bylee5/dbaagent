@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: dba-agent v0.5.78 (2026-12-25)
+> 대상: DBA 운영자 · 기준: dba-agent v0.5.82 (2026-12-26)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
@@ -158,6 +158,12 @@ dbactl change apply --host db-dev-01 --at maintenance --item postgresql:major@po
 - `--db-backup`(화면의 `변경 전 수동 DB백업`)은 엔진 단계 바로 앞에 그 엔진의 수동 DB백업을 받습니다. 백업 정책의 방식·저장 위치를 쓰고, 실패하면 뒤 단계는 취소됩니다. 데이터가 크면 유지보수 시간을 넘길 수 있으니 미리 따로 받는 편이 낫습니다.
 - PostgreSQL 메이저 업그레이드(v0.5.78)는 같은 서버에서 `pg_upgrade --link`로 하고, `--db-backup`이 없으면 계획이 막습니다. 확장(`plpgsql` 말고)이 있거나 복제 중이면 점검에서 막힙니다. 옛 클러스터는 `<datadir>.old-<시각>`에 남으니 새 메이저가 잘 돌면 지웁니다. PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 됩니다([postgresql.md](postgresql.md) 15장).
 - dba-agent 메이저 교체(`dba-agent:major@dba-agent2`)는 컨트롤 서버를 먼저 올린 뒤 합니다. 저장소를 바꾸고 설치한 뒤 새 agent가 이어서 끝냅니다. 설치가 실패하면 원래 저장소로 돌아갑니다.
+- 복제 중인 서버의 메이저 업그레이드는 3.6의 순차 메이저 업그레이드로 합니다.
+
+### 3.6 이중화 (replica·전환·순차 업그레이드)
+
+자동 failover는 하지 않습니다. 여러 서버에 걸친 작업은 Job을 앞 Job이 끝나야 시작하도록 묶어 만들고, 하나가 실패하면 뒤는 취소됩니다. 모든 명령은 `--plan`으로 먼저 점검하고, prod는 admin과 `--confirm`이 필요합니다([ha.md](ha.md)).
+
 - 복제 상태(이중화 1단계, [ha.md](ha.md)): 서버 목록·상세에 역할·지연·멤버가 보이고, 복제가 멈추거나 지연이 300초를 넘으면 알림이 갑니다. `dbactl agent get <host> --json`의 `inventory.instances[].replication`으로도 봅니다. 자동 failover는 하지 않습니다.
 - MySQL replica 만들기(v0.5.80, [ha.md](ha.md) 6장): 새로 설치한 같은 env·같은 메이저의 서버를 원본의 replica로 만듭니다. 먼저 `dbactl replica setup --source db-stg-01 --replica db-stg-02 --plan`으로 점검하고, `--plan` 없이 실행하면 원본에 복제 계정 → replica에 원본 DB백업 DB복구 → 복제 시작의 Job 3개가 차례로 돕니다(`--wait`로 끝까지 기다림). prod는 admin과 `--confirm <replica>`가 필요합니다. 원본에는 DB백업 이후의 binlog가 남아 있어야 합니다. 복제 계정 비밀번호는 vault(원본의 `mysql.dba_repl`)에 있고 사람이 다룰 일은 없습니다.
 - MongoDB 멤버 추가(v0.5.80): `dbactl replica setup --engine mongodb --source <PRIMARY> --replica <새 서버> --plan`으로 점검하고 실행합니다. 새 서버는 데이터를 비우고(옛 디렉터리는 옆에 남음) initial sync로 채워집니다. 투표 멤버가 짝수가 되지 않도록 두 번째 멤버는 투표 없이 두고 세 번째를 더할 때 함께 올립니다.
@@ -167,7 +173,6 @@ dbactl change apply --host db-dev-01 --at maintenance --item postgresql:major@po
 - MySQL replica에서 DB백업(v0.5.81): replica 서버에 DB백업 정책을 두거나 `dbactl backup run --host <replica>`로 돌리면, 논리 DB백업은 replica의 SQL 스레드를 잠깐 멈추고 원본에 부담 없이 잠금 없는 덤프를 받은 뒤 다시 켭니다. 그동안과 따라잡는 동안 복제 알림은 오지 않습니다. 이 DB백업으로 PITR을 하려면 replica에도 binlog 수집을 켭니다.
 - MySQL 순차 메이저 업그레이드(v0.5.81): `dbactl replica upgrade --primary <원본> --replica <replica> --repo mysql2610 --plan`으로 점검하고(먼저 두 서버 모두 `dbactl upgrade check`), `--confirm <원본>`과 함께 실행합니다. replica를 먼저 올리고, 전환해 새 원본으로 만든 뒤, 옛 원본을 올려 새 원본의 replica로 붙입니다. 쓰기는 전환하는 몇 초만 멈춥니다. 응용 접속은 전환이 끝나면 새 원본으로 옮깁니다.
 - MongoDB replica set 순차 메이저 업그레이드(v0.5.82): `dbactl replica upgrade --engine mongodb --primary <PRIMARY> --replica <먼저 PRIMARY가 될 SECONDARY> --repo mongodb90 --plan`으로 점검하고 `--confirm <PRIMARY>`와 함께 실행합니다. SECONDARY를 모두 먼저 올리고, `--replica`로 PRIMARY를 넘긴 뒤, 옛 PRIMARY를 올립니다. 모든 멤버를 agent가 관리해야 하고 `--replica`에 투표권이 있어야 합니다. featureCompatibilityVersion은 그대로이니 다 잘 돌면 `mongodb_fcv`로 올립니다.
-- MSSQL 설정 적용의 재시작(v0.5.82): 재시작이 필요한 `sp_configure` 옵션(`user connections` 등)은 `dbactl conf apply … --engine mssql --restart --confirm <서버>`로 바꿉니다. SQL Server Agent가 돌고 있으면 함께 멈췄다가 다시 시작하므로 Agent 작업이 없는 시간에 합니다([config-apply.md](config-apply.md) 9.1).
 - 새 서버로 옮겨 올리는 방식은 기능이 없습니다. 새 서버 설치 → new-host DB복구 → 전환 순서로 손으로 합니다([major-upgrade.md](major-upgrade.md) 11.3).
 
 ## 4. DB백업
@@ -457,7 +462,9 @@ dbactl conf apply db-prod-01 --engine mysql --set table_open_cache_instances=8 -
 - `datadir`·`socket`·`port`·binlog·GTID 등 agent와 PITR이 기대는 옵션은 바꿀 수 없습니다.
 - PostgreSQL: `dbactl conf apply db-dev-01 --engine postgresql --set work_mem=8MB --wait`. reload 전에 서버가 새 값을 읽어 보고, 잘못된 값이거나 `shared_buffers`·`max_connections`처럼 재시작이 필요한데 `--restart`가 없으면 아무것도 바꾸지 않습니다. ALTER SYSTEM으로 같은 설정을 정해 둔 서버는 그쪽을 먼저 `ALTER SYSTEM RESET`합니다. 경로·WAL 보관·복구·로그 형식(`log_line_prefix` 등)은 바꿀 수 없습니다.
 - MongoDB: `dbactl conf apply db-dev-01 --engine mongodb --set operationProfiling.slowOpThresholdMs=250 --wait`. 키는 `mongod.conf` 점 표기입니다. `setParameter.*`·`systemLog.verbosity`·`slowOpThresholdMs`는 바로 반영되고, 나머지(`net.maxIncomingConnections` 등)는 `--restart`가 필요합니다. 경로·포트·복제·보안·로그 키는 바꿀 수 없습니다.
-- MSSQL: `dbactl conf apply db-win-01 --engine mssql --set "cost threshold for parallelism=30" --wait`. `sp_configure` 옵션 중 바로 반영되는 것만 바꿉니다. 재시작이 필요한 옵션과 `xp_cmdshell` 같은 옵션은 거부합니다.
+- MSSQL: `dbactl conf apply db-win-01 --engine mssql --set "cost threshold for parallelism=30" --wait`. `sp_configure` 옵션을 `RECONFIGURE`로 바로 반영합니다. `xp_cmdshell`처럼 외부 코드를 여는 옵션은 거부합니다.
+- MSSQL 재시작(v0.5.82): 재시작이 필요한 `sp_configure` 옵션(`user connections` 등)은 `dbactl conf apply … --engine mssql --restart --confirm <서버>`로 바꿉니다. SQL Server Agent가 돌고 있으면 함께 멈췄다가 다시 시작하므로 Agent 작업이 없는 시간에 합니다([config-apply.md](config-apply.md) 9.1).
+- 웹: 서버 상세의 `설정 적용`(`/config/apply`). 같은 엔진 서버를 여럿 고르면 롤아웃 확인 화면으로 갑니다(아래 명령과 같음).
 - 여러 서버에 같은 값: `dbactl rollout apply --program mysql --action config --set long_query_time=2 --env dev,stg,prod --at maintenance --confirm prod`. 롤아웃 규칙(한 대씩, dev → stg → prod, 실패 시 나머지 취소)을 따릅니다.
 - 파일백업 정책이 켜진 서버는 이력에 이 실행이 바꾼 것으로 남습니다. 통째로 되돌릴 때는 파일 복원(6장)을 씁니다.
 

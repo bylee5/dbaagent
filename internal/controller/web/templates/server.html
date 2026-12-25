@@ -26,7 +26,7 @@
       {{with $r.Replicas}}<dt>replica</dt><dd class="mono">{{range $i, $h := .}}{{if $i}}, {{end}}{{$h}}{{end}}</dd>{{end}}
       {{with $r.Members}}<dt>멤버</dt><dd>{{range .}}<span class="chip{{if not .Healthy}} bad{{end}}"><span class="mono">{{.Name}}</span> {{.State}}{{if ge .LagSeconds 1}} {{.LagSeconds}}초{{end}}{{if .Self}} (이 서버){{end}}</span> {{end}}</dd>{{end}}
     </dl>
-    <p class="muted small">agent가 인벤토리(5분마다)로 읽은 값입니다. 복제를 만들거나 바꾸는 기능은 아직 없습니다.</p>
+    <p class="muted small">agent가 인벤토리(5분마다)로 읽은 값입니다. replica 만들기·전환·멤버 제거·순차 메이저 업그레이드는 <code>dbactl replica</code> 명령으로 합니다.</p>
   </section>{{end}}{{end}}{{end}}{{end}}
   {{with .Maint}}
   <section class="card pad-card stack" aria-labelledby="maint-h">
