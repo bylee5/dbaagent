@@ -189,7 +189,8 @@ dbactl conf apply db-win-01 --engine mssql --set "user connections=500" --restar
 | --- | --- |
 | 단위(`TestCheckConfigs`): `restart`가 있으면 재시작 필요 옵션을 돌려주고, 없으면 거부 | 통과 |
 | 단위(`TestConfigRestart`): Agent가 돌면 멈춤 → SQL Server 재시작 → Agent 시작, Agent가 안 돌면 재시작만, 재시작 실패에도 Agent 시작 후 "next start" 오류, 서비스 관리자·서비스 이름 없으면 거부 | 통과 |
-| Windows 서버에서 실제 재시작 | 안 함(이 PC의 SQLEXPRESS는 읽기만 허락됨, 관리자 시험은 따로 허락 필요) |
+| Windows 실제 재시작(`TestWinConfigRestart`, 관리자 권한, 개발 PC의 SQL Server Express `MSSQL$SQLEXPRESS`): `user connections` 0 → 200을 `sp_configure`로 쓰고 재시작 전에는 사용 중 값이 0인 것을 확인 → `restart`(Agent는 꺼져 있어 SQL Server만) → 200 → 0으로 되돌려 다시 재시작 → 0, 서비스 실행 중. 18.7초 | 통과 |
+| agent 계정(dba_agent)으로 `config_apply` Job 전체를 Windows 서버에서 실행 | 안 함(개발 PC SQLEXPRESS에는 agent 계정을 만들지 않음). 접속·되돌리기는 시험 컨테이너의 `TestLabConfigApply`, 재시작은 위 시험으로 나눠 확인 |
 
 ## 10. 웹 화면 (v1.1)
 
