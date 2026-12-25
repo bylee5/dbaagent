@@ -92,6 +92,15 @@ type Config struct {
 	Diag DiagConfig `yaml:"diag"`
 	// Log is log analysis: the ClickHouse endpoint and where agents send (docs/log-collection.md 5.1).
 	Log LogConfig `yaml:"log"`
+	// Credential is periodic password rotation (docs/credential-rotate.md 5).
+	Credential CredentialConfig `yaml:"credential"`
+}
+
+// CredentialConfig turns on periodic credential_rotate jobs.
+type CredentialConfig struct {
+	// RotateDays: rotate a managed engine's accounts in the next maintenance window once their
+	// passwords are this many days old. 0 (the default) never does.
+	RotateDays int `yaml:"rotate_days"`
 }
 
 // DiagConfig bounds diagnostic captures.
@@ -229,6 +238,9 @@ func Load(path string) (Config, error) {
 
 // Validate checks required fields.
 func (c Config) Validate() error {
+	if c.Credential.RotateDays < 0 || c.Credential.RotateDays > 3650 {
+		return fmt.Errorf("credential.rotate_days: 0 (off) to 3650, got %d", c.Credential.RotateDays)
+	}
 	if err := c.Backup.Validate(); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}

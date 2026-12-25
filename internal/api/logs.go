@@ -20,6 +20,7 @@ const (
 	LogSrcMySQLBinlog   = "mysql_binlog" // change summary and security events (3.2, 11.1)
 	LogSrcMongod        = "mongod"
 	LogSrcMongoOplog    = "mongod_oplog" // change summary and security events (3.2, 11.1)
+	LogSrcPostgreSQL    = "postgresql"   // the server log in log_directory (docs/postgresql.md 10)
 	LogSrcJournalSystem = "journal:system"
 	LogSrcJournalAgent  = "journal:dba-agent"
 	// Windows (docs/windows-mssql.md 7)
@@ -32,7 +33,7 @@ const (
 
 // LogLocalSources are the local sources a policy may turn on, in display order.
 var LogLocalSources = []string{LogSrcMySQLError, LogSrcMySQLSlow, LogSrcMySQLGeneral, LogSrcMySQLAudit, LogSrcMySQLBinlog,
-	LogSrcMongod, LogSrcMongoOplog, LogSrcJournalSystem, LogSrcJournalAgent,
+	LogSrcMongod, LogSrcMongoOplog, LogSrcPostgreSQL, LogSrcJournalSystem, LogSrcJournalAgent,
 	LogSrcMSSQLError, LogSrcMSSQLAgent, LogSrcMSSQLSlow, LogSrcMSSQLAudit, LogSrcEventLog}
 
 // LogSourceEngine is the engine a local source belongs to; "" for OS sources.
@@ -42,6 +43,8 @@ func LogSourceEngine(src string) string {
 		return EngineMySQL
 	case LogSrcMongod, LogSrcMongoOplog:
 		return EngineMongoDB
+	case LogSrcPostgreSQL:
+		return EnginePostgreSQL
 	case LogSrcMSSQLError, LogSrcMSSQLAgent, LogSrcMSSQLSlow, LogSrcMSSQLAudit:
 		return EngineMSSQL
 	}

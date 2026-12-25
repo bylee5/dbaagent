@@ -48,6 +48,7 @@ type Server struct {
 	web          webState
 	pitr         pitrCache
 	autoSeen     autoState      // automatic upgrade windows already looked at
+	credSeen     credTick       // hosts the periodic credential rotation looked at today
 	diag         diagState      // diagnostic captures (diag_store.go)
 	relay        relayState     // log relay (log_relay.go)
 	logSrcCache  logSourceCache // remote log sources for the relay (log_remote_handlers.go)

@@ -155,6 +155,12 @@ exporter에 로그 파일 위치를 알려 주면 읽을 수 있는지 확인했
 | audit | `mongod_audit` | `auditLog.path` | **MongoDB Community에는 audit 기능이 없다**(3.1 확인). Enterprise·Percona Server for MongoDB만 JSON 파일로 남긴다. 그런 서버가 생기면 한 줄 JSON 파서로 읽는다 | `query_events` | 지금은 대상 없음(LQ14) |
 | oplog | `mongod_oplog` | 파일이 아니라 `local.oplog.rs` 컬렉션 | agent가 드라이버로 1초마다 읽는다(PITR 전송과 따로, 7.6). `op`(i·u·d·c)·`ns`별 건수·크기, `c`(명령: 인덱스·컬렉션 생성·삭제 등)는 건별 | `change_events` (요약, LA12) | replica set이면 있음(DESIGN D7) |
 
+**PostgreSQL** (v0.5.72, [postgresql.md](postgresql.md) 10장)
+
+| 종류 | source | 위치 | 읽는 방법·형식 | 표 | 기본 상태 |
+|---|---|---|---|---|---|
+| 서버 로그(slow·로그인 실패 포함) | `postgresql` | `log_directory`의 `log_filename` 앞부분으로 시작하는 가장 새 `.log`(dba-agent install 기본 `postgresql-%Y-%m-%d.log`) | 형식 `postgresql`, 접두어는 서버의 `log_line_prefix`(install 기본 `%t:%r:%u@%d:[%p]: `). `duration: … ms` 줄은 `slow_queries`, 인증 실패·`pg_hba.conf` 거부는 `FAILED_CONNECT`. 날짜가 바뀌어 새 이름의 파일이 생기면 따라간다 | `logs` + `slow_queries` + `query_events` | 켜짐(install이 `logging_collector = on`, `log_min_duration_statement = 1000`) |
+
 **OS**
 
 | 종류 | source | 위치 | 읽는 방법·형식 | 표 |

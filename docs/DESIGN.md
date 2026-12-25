@@ -1,12 +1,14 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.70 (2026-12-24)
+- 상태: 초안 v0.5.72 (2026-12-25)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 수집·저장, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.72 | **PostgreSQL 구현**([postgresql.md](postgresql.md) v1.0).<br>- 설치(`conf.d/dba-agent.conf`, 계정 `dba_agent`·`dba_exporter`, 비밀번호는 Go가 만든 SCRAM-SHA-256 verifier로만 서버에 감), 같은 메이저 안 업데이트, postgres_exporter·postgresqltop.<br>- DB백업: physical(`pg_basebackup` tar를 zstd로 바로 S3에, 자동 DB백업 기본)과 logical(`pg_dumpall -g` + DB마다 `pg_dump -F c`). WAL은 `archive_command`로 로컬에 모으고 agent가 30초마다 `postgresql/wal/<system_id>/`로 올림.<br>- DB복구: physical new-host·in-place(시점 지정은 WAL 재생, 항상 새 timeline), logical new-host·in-place·partial(DB 단위, 기존 DB는 `_before_restore_` 이름으로 남김). 같은 메이저만.<br>- 비밀번호 교체 엔진 추가, 로컬 로그 소스 `postgresql`(날짜별 새 파일을 따라감, slow·로그인 실패 분류).<br>- controller: PITR 막대·보존(WAL)·정책(physical 기본, 증분 없음)·DB복구 계획 검사, 패키지 목록(`postgresql19`·`postgres-exporter0`·`postgresqltop0`). 예외: 역할 만들기와 physical 복구 뒤 비밀번호 다시 넣기는 peer 인증(`runuser -u postgres`)으로 한다(3.5.1) |
+| v0.5.71 | **비밀번호 교체 구현**([credential-rotate.md](credential-rotate.md) v1.0).<br>- Job `credential_rotate`: escrow → DB → 로컬 파일 → exporter 재시작 → 확인. 실패하면 이전 값으로 되돌리고 새 버전으로 다시 escrow해서, 끝나면 escrow 최신 버전이 항상 DB 값과 같다. 체크포인트로 agent가 죽어도 이어간다.<br>- 엔진: MySQL(`RETAIN CURRENT PASSWORD`, `sql_log_bin=0`), MongoDB(`updateUser`), MSSQL(`ALTER LOGIN`). 권한 operator, prod는 admin과 `confirm`.<br>- 주기 교체: controller 설정 `credential.rotate_days`(기본 0 = 끔). 오래된 엔진에 다음 유지관리 시간으로 Job을 만든다(만든 사람 `scheduler`).<br>- `GET /v1/credentials`, `dbactl credential status|rotate`, 웹 서버 화면 "DB 계정" 카드 |
 | v0.5.70 | **Windows·MSSQL 구현**([windows-mssql.md](windows-mssql.md) v1.1, 15장).<br>- Windows dba-agent: 서비스·경로·ACL, `install-dba-agent.ps1`, `dist.sh`의 `windows/dba-agent1/` zip, `agent_update`(exe 바꿔치기와 되돌리기).<br>- MSSQL: `mssql_adopt`, 네이티브 DB백업(전체·5분 로그·수동), 로그 사슬 검사, DB복구(new-host·in-place·rename·시점), restore_test, 옛 DB 정리, `dba_exporter` 로그인과 sql_exporter 설정.<br>- WindowsProvider(6.2): windows_exporter·sql_exporter·mssqltop, `LATEST`(버전만)·`SHA256SUMS`.<br>- 로그 수집 L6: ERRORLOG·SQLAGENT.OUT(UTF-16LE), XE `dba_agent_slow`, audit(있을 때만), 이벤트 로그.<br>- 웹: 엔진 `mssql`의 네이티브 DB백업, rename 복구, DB별 PITR 막대, 파일백업 가상 파일 `mssql-config.txt`. API `PITRInfo.databases`.<br>- 알림 `DBAMSSQLServiceDown`·`DBAWindowsDiskUsageHigh`·`DBAMSSQLLogChainBroken`, `DBAPITRLagHigh`에 mssql 문구. Grafana `dba-fleet`에 Windows 행 |
 | v0.5.69 | **C1~C3(로그수집)과 D6(서버진단) 구현**([log-collection.md](log-collection.md) 14장, [diag.md](diag.md) 14장).<br>- C1: 모든 로그 표에 원문·`fingerprint`·`digest`·`norm_ver`(`deploy/clickhouse/0002_normalize.sql`, `schema_version` 2). **digest는 MD5(fingerprint)의 16진 32자 전부, `String`**(Percona Toolkit 3.7 `make_checksum`의 실제 값. v0.5.68의 "마지막 64비트·UInt64"를 고침). 옛 xxhash 값은 `fp_xxhash` 열에 남고 다시 계산하지 않는다. 조회 기간 최대 7일, prod viewer에게 prod의 fingerprint·원문을 가림.<br>- C2: 웹 '로그수집' 4탭(수집 현황·수집 정책·로그 조회·저장소), API `GET /v1/logs/volume`·`/v1/logs/storage`, 조회의 `digest`·`q`·`before`. reader 계정에 `system.tables`·`system.parts` 읽기.<br>- C3: 로그인 실패 급증 알림·알림 요약 기본 꺼짐, dbactl의 집계 옵션 지움.<br>- D6: 진단 수집을 ClickHouse 다섯 표에 저장(`0003_diag.sql`, `schema_version` 3, relay 계정 `INSERT`·`ALTER DELETE`), 메타DB 마이그레이션 `0030_diag_clickhouse.sql`이 `diag_blobs`·`diag_captures`를 지움. 정책 `keep_days` 기본 30일, `diag.max_total_gib` 기본 100. ClickHouse가 없으면 받기 410. 보기 API·요약·그래프·mutex·lsof 요약 지움, 상세 화면은 파일·검색 탭만 |
 | v0.5.68 | **서버진단도 수집 관점으로**([diag.md](diag.md) v2.0, [log-collection.md](log-collection.md) v2.1).<br>- 트리거·수집·정책·안전장치는 dba-agent에 그대로. 저장은 메타DB에서 **ClickHouse**로: 원본 묶음 `diag_bundles`와 구조화 행 `diag_sessions`(processlist·currentOp·INNODB_TRX·lock 대기, 쿼리에 fingerprint·digest)·`diag_status`(status·serverStatus 1초 원래 값)·`diag_os`(OS 1초 원래 값)·`diag_captures`. 메타DB에는 `diag_policies`만 남고 `diag_blobs`·`diag_captures`는 지운다(옛 수집은 옮기지 않음). 보존은 `expire_at` TTL로 기본 30일, 전체 상한 기본 100GiB(v1.1은 14일·20GiB). ClickHouse가 없으면 서버진단은 꺼진다.<br>- 요약·그래프·증상 안내·수집 간 비교 화면과 `view` API를 지운다. 화면은 목록·정책·파일 원문·검색·내려받기·삭제. 해석은 로그 분석 시스템의 추후 과제(log-collection.md 16장).<br>- 용어를 Percona Toolkit에 맞춤(log-collection.md 6.4): **fingerprint**는 값을 `?`로 바꾼 추상화 문장(pt-fingerprint와 같은 규칙, 골든은 pt-fingerprint 출력), **digest**는 fingerprint의 MD5 마지막 64비트로 pt-query-digest의 query ID와 같은 값. 모든 표(slow·general·audit·DDL·메시지·진단 세션)에 `fingerprint String`·`digest UInt64`. C1에서 `slow_queries`의 `fp_text`→`fingerprint`, `fingerprint`(xxhash64)→`digest`로 이름을 바꾼다. 단계 D6, 구현 전 |
@@ -236,7 +238,7 @@
 ### 3.5 비밀 관리 (Secrets Manager 대체)
 
 #### 3.5.1 원칙
-1. **agent는 DB 계정과 비밀번호로 접속한다.** MySQL, MongoDB, (2차) MSSQL, PostgreSQL이 모두 같은 모델을 쓴다. auth_socket이나 OS 인증은 쓰지 않는다.
+1. **agent는 DB 계정과 비밀번호로 접속한다.** MySQL, MongoDB, (2차) MSSQL, PostgreSQL이 모두 같은 모델을 쓴다. auth_socket이나 OS 인증은 쓰지 않는다. 예외: PostgreSQL의 역할 만들기, physical 복구 뒤와 비밀번호 교체 때의 `ALTER ROLE`은 peer 인증(`runuser -u postgres`)으로 한다([postgresql.md](postgresql.md) PG2).
 2. **비밀번호는 agent가 서버에서 만든다.** 32자 이상의 무작위 값이며, 엔진이 허용하는 문자만 쓴다.
 3. **escrow를 먼저 하고, 그다음 DB에 반영한다.** 순서는 생성 → escrow 업로드(성공 확인) → DB에 반영(`CREATE/ALTER USER`) → 로컬 파일 기록이다. escrow에 실패하면 DB에 반영하지 않는다. escrow는 버전을 관리하므로 중간에 실패해도 이전 값으로 돌아갈 수 있다.
 4. **비밀은 로그, Job 결과, 프로세스 인자(`ps`에 보임)에 절대 남기지 않는다.** 엔진 도구에는 설정 파일(`--defaults-extra-file`, `--config`)이나 환경 파일로 넘긴다.
@@ -309,7 +311,7 @@ socket=/tmp/mysql.sock
   | agent (datadog-agent 설치·업그레이드 Job) | 전역 비밀 Datadog API 키(`global_secrets`)를 그 Job 동안만 받는다 |
   | 운영자 | `dbactl secret get`(admin)으로만 읽을 수 있다. 감사 로그와 Slack 알림 |
 
-- **교체**: 2차에 `credential_rotate` Job으로 처리한다. 새 비밀번호 생성 → escrow → DB 반영 → 로컬 파일 갱신 → exporter·Datadog 재시작 순서다.
+- **교체**: `credential_rotate` Job(v0.5.71, [credential-rotate.md](credential-rotate.md)). 새 비밀번호 생성 → escrow → DB 반영 → 로컬 파일 갱신 → exporter 재시작 → 확인 순서다. Datadog 계정은 사람이 관리하므로 대상이 아니다.
 
 #### 3.5.6 vault 구현 (M1)
 - **봉인**: 비밀 버전마다 무작위 data key로 값을 AES-256-GCM 암호화하고, data key는 master key로 AES-256-GCM 감싼다. 두 암호문 모두 AAD로 `agent_id, name, version`을 묶어서, 행을 다른 비밀 자리에 옮겨 넣어도 복호화되지 않는다.
@@ -448,7 +450,8 @@ diag_blobs(capture_id, data LONGBLOB)                                           
 | `diag_capture` | ✅ | params `{"engine", "run_time_sec", "note"}`. 진단 수집을 지금 한 번 한다(8.3). 정책이 꺼져 있어도 되고 횟수 제한을 받지 않는다. 인스턴스 잠금 없음. 모든 env operator, `confirm` 없음 |
 | `noop` | ✅ | 연결 확인용(아무것도 하지 않음) |
 | `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
-| `credential_rotate` / `credential_reset` | 2차 | 비밀번호 교체 / 분실 시 재설정 |
+| `credential_rotate` | ✅ | params `{"engine", "accounts"}`(비우면 그 엔진의 관리 계정 전부). 비밀번호 교체([credential-rotate.md](credential-rotate.md)). 인스턴스 잠금. operator, prod는 admin과 `confirm` |
+| `credential_reset` | 2차 | escrow 분실 시 재설정(지금은 runbook) |
 
 - Job 타입 목록과 권한은 `internal/controller/policy`(`knownTypes`, `ForJob`), agent 쪽 처리기는 `internal/agent/agent.go`의 `runner.Register`가 기준이다.
 - 예약(5.3)으로 만들 수 없는 타입: `restore`, `major_upgrade`, `mongodb_fcv`, `engine_remove`, `backup_delete`, `restore_cleanup`, `conf_delete`, `conf_restore`(`policy.Schedulable`).
@@ -1078,12 +1081,12 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
 | 1 | 로그 수집·저장 | 로그를 ClickHouse에 원문·fingerprint·digest와 함께 모은다(D22). 설계는 [log-collection.md](log-collection.md)(v2.0). L0~L5 됨, C1~C3 남음. 정밀 분석(패턴·이상 탐지·원인 분석·AI 요약)은 따로 만들 로그 분석 시스템의 추후 과제다(16장). 아래는 처음 계획: dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
-| 2 | 비밀번호·vault | `credential_rotate`(정기 교체), `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
+| 2 | 비밀번호·vault | **`credential_rotate` 구현(v0.5.71, [credential-rotate.md](credential-rotate.md))**. 남은 것: `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
 | 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 첫 적용 대상은 MySQL audit 켜기(`server_audit.cnf`, [log-collection.md](log-collection.md) 11.2). 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
 | 4 | 메이저 업그레이드 2차 | 1차(기존 서버에서 바로 올림)는 구현됨([major-upgrade.md](major-upgrade.md)). 남은 것: 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용), 변경 전 수동 DB백업(지금은 선택 항목만 두고 켜면 막음), 복제·다중 멤버 순차 업그레이드, dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`) | D20, [major-upgrade.md](major-upgrade.md) 9 |
 | 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
 | 6 | 다른 환경 DB복구 마스킹 | prod → stg/dev DB복구 때 개인정보 마스킹 훅 | 3.6 |
-| 7 | PostgreSQL | 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter | D6 |
+| 7 | PostgreSQL | **구현(v0.5.72, [postgresql.md](postgresql.md))**. 설치·업데이트·physical/logical DB백업·PITR(WAL)·DB복구·비밀번호 교체·로그 수집, postgres_exporter. 남은 것: 메이저 업그레이드, 서버진단(diag), 이중화 | D6 |
 | 8 | Windows(MSSQL) | **구현(v0.5.70, [windows-mssql.md](windows-mssql.md))**. 로그 수집(1) C3 뒤에 시작한다([log-collection.md](log-collection.md) LQ17). dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
 | 9 | 지표 장기 보관 | Thanos 또는 Mimir (9.1) | |
 

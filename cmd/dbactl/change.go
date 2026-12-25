@@ -51,8 +51,8 @@ func changeCmd() *cobra.Command {
 stops and removals, dba-agent last). A step starts only after the previous one succeeded;
 the first step that does not succeed cancels the rest (docs/server-edit.md).
 
-Programs: mysql, mongodb, dba-agent, mysql-shell, mongodb-tools, mongosh, node_exporter,
-mysqld_exporter, mongodb_exporter. Actions: install, update, major, remove, stop, start.
+Programs: mysql, mongodb, postgresql, dba-agent, mysql-shell, mongodb-tools, mongosh,
+postgresqltop, node_exporter, mysqld_exporter, mongodb_exporter, postgres_exporter. Actions: install, update, major, remove, stop, start.
 major moves to the repository of another major (docs/major-upgrade.md): mysql:major@mysql97.
 
 Examples:

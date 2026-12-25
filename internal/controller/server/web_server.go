@@ -18,8 +18,9 @@ import (
 
 // engineRepos are the repositories an engine can be installed from (DESIGN 6.4).
 var engineRepos = map[string][]string{
-	api.EngineMySQL:   {"mysql84", "mysql97", "mysql2610"},
-	api.EngineMongoDB: {"mongodb83", "mongodb90"},
+	api.EngineMySQL:      {"mysql84", "mysql97", "mysql2610"},
+	api.EngineMongoDB:    {"mongodb83", "mongodb90"},
+	api.EnginePostgreSQL: {"postgresql19"},
 }
 
 // webAgent finds the host among the agents the operator can see.
@@ -148,6 +149,7 @@ type serverPageView struct {
 	Errors     []string
 	Maint      maintView
 	Logs       *serverLogsCard // 최근 오류 로그 (docs/log-collection.md 9)
+	Creds      []credCard      // DB 계정 (docs/credential-rotate.md 6)
 	// edit
 	Query    string
 	Down     bool
@@ -218,7 +220,47 @@ func (s *Server) handleServerPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Maint = s.maintCard(r, v.Agent, v.CanOperate && v.Active == nil, &v.Errors)
 	v.Logs = s.serverLogsCard(r, v.Agent.Hostname)
+	v.Creds = s.credCards(r, v.Agent, &v.Errors)
 	s.render(w, http.StatusOK, "layout", "server", s.appPage(r, "/servers", v))
+}
+
+// credCard is one engine's accounts on the server page.
+type credCard struct {
+	Engine  string
+	Rows    []credRow
+	Confirm bool // prod: the host name is typed again
+	Due     bool // periodic rotation is on: the table has a due column
+}
+
+type credRow struct {
+	Account, Changed, ChangedAt, By, Due string
+	Version                              int
+	Overdue                              bool
+}
+
+func (s *Server) credCards(r *http.Request, a api.Agent, errs *[]string) []credCard {
+	var sts []api.CredentialStatus
+	if err := s.apiGet(r, "/v1/credentials?host="+url.QueryEscape(a.Hostname), &sts); err != nil {
+		*errs = append(*errs, err.Error())
+		return nil
+	}
+	now := s.now()
+	var out []credCard
+	for _, st := range sts {
+		if len(out) == 0 || out[len(out)-1].Engine != st.Engine {
+			out = append(out, credCard{Engine: st.Engine, Confirm: a.Env == api.EnvProd})
+		}
+		row := credRow{Account: st.Account, Version: st.Version, Changed: humanSince(now.Sub(st.ChangedAt)),
+			ChangedAt: st.ChangedAt.In(kstZone).Format("2006-01-02 15:04"), By: st.ChangedBy}
+		c := &out[len(out)-1]
+		if st.DueAt != nil {
+			row.Due = st.DueAt.In(kstZone).Format("2006-01-02")
+			row.Overdue = !now.Before(*st.DueAt)
+			c.Due = true
+		}
+		c.Rows = append(c.Rows, row)
+	}
+	return out
 }
 
 func (s *Server) handleServerEditPage(w http.ResponseWriter, r *http.Request) {

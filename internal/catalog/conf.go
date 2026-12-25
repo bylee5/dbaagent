@@ -41,6 +41,11 @@ var ConfFiles = []ConfFile{
 	// the engines: only "password" is masked, as before, so the copies keep their sha256
 	{Package: "mysql", Path: "/etc/mysql/my.cnf", Format: FormatINI, Secrets: []string{"password"}, Engine: "mysql"},
 	{Package: "mongodb", Path: "/etc/mongodb/mongod.conf", Format: FormatYAML, Secrets: []string{"password"}, Engine: "mongodb"},
+	{Package: "postgresql", Path: "/etc/postgresql/postgresql.conf", Format: FormatText},
+	{Package: "postgresql", Path: "/etc/postgresql/conf.d/*.conf", Format: FormatText},
+	{Package: "postgresql", Path: "/etc/postgresql/pg_hba.conf", Format: FormatText},
+	{Package: "postgresql", Path: "/etc/postgresql/pg_ident.conf", Format: FormatText},
+	{Package: "postgres-exporter", Path: "/etc/postgres-exporter/postgres-exporter.env", Format: FormatEnv, Secrets: []string{"data_source_name"}},
 	{Package: "mysqld-exporter", Path: "/etc/mysqld-exporter/my.cnf", Format: FormatINI, Secrets: []string{"password"}},
 	{Package: "mysqld-exporter", Path: "/etc/mysqld-exporter/mysqld-exporter.env", Format: FormatEnv},
 	{Package: "mongodb-exporter", Path: "/etc/mongodb-exporter/mongodb-exporter.env", Format: FormatEnv},

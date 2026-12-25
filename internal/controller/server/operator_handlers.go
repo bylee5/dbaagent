@@ -53,6 +53,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/recommendations/{program}/{repo}", s.handleDeleteRecommendation)
 	mux.HandleFunc("PUT /v1/roles", s.handleSetRole)
 	mux.HandleFunc("GET /v1/secrets", s.handleListSecrets)
+	mux.HandleFunc("GET /v1/credentials", s.handleListCredentials)
 	mux.HandleFunc("GET /v1/secrets/{host}/{name}", s.handleReadSecret)
 	mux.HandleFunc("POST /v1/vault/rekey", s.handleRekey)
 	mux.HandleFunc("POST /v1/vault/export", s.handleExportKeys)

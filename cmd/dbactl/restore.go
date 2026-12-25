@@ -103,6 +103,8 @@ backup (XtraBackup) restores its whole chain and cannot be restored partially.`,
 			fmt.Printf("restored %s (%s) onto %s: %d application schema(s)\n", r.BackupID, r.Mode, host, r.Schemas)
 			if r.Until != nil && r.Engine == api.EngineMongoDB {
 				fmt.Printf("replayed %d oplog chunk(s) until %s\n", r.Oplogs, r.Until.Format(time.RFC3339))
+			} else if r.Until != nil && r.Engine == api.EnginePostgreSQL {
+				fmt.Printf("replayed %d WAL file(s) until %s\n", r.Binlogs, r.Until.Format(time.RFC3339))
 			} else if r.Until != nil {
 				fmt.Printf("replayed %d binlog file(s) until %s\n", r.Binlogs, r.Until.Format(time.RFC3339))
 			}
@@ -209,7 +211,7 @@ Weekly: dbactl schedule create ... --type restore_test --params '{"engine":"mysq
 	f.StringVar(&host, "host", "", "test server (target)")
 	f.StringVar(&source, "source", "", "host whose newest backup is restored")
 	f.StringVar(&sourceEnv, "source-env", "", "env of --source (default: the test server's)")
-	f.StringVar(&engine, "engine", "", "mysql or mongodb")
+	f.StringVar(&engine, "engine", "", "mysql, mongodb, mssql or postgresql")
 	f.StringVar(&backup, "backup", "", "a specific backup id instead of the newest")
 	f.StringVar(&until, "until", "", "also replay the shipped logs up to this time (RFC 3339)")
 	f.IntVar(&threads, "threads", 0, "load threads (default 4)")

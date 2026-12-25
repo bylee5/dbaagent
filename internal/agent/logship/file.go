@@ -72,6 +72,9 @@ type fileSource struct {
 	backfill time.Duration
 	poll     time.Duration // between reads at the end of the file
 	retry    time.Duration // between looks for a missing file (4.2 step 5)
+	// follow: the server starts a file under a new name (PostgreSQL's log_filename with a date),
+	// so path is asked again while reading and a new name counts as a rotation
+	follow bool
 }
 
 func (f *fileSource) run(ctx context.Context) {
@@ -213,7 +216,8 @@ func (f *fileSource) tail(ctx context.Context, fh *os.File, path string, dev, in
 	next := off // offset of the first byte of carry
 	lastLine := f.now()
 	saved := off
-	var missingSince, replacedSince time.Time
+	var missingSince, replacedSince, asked time.Time
+	renamed := false // follow: the server writes a file under a new name now
 
 	save := func() error {
 		safe := next
@@ -312,7 +316,20 @@ func (f *fileSource) tail(ctx context.Context, fh *os.File, path string, dev, in
 				f.caughtUp()
 			}
 		}
-		switch rotation(path, dev, ino, next+int64(len(carry))) {
+		state := rotation(path, dev, ino, next+int64(len(carry)))
+		if f.follow && !drain && state == fileSame {
+			if !renamed && f.now().Sub(asked) >= followEvery {
+				asked = f.now()
+				if np, err := f.path(); err == nil && np != "" && np != path {
+					_, err := os.Stat(np)
+					renamed = err == nil
+				}
+			}
+			if renamed {
+				state = fileReplaced
+			}
+		}
+		switch state {
 		case fileSame:
 			missingSince, replacedSince = time.Time{}, time.Time{}
 		case fileReplaced:
@@ -375,6 +392,9 @@ func decodeUTF16LE(b []byte) string {
 	}
 	return string(utf16.Decode(u))
 }
+
+// followEvery is how often a follow source asks for the current file name (a variable for tests).
+var followEvery = 10 * time.Second
 
 // What path names now, against the file being read.
 const (

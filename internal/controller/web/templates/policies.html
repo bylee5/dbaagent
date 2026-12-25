@@ -145,14 +145,14 @@
             <label class="field"><span>DB백업 도구</span>
               <select class="input" name="method">
                 {{if eq .Engine "mssql"}}<option value="native" selected>네이티브 · BACKUP DATABASE</option>{{else}}
-                <option value="logical"{{if ne .Method "physical"}} selected{{end}}>논리 · {{if eq .Engine "mongodb"}}mongodump{{else}}mysqlsh{{end}}</option>
-                <option value="physical"{{if eq .Method "physical"}} selected{{end}}{{if not .Physical}} disabled{{end}}>물리 · {{if eq .Engine "mongodb"}}지원 안 함{{else}}XtraBackup{{if not .PhysicalReady}} (도구 설치 필요){{end}}{{end}}</option>{{end}}
+                <option value="logical"{{if ne .Method "physical"}} selected{{end}}>논리 · {{if eq .Engine "mongodb"}}mongodump{{else if eq .Engine "postgresql"}}pg_dump (PITR 안 됨){{else}}mysqlsh{{end}}</option>
+                <option value="physical"{{if eq .Method "physical"}} selected{{end}}{{if not .Physical}} disabled{{end}}>물리 · {{if eq .Engine "mongodb"}}지원 안 함{{else if eq .Engine "postgresql"}}pg_basebackup{{else}}XtraBackup{{if not .PhysicalReady}} (도구 설치 필요){{end}}{{end}}</option>{{end}}
               </select>
             </label>
             <label class="field"><span>방식</span>
               <select class="input" name="mode">
                 <option value="full"{{if ne .Mode "incremental"}} selected{{end}}>매번 전체</option>
-                <option value="incremental"{{if eq .Mode "incremental"}} selected{{end}}{{if not .Physical}} disabled{{end}}>전체 + 증분 (물리만)</option>
+                <option value="incremental"{{if eq .Mode "incremental"}} selected{{end}}{{if not .Incremental}} disabled{{end}}>전체 + 증분 (MySQL 물리만)</option>
               </select>
             </label>
           </div>
@@ -165,7 +165,7 @@
             <label class="field"><span>월</span><input class="input" type="number" min="0" name="monthly" value="{{.Retention.Monthly}}"></label>
           </div>
           <label class="field"><span>threads</span><input class="input" type="number" min="1" max="64" name="threads" value="{{.Threads}}"></label>
-          {{if .Physical}}
+          {{if .Incremental}}
           <div class="row2" data-incr>
             <label class="field"><span>증분 실행 (cron, 전체+증분일 때)</span><input class="input mono" name="incr_cron" value="{{.IncrCron}}" autocomplete="off"></label>
             <label class="field"><span>연속 증분 최대</span><input class="input" type="number" min="1" max="100" name="incr_max" value="{{.IncrMax}}"></label>

@@ -22,7 +22,10 @@ func TestValidPolicy(t *testing.T) {
 		{func(p *api.BackupPolicy) { p.Hostname = "a b" }, "hostname"},
 		{func(p *api.BackupPolicy) { p.Hostname = "" }, "per server"},
 		{func(p *api.BackupPolicy) { p.Method = "snapshot" }, "method"},
-		{func(p *api.BackupPolicy) { p.Method, p.Engine = api.MethodPhysical, api.EngineMongoDB }, "MySQL only"},
+		{func(p *api.BackupPolicy) { p.Method, p.Engine = api.MethodPhysical, api.EngineMongoDB }, "PostgreSQL (pg_basebackup) only"},
+		{func(p *api.BackupPolicy) {
+			p.Method, p.Mode, p.Engine = api.MethodPhysical, api.LevelIncremental, api.EnginePostgreSQL
+		}, "full only"},
 		{func(p *api.BackupPolicy) { p.Location = "nas" }, "location must be"},
 		{func(p *api.BackupPolicy) { p.Location, p.LocalPath = api.LocationLocal, "backup" }, "absolute"},
 		{func(p *api.BackupPolicy) { p.Location, p.Storage = api.LocationLocal, "archive" }, "not with location local"},

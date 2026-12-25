@@ -217,8 +217,11 @@ func (s *Server) backupCardOf(r *http.Request, a api.Agent, engine string, mi ap
 	c.Policy = backupKo(p.Method) + " · cron " + p.Cron + " (" + p.TZ + ") · " + ret
 	if p.PITR {
 		c.PITR = fmt.Sprintf("binlog %d일", p.BinlogDays)
-		if engine == api.EngineMongoDB {
+		switch engine {
+		case api.EngineMongoDB:
 			c.PITR = fmt.Sprintf("oplog %d일", p.BinlogDays)
+		case api.EnginePostgreSQL:
+			c.PITR = fmt.Sprintf("WAL %d일", p.BinlogDays)
 		}
 	}
 	now := s.now()

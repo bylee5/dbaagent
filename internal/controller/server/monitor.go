@@ -86,4 +86,5 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 	s.settleActiveChanges(ctx)
 	s.settleActiveRollouts(ctx)
 	s.autoUpgradeTick(ctx, now)
+	s.credentialTick(ctx, now)
 }

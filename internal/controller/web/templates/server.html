@@ -96,6 +96,19 @@
     </dl>
   </section>
   {{end}}
+  {{range $.Data.Creds}}
+  <section class="card pad-card" aria-labelledby="cred-h-{{.Engine}}">
+    <h2 id="cred-h-{{.Engine}}" class="card-h">DB 계정 <span class="muted small">{{.Engine}} · agent가 만든 계정, 비밀번호는 escrow에만</span></h2>
+    <table class="t">
+      <thead><tr><th>계정</th><th>escrow 버전</th><th>마지막 교체</th><th>누가</th>{{if .Due}}<th>교체 예정</th>{{end}}</tr></thead>
+      <tbody>
+      {{range .Rows}}<tr><td class="mono">{{.Account}}</td><td>{{.Version}}</td><td title="{{.ChangedAt}}">{{.Changed}}</td><td class="small">{{.By}}</td>{{if .Due}}<td>{{if .Overdue}}<span class="chip warn">{{.Due}}</span>{{else}}{{.Due}}{{end}}</td>{{end}}</tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{if $.Data.CanOperate}}<p class="small"><button type="button" class="btn" data-cred-rotate="{{.Engine}}" data-host="{{$.Data.Agent.Hostname}}"{{if .Confirm}} data-confirm="1"{{end}}>비밀번호 교체…</button> <span class="muted">escrow → DB → 로컬 파일 → exporter 재시작 순서. 실패하면 이전 비밀번호로 되돌립니다{{if .Confirm}} · prod는 admin과 호스트 이름 확인{{end}}</span></p>{{end}}
+  </section>
+  {{end}}
   {{with $.Data.Logs}}
   <section class="card pad-card" aria-labelledby="logs-h">
     <h2 id="logs-h" class="card-h">최근 오류 로그 <span class="muted small">24시간, warning 이상 20줄</span></h2>

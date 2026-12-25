@@ -12,6 +12,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/oplog"
+	"github.com/bylee5/dbaagent/internal/pgwal"
 )
 
 // Keep returns the IDs of the successful backups of one host and engine that the GFS policy
@@ -94,6 +95,40 @@ func Binlogs(objs []Object, kept []api.Backup, days int, now time.Time) []string
 			continue
 		}
 		if oldest != nil && path.Base(path.Dir(o.Key)) == oldest.Position.ServerUUID && path.Base(o.Key) >= oldest.Position.BinlogFile {
+			continue
+		}
+		out = append(out, o.Key)
+	}
+	return out
+}
+
+// WALs returns the PostgreSQL WAL files to delete, like Binlogs: a file goes when it was
+// uploaded more than days ago and before the oldest kept physical backup started. The segments
+// that backup's recovery reads (its cluster, from its start on) and every timeline history file
+// stay.
+func WALs(objs []Object, kept []api.Backup, days int, now time.Time) []string {
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	var oldest *api.Manifest
+	for i := range kept {
+		m := &kept[i].Manifest
+		if m.MethodOf() == api.MethodPhysical && m.Position.WALFile != "" && (oldest == nil || m.StartedAt.Before(oldest.StartedAt)) {
+			oldest = m
+		}
+	}
+	var start uint64
+	if oldest != nil {
+		if oldest.StartedAt.Before(cutoff) {
+			cutoff = oldest.StartedAt
+		}
+		_, start, _ = pgwal.Segment(oldest.Position.WALFile)
+	}
+	var out []string
+	for _, o := range objs {
+		name := path.Base(o.Key)
+		if !o.LastModified.Before(cutoff) || pgwal.IsHistory(name) {
+			continue
+		}
+		if _, seq, ok := pgwal.Segment(name); ok && oldest != nil && path.Base(path.Dir(o.Key)) == oldest.Position.SystemID && seq >= start {
 			continue
 		}
 		out = append(out, o.Key)

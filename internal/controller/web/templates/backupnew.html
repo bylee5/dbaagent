@@ -17,8 +17,8 @@
         <div class="row2">
           <label class="field"><span>DB백업 도구</span>
             <select class="input" name="method">
-              <option value="logical">논리 DB백업 · mysqlsh / mongodump</option>
-              <option value="physical" data-mysql-only>물리 DB백업 · XtraBackup (MySQL)</option>
+              <option value="logical">논리 DB백업 · mysqlsh / mongodump / pg_dump</option>
+              <option value="physical" data-mysql-only>물리 DB백업 · XtraBackup (MySQL) / pg_basebackup (PostgreSQL)</option>
               <option value="native" data-mssql-only>네이티브 DB백업 · BACKUP DATABASE (MSSQL)</option>
             </select>
           </label>

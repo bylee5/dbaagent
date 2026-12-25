@@ -20,11 +20,13 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/agent/config"
 	"github.com/bylee5/dbaagent/internal/agent/configwatch"
+	"github.com/bylee5/dbaagent/internal/agent/credrotate"
 	"github.com/bylee5/dbaagent/internal/agent/diag"
 	"github.com/bylee5/dbaagent/internal/agent/engine"
 	mongoeng "github.com/bylee5/dbaagent/internal/agent/engine/mongodb"
 	mssqleng "github.com/bylee5/dbaagent/internal/agent/engine/mssql"
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
+	pgeng "github.com/bylee5/dbaagent/internal/agent/engine/postgresql"
 	"github.com/bylee5/dbaagent/internal/agent/inventory"
 	"github.com/bylee5/dbaagent/internal/agent/jobkey"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
@@ -60,6 +62,8 @@ type Options struct {
 	MySQLPaths *mysqleng.Paths
 	// MongoPaths replaces the MongoDB file locations (tests).
 	MongoPaths *mongoeng.Paths
+	// PGPaths overrides the PostgreSQL package paths (tests).
+	PGPaths *pgeng.Paths
 	// ToolExec runs the tools' --version after tool_update and datadog-agent health (tests);
 	// nil runs them.
 	ToolExec pkgmgr.Runner
@@ -116,6 +120,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	runner.Register("noop", jobrunner.Noop{})
 	pkg, sys := opt.Packages, opt.System
 	var msEngine *mssqleng.Engine // set in the SQL Server block below
+	// credential_rotate (docs/credential-rotate.md): the engines' accounts and instance locks
+	rotators, rotLocks := map[string]credrotate.Rotator{}, map[string]*sync.Mutex{}
 	if goos == "windows" && pkg == nil && cfg.RepoBaseURL != "" {
 		// the rpmbuilder windows/<ID>/ repositories (docs/windows-mssql.md 4.1)
 		pkg = winpkg.New(winpkg.Provider{RepoBaseURL: cfg.RepoBaseURL, WorkDir: filepath.Join(cfg.StateDir, "pkg"), Running: version,
@@ -168,6 +174,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	var engines []func(context.Context) *api.Instance
 	var ship *mysqleng.Shipper
 	var oplogShip *mongoeng.Shipper
+	var walShip *pgeng.WALShipper   // PostgreSQL WAL (docs/postgresql.md 7.3)
 	var msShip *mssqleng.LogShipper // SQL Server log backups (docs/windows-mssql.md 5.2)
 	var scheds []*backupScheduler
 	var diagRuns []func(context.Context) // diag policy fetches and trigger watchers
@@ -293,6 +300,26 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		oplogShip.Enabled = schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do).pitr
 		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Stores: stores, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
 		engines = append(engines, mg.Detect)
+		rotators[api.EngineMySQL], rotLocks[api.EngineMySQL] = mysqleng.Rotator{Engine: my}, my.Lock
+		rotators[api.EngineMongoDB], rotLocks[api.EngineMongoDB] = mongoeng.Rotator{Engine: mg}, mg.Lock
+
+		// PostgreSQL (docs/postgresql.md): its conf files are backed up from the catalog list
+		ppaths := pgeng.DefaultPaths
+		if opt.PGPaths != nil {
+			ppaths = *opt.PGPaths
+		}
+		pg := &pgeng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Paths: ppaths, TmpDir: tmp, Lock: &sync.Mutex{}}
+		install[api.EnginePostgreSQL] = pgeng.Install{Engine: pg}
+		walShip = &pgeng.WALShipper{Engine: pg, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname, Log: log}
+		update[api.EnginePostgreSQL] = pgeng.Update{Engine: pg, Pause: walShip.Pause}
+		pgBackup := pgeng.Backup{Engine: pg, Bucket: bucket.open, Stores: stores, RecordCopy: recordCopies, Log: log,
+			Env: cfg.Env, Host: cfg.Hostname, Record: record, ConfSet: confSetRef(watch, api.EnginePostgreSQL)}
+		backup[api.EnginePostgreSQL] = pgBackup
+		walShip.Enabled = schedule(api.EnginePostgreSQL, pg.Managed, pgBackup.Do).pitr
+		restore[api.EnginePostgreSQL] = pgeng.Restore{Engine: pg, Bucket: bucket.open, Stores: stores, Source: source.open,
+			Env: cfg.Env, Host: cfg.Hostname, Ship: walShip}
+		engines = append(engines, pg.Detect)
+		rotators[api.EnginePostgreSQL], rotLocks[api.EnginePostgreSQL] = pgeng.Rotator{Engine: pg}, pg.Lock
 
 		if watch != nil {
 			watch.Files = []configwatch.File{{Engine: api.EngineMySQL, Path: paths.MyCnf, Managed: my.Managed},
@@ -300,7 +327,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 
 		// the tools that come with the engines; backup tools change under the instance lock
-		locks := map[string]*sync.Mutex{api.EngineMySQL: my.Lock, api.EngineMongoDB: mg.Lock}
+		locks := map[string]*sync.Mutex{api.EngineMySQL: my.Lock, api.EngineMongoDB: mg.Lock, api.EnginePostgreSQL: pg.Lock}
 		runner.Register("conf_restore", confRestoreJob{w: watch, sys: units, Locks: locks})
 		tools := pkgjobs.ToolUpdate{Pkg: pkg, Compat: c, Exec: opt.ToolExec, Locks: locks,
 			VersionCmd: map[string][]string{
@@ -309,6 +336,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				"mongosh":       {"mongosh", "--version"},
 				"mysqltop":      {"/usr/local/bin/mysqltop", "--version"},
 				"mongodbtop":    {"/usr/local/bin/mongodbtop", "--version"},
+				"postgresqltop": {"/usr/local/bin/postgresqltop", "--version"},
 			}}
 		runner.Register("tool_update", tools)
 		tools.Install = true
@@ -317,15 +345,16 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		// server changes (docs/server-edit.md 6): exporters that need a DB account are pointed
 		// at the server by their engine; stops are recorded so they raise no alert
 		runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe,
-			DB: map[string]pkgjobs.DBExporter{api.EngineMySQL: my, api.EngineMongoDB: mg}, Monitors: monitors})
+			DB: map[string]pkgjobs.DBExporter{api.EngineMySQL: my, api.EngineMongoDB: mg, api.EnginePostgreSQL: pg}, Monitors: monitors})
 		runner.Register("service", pkgjobs.Service{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks, Probe: opt.Probe,
 			Monitors: monitors})
 		runner.Register("tool_remove", pkgjobs.Remove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
 		runner.Register("exporter_remove", pkgjobs.Remove{Exporter: true, Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
 		runner.Register("engine_remove", pkgjobs.EngineRemove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks,
-			Configs: map[string]string{api.EngineMySQL: paths.MyCnf, api.EngineMongoDB: mpaths.Conf},
+			Configs: map[string]string{api.EngineMySQL: paths.MyCnf, api.EngineMongoDB: mpaths.Conf, api.EnginePostgreSQL: ppaths.Conf},
 			Kept: map[string][]string{api.EngineMySQL: {"/data/mysql", paths.Secrets},
-				api.EngineMongoDB: {"/data/mongodb", "/etc/mongodb/keyfile", mpaths.Secrets}}})
+				api.EngineMongoDB:    {"/data/mongodb", "/etc/mongodb/keyfile", mpaths.Secrets},
+				api.EnginePostgreSQL: {"/data/postgresql", ppaths.Secrets}}})
 
 		// major upgrades (docs/major-upgrade.md): upgrade_check only reads
 		mj := major.Handler{Pkg: pkg, Sys: sys, Compat: c, Locks: locks, Probe: opt.Probe, TmpDir: tmp,
@@ -360,13 +389,19 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 					return "", nil // read with the admin connection
 				}
 				return mg.LogFile()
+			case api.EnginePostgreSQL:
+				if !pg.Managed() {
+					return "", logship.ErrNoEngine
+				}
+				return pg.LogFile()
 			}
 			return "", logship.ErrNoEngine
 		}
 		auditVars := my.AuditVars // called only while a MySQL log source runs
 		_, jerr := exec.LookPath("journalctl")
 		if logs, err = logship.New(logship.Options{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Client: c,
-			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup, Mongo: mg.AdminClient, AuditVars: auditVars}); err != nil {
+			Files: logFiles, Journal: jerr == nil, Log: log, Register: m.Register, Backup: cfg.Backup, Mongo: mg.AdminClient, AuditVars: auditVars,
+			PGPrefix: pg.LogPrefix}); err != nil {
 			log.Error("log analysis off: cannot open its state", "err", err)
 			logs = nil
 		}
@@ -438,6 +473,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			runner.Register("tool_install", tools)
 		}
 		engines = append(engines, ms.Detect)
+		rotators[api.EngineMSSQL], rotLocks[api.EngineMSSQL] = mssqleng.Rotator{X: mssqleng.Exporter{Engine: ms, Sys: sys}}, ms.Lock
 		msShip = &mssqleng.LogShipper{Engine: ms, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "mssql-log-shipped.json"), Log: log}
 		msBackup := mssqleng.Backup{Engine: ms, Bucket: bucket.open, Stores: stores, Env: cfg.Env, Host: cfg.Hostname,
@@ -496,12 +532,19 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			done: m.RestoreTested, log: log, now: time.Now})
 	}
 
+	if len(rotators) > 0 {
+		runner.Register("credential_rotate", credrotate.Handler{Engines: rotators, Escrow: c, Locks: rotLocks})
+	}
+
 	out.onState = m.Contact
 	if ship != nil {
 		m.PITRLag(api.EngineMySQL, ship.Lag)
 	}
 	if oplogShip != nil {
 		m.PITRLag(api.EngineMongoDB, oplogShip.Lag)
+	}
+	if walShip != nil {
+		m.PITRLag(api.EnginePostgreSQL, walShip.Lag)
 	}
 	if msShip != nil {
 		m.PITRLag(api.EngineMSSQL, msShip.Lag)
@@ -577,6 +620,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	if oplogShip != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); oplogShip.Run(ctx, 30*time.Second) }()
+	}
+	if walShip != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); walShip.Run(ctx, 30*time.Second) }()
 	}
 	if msShip != nil { // a log backup every 5 minutes: the RPO (docs/windows-mssql.md 5.2)
 		wg.Add(1)

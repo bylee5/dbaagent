@@ -187,6 +187,17 @@ func (c *Client) ListSecrets(ctx context.Context, host string) ([]api.SecretMeta
 	return out, c.do(ctx, http.MethodGet, "/v1/secrets?"+q.Encode(), nil, &out)
 }
 
+// ListCredentials lists the rotatable accounts of the managed engines with their latest escrow
+// version (docs/credential-rotate.md 6); host "" means every visible host.
+func (c *Client) ListCredentials(ctx context.Context, host string) ([]api.CredentialStatus, error) {
+	q := url.Values{}
+	if host != "" {
+		q.Set("host", host)
+	}
+	var out []api.CredentialStatus
+	return out, c.do(ctx, http.MethodGet, "/v1/credentials?"+q.Encode(), nil, &out)
+}
+
 // ReadSecret returns a secret value (admin only, audited). version 0 means the latest.
 func (c *Client) ReadSecret(ctx context.Context, host, name string, version int) (api.SecretValue, error) {
 	p := "/v1/secrets/" + url.PathEscape(host) + "/" + url.PathEscape(name)

@@ -707,7 +707,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var h = info();
     var phys = $('[data-mysql-only]', e.method);
     if (phys) {
-      phys.disabled = !(h && h.engine === 'mysql');
+      phys.disabled = !(h && (h.engine === 'mysql' || h.engine === 'postgresql'));
       if (phys.disabled && e.method.value === 'physical') e.method.value = 'logical';
     }
     var ms = h && h.engine === 'mssql', nat = $('[data-mssql-only]', e.method), logi = $('option[value=logical]', e.method);
@@ -1135,6 +1135,24 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 
+// ---------- server page: DB 계정 (docs/credential-rotate.md 6) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  $$('[data-cred-rotate]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var host = b.dataset.host, engine = b.dataset.credRotate, confirmHost = '';
+      if (!confirm(host + '의 ' + engine + ' 계정 비밀번호를 모두 새로 바꿀까요?\nescrow에 먼저 맡기고 DB·로컬 파일·exporter 순서로 바꿉니다. 실패하면 이전 비밀번호로 되돌립니다.')) return;
+      if (b.dataset.confirm) {
+        confirmHost = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
+        if (!confirmHost) return;
+      }
+      b.disabled = true;
+      api('POST', '/v1/jobs', { hostname: host, type: 'credential_rotate', params: { engine: engine }, confirm: confirmHost })
+        .then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+        .catch(function (x) { alert(x.message); b.disabled = false; });
+    });
+  });
+});
+
 // ---------- restore page (docs/backup-redesign.md 10) ----------
 document.addEventListener('DOMContentLoaded', function () {
   $$('[data-old-clean]').forEach(function (b) {
@@ -1184,7 +1202,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var cm = $('input[name=mode]:checked', f);
     if (cm && cm.parentNode.hidden) $('input[name=mode][value=new-host]', f).checked = true;
     $('[data-partial]', f).hidden = test || !(ms || mode() === 'partial');
-    $('[data-include-label]', f).textContent = ms ? '대상 DB (쉼표로, 비우면 전부: shop, crm)' : '대상 (쉼표로: app, app.users)';
+    $('[data-include-label]', f).textContent = ms ? '대상 DB (쉼표로, 비우면 전부: shop, crm)' : eng === 'postgresql' ? '대상 DB (쉼표로: shop, crm)' : '대상 (쉼표로: app, app.users)';
     $('[data-target-label]', f).textContent = test ? '시험 서버 (데이터가 지워집니다)' : 'DB복구할 서버';
     $$('option', e.target).forEach(function (o) {
       o.disabled = (' ' + o.dataset.engines).indexOf(' ' + eng + ' ') < 0;

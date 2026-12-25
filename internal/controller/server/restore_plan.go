@@ -183,6 +183,13 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 		} else {
 			add("target", checkOK, "%s %s (%s)", a.Hostname, inst.Version, a.Env)
 		}
+	case m.Engine == api.EnginePostgreSQL && m.ServerVersion != "":
+		// PostgreSQL majors are the first number (19.0 and 19.2 share the data format, docs/postgresql.md PG8)
+		if leadingInt(m.ServerVersion) != leadingInt(evrVersionOf(inst.Version)) {
+			add("target", checkError, "DB백업은 PostgreSQL %s, 대상은 %s 입니다 (같은 메이저로만 DB복구)", m.ServerVersion, inst.Version)
+		} else {
+			add("target", checkOK, "%s %s (%s)", a.Hostname, inst.Version, a.Env)
+		}
 	case m.ServerVersion == "":
 		add("target", checkWarn, "%s %s (%s): DB백업의 서버 버전이 기록되지 않아 agent가 확인합니다", a.Hostname, inst.Version, a.Env)
 	case !sameSeriesEVR(inst.Version, m.ServerVersion):
@@ -207,6 +214,12 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 		add("mode", checkOK, "rename: <DB>_restored_<시각> 이름으로 옆에 DB복구합니다")
 	case p.Mode == api.RestoreRename:
 		add("mode", checkError, "rename은 SQL Server만 됩니다")
+	case m.Engine == api.EnginePostgreSQL && p.Mode == api.RestorePartial && m.MethodOf() == api.MethodPhysical:
+		add("mode", checkError, "물리 DB백업은 서버 전체만 DB복구합니다: partial은 논리 DB백업에서 고르세요")
+	case m.Engine == api.EnginePostgreSQL && p.Mode == api.RestorePartial:
+		add("mode", checkWarn, "partial: include의 DB만 DB복구하고, 같은 이름의 DB는 <DB>%s<시각>으로 이름을 바꿔 남깁니다", "_before_restore_")
+	case m.Engine == api.EnginePostgreSQL && p.Mode == api.RestoreInPlace && m.MethodOf() == api.MethodLogical:
+		add("mode", checkWarn, "in-place: 같은 이름의 DB를 <DB>%s<시각>으로 이름을 바꿔 남기고 DB백업의 DB를 넣습니다", "_before_restore_")
 	case p.Mode == api.RestoreNewHost && !req.Test:
 		add("mode", checkWarn, "new-host: 대상에 애플리케이션 스키마가 있으면 agent가 거절합니다")
 	case p.Mode == api.RestoreInPlace:
@@ -217,6 +230,8 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	if p.Until != nil {
 		until := p.Until.UTC()
 		switch {
+		case m.Engine == api.EnginePostgreSQL && m.MethodOf() != api.MethodPhysical:
+			add("pitr", checkError, "PostgreSQL 시점 DB복구는 물리 DB백업에서만 됩니다")
 		case !until.After(m.FinishedAt):
 			add("pitr", checkError, "DB복구 시점 %s 은(는) DB백업이 끝난 %s 이후여야 합니다", until.Format(time.RFC3339), m.FinishedAt.Format(time.RFC3339))
 		default:
@@ -339,4 +354,12 @@ func leadingInt(v string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
+}
+
+// evrVersionOf drops the epoch of an EVR (2:19.0-1.DBA → 19.0-1.DBA).
+func evrVersionOf(evr string) string {
+	if i := strings.IndexByte(evr, ':'); i >= 0 {
+		return evr[i+1:]
+	}
+	return evr
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/oplog"
+	"github.com/bylee5/dbaagent/internal/pgwal"
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
@@ -125,6 +126,8 @@ func (s *Server) pitrFor(ctx context.Context, bucket *s3store.Store, env api.Env
 		prefix = oplog.HostPrefix(string(env), host)
 	case api.EngineMSSQL:
 		prefix = mssqllog.HostPrefix(string(env), host)
+	case api.EnginePostgreSQL:
+		prefix = pgwal.HostPrefix(string(env), host)
 	default:
 		info.Error = "unknown engine " + engine
 		return info
@@ -137,6 +140,8 @@ func (s *Server) pitrFor(ctx context.Context, bucket *s3store.Store, env api.Env
 	switch engine {
 	case api.EngineMySQL:
 		info = binlogRanges(info, objs, bs, since)
+	case api.EnginePostgreSQL:
+		info = walRanges(info, objs, bs, since)
 	case api.EngineMSSQL:
 		all := mssqlRanges(info, objs, bs, since)
 		for _, db := range mssqlFullDBs(bs) {
@@ -217,6 +222,67 @@ func binlogRanges(info api.PITRInfo, objs []s3store.Object, bs []api.Backup, sin
 		}
 		if end.After(m.StartedAt) {
 			ranges = append(ranges, api.PITRRange{From: m.StartedAt, To: end})
+		}
+	}
+	info.Ranges = mergeRanges(ranges, since)
+	sortTimes(info.Fulls)
+	return info
+}
+
+// walRanges: wal/<system_id>/<segment>; the server finishes a segment at least every
+// archive_timeout (5 minutes) and the agent uploads it once, so the newest upload of a chain is
+// how far it reaches. A span starts at a physical backup's end (recovery needs the whole backup).
+func walRanges(info api.PITRInfo, objs []s3store.Object, bs []api.Backup, since time.Time) api.PITRInfo {
+	bySys := map[string]map[uint64]time.Time{}
+	for _, o := range objs {
+		_, seq, ok := pgwal.Segment(path.Base(o.Key))
+		if !ok {
+			continue
+		}
+		sys := path.Base(path.Dir(o.Key))
+		if bySys[sys] == nil {
+			bySys[sys] = map[uint64]time.Time{}
+		}
+		if at, ok := bySys[sys][seq]; !ok || o.LastModified.After(at) {
+			bySys[sys][seq] = o.LastModified
+		}
+		if info.LastUpload == nil || o.LastModified.After(*info.LastUpload) {
+			t := o.LastModified
+			info.LastUpload = &t
+		}
+	}
+	var ranges []api.PITRRange
+	for _, b := range bs {
+		m := b.Manifest
+		if m.MethodOf() != api.MethodPhysical || m.Position.WALFile == "" {
+			continue
+		}
+		if !m.StartedAt.Before(since) {
+			info.Fulls = append(info.Fulls, m.StartedAt)
+		}
+		files := bySys[m.Position.SystemID]
+		_, n, ok := pgwal.Segment(m.Position.WALFile)
+		if files == nil || !ok {
+			continue
+		}
+		seqs := make([]uint64, 0, len(files))
+		for k := range files {
+			if k >= n {
+				seqs = append(seqs, k)
+			}
+		}
+		sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+		if len(seqs) == 0 || seqs[0] != n {
+			continue
+		}
+		end := files[n]
+		for i := 1; i < len(seqs) && pgwal.Follows(seqs[i-1], seqs[i]); i++ {
+			if at := files[seqs[i]]; at.After(end) {
+				end = at
+			}
+		}
+		if end.After(m.FinishedAt) {
+			ranges = append(ranges, api.PITRRange{From: m.FinishedAt, To: end})
 		}
 	}
 	info.Ranges = mergeRanges(ranges, since)

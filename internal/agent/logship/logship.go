@@ -59,6 +59,9 @@ type Options struct {
 	MSSQL func(context.Context) (*sql.DB, error)
 	// EventLog says whether the Windows event log can be read (7.4).
 	EventLog bool
+	// PGPrefix is the PostgreSQL server's log_line_prefix, read when the source starts; nil
+	// without PostgreSQL (docs/postgresql.md 10).
+	PGPrefix func() string
 
 	now        func() time.Time
 	journalCmd journalCmd
@@ -283,6 +286,9 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 	}
 	src := logparse.Source{Env: string(m.o.Env), Host: m.o.Host, Engine: engine, Name: name, Format: logparse.FormatOf(name),
 		Managed: true, Loc: time.Local}
+	if name == api.LogSrcPostgreSQL && m.o.PGPrefix != nil {
+		src.PGPrefix = m.o.PGPrefix()
+	}
 	var p logparse.Parser
 	if name != api.LogSrcMySQLBinlog && name != api.LogSrcMongoOplog {
 		var err error
@@ -319,7 +325,8 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 		run = ev.run
 	default:
 		f := &fileSource{shipper: sh, store: m.store, framer: logparse.NewFramer(src.Format), backfill: backfill,
-			poll: m.o.poll, retry: m.o.retry, path: func() (string, error) { return m.o.Files(name) }}
+			poll: m.o.poll, retry: m.o.retry, path: func() (string, error) { return m.o.Files(name) },
+			follow: name == api.LogSrcPostgreSQL}
 		run = f.run
 	}
 	rctx, cancel := context.WithCancel(ctx)

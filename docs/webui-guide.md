@@ -62,6 +62,7 @@ prod 위험 작업(in-place DB복구, 메이저 업그레이드, 파일 복원 �
 - 프로그램(엔진, agent, 도구, exporter)마다 설치 버전, 저장소 최신, 상태, 최근 변경.
 - **유지관리 카드**: 유지관리 시간 바꾸기, 자동 마이너 업그레이드, 보류 중인 유지관리(`지금 적용`, `다음 유지관리 시간에 적용`, `이번 건 건너뛰기`).
 - **DB백업·파일백업·서버진단·최근 오류 로그 카드**: 각 화면으로 바로 갑니다.
+- **DB 계정 카드**(엔진마다): agent가 만든 계정의 vault 버전, 마지막으로 바뀐 때와 실행자, 다음 교체 예정(주기 교체를 켠 경우, 지난 것은 빨간색). operator는 `비밀번호 교체…`로 그 엔진의 계정 전부를 지금 바꿉니다(prod는 admin과 서버 이름 입력). 진행은 실행 이력 화면에서 봅니다. 값은 웹에 나오지 않습니다.
 
 **서버 수정 순서** (operator)
 
@@ -245,6 +246,17 @@ Windows 서버(엔진 `mssql`)도 같은 메뉴를 씁니다([windows-mssql.md](
 - **파일백업**: SQL Server 설정(`sp_configure`, DB 옵션, 트레이스 플래그)이 가상 파일 `mssql-config.txt`로 이력에 쌓입니다. 옵션별 비교는 되고 복원은 없습니다(화면에서 보고 서버에서 직접 바꿈).
 - **로그수집**: 출처 `mssql_error`(ERRORLOG), `mssql_agent`(SQLAGENT.OUT), `mssql_slow`(XE 세션 `dba_agent_slow`, 1초 이상), `mssql_audit`(서버에 Audit이 있을 때만), `eventlog`(System·Application 경고 이상, Security 로그온 실패 4625).
 - **서버진단**: Windows 서버는 지원하지 않습니다.
+
+## 13.2 PostgreSQL 서버
+
+엔진 `postgresql`도 같은 메뉴를 씁니다([postgresql.md](postgresql.md)). 다른 점만 적습니다.
+
+- **서버 수정**: 엔진 줄에서 저장소 `postgresql19`로 설치하고, 같은 메이저 안에서 업데이트합니다. 메이저 업그레이드는 없습니다. 패키지는 postgres_exporter·postgresqltop입니다.
+- **DB백업**: 도구는 "논리 · pg_dump"와 "물리 · pg_basebackup"입니다. 자동 DB백업의 기본은 물리이고 증분은 없습니다. 논리 DB백업 목록의 "DB n개"를 펼치면 DB마다 크기가 보입니다.
+- **PITR 막대**: PITR을 켜면 WAL을 30초마다 올립니다. 막대는 물리 DB백업이 끝난 때부터 이어진 WAL 끝까지입니다. 논리 DB백업으로는 시점 복구를 할 수 없습니다.
+- **DB복구**: 물리는 new-host·in-place(시점 지정 가능), 논리는 new-host·in-place·partial입니다. partial의 대상은 DB 이름이고, 이미 있는 DB는 `<DB>_before_restore_<시각>`으로 남습니다. 같은 메이저 판으로만 복구합니다.
+- **로그수집**: 출처 `postgresql`(서버 로그. 1초 이상 걸린 문장은 slow, 로그인 실패는 보안 사건으로 나뉨).
+- **서버진단**: PostgreSQL은 아직 지원하지 않습니다.
 
 ## 14. 웹에서 할 수 없는 것
 

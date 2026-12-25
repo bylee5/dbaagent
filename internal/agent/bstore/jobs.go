@@ -33,7 +33,7 @@ func (j Jobs) now() time.Time {
 
 var backupIDRE = regexp.MustCompile(`^\d{8}T\d{6}Z-[0-9a-f]{6,16}$`)
 
-func validEngine(e string) bool { return e == api.EngineMySQL || e == api.EngineMongoDB }
+func validEngine(e string) bool { return api.BackupEngine(e) }
 
 // ---------- backup_delete ----------
 

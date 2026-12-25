@@ -108,7 +108,7 @@ both (local first, then a copy to S3). A local-only backup is lost with the host
 		},
 	}
 	run.Flags().StringVar(&host, "host", "", "host to back up")
-	run.Flags().StringVar(&runEngine, "engine", api.EngineMySQL, "mysql or mongodb")
+	run.Flags().StringVar(&runEngine, "engine", api.EngineMySQL, "mysql, mongodb, mssql or postgresql")
 	run.Flags().IntVar(&threads, "threads", 0, "dump threads (default 4)")
 	run.Flags().BoolVar(&inconsistent, "inconsistent", false, "no global read lock (not in prod; no PITR)")
 	run.Flags().BoolVar(&wait, "wait", false, "wait for the job and print the backup")
@@ -215,7 +215,7 @@ func policyCmd() *cobra.Command {
 			return nil
 		},
 	}
-	show.Flags().StringVar(&showEngine, "engine", api.EngineMySQL, "mysql or mongodb")
+	show.Flags().StringVar(&showEngine, "engine", api.EngineMySQL, "mysql, mongodb, mssql or postgresql")
 
 	var p api.BackupPolicy
 	var pEnv string
@@ -241,8 +241,8 @@ needs admin.`,
 	sf := set.Flags()
 	sf.StringVar(&pEnv, "env", "", "env of the server")
 	sf.StringVar(&p.Hostname, "host", "", "the server")
-	sf.StringVar(&p.Engine, "engine", d.Engine, "mysql or mongodb")
-	sf.StringVar(&p.Method, "method", d.Method, "logical or physical")
+	sf.StringVar(&p.Engine, "engine", d.Engine, "mysql, mongodb, mssql or postgresql")
+	sf.StringVar(&p.Method, "method", "", "logical or physical (default: physical for postgresql, native for mssql, logical for the others)")
 	sf.StringVar(&p.Mode, "mode", d.Mode, "full, or incremental (physical only)")
 	sf.StringVar(&p.IncrCron, "incr-cron", d.IncrCron, "incremental: when to take incrementals (--cron takes the fulls)")
 	sf.IntVar(&p.IncrMax, "incr-max", d.IncrMax, "incremental: incrementals before the next full")
@@ -273,7 +273,7 @@ needs admin.`,
 	}
 	unset.Flags().StringVar(&uEnv, "env", "", "env of the server")
 	unset.Flags().StringVar(&uHost, "host", "", "the server")
-	unset.Flags().StringVar(&uEngine, "engine", api.EngineMySQL, "mysql or mongodb")
+	unset.Flags().StringVar(&uEngine, "engine", api.EngineMySQL, "mysql, mongodb, mssql or postgresql")
 	_ = unset.MarkFlagRequired("env")
 	_ = unset.MarkFlagRequired("host")
 

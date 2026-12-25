@@ -362,7 +362,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	var last time.Time
 	for {
 		if !w.Enabled() {
-			for _, e := range []string{api.EngineMySQL, api.EngineMongoDB} {
+			for _, e := range []string{api.EngineMySQL, api.EngineMongoDB, api.EnginePostgreSQL} {
 				if w.Off != nil {
 					w.Off(e)
 				}

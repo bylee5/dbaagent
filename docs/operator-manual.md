@@ -166,9 +166,9 @@ dbactl backup policy set --env stg --host db-stg-restore --disabled       # 끄�
 | 옵션 | 기본 | 뜻 |
 | --- | --- | --- |
 | `--cron`, `--tz` | `0 3 * * *`, Asia/Seoul | 실행 시각 |
-| `--pitr`, `--binlog-days` | 꺼짐, 7 | binlog·oplog 수집과 보관 일수 |
-| `--method` | logical | `physical`은 XtraBackup(MySQL 8.4) |
-| `--mode` | full | `incremental`은 physical만 (`--incr-cron`, `--incr-max`) |
+| `--pitr`, `--binlog-days` | 꺼짐, 7 | binlog·oplog·WAL 수집과 보관 일수 |
+| `--method` | 엔진 기본 | MySQL·MongoDB logical, PostgreSQL physical(`pg_basebackup`), MSSQL native. MySQL `physical`은 XtraBackup(MySQL 8.4) |
+| `--mode` | full | `incremental`은 MySQL physical만 (`--incr-cron`, `--incr-max`) |
 | `--location` | s3 | `s3`, `local`, `both` |
 | `--local-keep`, `--local-max-gb` | 2, 0 | 로컬에 남길 전체 사슬 수, 로컬 용량 상한(0은 없음) |
 | `--keep-daily/weekly/monthly` | 7 / 4 / 12 | GFS 보존 |
@@ -202,6 +202,7 @@ dbactl restore run --host db-stg-02 --backup <id> --mode new-host --until 2026-1
 - **먼저 `--plan`으로 사전 확인을 봅니다.** 오류가 있으면 실행되지 않습니다.
 - in-place는 기존 데이터를 `*.before-restore-<시각>`로 옮겨 둡니다. 확인 후 웹 DB복구 화면의 옛 데이터 디렉터리에서 지웁니다.
 - prod → stg/dev DB복구는 admin만, dev/stg → prod는 금지입니다.
+- PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다.
 - 다른 서버로 DB복구할 때는 `dbactl conf show --host <원본> --engine mysql --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 먼저 확인합니다.
 
 ### 5.2 restore_test (주 1회 DB복구 시험)
@@ -353,6 +354,23 @@ dbactl audit list --before <id>          # 더 오래된 쪽으로
 | 서버 수정·롤아웃 | `change.create`, `rollout.create`, `rollout.failed` |
 | 설정 파일 변경 | `config.changed` |
 | 원문 조회 | `diag.view`, `log.view` |
+
+## 11.1 DB 계정 비밀번호 교체
+
+agent가 만든 DB 계정(MySQL `exporter`·`root`·`dba_agent`, MongoDB `dba_exporter`·`dba_backup`·`dba_admin`, MSSQL `dba_exporter`·`dba_agent`, PostgreSQL `dba_exporter`·`dba_agent`)의 비밀번호를 새 무작위 값으로 바꿉니다. 애플리케이션 계정은 대상이 아닙니다. 자세한 규칙은 [credential-rotate.md](credential-rotate.md).
+
+```bash
+dbactl credential status                       # 서버·엔진·계정마다 vault 버전, 바뀐 날, 다음 교체 예정
+dbactl credential rotate db-stg-01 --engine mysql --wait
+dbactl credential rotate db-stg-01 --engine mysql --account dba_agent
+dbactl credential rotate db-prod-01 --engine mysql --confirm db-prod-01   # prod는 admin
+dbactl credential rotate db-prod-01 --engine mysql --confirm db-prod-01 --not-before 2026-12-26T03:00:00+09:00
+```
+
+- 순서: vault에 새 값 → DB → 서버의 비밀 파일 → exporter 재시작 → 새 값으로 접속 확인. 한 계정이 실패하면 그 계정은 이전 값으로 되돌리고 vault에도 이전 값을 새 버전으로 넣습니다. 끝나면 vault 최신 버전이 항상 DB 값과 같습니다.
+- 비밀번호 값은 화면·결과·감사로그에 나오지 않습니다. 필요하면 `dbactl secret get`(admin).
+- 같은 엔진의 DB백업·DB복구와 겹치지 않습니다(인스턴스 잠금).
+- 주기 교체: controller 설정 `credential.rotate_days`(기본 0 = 끔)를 정하면 controller가 하루 한 번 보고, 그보다 오래된 엔진에 **다음 유지관리 시간**으로 교체 Job을 만듭니다(만든 사람 `scheduler`). 실패하면 기존 Job 실패 알림이 갑니다.
 
 ## 12. 장애 시 동작
 

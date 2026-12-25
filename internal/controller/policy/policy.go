@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/bylee5/dbaagent/internal/api"
 )
@@ -45,6 +46,8 @@ const (
 	JobDiagCapture = "diag_capture" // collect DB and OS state now; changes nothing
 	// SQL Server (docs/windows-mssql.md 5.1)
 	JobMSSQLAdopt = "mssql_adopt" // create the dba_agent login with an administrator login given once
+	// password rotation (docs/credential-rotate.md)
+	JobCredentialRotate = "credential_rotate"
 )
 
 var knownTypes = map[string]bool{
@@ -55,7 +58,7 @@ var knownTypes = map[string]bool{
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
-	JobDiagCapture: true, JobMSSQLAdopt: true,
+	JobDiagCapture: true, JobMSSQLAdopt: true, JobCredentialRotate: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -161,6 +164,29 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 
 	case JobDiagCapture:
 		return Requirement{MinRole: api.RoleOperator, Reason: "collects diagnostics (changes nothing)"}, nil
+
+	case JobCredentialRotate:
+		// docs/credential-rotate.md 3.1: the agent's own login changes; prod needs its admin
+		var p api.CredentialRotateParams
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return Requirement{}, fmt.Errorf("credential_rotate params: %w", err)
+			}
+		}
+		all, ok := api.CredentialAccounts[p.Engine]
+		if !ok {
+			return Requirement{}, fmt.Errorf("credential_rotate: engine %q has no accounts to rotate", p.Engine)
+		}
+		for _, a := range p.Accounts {
+			if !slices.Contains(all, a) {
+				return Requirement{}, fmt.Errorf("credential_rotate: %s has no account %q (%v)", p.Engine, a, all)
+			}
+		}
+		r := Requirement{MinRole: api.RoleOperator, Reason: "changes database passwords"}
+		if prod {
+			r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+		}
+		return r, nil
 
 	case JobRestoreCleanup:
 		return Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "deletes old data directories"}, nil

@@ -237,3 +237,25 @@ func TestMSSQLLogs(t *testing.T) {
 		t.Fatalf("got %v", got) // mid ends after the oldest kept backup started: kept
 	}
 }
+
+func TestWALs(t *testing.T) {
+	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 0, 0, 0, 0, time.UTC) }
+	kept := []api.Backup{{ID: "b", Status: api.BackupOK, Manifest: api.Manifest{StartedAt: day(28), Method: api.MethodPhysical,
+		Position: api.BackupPosition{SystemID: "s1", WALFile: "000000010000000000000010"}}}}
+	pre := "backups/prod/db1/postgresql/wal/"
+	objs := []Object{
+		{pre + "s0/000000010000000000000001", day(1)},  // old cluster: goes
+		{pre + "s1/00000002.history", day(1)},          // history: stays
+		{pre + "s1/00000001000000000000000F", day(27)}, // before the backup's start: goes
+		{pre + "s1/000000010000000000000010", day(27)}, // the backup's start: stays
+		{pre + "s1/000000020000000000000011", day(29)}, // after: stays
+	}
+	got := strings.Join(WALs(objs, kept, 7, now), " ")
+	if got != objs[0].Key+" "+objs[2].Key {
+		t.Fatalf("%s", got)
+	}
+	if got := WALs(objs, nil, 30, now); len(got) != 1 || got[0] != objs[0].Key {
+		t.Fatalf("30 days, no backups: %v", got)
+	}
+}

@@ -61,3 +61,30 @@ func TestOplogRanges(t *testing.T) {
 		t.Fatalf("ranges %+v", info.Ranges)
 	}
 }
+
+func TestWALRanges(t *testing.T) {
+	t0 := time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC)
+	h := time.Hour
+	pre := "backups/prod/pg1/postgresql/wal/s1/"
+	objs := []s3store.Object{
+		{Key: pre + "000000010000000000000010", LastModified: t0.Add(h)},
+		{Key: pre + "000000010000000000000011", LastModified: t0.Add(5 * h)},
+		{Key: pre + "00000002.history", LastModified: t0.Add(6 * h)},
+		{Key: pre + "000000020000000000000012", LastModified: t0.Add(8 * h)}, // a new timeline goes on
+		// 13 is missing
+		{Key: pre + "000000020000000000000014", LastModified: t0.Add(20 * h)},
+	}
+	full := func(at time.Time, file, method string) api.Backup {
+		return api.Backup{Status: api.BackupOK, Manifest: api.Manifest{StartedAt: at, FinishedAt: at.Add(h / 2), Method: method,
+			Consistent: true, Position: api.BackupPosition{SystemID: "s1", WALFile: file}}}
+	}
+	bs := []api.Backup{full(t0, "000000010000000000000010", api.MethodPhysical),
+		full(t0.Add(2*h), "", api.MethodLogical)} // logical: no span
+	info := walRanges(api.PITRInfo{}, objs, bs, t0.Add(-h))
+	if len(info.Ranges) != 1 || !info.Ranges[0].From.Equal(t0.Add(h/2)) || !info.Ranges[0].To.Equal(t0.Add(8*h)) {
+		t.Fatalf("ranges %+v", info.Ranges)
+	}
+	if len(info.Fulls) != 1 || !info.LastUpload.Equal(t0.Add(20*h)) {
+		t.Fatalf("fulls %v, last %v", info.Fulls, info.LastUpload)
+	}
+}

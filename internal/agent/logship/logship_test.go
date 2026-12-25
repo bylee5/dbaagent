@@ -199,6 +199,46 @@ func TestFileRotation(t *testing.T) {
 	stop()
 }
 
+// TestFileFollow: PostgreSQL starts a file under a new name each day; the reader moves to it
+// once the old file is quiet, and after a restart reads the new file from its start.
+func TestFileFollow(t *testing.T) {
+	old := followEvery
+	followEvery = 50 * time.Millisecond
+	t.Cleanup(func() { followEvery = old })
+	e := newFileEnv(t)
+	e.path = filepath.Join(e.dir, "postgresql-2026-12-24.log")
+	cur := func() string { return e.path }
+	pg := func(msg string) string {
+		return time.Now().Format("2006-01-02 15:04:05 MST") + ":10.0.0.5(5432):app@shop:[42]: LOG:  " + msg + "\n"
+	}
+	src := logparse.Source{Env: "dev", Host: "db1", Engine: "postgresql", Name: api.LogSrcPostgreSQL,
+		Format: logparse.FormatPostgreSQL, Loc: time.Local}
+	p, _ := logparse.NewParser(src)
+	sh := newShipper(src.Name, p, func() Sink { return e.sink }, newMetrics(), slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now, 0)
+	f := &fileSource{shipper: sh, store: e.store, framer: logparse.NewFramer(src.Format), poll: 20 * time.Millisecond,
+		retry: 20 * time.Millisecond, path: func() (string, error) { return cur(), nil }, follow: true}
+	start := func() func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); f.run(ctx) }()
+		return func() { cancel(); <-done }
+	}
+	e.append("")
+	stop := start()
+	time.Sleep(100 * time.Millisecond)
+	e.append(pg("a"))
+	e.wait("a")
+	e.path = filepath.Join(e.dir, "postgresql-2026-12-25.log") // midnight
+	e.append(pg("b, new day"))
+	e.wait("a", "b, new day")
+	stop()
+	e.path = filepath.Join(e.dir, "postgresql-2026-12-26.log") // while stopped
+	e.append(pg("c"))
+	stop = start()
+	e.wait("a", "b, new day", "c")
+	stop()
+}
+
 func TestJournalSource(t *testing.T) {
 	dir := t.TempDir()
 	st, err := openPosStore(filepath.Join(dir, "logship.db"))

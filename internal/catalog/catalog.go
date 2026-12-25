@@ -24,22 +24,25 @@ func Family(repoID string) string {
 // packages maps a repository family to the package it ships when the names differ or the
 // family ships one main package.
 var packages = map[string]string{
-	"mysql":            "mysql",
-	"mysqlsh":          "mysql-shell",
-	"pxb":              "percona-xtrabackup-84",
-	"mongodb":          "mongodb",
-	"mongodb-tools":    "mongodb-tools",
-	"mongosh":          "mongosh",
-	"mysqltop":         "mysqltop",
-	"mongodbtop":       "mongodbtop",
-	"node-exporter":    "node-exporter",
-	"mysqld-exporter":  "mysqld-exporter",
-	"mongodb-exporter": "mongodb-exporter",
-	"dba-agent":        "dba-agent",
-	"datadog-agent":    "datadog-agent",
-	"prometheus":       "prometheus",
-	"grafana":          "grafana",
-	"alertmanager":     "alertmanager",
+	"mysql":             "mysql",
+	"mysqlsh":           "mysql-shell",
+	"pxb":               "percona-xtrabackup-84",
+	"mongodb":           "mongodb",
+	"mongodb-tools":     "mongodb-tools",
+	"mongosh":           "mongosh",
+	"mysqltop":          "mysqltop",
+	"mongodbtop":        "mongodbtop",
+	"postgresql":        "postgresql",
+	"postgres-exporter": "postgres-exporter",
+	"postgresqltop":     "postgresqltop",
+	"node-exporter":     "node-exporter",
+	"mysqld-exporter":   "mysqld-exporter",
+	"mongodb-exporter":  "mongodb-exporter",
+	"dba-agent":         "dba-agent",
+	"datadog-agent":     "datadog-agent",
+	"prometheus":        "prometheus",
+	"grafana":           "grafana",
+	"alertmanager":      "alertmanager",
 	// Windows (docs/windows-mssql.md 4.1): the repositories are windows/<ID>/
 	"windows-exporter": "windows-exporter",
 	"sql-exporter":     "sql-exporter",
@@ -87,6 +90,8 @@ func RestartUnit(pkg string) string {
 		return "mysqld.service"
 	case "mongodb":
 		return "mongod.service"
+	case "postgresql":
+		return "postgresql.service"
 	}
 	for _, e := range Exporters {
 		if e.Package == pkg {
@@ -104,6 +109,7 @@ var Exporters = []Exporter{
 	{Name: "node_exporter", Repo: "node-exporter1", Package: "node-exporter", Unit: "node_exporter.service", Port: 9100},
 	{Name: "mysqld_exporter", Repo: "mysqld-exporter0", Package: "mysqld-exporter", Unit: "mysqld_exporter.service", Port: 9104, NeedsDB: true, Engine: "mysql"},
 	{Name: "mongodb_exporter", Repo: "mongodb-exporter0", Package: "mongodb-exporter", Unit: "mongodb_exporter.service", Port: 9216, NeedsDB: true, Engine: "mongodb"},
+	{Name: "postgres_exporter", Repo: "postgres-exporter0", Package: "postgres-exporter", Unit: "postgres_exporter.service", Port: 9187, NeedsDB: true, Engine: "postgresql"},
 	{Name: "datadog-agent", Repo: "datadog-agent7", Package: "datadog-agent", Unit: "datadog-agent.service", Monitor: true},
 	// Windows: the unit is the Windows service name
 	{Name: "windows_exporter", Repo: "windows-exporter0", Package: "windows-exporter", Unit: "windows_exporter", Port: 9182, OS: "windows"},
@@ -145,6 +151,7 @@ var Tools = []Tool{
 	// the TUI monitors (rpmbuilder mysqltop0, mongodbtop0): no service, no data
 	{Package: "mysqltop", Repo: "mysqltop0", Engine: "mysql"},
 	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
+	{Package: "postgresqltop", Repo: "postgresqltop0", Engine: "postgresql"},
 	{Package: "mssqltop", Repo: "mssqltop0", Engine: "mssql", OS: "windows"},
 }
 
@@ -165,6 +172,7 @@ func ToolByPackage(name string) (Tool, bool) {
 var TrackedPackages = []string{
 	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup-84", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
+	"postgresql", "postgres-exporter", "postgresqltop", // docs/postgresql.md
 	"prometheus", "alertmanager", "grafana", "dba-controller",
 	"windows-exporter", "sql-exporter", "mssqltop", // Windows
 }

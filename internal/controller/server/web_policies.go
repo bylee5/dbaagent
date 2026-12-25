@@ -31,7 +31,9 @@ type policyForm struct {
 	Next     []string
 	NextErr  string
 	AdminOff bool // prod: turning backups or PITR off needs admin, which the caller lacks
-	Physical bool // physical backups can be chosen (MySQL: Percona XtraBackup)
+	Physical bool // physical backups can be chosen (MySQL: Percona XtraBackup, PostgreSQL: pg_basebackup)
+	// Incremental: physical incremental backups can be chosen (MySQL)
+	Incremental bool
 	// PhysicalReady: XtraBackup is installed on the server
 	PhysicalReady bool
 	Storages      []string // named S3 storages
@@ -251,9 +253,10 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 		for _, row := range v.Policies {
 			if row.Key == edit && row.CanEdit {
 				v.Form = &policyForm{BackupPolicy: row.BackupPolicy, Stored: !row.Builtin,
-					Title:    fmt.Sprintf("백업정책 · %s %s", row.Hostname, row.Engine),
-					AdminOff: row.Env == api.EnvProd && !o.can(row.Env, api.RoleAdmin),
-					Physical: row.Engine == api.EngineMySQL}
+					Title:       fmt.Sprintf("백업정책 · %s %s", row.Hostname, row.Engine),
+					AdminOff:    row.Env == api.EnvProd && !o.can(row.Env, api.RoleAdmin),
+					Physical:    row.Engine == api.EngineMySQL || row.Engine == api.EnginePostgreSQL,
+					Incremental: row.Engine == api.EngineMySQL}
 				for _, a := range agents {
 					if a.Hostname == row.Hostname {
 						v.Form.PhysicalReady = v.Form.Physical && missingPhysicalTool(a, row.Engine) == "" && a.Inventory != nil

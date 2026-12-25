@@ -19,6 +19,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/oplog"
+	"github.com/bylee5/dbaagent/internal/pgwal"
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
 
@@ -237,6 +238,8 @@ func (s *Server) retentionPass(ctx context.Context, st *RetentionStats) error {
 			prefix, pick = oplog.HostPrefix(string(env), host), retention.Oplogs
 		case api.EngineMSSQL:
 			prefix, pick = mssqllog.HostPrefix(string(env), host), retention.MSSQLLogs
+		case api.EnginePostgreSQL:
+			prefix, pick = pgwal.HostPrefix(string(env), host), retention.WALs
 		default:
 			continue
 		}

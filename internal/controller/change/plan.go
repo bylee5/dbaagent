@@ -13,7 +13,7 @@ import (
 )
 
 // Engines are the database servers a change can install, update, stop, start or remove.
-var Engines = []string{api.EngineMySQL, api.EngineMongoDB}
+var Engines = []string{api.EngineMySQL, api.EngineMongoDB, api.EnginePostgreSQL}
 
 // Minimum time left before the window ends for a step to start (docs/server-edit.md 4.2).
 const (
@@ -87,7 +87,8 @@ func majorRepos(pkg, evr string) []string {
 	if to, ok := catalog.MajorPaths[from]; ok {
 		return to
 	}
-	if pkg == api.EngineMySQL || pkg == api.EngineMongoDB {
+	// PostgreSQL majors need pg_upgrade, which major_upgrade does not do (docs/postgresql.md 1)
+	if pkg == api.EngineMySQL || pkg == api.EngineMongoDB || pkg == api.EnginePostgreSQL {
 		return nil
 	}
 	if to := catalog.NextMajor(from); to != "" {
@@ -485,12 +486,15 @@ func impact(p Program, it api.ChangeItem) string {
 		case api.ActionInstall:
 			return "엔진 설치·초기화, 계정과 exporter·도구 설치"
 		case api.ActionUpdate:
-			if p.Name == api.EngineMySQL {
+			switch p.Name {
+			case api.EngineMySQL:
 				return "mysqld 재시작(수 초~수 분), binlog 수집 잠시 멈춤"
+			case api.EnginePostgreSQL:
+				return "PostgreSQL 재시작(수 초), WAL 수집 잠시 멈춤"
 			}
 			return "mongod 재시작(수 초~수 분), oplog 수집 잠시 멈춤"
 		case api.ActionStop:
-			return "DB 접속 불가. DB백업·binlog·oplog 수집 멈춤(알림 없음)"
+			return "DB 접속 불가. DB백업·binlog·oplog·WAL 수집 멈춤(알림 없음)"
 		case api.ActionStart:
 			return "DB 기동, 수집과 백업정책 다시 시작"
 		case api.ActionRemove:

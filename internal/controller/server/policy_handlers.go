@@ -42,8 +42,10 @@ func validPolicy(p api.BackupPolicy) error {
 		return fmt.Errorf("SQL Server backups are %s (BACKUP DATABASE)", api.MethodNative)
 	case p.Engine != api.EngineMSSQL && p.Method != api.MethodLogical && p.Method != api.MethodPhysical:
 		return fmt.Errorf("method must be %s or %s", api.MethodLogical, api.MethodPhysical)
-	case p.Method == api.MethodPhysical && p.Engine != api.EngineMySQL:
-		return errors.New("physical backups are MySQL only (Percona XtraBackup)")
+	case p.Method == api.MethodPhysical && p.Engine != api.EngineMySQL && p.Engine != api.EnginePostgreSQL:
+		return errors.New("physical backups are MySQL (Percona XtraBackup) and PostgreSQL (pg_basebackup) only")
+	case p.Mode == api.LevelIncremental && p.Engine == api.EnginePostgreSQL:
+		return errors.New("PostgreSQL backups are full only")
 	case p.Mode != api.LevelFull && p.Mode != api.LevelIncremental:
 		return fmt.Errorf("mode must be %s or %s", api.LevelFull, api.LevelIncremental)
 	case p.Mode == api.LevelIncremental && p.Method != api.MethodPhysical:

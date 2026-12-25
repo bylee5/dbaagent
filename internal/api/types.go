@@ -760,9 +760,9 @@ const (
 	// EngineMSSQL (logremote.go) is SQL Server: on Windows hosts since docs/windows-mssql.md.
 )
 
-// BackupEngine reports whether the agent backs up engine: MySQL, MongoDB and SQL Server.
+// BackupEngine reports whether the agent backs up engine: MySQL, MongoDB, SQL Server and PostgreSQL.
 func BackupEngine(engine string) bool {
-	return engine == EngineMySQL || engine == EngineMongoDB || engine == EngineMSSQL
+	return engine == EngineMySQL || engine == EngineMongoDB || engine == EngineMSSQL || engine == EnginePostgreSQL
 }
 
 // MSSQLAdoptParams are the params of mssql_adopt (docs/windows-mssql.md 5.1).
@@ -896,6 +896,11 @@ type BackupPosition struct {
 	// oplog chunks continue from it (oplog/<replica_set_id>/ in the bucket).
 	OplogTS      string `json:"oplog_ts,omitempty"`
 	ReplicaSetID string `json:"replica_set_id,omitempty"`
+	// PostgreSQL (docs/postgresql.md 7.1): the cluster's system identifier (wal/<system_id>/ in
+	// the bucket), the WAL file holding the backup's start and its LSN.
+	SystemID string `json:"system_id,omitempty"`
+	WALFile  string `json:"wal_file,omitempty"`
+	WALLSN   string `json:"wal_lsn,omitempty"`
 }
 
 // ManifestPart is one object of a backup the agent uploaded itself (MongoDB archive parts).
@@ -1922,10 +1927,14 @@ func DefaultBackupPolicy(env Env, engine string) BackupPolicy {
 }
 
 // DefaultBackupMethod is the engine's backup method when the settings name none: native
-// (BACKUP DATABASE) for SQL Server, logical for the others.
+// (BACKUP DATABASE) for SQL Server, physical for PostgreSQL (PITR starts from pg_basebackup,
+// docs/postgresql.md PG6), logical for the others.
 func DefaultBackupMethod(engine string) string {
-	if engine == EngineMSSQL {
+	switch engine {
+	case EngineMSSQL:
 		return MethodNative
+	case EnginePostgreSQL:
+		return MethodPhysical
 	}
 	return MethodLogical
 }

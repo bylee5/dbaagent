@@ -37,6 +37,8 @@ func TestForJob(t *testing.T) {
 		{"stg fcv", JobMongoFCV, api.EnvStg, ``, api.RoleOperator, true, nil},
 		{"prod mssql adopt is admin with confirm", JobMSSQLAdopt, api.EnvProd, ``, api.RoleAdmin, true, nil},
 		{"dev mssql adopt is admin", JobMSSQLAdopt, api.EnvDev, ``, api.RoleAdmin, false, nil},
+		{"prod rotate is admin with confirm", JobCredentialRotate, api.EnvProd, `{"engine":"mysql"}`, api.RoleAdmin, true, nil},
+		{"stg rotate", JobCredentialRotate, api.EnvStg, `{"engine":"mongodb","accounts":["dba_backup"]}`, api.RoleOperator, false, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -58,6 +60,11 @@ func TestForJob(t *testing.T) {
 }
 
 func TestForJobRejectsUnknown(t *testing.T) {
+	for _, p := range []string{`{"engine":"oracle"}`, `{"engine":"mysql","accounts":["app"]}`, ``} {
+		if _, err := ForJob(JobCredentialRotate, api.EnvDev, json.RawMessage(p)); err == nil {
+			t.Fatalf("credential_rotate %s accepted", p)
+		}
+	}
 	if _, err := ForJob("rm-rf", api.EnvDev, nil); err == nil {
 		t.Fatal("unknown job type accepted")
 	}
