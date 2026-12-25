@@ -56,7 +56,7 @@
 
 1. 점검: 저장소가 `postgresql*` 계열인지, 이미 관리 중이 아닌지(`postgresql.pgpass`), 데이터 디렉터리가 비었는지, 포트(기본 5432)가 비었는지.
 2. `dnf install postgresql-<버전>`.
-3. `conf.d/dba-agent.conf` 작성: `settings`(예: `port`, `shared_buffers`)와 PITR 설정(`no_binlog`이 아니면 `wal_level = replica`, `archive_mode = on`, `archive_command`, `archive_timeout = 300`)와, `settings`에 없으면 로그 설정(`logging_collector = on`, `log_filename = 'postgresql-%Y-%m-%d.log'`, `log_rotation_age = 1d`, `log_line_prefix = '%t:%r:%u@%d:[%p]: '`, `log_min_duration_statement = 1000`). 보관 디렉터리 `/data/postgresql/wal_archive`(postgres 0700)를 만든다.
+3. `conf.d/dba-agent.conf` 작성: `settings`(예: `port`, `shared_buffers`)와 PITR 설정(`no_binlog`이 아니면 `wal_level = replica`, `archive_mode = on`, `archive_command`, `archive_timeout = 300`)와, `settings`에 없으면 로그 설정(`logging_collector = on`, `log_line_prefix = '%t:%r:%u@%d:[%p]: '`, `log_min_duration_statement = 1000`). 보관 디렉터리 `/data/postgresql/wal_archive`(postgres 0700)를 만든다.
 4. `systemctl enable --now postgresql` → 첫 기동이 initdb를 한다. `pg_isready`로 기다린다.
 5. 두 계정 비밀번호를 escrow → peer로 `CREATE ROLE` → `postgresql.pgpass` 작성.
 6. postgres_exporter 설치, env 파일의 `DATA_SOURCE_NAME`을 `postgresql://dba_exporter:<pw>@127.0.0.1:<port>/postgres?sslmode=disable`로 바꾸고 재시작.
@@ -118,7 +118,7 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 ## 10. 로그 수집
 
 - 로컬 소스 `postgresql`: `log_directory`에서 `log_filename`의 `%` 앞부분으로 시작하는 `.log` 중 가장 최근에 바뀐 파일. `logging_collector`가 꺼져 있으면 대기(waiting)로 보고한다.
-- 서버는 날짜가 바뀌면 새 이름의 파일에 쓴다. reader는 10초마다 파일 이름을 다시 묻고, 새 이름이 생기면 옛 파일이 조용해질 때까지 읽은 뒤 새 파일을 처음부터 읽는다. agent가 멈춘 사이 바뀌었으면 옛 파일의 남은 부분을 먼저 읽는다. 요일 이름 파일(`log_truncate_on_rotation`)은 잘림으로 처리된다.
+- 서버는 날짜가 바뀌면 새 이름의 파일에 쓴다. reader는 10초마다 파일 이름을 다시 묻고, 새 이름이 생기면 옛 파일이 조용해질 때까지 읽은 뒤 새 파일을 처음부터 읽는다. agent가 멈춘 사이 바뀌었으면 옛 파일의 남은 부분을 먼저 읽는다. rpmbuilder 패키지 기본은 요일 이름 파일(`postgresql-%a.log`, `log_truncate_on_rotation = on`)이라 일주일 뒤 같은 파일을 비우고 다시 쓴다. agent는 파일 이름을 바꾸지 않는다.
 - 줄 앞부분은 서버의 `log_line_prefix`(소스를 시작할 때 읽음, 설정이 없으면 서버 기본 `%m [%p] `)로 해석한다. 시각·클라이언트·사용자·DB·PID를 읽고, 여러 줄 문장(`STATEMENT:`, `DETAIL:`)은 앞 줄에 붙인다. 접두어가 시각으로 시작하지 않으면 여러 줄 묶기가 맞지 않는다. `log_line_prefix`를 바꾸면 agent를 다시 시작해야 반영된다.
 - 느린 문장은 `log_min_duration_statement`(기본 1초)의 `duration: … ms  statement: …` 줄을 slow로 분류하고 fingerprint를 만든다.
 
@@ -143,6 +143,13 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 | 단위(`internal/agent/engine/postgresql`, `internal/pgwal`, retention `TestWALs`, pitr `TestWALRanges`, policy, restore plan) | 통과 |
 | logship `TestFileFollow`(날짜별 새 파일, 멈춘 사이 바뀐 파일) | 통과 |
 | lab `TestLab`(`postgres:17` 컨테이너, PostgreSQL 17.12, `DBA_TEST_PG_LAB=/usr/lib/postgresql/17/bin`) | 통과(약 210초). 설치 → exporter `pg_up 1` → 서버 로그의 slow 행(`pg_sleep(1.2)`, 사용자·DB) → physical DB백업 → 데이터 바꿈 → WAL 4개 전송 → in-place 시점 복구(150행, timeline 2) → 시점 없는 복구(100행) → logical DB백업 → partial 복구(`shop` 100행, 옛 DB 남음) → 비밀번호 교체(두 계정 1→2, 옛 비밀번호 거부, escrow와 파일 일치, 서버 로그에 비밀번호 없음) |
-| 실습 환경 | 하지 않음. 실습 저장소에 PostgreSQL rpm이 없다(rpmbuilder `postgresql19`·`postgres-exporter0`·`postgresqltop0`를 넣어야 함) |
+| 실습 환경 db-dev-01 (rpmbuilder `postgresql-19.0-3`, `postgres-exporter-0.21.1-2`, `postgresqltop-0.3.0`) | 통과. `dbactl change`로 설치(약 2분, `pg_up 1`) → 백업정책 physical·PITR → 수동 physical DB백업 3.5MiB → 데이터 바꿈 → in-place 시점 복구(150행, timeline 2, WAL 3개) → logical DB백업 → partial 복구(`shop`, 옛 DB `shop_before_restore_…`) → 비밀번호 교체(두 계정 1→2, `pg_up 1`) → 로그 소스 `postgresql`(slow `pg_sleep`, 로그인 실패 `FAILED_CONNECT`) → 복구 뒤 새 timeline WAL 전송 |
+
+실습에서 찾아 고친 것:
+
+- 시점 복구가 계획 때 정한 WAL 목록으로 받고 그 뒤에 현재 WAL을 올려(Flush), 목표 시각이 든 WAL이 빠졌다(`recovery ended before configured recovery target was reached`). 이제 Flush를 먼저 하고 WAL 목록을 다시 정한다. 같은 서버의 DB백업이면 계획 단계에서 "업로드가 목표 시각까지 닿았나"는 보지 않고 실행 때 본다. lab 시험도 복구 전에 Flush를 부르지 않게 바꿨다.
+- physical 복구가 기동 단계에서 실패하면 서버가 재시작을 되풀이하고 옛 데이터는 옆에 남았다. 이제 실패한 디렉터리를 `<datadir>.failed-restore-<시각>`으로 옮기고 옛 데이터를 되돌려 기동한다.
+- 서버 로그 시각 `… KST`(`log_timezone = 'Asia/Seoul'`)를 Go가 오프셋 0으로 읽어 9시간 뒤로 저장했다. 이제 소스의 위치(`log_timezone`)나 알려진 약어 표(KST·JST·UTC 등)로 읽는다. 고치기 전 실습에서 넣은 4행은 시각이 9시간 뒤로 남아 있다.
+- 패키지 기본 로그 파일 이름(`postgresql-%a.log`)을 agent 설정이 덮지 않게 했다.
 
 시험 방법: `GOOS=linux go test -c ./internal/agent/engine/postgresql/`로 만든 바이너리를 `postgres:17` 컨테이너(entrypoint `sleep`)에 복사해 root로 `DBA_TEST_PG_LAB=<bin 디렉터리> ./postgresql.test -test.run TestLab`. 가짜 systemd는 `pg_ctl`, 가짜 패키지 관리자는 설치된 판을 돌려준다.

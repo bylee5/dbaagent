@@ -287,14 +287,13 @@ include_dir = 'conf.d'
 	if _, err := e.psql(ctx, "5432", "shop", "INSERT INTO t SELECT g FROM generate_series(151, 300) g;"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ship.Flush(ctx); err != nil {
+	// shipped as the 30s loop would, without a switch: the segment holding until is not uploaded
+	// yet, and the restore must flush it itself (as on a real server)
+	if err := ship.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if lag, ok := ship.Lag(); !ok || lag > time.Minute {
-		t.Fatalf("lag %v %v", lag, ok)
-	}
 	objs, _ := bucket.List(ctx, WALPrefix(api.EnvDev, "pg-lab", phys.Position.SystemID))
-	t.Logf("%d WAL file(s) shipped", len(objs))
+	t.Logf("%d WAL file(s) shipped before the restore", len(objs))
 
 	// PITR in place
 	rs := Restore{Engine: e, Bucket: openBucket, Stores: stores, Env: api.EnvDev, Host: "pg-lab", Ship: ship}
@@ -321,6 +320,9 @@ include_dir = 'conf.d'
 	q("SELECT pg_switch_wal()")
 	if err := ship.Flush(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if lag, ok := ship.Lag(); !ok || lag > time.Minute {
+		t.Fatalf("lag %v %v", lag, ok)
 	}
 
 	// restore to the backup's end (no until)

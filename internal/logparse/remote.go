@@ -147,9 +147,15 @@ func pgTime(s string, loc *time.Location) (time.Time, bool) {
 		}
 		return time.Unix(0, int64(f*1e9)), true
 	}
-	for _, l := range []string{"2006-01-02 15:04:05.999999 -0700", "2006-01-02 15:04:05 -0700", "2006-01-02 15:04:05.999999 MST",
-		"2006-01-02 15:04:05 MST"} {
+	for _, l := range []string{"2006-01-02 15:04:05.999999 -0700", "2006-01-02 15:04:05 -0700"} {
 		if t, err := time.Parse(l, s); err == nil {
+			return t, true
+		}
+	}
+	// a zone abbreviation (log_timezone 'Asia/Seoul' writes "KST"): Go gives an abbreviation it
+	// does not know offset 0, so it is resolved here
+	if i := strings.LastIndexByte(s, ' '); i > 0 && isZoneAbbr(s[i+1:]) {
+		if t, ok := zoneTime(s[:i], s[i+1:], loc); ok {
 			return t, true
 		}
 	}
@@ -159,6 +165,44 @@ func pgTime(s string, loc *time.Location) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// zoneOffsets are fixed offsets of common zone abbreviations, for an abbreviation that is not the
+// source location's (ambiguous ones such as CST and IST are left out).
+var zoneOffsets = map[string]int{"UTC": 0, "GMT": 0, "KST": 9 * 3600, "JST": 9 * 3600, "HKT": 8 * 3600, "SGT": 8 * 3600,
+	"AWST": 8 * 3600, "AEST": 10 * 3600, "AEDT": 11 * 3600, "CET": 3600, "CEST": 2 * 3600, "EET": 2 * 3600,
+	"EEST": 3 * 3600, "BST": 3600, "EST": -5 * 3600, "EDT": -4 * 3600, "MST": -7 * 3600, "MDT": -6 * 3600,
+	"PST": -8 * 3600, "PDT": -7 * 3600}
+
+func isZoneAbbr(z string) bool {
+	if len(z) < 2 || len(z) > 5 {
+		return false
+	}
+	for _, c := range z {
+		if c < 'A' || c > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// zoneTime reads "YYYY-MM-DD hh:mm:ss[.frac]" in the zone named abbr: the source location when it
+// uses that abbreviation at that time, else a known fixed offset.
+func zoneTime(s, abbr string, loc *time.Location) (time.Time, bool) {
+	const layout = "2006-01-02 15:04:05.999999"
+	if loc != nil {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			if name, _ := t.Zone(); name == abbr {
+				return t, true
+			}
+		}
+	}
+	off, ok := zoneOffsets[abbr]
+	if !ok {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation(layout, s, time.FixedZone(abbr, off))
+	return t, err == nil
 }
 
 // pgClient is the address of %r without its port.

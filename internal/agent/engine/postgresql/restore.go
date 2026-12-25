@@ -184,7 +184,7 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 		if free, err := freeBytes(filepath.Dir(opts["data_directory"])); err == nil && free < need {
 			return pl, fmt.Errorf("%s has %s free; the backup needs about %s", filepath.Dir(opts["data_directory"]), humanBytes(free), humanBytes(need))
 		}
-		if err := h.planWAL(ctx, &pl); err != nil {
+		if err := h.planWAL(ctx, &pl, !h.ownWAL(pl)); err != nil {
 			return pl, err
 		}
 	} else if pl.p.Mode == api.RestorePartial {
@@ -230,9 +230,17 @@ func (h Restore) open2(ctx context.Context, jobID string, pl *restorePlan) error
 	return nil
 }
 
+// ownWAL says whether the backup's WAL is this server's, shipped by Ship: the restore flushes
+// it before fetching, so what is not uploaded yet is checked only then.
+func (h Restore) ownWAL(pl restorePlan) bool {
+	return h.Ship != nil && pl.m.Hostname == h.Host && pl.m.Env == h.Env
+}
+
 // planWAL picks the WAL a physical restore fetches: every timeline history and, for PITR, the
-// segments from the backup's start on. It checks they reach the target time without gaps.
-func (h Restore) planWAL(ctx context.Context, pl *restorePlan) error {
+// segments from the backup's start on. It checks they have no gaps and, with reach, that the
+// uploads reach the target time.
+func (h Restore) planWAL(ctx context.Context, pl *restorePlan, reach bool) error {
+	pl.wal = nil
 	m := pl.m
 	if pl.bucket == nil || m.Position.SystemID == "" {
 		if pl.p.Until != nil {
@@ -291,7 +299,7 @@ func (h Restore) planWAL(ctx context.Context, pl *restorePlan) error {
 			return fmt.Errorf("WAL is missing from the bucket after position %X (the shipped WAL has a gap)", sorted[i-1])
 		}
 	}
-	if last.Before(until) {
+	if reach && last.Before(until) {
 		return fmt.Errorf("the shipped WAL of %s reaches %s only; choose an earlier time or wait for the next upload (every 5 minutes)",
 			m.Hostname, last.UTC().Format(time.RFC3339))
 	}
@@ -357,6 +365,30 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 	return json.Marshal(res)
 }
 
+// putBack undoes a physical restore that failed after the data directory was moved aside: the
+// restored directory is kept beside it, the old one goes back and the server starts on it.
+func (h Restore) putBack(datadir, old string, res *api.RestoreResult, cause error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	_ = os.Remove(filepath.Join(h.Paths.ConfDir, recoveryConf))
+	_ = h.Sys.Control(ctx, "stop", Unit)
+	if old == "" {
+		return fmt.Errorf("%w (there was no old data directory; PostgreSQL is stopped)", cause)
+	}
+	failed := datadir + ".failed-restore-" + h.now().UTC().Format("20060102T150405Z")
+	if err := os.Rename(datadir, failed); err != nil {
+		return fmt.Errorf("%w (putting the old data back failed: %v; the old data is in %s, PostgreSQL is stopped)", cause, err, old)
+	}
+	if err := os.Rename(old, datadir); err != nil {
+		return fmt.Errorf("%w (putting the old data back failed: %v; the old data is in %s, PostgreSQL is stopped)", cause, err, old)
+	}
+	res.OldDirs, res.OldDatadir = []string{failed}, failed
+	if err := h.Sys.Control(ctx, "start", Unit); err != nil {
+		return fmt.Errorf("%w (the old data is back in %s but PostgreSQL did not start: %v; the restored data is in %s)", cause, datadir, err, failed)
+	}
+	return fmt.Errorf("%w (the old data is back in %s and PostgreSQL runs on it; the restored data is in %s)", cause, datadir, failed)
+}
+
 func (h Restore) physical(ctx context.Context, jobID string, pl restorePlan, opts map[string]string, res *api.RestoreResult, prog jobrunner.Progress) error {
 	// the escrowed passwords go back on the restored roles (PG2): check them before anything changes
 	pw := map[string]string{}
@@ -382,6 +414,20 @@ func (h Restore) physical(ctx context.Context, jobID string, pl restorePlan, opt
 	if err != nil {
 		return err
 	}
+	if h.Ship != nil {
+		// the server's last WAL goes to the bucket first: a target a moment ago is in it
+		if err := h.Ship.Flush(ctx); err != nil {
+			return fmt.Errorf("shipping the current WAL before the restore (nothing was changed): %w", err)
+		}
+		resume := h.Ship.Pause()
+		defer resume()
+		defer h.Ship.ForgetSystemID()
+		if pl.p.Until != nil {
+			if err := h.planWAL(ctx, &pl, true); err != nil {
+				return fmt.Errorf("%w (nothing was changed)", err)
+			}
+		}
+	}
 	for i, o := range pl.wal {
 		name := path.Base(o.Key)
 		prog(fmt.Sprintf("downloading WAL %s (%d/%d)", name, i+1, len(pl.wal)), 0.02)
@@ -393,16 +439,6 @@ func (h Restore) physical(ctx context.Context, jobID string, pl restorePlan, opt
 			return err
 		}
 	}
-	if h.Ship != nil {
-		// the old server's last WAL goes to the bucket before its data directory is moved aside
-		if err := h.Ship.Flush(ctx); err != nil {
-			return fmt.Errorf("shipping the current WAL before replacing the data: %w", err)
-		}
-		resume := h.Ship.Pause()
-		defer resume()
-		defer h.Ship.ForgetSystemID()
-	}
-
 	prog("stopping PostgreSQL", 0.05)
 	if err := h.Sys.Control(ctx, "stop", Unit); err != nil {
 		return err
@@ -418,8 +454,13 @@ func (h Restore) physical(ctx context.Context, jobID string, pl restorePlan, opt
 		return err
 	}
 	prog(fmt.Sprintf("extracting %s (%d part(s))", humanBytes(pl.m.StoredBytes), len(pl.m.Parts)), 0.1)
+	// a failure from here puts the old data directory back and starts it
+	moved := res.OldDatadir // empty when there was no data directory
+	failed := func(err error) error {
+		return h.putBack(datadir, moved, res, err)
+	}
 	if err := h.extract(ctx, pl, datadir, uid, gid); err != nil {
-		return fmt.Errorf("%w (the old data is in %s)", err, old)
+		return failed(err)
 	}
 	// recovery: always to a new timeline (PG7)
 	target := "recovery_target = 'immediate'\n"
@@ -430,15 +471,15 @@ func (h Restore) physical(ctx context.Context, jobID string, pl restorePlan, opt
 	text := fmt.Sprintf("# written by dba-agent (restore %s): removed after the promotion\nrestore_command = %s\n%srecovery_target_action = 'promote'\n",
 		jobID, quote("cp "+walDir+"/%f %p"), target)
 	if err := os.WriteFile(rc, []byte(text), 0o644); err != nil {
-		return err
+		return failed(err)
 	}
 	defer os.Remove(rc)
 	sig := filepath.Join(datadir, "recovery.signal")
 	if err := os.WriteFile(sig, nil, 0o600); err != nil {
-		return err
+		return failed(err)
 	}
 	if err := os.Chown(sig, uid, gid); err != nil {
-		return err
+		return failed(err)
 	}
 	msg := "starting PostgreSQL (recovery to the backup's end)"
 	if pl.p.Until != nil {
@@ -446,10 +487,10 @@ func (h Restore) physical(ctx context.Context, jobID string, pl restorePlan, opt
 	}
 	prog(msg, 0.6)
 	if err := h.Sys.Control(ctx, "start", Unit); err != nil {
-		return fmt.Errorf("%w:\n%s\n(the old data is in %s)", err, h.logTail(opts, 15), old)
+		return failed(fmt.Errorf("%w:\n%s", err, h.logTail(opts, 15)))
 	}
 	if err := h.waitPromoted(ctx, opts); err != nil {
-		return fmt.Errorf("%w (the old data is in %s)", err, old)
+		return failed(fmt.Errorf("%w:\n%s", err, h.logTail(opts, 15)))
 	}
 	if err := os.Remove(rc); err != nil && !os.IsNotExist(err) {
 		return err

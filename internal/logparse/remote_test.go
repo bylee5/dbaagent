@@ -246,6 +246,26 @@ func TestPostgreSQLPrefix(t *testing.T) {
 	if sl.User != "app" || sl.DB != "shop" || sl.DurationMS != 10.5 {
 		t.Errorf("slow = %+v", sl)
 	}
+	// KST is +09:00 whatever the agent's zone (Go reads an unknown abbreviation as offset 0)
+	if want := time.Date(2026, 12, 22, 19, 0, 0, 123e6, time.UTC); !sl.Meta.TS.Equal(want) {
+		t.Errorf("ts = %v, want %v", sl.Meta.TS.UTC(), want)
+	}
+	seoul, _ := time.LoadLocation("Asia/Seoul")
+	for _, c := range []struct {
+		in  string
+		loc *time.Location
+		out time.Time
+	}{
+		{"2026-12-25 16:30:12 KST", time.UTC, time.Date(2026, 12, 25, 7, 30, 12, 0, time.UTC)},
+		{"2026-12-25 16:30:12 KST", seoul, time.Date(2026, 12, 25, 7, 30, 12, 0, time.UTC)},
+		{"2026-12-25 07:30:12 UTC", seoul, time.Date(2026, 12, 25, 7, 30, 12, 0, time.UTC)},
+		{"2026-07-01 09:00:00 PDT", time.UTC, time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)},
+		{"2026-12-25 16:30:12", seoul, time.Date(2026, 12, 25, 7, 30, 12, 0, time.UTC)},
+	} {
+		if got, ok := pgTime(c.in, c.loc); !ok || !got.Equal(c.out) {
+			t.Errorf("pgTime(%q, %v) = %v %v, want %v", c.in, c.loc, got.UTC(), ok, c.out)
+		}
+	}
 	if _, err := NewParser(Source{Format: FormatPostgreSQL, PGPrefix: "%t:%r:%u@%d:[%p]:"}); err != nil {
 		t.Fatal(err)
 	}

@@ -202,7 +202,7 @@ dbactl restore run --host db-stg-02 --backup <id> --mode new-host --until 2026-1
 - **먼저 `--plan`으로 사전 확인을 봅니다.** 오류가 있으면 실행되지 않습니다.
 - in-place는 기존 데이터를 `*.before-restore-<시각>`로 옮겨 둡니다. 확인 후 웹 DB복구 화면의 옛 데이터 디렉터리에서 지웁니다.
 - prod → stg/dev DB복구는 admin만, dev/stg → prod는 금지입니다.
-- PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다.
+- PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다. physical 복구가 기동 단계에서 실패하면 옛 데이터를 되돌려 기동하고, 복구하던 데이터는 `*.failed-restore-<시각>`에 남깁니다. 로그 수집은 정책에 소스 `postgresql`을 더해야 켜집니다(`dbactl log policy set <host> --add postgresql`).
 - 다른 서버로 DB복구할 때는 `dbactl conf show --host <원본> --engine mysql --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 먼저 확인합니다.
 
 ### 5.2 restore_test (주 1회 DB복구 시험)

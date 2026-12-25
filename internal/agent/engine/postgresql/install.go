@@ -99,10 +99,11 @@ func (h Install) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) 
 	return err
 }
 
-// logDefaults are the log settings of a new server: one file a day, the prefix the log
-// collection reads, statements slower than a second.
-var logDefaults = [][2]string{{"logging_collector", "on"}, {"log_filename", "postgresql-%Y-%m-%d.log"},
-	{"log_rotation_age", "1d"}, {"log_line_prefix", "%t:%r:%u@%d:[%p]: "}, {"log_min_duration_statement", "1000"}}
+// logDefaults are the log settings the log collection needs (the rpmbuilder package sets the
+// same): files, the prefix it reads, statements slower than a second. The file names stay the
+// package's (postgresql-%a.log, a week of files written over).
+var logDefaults = [][2]string{{"logging_collector", "on"}, {"log_line_prefix", "%t:%r:%u@%d:[%p]: "},
+	{"log_min_duration_statement", "1000"}}
 
 // AgentConfText renders conf.d/dba-agent.conf: the job's settings and, unless noArchive, WAL
 // archiving into archiveDir (docs/postgresql.md PG5).

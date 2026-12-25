@@ -181,7 +181,7 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
 | Windows(MSSQL) | 구현 완료(v0.5.70, [windows-mssql.md](windows-mssql.md)): Windows 서비스·설치 스크립트·자체 업데이트, `mssql_adopt`, 네이티브 DB백업·로그 백업(PITR)·DB복구(rename 포함), windows_exporter·sql_exporter, L6 로그. 이 PC의 SQL Server 컨테이너로 확인. **실제 Windows Server·MSI 설치는 운영 배포 때 확인** |
 | 비밀번호 교체 | 구현 완료(v0.5.71, [credential-rotate.md](credential-rotate.md)): MySQL·MongoDB·MSSQL·PostgreSQL, 수동(웹·dbactl)과 주기 교체(기본 꺼짐). 실습 환경 db-stg-01(MySQL)·db-dev-01(MongoDB)에서 확인(2026-12-25) |
-| PostgreSQL | 구현 완료(v0.5.72, [postgresql.md](postgresql.md)): 설치·업데이트, physical(`pg_basebackup`)·logical(`pg_dump`) DB백업, WAL 전송과 시점 복구, DB 단위 partial 복구, 비밀번호 교체, 서버 로그 수집, postgres_exporter. PostgreSQL 17 컨테이너로 확인(2026-12-25). **실습 환경 설치는 rpm을 실습 저장소에 넣은 뒤** |
+| PostgreSQL | 구현 완료(v0.5.72, [postgresql.md](postgresql.md)): 설치·업데이트, physical(`pg_basebackup`)·logical(`pg_dump`) DB백업, WAL 전송과 시점 복구, DB 단위 partial 복구, 비밀번호 교체, 서버 로그 수집, postgres_exporter. PostgreSQL 17 컨테이너와 실습 환경 db-dev-01(PostgreSQL 19.0 rpm)에서 확인(2026-12-25) |
 | 운영 배포 | 예정 |
 
 **2차 (순서)**: 비밀번호 교체(v0.5.71 구현, `credential_reset` 남음) → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → 지표 장기 보관. Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. 로그분석·진단분석은 분석 서버로 따로 만듭니다.

@@ -159,7 +159,7 @@ exporter에 로그 파일 위치를 알려 주면 읽을 수 있는지 확인했
 
 | 종류 | source | 위치 | 읽는 방법·형식 | 표 | 기본 상태 |
 |---|---|---|---|---|---|
-| 서버 로그(slow·로그인 실패 포함) | `postgresql` | `log_directory`의 `log_filename` 앞부분으로 시작하는 가장 새 `.log`(dba-agent install 기본 `postgresql-%Y-%m-%d.log`) | 형식 `postgresql`, 접두어는 서버의 `log_line_prefix`(install 기본 `%t:%r:%u@%d:[%p]: `). `duration: … ms` 줄은 `slow_queries`, 인증 실패·`pg_hba.conf` 거부는 `FAILED_CONNECT`. 날짜가 바뀌어 새 이름의 파일이 생기면 따라간다 | `logs` + `slow_queries` + `query_events` | 켜짐(install이 `logging_collector = on`, `log_min_duration_statement = 1000`) |
+| 서버 로그(slow·로그인 실패 포함) | `postgresql` | `log_directory`의 `log_filename` 앞부분으로 시작하는 가장 새 `.log`(rpmbuilder 기본 `postgresql-%a.log`, 요일 파일) | 형식 `postgresql`, 접두어는 서버의 `log_line_prefix`(install 기본 `%t:%r:%u@%d:[%p]: `). `duration: … ms` 줄은 `slow_queries`, 인증 실패·`pg_hba.conf` 거부는 `FAILED_CONNECT`. 날짜가 바뀌어 새 이름의 파일이 생기면 따라간다 | `logs` + `slow_queries` + `query_events` | 켜짐(install이 `logging_collector = on`, `log_min_duration_statement = 1000`) |
 
 **OS**
 

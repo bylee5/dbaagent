@@ -3,13 +3,19 @@ package postgresql
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
+	"github.com/bylee5/dbaagent/internal/api"
 )
 
 func TestParseConf(t *testing.T) {
@@ -183,5 +189,56 @@ func TestArchived(t *testing.T) {
 	want := "00000002.history 000000010000000000000002 000000010000000000000002.00000028.backup 000000010000000000000003"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("%v", got)
+	}
+}
+
+type fakeSys struct {
+	pkgjobs.System
+	calls []string
+	fail  string // the action that fails
+}
+
+func (f *fakeSys) Control(_ context.Context, action, unit string) error {
+	f.calls = append(f.calls, action+" "+unit)
+	if action == f.fail {
+		return errors.New(action + " failed")
+	}
+	return nil
+}
+
+// TestPutBack: a physical restore that fails after moving the data aside puts it back and starts.
+func TestPutBack(t *testing.T) {
+	dir := t.TempDir()
+	data, old := filepath.Join(dir, "data"), filepath.Join(dir, "data.before-restore-x")
+	os.MkdirAll(filepath.Join(data, "restored"), 0o700)
+	os.MkdirAll(filepath.Join(old, "original"), 0o700)
+	os.MkdirAll(filepath.Join(dir, "conf.d"), 0o755)
+	os.WriteFile(filepath.Join(dir, "conf.d", recoveryConf), []byte("x"), 0o644)
+	sys := &fakeSys{}
+	now := time.Date(2026, 12, 25, 7, 0, 0, 0, time.UTC)
+	h := Restore{Engine: &Engine{Sys: sys, Paths: Paths{ConfDir: filepath.Join(dir, "conf.d")}}, Now: func() time.Time { return now }}
+	var res api.RestoreResult
+	err := h.putBack(data, old, &res, errors.New("recovery ended early"))
+	if err == nil || !strings.Contains(err.Error(), "recovery ended early") || !strings.Contains(err.Error(), "runs on it") {
+		t.Fatalf("err = %v", err)
+	}
+	failed := data + ".failed-restore-20261225T070000Z"
+	if _, e := os.Stat(filepath.Join(data, "original")); e != nil {
+		t.Error("old data not back")
+	}
+	if _, e := os.Stat(filepath.Join(failed, "restored")); e != nil || res.OldDatadir != failed {
+		t.Errorf("restored data not kept: %v %q", e, res.OldDatadir)
+	}
+	if _, e := os.Stat(filepath.Join(dir, "conf.d", recoveryConf)); !os.IsNotExist(e) {
+		t.Error("recovery conf left")
+	}
+	if strings.Join(sys.calls, ",") != "stop "+Unit+",start "+Unit {
+		t.Errorf("calls %v", sys.calls)
+	}
+	// no old directory: stopped, nothing moved
+	sys2 := &fakeSys{}
+	h.Sys = sys2
+	if err := h.putBack(data, "", &res, errors.New("x")); err == nil || !strings.Contains(err.Error(), "stopped") {
+		t.Fatalf("err = %v", err)
 	}
 }

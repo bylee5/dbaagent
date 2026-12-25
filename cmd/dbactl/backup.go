@@ -113,7 +113,7 @@ both (local first, then a copy to S3). A local-only backup is lost with the host
 	run.Flags().BoolVar(&inconsistent, "inconsistent", false, "no global read lock (not in prod; no PITR)")
 	run.Flags().BoolVar(&wait, "wait", false, "wait for the job and print the backup")
 	run.Flags().StringVar(&note, "note", "", "why the backup is taken (required)")
-	run.Flags().StringVar(&method, "method", api.MethodLogical, "logical (mysqlsh, mongodump) or physical (XtraBackup, MySQL)")
+	run.Flags().StringVar(&method, "method", api.MethodLogical, "logical (mysqlsh, mongodump, pg_dump) or physical (XtraBackup for MySQL, pg_basebackup for PostgreSQL)")
 	run.Flags().StringVar(&location, "location", api.LocationS3, "s3, local or both")
 	run.Flags().StringVar(&storage, "storage", "", "named S3 storage (dbactl storage list; default bucket if empty)")
 	run.Flags().StringVar(&localPath, "local-path", "", "local directory on the host (default /backup)")

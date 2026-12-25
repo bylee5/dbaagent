@@ -62,6 +62,8 @@ type Options struct {
 	// PGPrefix is the PostgreSQL server's log_line_prefix, read when the source starts; nil
 	// without PostgreSQL (docs/postgresql.md 10).
 	PGPrefix func() string
+	// PGLocation is the zone of the PostgreSQL log's times (log_timezone); nil means the agent's.
+	PGLocation func() *time.Location
 
 	now        func() time.Time
 	journalCmd journalCmd
@@ -288,6 +290,9 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 		Managed: true, Loc: time.Local}
 	if name == api.LogSrcPostgreSQL && m.o.PGPrefix != nil {
 		src.PGPrefix = m.o.PGPrefix()
+	}
+	if name == api.LogSrcPostgreSQL && m.o.PGLocation != nil {
+		src.Loc = m.o.PGLocation()
 	}
 	var p logparse.Parser
 	if name != api.LogSrcMySQLBinlog && name != api.LogSrcMongoOplog {

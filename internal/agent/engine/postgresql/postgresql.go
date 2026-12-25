@@ -522,6 +522,17 @@ func (e *Engine) LogPrefix() string {
 	return "%m [%p] "
 }
 
+// LogLocation is the zone of the server log's times (log_timezone; the agent's own when it is
+// not set or not known here).
+func (e *Engine) LogLocation() *time.Location {
+	if opts, err := e.Settings(); err == nil && opts["log_timezone"] != "" {
+		if l, err := time.LoadLocation(opts["log_timezone"]); err == nil {
+			return l
+		}
+	}
+	return time.Local
+}
+
 // logTail returns the last lines of the newest server log file.
 func (e *Engine) logTail(opts map[string]string, n int) string {
 	f := newestLog(opts["log_directory"], "")
