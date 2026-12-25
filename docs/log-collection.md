@@ -1014,7 +1014,7 @@ dbactl alert summary 1234 [--prompt]                   # 알림 요약과 모델
 | C2 | 웹 '로그수집' 메뉴 4탭(9장): 수집 현황·수집 정책·로그 조회·저장소. API `GET /v1/logs/volume`·`/v1/logs/storage`, 조회 API의 `digest` 거르기 | 실습에서 출처 하나를 멈추면 수집 현황에 지연·오류로 보임. 웹에서 서버 정책을 바꾸면 다음 계획에 반영. 원문·fingerprint·digest가 보이고 "같은 digest만 보기"가 동작. 저장소 탭의 크기가 `system.parts`와 맞음. **구현함**(2026-12-24, 시험 통과). 실습 확인(2026-12-24): 4탭이 뜨고, 정책 표·원격 출처, 로그·slow 조회의 fingerprint·digest 펼치기, "같은 digest만 보기" 거르기, 저장소 탭의 행 수·크기가 `system.parts`와 맞음. 출처를 멈춰 지연·오류로 바뀌는 것과 웹에서 정책을 바꾸는 것은 실습에서 하지 않음. 확인 중 고친 것: 빈 오류 칸이 빨간 상자로 칠해지던 것, "최근 1시간" 열이 실제로는 정시부터 센 값이라 이름을 "이번 시간"으로 바꿈. 옛 `/logs?tab=` 주소는 로그 조회로 넘김. 원격 출처 등록·수정은 dbactl에 남기고 웹은 읽기만. dbactl `log` 조회에 `--digest`·`--q`·`--before` |
 | C3 | 분석 기능 정리(LA47): 웹의 slow digest별 p95, 변경 그래프, 쿼리 기록 묶음을 빼고 조회 API의 `group`·`view=graph`를 지움. 로그인 실패 급증 알림·알림 요약은 기본 꺼짐(`enabled: false`). 웹 '얼럿로그'의 요약 펼치기는 요약이 있을 때만 | 기본 설정으로 띄우면 두 기능이 돌지 않음(지표·로그로 확인), 켜면 지금처럼 동작. 문서·dbactl 도움말에서 분석 기능을 "기본 꺼짐"으로 적음. **구현함**(2026-12-24, 시험 통과, 실습에서 웹의 분석 화면이 빠진 것 확인): `log.summary.enabled`·`log.auth_fail.enabled` 기본 false, dbactl의 `--top`·`--group`·`--per-table` 지움 |
 | D6 | 진단 수집 저장을 ClickHouse로, 진단 화면의 해석 기능 지움([diag.md](diag.md) 14장) | diag.md D6의 기준. **구현함**(2026-12-24, diag.md 14장) |
-| L6 | Windows 로컬(MSSQL·OS 이벤트 로그). Windows dba-agent(DESIGN 11.2-8) 뒤. Windows dba-agent는 C3·D6까지 끝난 뒤 만든다(LQ17) | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |
+| L6 | Windows 로컬(MSSQL·OS 이벤트 로그). **구현(v0.5.70, [windows-mssql.md](windows-mssql.md) 7·15장)**: 출처 `mssql_error`·`mssql_agent`·`mssql_slow`(XE)·`mssql_audit`·`eventlog` | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |
 
 - L4·L5 중 분석에 해당하는 부분(집계 화면, 로그인 실패 급증 알림, 알림 요약)은 C3에서 꺼지고 16장으로 넘어간다. L4의 이벤트 내보내기·권한·감사·dbactl과 서버 상세 카드는 수집의 일이라 그대로다.
 

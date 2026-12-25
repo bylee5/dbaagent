@@ -19,6 +19,7 @@
             <select class="input" name="method">
               <option value="logical">논리 DB백업 · mysqlsh / mongodump</option>
               <option value="physical" data-mysql-only>물리 DB백업 · XtraBackup (MySQL)</option>
+              <option value="native" data-mssql-only>네이티브 DB백업 · BACKUP DATABASE (MSSQL)</option>
             </select>
           </label>
           <label class="field"><span>종류</span><input class="input" value="수동 · 전체" readonly></label>

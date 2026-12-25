@@ -11,11 +11,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/logparse"
@@ -86,7 +86,10 @@ func newFileEnv(t *testing.T) *fileEnv {
 
 // start runs a mysql_error reader until the returned stop is called.
 func (e *fileEnv) start(backfill time.Duration) (stop func()) {
-	src := logparse.Source{Env: "dev", Host: "db1", Engine: "mysql", Name: api.LogSrcMySQLError, Format: logparse.FormatMySQLError}
+	return e.startSource(backfill, logparse.Source{Env: "dev", Host: "db1", Engine: "mysql", Name: api.LogSrcMySQLError, Format: logparse.FormatMySQLError})
+}
+
+func (e *fileEnv) startSource(backfill time.Duration, src logparse.Source) (stop func()) {
 	p, _ := logparse.NewParser(src)
 	sh := newShipper(src.Name, p, func() Sink { return e.sink }, newMetrics(), slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now, 0)
 	f := &fileSource{shipper: sh, store: e.store, framer: logparse.NewFramer(src.Format), backfill: backfill,
@@ -169,9 +172,6 @@ func TestFileBackfillAndTruncate(t *testing.T) {
 }
 
 func TestFileRotation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("rotation by rename needs inodes (Linux)")
-	}
 	e := newFileEnv(t)
 	stop := e.start(0)
 	time.Sleep(100 * time.Millisecond)
@@ -360,5 +360,61 @@ func TestLimit(t *testing.T) {
 	if limit(api.LogSrcMySQLGeneral, 0) != 2000 || limit(api.LogSrcMySQLError, 0) != 5000 || limit(api.LogSrcMySQLError, 300) != 300 ||
 		limit(api.LogSrcMySQLGeneral, 4000) != 2000 {
 		t.Fatal("limits")
+	}
+}
+
+// utf16leBOM is s as UTF-16LE (surrogates included), with the BOM when bom.
+func utf16leBOM(s string, bom bool) []byte {
+	var b []byte
+	if bom {
+		b = append(b, 0xFF, 0xFE)
+	}
+	for _, r := range utf16.Encode([]rune(s)) {
+		b = append(b, byte(r), byte(r>>8))
+	}
+	return b
+}
+
+func errorlogLine(msg string) string {
+	return time.Now().Format("2006-01-02 15:04:05.00") + " spid51      " + msg + "\r\n"
+}
+
+// TestErrorlogUTF16: SQL Server's ERRORLOG is UTF-16LE with a BOM; sp_cycle_errorlog renames it
+// to ERRORLOG.1 while the agent holds it open (docs/windows-mssql.md 7.1).
+func TestErrorlogUTF16(t *testing.T) {
+	e := newFileEnv(t)
+	e.path = filepath.Join(e.dir, "ERRORLOG")
+	write := func(path, s string, bom bool) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(utf16leBOM(s, bom)); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	write(e.path, errorlogLine("before start"), true)
+	stop := e.startSource(0, logparse.Source{Env: "dev", Host: "win1", Engine: "mssql", Name: api.LogSrcMSSQLError, Format: logparse.FormatMSSQLError})
+	time.Sleep(150 * time.Millisecond)
+	write(e.path, errorlogLine("Starting up database 'shop' — 데이터베이스."), false)
+	e.wait("Starting up database 'shop' — 데이터베이스.")
+	// cycle: rename while the reader has the file open, then a new ERRORLOG
+	if err := os.Rename(e.path, e.path+".1"); err != nil {
+		t.Fatalf("rename with the reader holding the file: %v", err)
+	}
+	write(e.path, errorlogLine("Error: 18456, Severity: 14, State: 8.")+errorlogLine("Login failed for user 'app'. Reason: Password did not match. [CLIENT: 10.0.0.5]"), true)
+	e.wait("Starting up database 'shop' — 데이터베이스.", "Error: 18456, Severity: 14, State: 8.",
+		"Login failed for user 'app'. Reason: Password did not match. [CLIENT: 10.0.0.5]")
+	stop()
+	var failed int
+	for _, r := range e.sink.rows {
+		if r["_table"] == logparse.TableQuery && r["op"] == logparse.OpFailedConnect && r["user"] == "app" && r["client"] == "10.0.0.5" {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Fatalf("FAILED_CONNECT rows %d: %v", failed, e.sink.rows)
 	}
 }

@@ -63,7 +63,7 @@ func TestLatestCachesAndRetries(t *testing.T) {
 		},
 	}
 	l := &Latest{Pkg: f, Now: func() time.Time { return now }}
-	c := Collector{Pkg: f, Latest: l}
+	c := Collector{Pkg: f, Latest: l, GOOS: "linux"}
 	latest := func(inv api.Inventory) map[string]string {
 		out := map[string]string{}
 		for _, p := range inv.Packages {

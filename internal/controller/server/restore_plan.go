@@ -176,6 +176,13 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 		add("target", checkError, "%s 에 %s 가 설치되어 있지 않습니다", a.Hostname, m.Engine)
 	case !inst.Managed:
 		add("target", checkError, "%s 의 %s 는 agent가 관리하지 않습니다", a.Hostname, m.Engine)
+	case m.Engine == api.EngineMSSQL:
+		// SQL Server restores to the same or a newer version, never an older one (docs/windows-mssql.md 5.3)
+		if src, dst := leadingInt(m.EngineVersion), leadingInt(inst.Version); src > dst {
+			add("target", checkError, "DB백업은 SQL Server %s, 대상은 %s 입니다 (낮은 버전으로는 DB복구 불가)", m.ServerVersion, inst.Version)
+		} else {
+			add("target", checkOK, "%s %s (%s)", a.Hostname, inst.Version, a.Env)
+		}
 	case m.ServerVersion == "":
 		add("target", checkWarn, "%s %s (%s): DB백업의 서버 버전이 기록되지 않아 agent가 확인합니다", a.Hostname, inst.Version, a.Env)
 	case !sameSeriesEVR(inst.Version, m.ServerVersion):
@@ -191,10 +198,18 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 			add("tool", checkError, "%s 에 %s 가 없습니다 (서버 편집 → 도구 설치)", a.Hostname, tool)
 		}
 	}
-	if p.Mode == api.RestoreNewHost && !req.Test {
+	switch {
+	case m.Engine == api.EngineMSSQL && p.Mode == api.RestorePartial:
+		add("mode", checkError, "SQL Server는 DB 단위로 DB복구합니다: new-host, in-place, rename 중에서 고르고 DB는 include로 고르세요")
+	case m.Engine == api.EngineMSSQL && p.Mode == api.RestoreInPlace:
+		add("mode", checkWarn, "in-place: 같은 이름의 DB를 <DB>%s<시각>으로 이름을 바꿔 남기고 교체합니다", "_before_restore_")
+	case m.Engine == api.EngineMSSQL && p.Mode == api.RestoreRename:
+		add("mode", checkOK, "rename: <DB>_restored_<시각> 이름으로 옆에 DB복구합니다")
+	case p.Mode == api.RestoreRename:
+		add("mode", checkError, "rename은 SQL Server만 됩니다")
+	case p.Mode == api.RestoreNewHost && !req.Test:
 		add("mode", checkWarn, "new-host: 대상에 애플리케이션 스키마가 있으면 agent가 거절합니다")
-	}
-	if p.Mode == api.RestoreInPlace {
+	case p.Mode == api.RestoreInPlace:
 		add("mode", checkWarn, "in-place: 대상의 데이터 디렉터리를 옆으로 옮기고 교체합니다 (옛 디렉터리는 남음)")
 	}
 
@@ -220,7 +235,12 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 			if days > 90 {
 				days = 90
 			}
-			info := s.pitrFor(ctx, bucket, m.Env, m.Hostname, m.Engine, bs, now.Add(-time.Duration(days)*24*time.Hour), now, days)
+			var info api.PITRInfo
+			if m.Engine == api.EngineMSSQL {
+				info = s.mssqlCoverage(ctx, bucket, api.Backup{Manifest: m, Status: api.BackupOK}, p.Include)
+			} else {
+				info = s.pitrFor(ctx, bucket, m.Env, m.Hostname, m.Engine, bs, now.Add(-time.Duration(days)*24*time.Hour), now, days)
+			}
 			pl.Coverage = info.Ranges
 			if info.Error != "" {
 				add("pitr", checkError, "로그 확인 실패: %s", info.Error)
@@ -307,4 +327,16 @@ func sameSeriesEVR(evr, version string) bool {
 	}
 	a, b := strings.SplitN(evr, ".", 3), strings.SplitN(version, ".", 3)
 	return len(a) >= 2 && len(b) >= 2 && a[0] == b[0] && a[1] == b[1]
+}
+
+// leadingInt is the number a version starts with (16 of 16.0.4335.5).
+func leadingInt(v string) int {
+	n := 0
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }

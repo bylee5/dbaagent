@@ -60,7 +60,7 @@ func TestPrometheusSDAndMetrics(t *testing.T) {
 		ctx, cancel := context.WithCancel(e.ctx)
 		done := make(chan error, 1)
 		go func() {
-			done <- agent.RunWith(ctx, cfg, logger(), agent.Options{Packages: h.pkg, System: &fakeSystemd{pkg: fake}})
+			done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux", Packages: h.pkg, System: &fakeSystemd{pkg: fake}})
 		}()
 		t.Cleanup(func() { cancel(); <-done })
 	}

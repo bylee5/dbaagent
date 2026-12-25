@@ -43,6 +43,8 @@ const (
 	JobConfRestore = "conf_restore" // write a file back from a copy; created by POST /v1/conf/restores
 	// diagnostic capture (docs/diag.md 5.6)
 	JobDiagCapture = "diag_capture" // collect DB and OS state now; changes nothing
+	// SQL Server (docs/windows-mssql.md 5.1)
+	JobMSSQLAdopt = "mssql_adopt" // create the dba_agent login with an administrator login given once
 )
 
 var knownTypes = map[string]bool{
@@ -53,7 +55,7 @@ var knownTypes = map[string]bool{
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
-	JobDiagCapture: true,
+	JobDiagCapture: true, JobMSSQLAdopt: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -153,6 +155,10 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 		}
 		return r, nil
 
+	case JobMSSQLAdopt:
+		// a sysadmin login on the instance: the env's admin, and the host name in prod
+		return Requirement{MinRole: api.RoleAdmin, NeedConfirm: prod, Reason: "creates the dba_agent sysadmin login"}, nil
+
 	case JobDiagCapture:
 		return Requirement{MinRole: api.RoleOperator, Reason: "collects diagnostics (changes nothing)"}, nil
 
@@ -180,7 +186,7 @@ func Allows(have, want api.Role) bool { return have.Rank() >= want.Rank() && wan
 // change data or engines irreversibly and are always created per host, with confirm.
 func Schedulable(jobType string) error {
 	switch jobType {
-	case JobRestore, JobMajorUpgrade, JobMongoFCV, JobEngineRemove, JobBackupDelete, JobRestoreCleanup, JobConfDelete, JobConfRestore:
+	case JobRestore, JobMajorUpgrade, JobMongoFCV, JobEngineRemove, JobBackupDelete, JobRestoreCleanup, JobConfDelete, JobConfRestore, JobMSSQLAdopt:
 		return fmt.Errorf("%s cannot be scheduled; create a job per host (not_before can delay it)", jobType)
 	}
 	if !knownTypes[jobType] {

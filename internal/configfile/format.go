@@ -25,6 +25,8 @@ func EngineFormat(engine string) string {
 		return INI
 	case MongoDB:
 		return YAML
+	case "mssql": // mssql-config.txt, made by the agent (docs/windows-mssql.md 5.4)
+		return INI
 	}
 	return ""
 }

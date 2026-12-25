@@ -43,6 +43,9 @@ type File struct {
 	Package string      // "" means Engine
 	Format  string      // "" means the engine's
 	Secrets []string    // nil means the engine's ("password")
+	// Read makes a virtual file: its content comes from Read, not from Path (SQL Server keeps
+	// its settings in the server, docs/windows-mssql.md 5.4). It is never restored.
+	Read func(context.Context) ([]byte, error)
 }
 
 func (f File) pkg() string {
@@ -342,7 +345,7 @@ func (w *Watcher) Candidates(ctx context.Context) []api.ConfTarget {
 	var out []api.ConfTarget
 	for _, f := range w.candidates(ctx) {
 		t := api.ConfTarget{Package: f.pkg(), Path: f.Path, Engine: f.Engine, Format: f.format()}
-		if _, err := os.Stat(f.Path); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(f.Path); f.Read == nil && errors.Is(err, fs.ErrNotExist) {
 			t.Missing = true
 		}
 		out = append(out, t)
@@ -504,6 +507,23 @@ func (w *Watcher) Refs(ctx context.Context, pkgs []string) []api.ConfRef {
 
 // read the file as a masked copy; exists is false when there is no such file.
 func readFile(f File) (snap api.ConfigSnapshot, exists bool, err error) {
+	if f.Read != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		raw, err := f.Read(ctx)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return snap, false, nil
+		case err != nil:
+			return snap, false, err
+		case len(raw) > maxSize:
+			return snap, false, fmt.Errorf("%s is over %d bytes", f.Path, maxSize)
+		}
+		snap.Content = configfile.RedactAs(f.format(), f.secrets(), string(raw))
+		snap.SHA256 = configfile.SHA256(snap.Content)
+		snap.Size, snap.Mode = int64(len(raw)), "virtual"
+		return snap, true, nil
+	}
 	fi, err := os.Lstat(f.Path)
 	if err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		if f.Engine == "" {

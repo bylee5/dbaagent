@@ -67,6 +67,9 @@ func (h confRestoreJob) file(ctx context.Context, p api.ConfRestoreParams) (conf
 		}
 		return f, fmt.Errorf("%s is not a file this agent backs up on this host (package not installed?)", name)
 	}
+	if f.Read != nil {
+		return f, fmt.Errorf("%s is made from the server's settings, not a file: change the values on the server (sp_configure, ALTER DATABASE)", f.Path)
+	}
 	return f, nil
 }
 

@@ -333,3 +333,38 @@ func TestClip(t *testing.T) {
 		t.Errorf("Clip = %q %v", s, cut)
 	}
 }
+
+func TestWindowsLogonFailure(t *testing.T) {
+	x := `<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4625</EventID><Level>0</Level><TimeCreated SystemTime="2026-12-24T01:02:03.4567890Z"/><EventRecordID>991</EventRecordID><Channel>Security</Channel><Computer>WIN1</Computer></System><EventData><Data Name="TargetUserName">sa</Data><Data Name="TargetDomainName">WIN1</Data><Data Name="Status">0xc000006d</Data><Data Name="SubStatus">0xc000006a</Data><Data Name="LogonType">3</Data><Data Name="LogonProcessName">NtLmSsp</Data><Data Name="IpAddress">10.1.2.3</Data></EventData></Event>`
+	p, err := NewParser(Source{Env: "prod", Host: "win1", Engine: "os", Name: SourceEventLog, Format: FormatOf(SourceEventLog), Managed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, ok := p.Parse(Record{Key: "k", Text: x})
+	if !ok || len(rows) != 2 {
+		t.Fatalf("rows %d ok %v", len(rows), ok)
+	}
+	q, isQ := rows[1].(*QueryRow)
+	if !isQ || q.Op != OpFailedConnect || q.User != `WIN1\sa` || q.Client != "10.1.2.3" || q.Retcode != 4625 {
+		t.Fatalf("query row %+v", rows[1])
+	}
+	if l := rows[0].(*LogRow); l.Code != "4625" || l.Base().TS.Year() != 2026 {
+		t.Fatalf("log row %+v", l)
+	}
+}
+
+func TestMSSQLSlowParse(t *testing.T) {
+	p, _ := NewParser(Source{Env: "prod", Host: "win1", Engine: "mssql", Name: "mssql_slow", Format: FormatMSSQLSlow, Managed: true})
+	rows, ok := p.Parse(Record{Key: "f:1:0", Text: `{"ts":"2026-12-24T01:02:03Z","event":"sql_batch_completed","duration_us":1500000,"cpu_us":20000,"logical_reads":42,"row_count":3,"user":"app","client":"web1","db":"shop","statement":"SELECT * FROM [dbo].[t] WHERE id = 7"}`})
+	if !ok || len(rows) != 1 {
+		t.Fatalf("%d %v", len(rows), ok)
+	}
+	r := rows[0].(*SlowRow)
+	if r.DurationMS != 1500 || r.KeysExamined != 42 || r.RowsSent != 3 || r.DB != "shop" || r.User != "app" || r.Plan != "cpu_ms=20" {
+		t.Fatalf("%+v", r)
+	}
+	Normalize(r)
+	if r.Fingerprint == "" || r.Digest == "" {
+		t.Fatalf("fingerprint %q", r.Fingerprint)
+	}
+}

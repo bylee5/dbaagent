@@ -42,7 +42,7 @@ func sourcePrefix(j api.Job, agentID string) (string, error) {
 		p.SourceEnv = j.Env
 	}
 	if !p.SourceEnv.Valid() || !hostnameRe.MatchString(p.SourceHost) || strings.Contains(p.SourceHost, "..") ||
-		(p.Engine != api.EngineMySQL && p.Engine != api.EngineMongoDB) {
+		!api.BackupEngine(p.Engine) {
 		return "", errors.New("job params name no source backup")
 	}
 	return "backups/" + string(p.SourceEnv) + "/" + p.SourceHost + "/" + p.Engine + "/", nil

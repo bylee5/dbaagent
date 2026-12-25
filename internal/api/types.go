@@ -562,6 +562,9 @@ type Inventory struct {
 	// managed engines' and the installed packages' catalog files and the policy's extra paths,
 	// whatever the policy turns off.
 	ConfFiles []ConfTarget `json:"conf_files,omitempty"`
+	// JobKey is the agent's age recipient for secrets handed to one job (mssql_adopt's admin
+	// login, docs/windows-mssql.md 5.1).
+	JobKey string `json:"job_key,omitempty"`
 }
 
 // ConfTarget is a file an agent can file-back up.
@@ -646,6 +649,20 @@ type Instance struct {
 	Binlog bool `json:"binlog,omitempty"`
 	// Stopped is set while a service job has stopped it on purpose (docs/server-edit.md 4.4).
 	Stopped bool `json:"stopped,omitempty"`
+	// Name is the SQL Server instance (MSSQLSERVER for the default instance, SQLEXPRESS).
+	Name string `json:"name,omitempty"`
+	// Edition is the SQL Server edition (Standard Edition, Express Edition).
+	Edition string `json:"edition,omitempty"`
+	// Databases are the SQL Server databases, read while the agent can connect.
+	Databases []InstanceDB `json:"databases,omitempty"`
+}
+
+// InstanceDB is one database of an instance (SQL Server).
+type InstanceDB struct {
+	Name     string `json:"name"`
+	Recovery string `json:"recovery"` // FULL | SIMPLE | BULK_LOGGED
+	State    string `json:"state"`    // ONLINE, RESTORING, …
+	SizeMB   int64  `json:"size_mb"`
 }
 
 // InstalledPackage is one tracked package (catalog.TrackedPackages) installed on the host.
@@ -740,7 +757,39 @@ type DatadogStatus struct {
 const (
 	EngineMySQL   = "mysql"
 	EngineMongoDB = "mongodb"
+	// EngineMSSQL (logremote.go) is SQL Server: on Windows hosts since docs/windows-mssql.md.
 )
+
+// BackupEngine reports whether the agent backs up engine: MySQL, MongoDB and SQL Server.
+func BackupEngine(engine string) bool {
+	return engine == EngineMySQL || engine == EngineMongoDB || engine == EngineMSSQL
+}
+
+// MSSQLAdoptParams are the params of mssql_adopt (docs/windows-mssql.md 5.1).
+type MSSQLAdoptParams struct {
+	Engine string `json:"engine"` // mssql
+	// Instance names the instance when the host has more than one (MSSQLSERVER, SQLEXPRESS).
+	Instance string `json:"instance,omitempty"`
+	// Admin is MSSQLAdminLogin as JSON, sealed with jobkey.Seal to the agent's
+	// Inventory.JobKey by dbactl: the controller never sees the password.
+	Admin string `json:"admin"`
+}
+
+// MSSQLAdminLogin is the administrator login mssql_adopt uses once to create dba_agent.
+type MSSQLAdminLogin struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// MSSQLAdoptResult is the result of mssql_adopt.
+type MSSQLAdoptResult struct {
+	Instance      string `json:"instance"`
+	Version       string `json:"version"`
+	Edition       string `json:"edition"`
+	Login         string `json:"login"`          // dba_agent
+	SecretVersion int    `json:"secret_version"` // the escrowed password's version
+	Created       bool   `json:"created"`        // false: an existing login got a new password
+}
 
 // InstallParams are the params of install jobs (DESIGN 7.2, 7.6).
 type InstallParams struct {
@@ -902,6 +951,31 @@ type Manifest struct {
 	ParentID string `json:"parent_id,omitempty"`
 	FromLSN  string `json:"from_lsn,omitempty"`
 	ToLSN    string `json:"to_lsn,omitempty"`
+	// Databases are the SQL Server databases in the backup, one BACKUP DATABASE each, with the
+	// LSNs restores and the log chain check need (docs/windows-mssql.md 5.2).
+	Databases []ManifestDB `json:"databases,omitempty"`
+}
+
+// ManifestDB is one SQL Server database of a backup.
+type ManifestDB struct {
+	Name              string         `json:"name"`
+	Recovery          string         `json:"recovery"` // FULL | SIMPLE | BULK_LOGGED
+	Parts             []ManifestPart `json:"parts"`    // the .bak file, split
+	FirstLSN          string         `json:"first_lsn"`
+	LastLSN           string         `json:"last_lsn"`
+	CheckpointLSN     string         `json:"checkpoint_lsn"`
+	DatabaseBackupLSN string         `json:"database_backup_lsn"`
+	Size              int64          `json:"size"` // backup_size: data before compression
+	CopyOnly          bool           `json:"copy_only,omitempty"`
+	// Files are the logical files with their physical names: a restore moves them.
+	Files []MSSQLFile `json:"files,omitempty"`
+}
+
+// MSSQLFile is a database file (sys.master_files).
+type MSSQLFile struct {
+	Logical  string `json:"logical"`
+	Physical string `json:"physical"`
+	Type     string `json:"type"` // ROWS | LOG
 }
 
 // Backup locations (docs/backup-redesign.md 8).
@@ -1078,6 +1152,7 @@ const (
 	BackupManual     = "manual" // taken by a job; kept until someone deletes it
 	MethodLogical    = "logical"
 	MethodPhysical   = "physical"
+	MethodNative     = "native" // SQL Server BACKUP DATABASE (D21)
 	LevelFull        = "full"
 	LevelIncremental = "incremental"
 )
@@ -1151,6 +1226,21 @@ type BackupParams struct {
 	IncrMax int `json:"incr_max,omitempty"`
 }
 
+// ValidLocalPath accepts an absolute directory other than the root: /backup on Linux, or a
+// drive path such as D:\dba-backup on Windows hosts (docs/windows-mssql.md 5.2). No "..".
+func ValidLocalPath(p string) bool {
+	if strings.Contains(p, "..") {
+		return false
+	}
+	if strings.HasPrefix(p, "/") {
+		return strings.Trim(p, "/") != ""
+	}
+	if len(p) >= 4 && (p[0]|0x20 >= 'a' && p[0]|0x20 <= 'z') && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return strings.Trim(p[3:], "\\/") != ""
+	}
+	return false
+}
+
 // LocationOf is the params' location, s3 by default.
 func (p BackupParams) LocationOf() string {
 	if p.Location == "" {
@@ -1174,7 +1264,7 @@ func (p BackupParams) CheckLocation() error {
 	default:
 		return fmt.Errorf("location must be %s, %s or %s", LocationS3, LocationLocal, LocationBoth)
 	}
-	if p.LocalPath != "" && (!strings.HasPrefix(p.LocalPath, "/") || strings.Contains(p.LocalPath, "..") || p.LocalPath == "/") {
+	if p.LocalPath != "" && !ValidLocalPath(p.LocalPath) {
 		return fmt.Errorf("local_path %q must be an absolute directory other than /", p.LocalPath)
 	}
 	if p.LocalKeep < 0 || p.LocalKeep > 100 {
@@ -1243,6 +1333,9 @@ const (
 	RestoreNewHost = "new-host" // the target holds no application schemas
 	RestoreInPlace = "in-place" // replace the target's data (the old data directory is kept aside)
 	RestorePartial = "partial"  // load some schemas or tables into the running server
+	// RestoreRename restores SQL Server databases next to the originals as <db>_restored_<time>
+	// (docs/windows-mssql.md 5.3).
+	RestoreRename = "rename"
 )
 
 // RestoreParams are the params of a restore job.
@@ -1280,6 +1373,12 @@ type RestoreResult struct {
 	OldDirs      []string   `json:"old_dirs,omitempty"`    // every directory moved aside (data, binlog)
 	GTIDExecuted string     `json:"gtid_executed,omitempty"`
 	Schemas      int        `json:"schemas"` // application schemas after the restore
+	// SQL Server (docs/windows-mssql.md 5.3): the databases restored (target names), the log
+	// backups applied, the databases in-place renamed aside, and users without a login.
+	Databases    []string `json:"databases,omitempty"`
+	Logs         int      `json:"logs,omitempty"`
+	OldDatabases []string `json:"old_databases,omitempty"`
+	OrphanUsers  []string `json:"orphan_users,omitempty"`
 }
 
 // SourceObject is an object of another env's backup, listed for a restore job (DESIGN 3.4).
@@ -1559,8 +1658,7 @@ func (p ConfPolicy) CheckLocation() error {
 	default:
 		return fmt.Errorf("location must be %s, %s or %s", LocationS3, LocationLocal, LocationBoth)
 	}
-	if p.LocalPath != "" && (!strings.HasPrefix(p.LocalPath, "/") || strings.Contains(p.LocalPath, "..") || p.LocalPath == "/" ||
-		len(p.LocalPath) > 200 || strings.ContainsAny(p.LocalPath, " \t\n")) {
+	if p.LocalPath != "" && (!ValidLocalPath(p.LocalPath) || len(p.LocalPath) > 200 || strings.ContainsAny(p.LocalPath, " \t\n")) {
 		return fmt.Errorf("local_path %q must be an absolute directory other than /", p.LocalPath)
 	}
 	if p.LocalKeep < 0 || p.LocalKeep > 1000 {
@@ -1817,10 +1915,19 @@ type BackupPolicy struct {
 // 7): automatic backups and PITR off. The other values are what the settings page starts
 // from: logical full daily at 03:00 KST, 7 daily, 4 weekly and 12 monthly, binlogs 7 days.
 func DefaultBackupPolicy(env Env, engine string) BackupPolicy {
-	return BackupPolicy{Env: env, Engine: engine, Method: MethodLogical, Mode: LevelFull,
+	return BackupPolicy{Env: env, Engine: engine, Method: DefaultBackupMethod(engine), Mode: LevelFull,
 		Cron: "0 3 * * *", TZ: "Asia/Seoul", Threads: 4,
 		Retention: Retention{Daily: 7, Weekly: 4, Monthly: 12}, BinlogDays: 7,
 		Location: LocationS3, LocalPath: DefaultLocalPath, LocalKeep: 2, IncrCron: "0 */6 * * *", IncrMax: 13}
+}
+
+// DefaultBackupMethod is the engine's backup method when the settings name none: native
+// (BACKUP DATABASE) for SQL Server, logical for the others.
+func DefaultBackupMethod(engine string) string {
+	if engine == EngineMSSQL {
+		return MethodNative
+	}
+	return MethodLogical
 }
 
 // RetentionResult reports a retention run.
@@ -1890,6 +1997,15 @@ type PITRInfo struct {
 	// LastUpload is the newest log upload: the end of the last range, and roughly the lag.
 	LastUpload *time.Time `json:"last_upload,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	// Databases are SQL Server's ranges per database (docs/windows-mssql.md 8): each FULL
+	// database has its own log chain, and Ranges above is where all of them reach.
+	Databases []PITRDB `json:"databases,omitempty"`
+}
+
+// PITRDB is one SQL Server database's point-in-time range.
+type PITRDB struct {
+	Name   string      `json:"name"`
+	Ranges []PITRRange `json:"ranges"`
 }
 
 // Server changes (docs/server-edit.md): actions on the programs of one server, run in order.

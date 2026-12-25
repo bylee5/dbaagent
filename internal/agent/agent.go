@@ -4,6 +4,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -22,8 +23,10 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/diag"
 	"github.com/bylee5/dbaagent/internal/agent/engine"
 	mongoeng "github.com/bylee5/dbaagent/internal/agent/engine/mongodb"
+	mssqleng "github.com/bylee5/dbaagent/internal/agent/engine/mssql"
 	mysqleng "github.com/bylee5/dbaagent/internal/agent/engine/mysql"
 	"github.com/bylee5/dbaagent/internal/agent/inventory"
+	"github.com/bylee5/dbaagent/internal/agent/jobkey"
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/agent/logship"
 	"github.com/bylee5/dbaagent/internal/agent/major"
@@ -31,6 +34,8 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/agent/sourceproxy"
+	"github.com/bylee5/dbaagent/internal/agent/winpkg"
+	"github.com/bylee5/dbaagent/internal/agent/winupdate"
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/buildinfo"
 	"github.com/bylee5/dbaagent/internal/catalog"
@@ -60,6 +65,13 @@ type Options struct {
 	ToolExec pkgmgr.Runner
 	// DatadogConfig replaces datadog.yaml's path and leaves its owner alone (tests).
 	DatadogConfig string
+	// MSSQLFind replaces the SQL Server instance discovery (tests).
+	MSSQLFind func() ([]mssqleng.Found, error)
+	// SecretsDir replaces config.SecretsDir (tests).
+	SecretsDir string
+	// GOOS is the OS the agent acts as; empty: runtime.GOOS. The end-to-end tests run the
+	// Linux agent on Windows development PCs with it.
+	GOOS string
 }
 
 // Run enrolls if needed, then heartbeats and executes jobs until ctx is canceled.
@@ -70,9 +82,19 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 // RunWith is Run with replaced parts.
 func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Options) error {
 	out := newOutage(log, outageLogEvery)
+	goos := runtime.GOOS
+	if opt.GOOS != "" {
+		goos = opt.GOOS
+	}
 	version := buildinfo.Version
 	if opt.Version != "" {
 		version = opt.Version
+	}
+	// exitForRestart ends the process with code 1: the Windows service's recovery actions start
+	// it again (docs/windows-mssql.md 3.3)
+	exitForRestart := func() { os.Exit(1) }
+	if goos == "windows" {
+		winupdate.Guard(ctx, cfg.StateDir, version, time.Now, exitForRestart, log)
 	}
 	if !client.Enrolled(cfg.StateDir) {
 		if err := enroll(ctx, cfg, out, log); err != nil {
@@ -93,7 +115,25 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	defer runner.Close()
 	runner.Register("noop", jobrunner.Noop{})
 	pkg, sys := opt.Packages, opt.System
-	if runtime.GOOS == "linux" {
+	var msEngine *mssqleng.Engine // set in the SQL Server block below
+	if goos == "windows" && pkg == nil && cfg.RepoBaseURL != "" {
+		// the rpmbuilder windows/<ID>/ repositories (docs/windows-mssql.md 4.1)
+		pkg = winpkg.New(winpkg.Provider{RepoBaseURL: cfg.RepoBaseURL, WorkDir: filepath.Join(cfg.StateDir, "pkg"), Running: version,
+			MSSQL: func(context.Context) string {
+				if msEngine == nil {
+					return ""
+				}
+				f, err := msEngine.Pick()
+				if err != nil {
+					return ""
+				}
+				return f.Version
+			}})
+		if sys == nil {
+			sys = winpkg.Services{}
+		}
+	}
+	if runtime.GOOS == "linux" { // dnf and systemd are real only on Linux, whatever Options.GOOS says
 		if pkg == nil {
 			pkg = pkgmgr.NewDnf(cfg.RepoBaseURL, filepath.Join(cfg.StateDir, "tmp"))
 		}
@@ -110,6 +150,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		dd.Path, dd.Owner = opt.DatadogConfig, ""
 	}
 	monitors := map[string]pkgjobs.Monitor{"datadog-agent": dd}
+	if goos == "windows" {
+		runner.Register("agent_update", winupdate.Update{RepoBaseURL: cfg.RepoBaseURL, StateDir: cfg.StateDir, Running: version,
+			Exit: exitForRestart})
+	}
 	if pkg != nil {
 		runner.Register("pkg_versions", pkgjobs.PkgVersions{Pkg: pkg, Compat: c})
 		if cmd, ok := pkg.(pkgjobs.InstallCommander); ok && sys != nil {
@@ -124,6 +168,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	var engines []func(context.Context) *api.Instance
 	var ship *mysqleng.Shipper
 	var oplogShip *mongoeng.Shipper
+	var msShip *mssqleng.LogShipper // SQL Server log backups (docs/windows-mssql.md 5.2)
 	var scheds []*backupScheduler
 	var diagRuns []func(context.Context) // diag policy fetches and trigger watchers
 	var logs *logship.Manager            // log analysis (docs/log-collection.md 4)
@@ -189,6 +234,24 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	runner.Register("conf_restore", confRestoreJob{w: watch, sys: units})
 	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
+	// the jobs that hold an instance, by engine: Linux engines and SQL Server fill them
+	backup, restore := engine.ByEngine{}, engine.ByEngine{}
+	newScheduler := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) *backupScheduler {
+		// a server stopped on purpose has no backups until it is started again
+		running := func() bool { return managed() && !stopped.Has(eng) }
+		sc := &backupScheduler{engine: eng, env: cfg.Env, fetch: c.BackupPolicy,
+			managed: running, file: policyFile(cfg.StateDir, eng), log: log,
+			run: func(ctx context.Context, p api.BackupPolicy, level string) error {
+				bp := scheduledParams(p, level)
+				if bp.LocationOf() != api.LocationLocal && bp.Resolved == nil && !cfg.Backup.Enabled() {
+					return errors.New("no backup bucket in agent.yaml")
+				}
+				_, err := do(ctx, bp, "", func(string, float64) {})
+				return err
+			}}
+		scheds = append(scheds, sc)
+		return sc
+	}
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
 		if opt.MySQLPaths != nil {
@@ -198,23 +261,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		if err := os.MkdirAll(tmp, 0o700); err != nil {
 			return err
 		}
-		install, update, backup, restore := engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}, engine.ByEngine{}
-		schedule := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) *backupScheduler {
-			// a server stopped on purpose has no backups until it is started again
-			running := func() bool { return managed() && !stopped.Has(eng) }
-			sc := &backupScheduler{engine: eng, env: cfg.Env, fetch: c.BackupPolicy,
-				managed: running, file: policyFile(cfg.StateDir, eng), log: log,
-				run: func(ctx context.Context, p api.BackupPolicy, level string) error {
-					bp := scheduledParams(p, level)
-					if bp.LocationOf() != api.LocationLocal && bp.Resolved == nil && !cfg.Backup.Enabled() {
-						return errors.New("no backup bucket in agent.yaml")
-					}
-					_, err := do(ctx, bp, "", func(string, float64) {})
-					return err
-				}}
-			scheds = append(scheds, sc)
-			return sc
-		}
+		install, update := engine.ByEngine{}, engine.ByEngine{}
+		schedule := newScheduler
 
 		my := &mysqleng.Engine{Pkg: pkg, Sys: sys, Escrow: c, Compat: c, Paths: paths, TmpDir: tmp, Lock: &sync.Mutex{}}
 		install[api.EngineMySQL] = mysqleng.Install{Engine: my}
@@ -355,6 +403,93 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		// the jobs that hold the instance and may change its configuration file
 		runner.Register("install", install)
 		runner.Register("update", update)
+	}
+
+	// SQL Server (docs/windows-mssql.md 5): Windows hosts, or a test server set in agent.yaml
+	key, err := jobkey.Load(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	if goos == "windows" || cfg.MSSQL.Server != "" {
+		secrets := config.SecretsDir
+		if opt.SecretsDir != "" {
+			secrets = opt.SecretsDir
+		}
+		find := opt.MSSQLFind
+		if find == nil {
+			find = mssqleng.FindInstances
+		}
+		ms := &mssqleng.Engine{Instance: cfg.MSSQL.Instance, Server: cfg.MSSQL.Server, Secrets: filepath.Join(secrets, "mssql.cnf"),
+			Escrow: c, Lock: &sync.Mutex{}, Find: find, BackupDir: cfg.MSSQL.BackupDir, LocalDir: cfg.MSSQL.BackupDirLocal}
+		msEngine = ms
+		runner.Register("mssql_adopt", mssqleng.Adopt{Engine: ms, Key: key})
+		if pkg != nil && sys != nil { // the Windows packages (docs/windows-mssql.md 4)
+			msLocks := map[string]*sync.Mutex{api.EngineMSSQL: ms.Lock}
+			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe,
+				DB: map[string]pkgjobs.DBExporter{api.EngineMSSQL: mssqleng.Exporter{Engine: ms, Sys: sys}}, Monitors: monitors})
+			runner.Register("service", pkgjobs.Service{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: msLocks, Probe: opt.Probe,
+				Monitors: monitors})
+			runner.Register("exporter_remove", pkgjobs.Remove{Exporter: true, Pkg: pkg, Sys: sys, Stopped: stopped, Locks: msLocks})
+			runner.Register("tool_remove", pkgjobs.Remove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: msLocks})
+			tools := pkgjobs.ToolUpdate{Pkg: pkg, Compat: c, Exec: opt.ToolExec, Locks: msLocks,
+				VersionCmd: map[string][]string{"mssqltop": {filepath.Join(os.Getenv("ProgramFiles"), "mssqltop", "mssqltop.exe"), "--version"}}}
+			runner.Register("tool_update", tools)
+			tools.Install = true
+			runner.Register("tool_install", tools)
+		}
+		engines = append(engines, ms.Detect)
+		msShip = &mssqleng.LogShipper{Engine: ms, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
+			StateFile: filepath.Join(cfg.StateDir, "mssql-log-shipped.json"), Log: log}
+		msBackup := mssqleng.Backup{Engine: ms, Bucket: bucket.open, Stores: stores, Env: cfg.Env, Host: cfg.Hostname,
+			Record: record, RecordCopy: recordCopies, ConfSet: confSetRef(watch, api.EngineMSSQL), Log: log}
+		backup[api.EngineMSSQL] = msBackup
+		if watch != nil { // the settings as a virtual file in the file backup (docs/windows-mssql.md 5.4)
+			watch.Files = append(watch.Files, configwatch.File{Engine: api.EngineMSSQL, Path: mssqleng.ConfigFile,
+				Managed: ms.Managed, Read: ms.ConfigText})
+		}
+		msShip.Enabled = newScheduler(api.EngineMSSQL, ms.Managed, msBackup.Do).pitr
+		restore[api.EngineMSSQL] = mssqleng.Restore{Engine: ms, Bucket: bucket.open, Stores: stores, Source: source.open,
+			Env: cfg.Env, Host: cfg.Hostname, Ship: msShip}
+
+		// log collection (docs/windows-mssql.md 7): ERRORLOG and SQLAGENT.OUT as files, the XE
+		// slow session and a running audit through SQL Server, and the Windows event log
+		if logs == nil {
+			msFiles := func(src string) (string, error) {
+				if api.LogSourceEngine(src) != api.EngineMSSQL || !ms.Managed() {
+					return "", logship.ErrNoEngine
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				el, al, err := ms.ErrorLogs(ctx)
+				if errors.Is(err, mssqleng.ErrRemote) {
+					return "", logship.ErrNoEngine
+				}
+				switch {
+				case err != nil:
+					return "", err
+				case src == api.LogSrcMSSQLError:
+					return el, nil
+				case src == api.LogSrcMSSQLAgent && al != "":
+					return al, nil
+				}
+				return "", logship.ErrNoEngine
+			}
+			msDB := func(ctx context.Context) (*sql.DB, error) {
+				if !ms.Managed() {
+					return nil, logship.ErrNoEngine
+				}
+				return ms.LogDB(ctx)
+			}
+			if logs, err = logship.New(logship.Options{Env: cfg.Env, Host: cfg.Hostname, StateDir: cfg.StateDir, Client: c,
+				Files: msFiles, MSSQL: msDB, EventLog: goos == "windows", Log: log, Register: m.Register,
+				Backup: cfg.Backup}); err != nil {
+				log.Error("log collection off: cannot open its state", "err", err)
+				logs = nil
+			}
+			runner.Register(api.JobLogSourceCheck, logship.CheckJob{M: logs})
+		}
+	}
+	if len(backup) > 0 {
 		runner.Register("backup", backup)
 		runner.Register("restore", restore)
 		runner.Register("restore_test", restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
@@ -368,6 +503,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	if oplogShip != nil {
 		m.PITRLag(api.EngineMongoDB, oplogShip.Lag)
 	}
+	if msShip != nil {
+		m.PITRLag(api.EngineMSSQL, msShip.Lag)
+		m.LogChainBroken(msShip.Broken)
+	}
 	metricsPort := 0
 	var metricsLn net.Listener
 	if cfg.MetricsListen != "" {
@@ -377,11 +516,16 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 	}
 	oldDirs := &bstore.OldDirs{}
-	col := inventory.Collector{Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has, OldDirs: oldDirs.Find}
+	findOld := oldDirs.Find
+	if msEngine != nil { // and the databases in-place restores renamed aside
+		findOld = func(ins []api.Instance) []api.OldDir { return append(oldDirs.Find(ins), mssqleng.OldDatabases(ins)...) }
+	}
+	col := inventory.Collector{GOOS: goos, Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has, OldDirs: findOld,
+		JobKey: key.Recipient()}
 	if watch != nil {
 		col.ConfFiles = watch.Candidates
 	}
-	runner.Register("restore_cleanup", bstore.Cleanup{Dirs: oldDirs, Instances: func(ctx context.Context) []api.Instance {
+	var cleanup jobrunner.Handler = bstore.Cleanup{Dirs: oldDirs, Instances: func(ctx context.Context) []api.Instance {
 		var out []api.Instance
 		for _, detect := range engines {
 			if in := detect(ctx); in != nil {
@@ -389,7 +533,11 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			}
 		}
 		return out
-	}})
+	}}
+	if msEngine != nil {
+		cleanup = mssqleng.Cleanup{Engine: msEngine, Next: cleanup}
+	}
+	runner.Register("restore_cleanup", cleanup)
 	if pkg != nil {
 		col.Latest = &inventory.Latest{Pkg: pkg}
 	}
@@ -430,6 +578,10 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		wg.Add(1)
 		go func() { defer wg.Done(); oplogShip.Run(ctx, 30*time.Second) }()
 	}
+	if msShip != nil { // a log backup every 5 minutes: the RPO (docs/windows-mssql.md 5.2)
+		wg.Add(1)
+		go func() { defer wg.Done(); msShip.Run(ctx, cfg.MSSQL.LogEveryOr(5*time.Minute)) }()
+	}
 	for _, sc := range scheds {
 		wg.Add(1)
 		go func() { defer wg.Done(); sc.loop(ctx) }()
@@ -443,7 +595,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		go func() { defer wg.Done(); logs.Run(ctx) }()
 	}
 	go func() { defer wg.Done(); inventoryLoop(ctx, c, col, cfg.InventoryInterval, invNow, log) }()
-	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, cfg.HeartbeatInterval, out, log) }()
+	go func() { defer wg.Done(); heartbeatLoop(ctx, c, runner, version, goos, cfg.HeartbeatInterval, out, log) }()
 	go func() { defer wg.Done(); renewLoop(ctx, c, cfg.CertRenewCheck, out, log) }()
 	// after the heartbeat starts: a resumed agent_update may wait for dnf to finish
 	runner.Recover(ctx)
@@ -477,10 +629,10 @@ func enroll(ctx context.Context, cfg config.Config, out *outage, log *slog.Logge
 	}
 }
 
-func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, version string, every time.Duration, out *outage, log *slog.Logger) {
+func heartbeatLoop(ctx context.Context, c *client.Client, r *jobrunner.Runner, version, goos string, every time.Duration, out *outage, log *slog.Logger) {
 	send := func() {
 		resp, err := c.Heartbeat(ctx, api.HeartbeatRequest{
-			AgentVersion: version, OS: runtime.GOOS, Arch: runtime.GOARCH, RunningJobs: r.Running(),
+			AgentVersion: version, OS: goos, Arch: runtime.GOARCH, RunningJobs: r.Running(),
 		})
 		switch {
 		case err == nil:

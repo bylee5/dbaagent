@@ -22,6 +22,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/configfile"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/s3store/s3test"
 )
 
@@ -81,6 +82,11 @@ func TestScreenshots(t *testing.T) {
 		{"backup-new", "/backups/new?host=db-prod-01", "수동 DB백업"},
 		{"restore-test", "/restore?test=1&source=db-prod-01&backup=20261210T180000Z-a1", "DB복구 · DB복구 시험"},
 		{"restore", "/restore?backup=20261210T180000Z-a1", "DB복구 · DB백업 골라 둠"},
+		{"server-windows", "/servers/win-db-01", "서버 상세 · Windows·MSSQL"},
+		{"server-edit-windows", "/servers/win-db-01/edit", "서버 수정 · Windows"},
+		{"backup-new-mssql", "/backups/new?host=win-db-01", "수동 DB백업 · MSSQL"},
+		{"restore-mssql", "/restore?backup=20261210T160000Z-w7", "DB복구 · MSSQL"},
+		{"policy-edit-mssql", "/policies?edit=prod/win-db-01/mssql", "백업정책 · MSSQL 정책 수정"},
 		{"storage", "/storage", "스토리지"},
 		{"storage-new", "/storage?new=1", "스토리지 · S3 저장소 추가"},
 		{"diag", "/diag?host=db-prod-01", "서버진단 · 수집 목록"},
@@ -432,6 +438,42 @@ func seedScreens(t *testing.T, e *env) {
 		}
 	}
 
+	// a Windows server with SQL Server (docs/windows-mssql.md): a native backup of three
+	// databases, shop's log chain in the bucket, crm's chain not started yet
+	must(st.UpsertAgent(ctx, api.Agent{ID: "agent-07", Hostname: "win-db-01", Env: api.EnvProd, OS: "windows", Arch: "amd64",
+		AgentVersion: "0.1.1", CertSerial: "7", CertNotAfter: now.Add(80 * 24 * time.Hour), EnrolledAt: now.Add(-10 * 24 * time.Hour)}))
+	_, err := st.TouchAgent(ctx, "agent-07", api.HeartbeatRequest{AgentVersion: "0.1.1", OS: "windows", Arch: "amd64", Address: "10.0.2.21"}, now.Add(-6*time.Second))
+	must(err)
+	msDBs := []api.InstanceDB{{Name: "shop", Recovery: "FULL", State: "ONLINE", SizeMB: 182 << 10},
+		{Name: "crm", Recovery: "FULL", State: "ONLINE", SizeMB: 24 << 10}, {Name: "stats", Recovery: "SIMPLE", State: "ONLINE", SizeMB: 3 << 10}}
+	must(st.SetInventory(ctx, "agent-07", api.Inventory{OSRelease: "Windows Server 2022 Standard 21H2 (20348.2966)",
+		Instances: []api.Instance{{Engine: "mssql", Name: "MSSQLSERVER", Edition: "Standard Edition (64-bit)", Version: "16.0.4175.1",
+			Port: 1433, Active: true, Managed: true, Databases: msDBs}},
+		Packages: []api.InstalledPackage{{Name: "windows-exporter", EVR: "0.30.4", Arch: "x86_64", Latest: "0.31.1"},
+			{Name: "sql-exporter", EVR: "0.17.1", Arch: "x86_64", Latest: "0.17.1"}},
+		Exporters: []api.ExporterStatus{{Name: "windows_exporter", Port: 9182, Active: true, Enabled: true},
+			{Name: "sql_exporter", Port: 9399, Active: true, Enabled: true}}}, now.Add(-time.Hour)))
+	{
+		start := now.Add(-3 * time.Hour).Truncate(time.Second)
+		end := start.Add(52 * time.Minute)
+		var mdb []api.ManifestDB
+		for i, d := range msDBs {
+			base := int64(100000000 * (i + 1))
+			mdb = append(mdb, api.ManifestDB{Name: d.Name, Recovery: d.Recovery, Size: d.SizeMB << 20,
+				FirstLSN: fmt.Sprint(base), LastLSN: fmt.Sprint(base + 500), CheckpointLSN: fmt.Sprint(base), DatabaseBackupLSN: "0"})
+		}
+		must(st.PutBackup(ctx, api.Backup{ID: "20261210T160000Z-w7", AgentID: "agent-07", Status: api.BackupOK, RecordedAt: end,
+			Manifest: api.Manifest{BackupID: "20261210T160000Z-w7", Env: api.EnvProd, Hostname: "win-db-01", Engine: "mssql",
+				EngineVersion: "16.0.4175.1", Tool: "sqlserver", Method: api.MethodNative, StartedAt: start, FinishedAt: end, Consistent: true,
+				DataBytes: 209 << 30, StoredBytes: 61 << 30, Objects: 24, Bucket: "dba-backups", Databases: mdb}}))
+		prefix := mssqllog.Prefix("prod", "win-db-01", "shop")
+		for i := 0; end.Add(time.Duration(i+1) * 15 * time.Minute).Before(now); i++ {
+			first, last := int64(100000000+i*1000), int64(100000000+(i+1)*1000)
+			at := end.Add(time.Duration(i+1) * 15 * time.Minute)
+			s3.Put("dba-backups", mssqllog.Key(prefix, at, fmt.Sprint(first), fmt.Sprint(last)), []byte("x"), at)
+		}
+	}
+
 	job := func(id, agent, host string, env api.Env, typ, by string, ago time.Duration, params string, events []api.JobEvent, final api.JobState, msg string) {
 		created := now.Add(-ago)
 		j := api.Job{ID: id, Type: typ, AgentID: agent, Hostname: host, Env: env, State: api.JobPending, CreatedBy: by, CreatedAt: created}
@@ -485,7 +527,7 @@ func seedScreens(t *testing.T, e *env) {
 			{Level: api.FindingOK, Code: "upgrade_checker", Message: "upgrade checker for 9.7.4.1: 0 errors, 19 warnings, 0 notices"},
 			{Level: api.FindingBlock, Code: "config", Message: "mysqld 9.7.4.1 does not accept /etc/mysql/my.cnf: [ERROR] [MY-000067] [Server] unknown variable 'mysql_native_password=ON'.; [ERROR] [MY-010119] [Server] Aborting"},
 		}})
-	_, err := st.UpdateJob(ctx, "j-upcheck", store.JobUpdate{From: api.JobRunning, To: api.JobPostcheck, Time: at(3*time.Hour - 40*time.Second)})
+	_, err = st.UpdateJob(ctx, "j-upcheck", store.JobUpdate{From: api.JobRunning, To: api.JobPostcheck, Time: at(3*time.Hour - 40*time.Second)})
 	must(err)
 	_, err = st.UpdateJob(ctx, "j-upcheck", store.JobUpdate{From: api.JobPostcheck, To: api.JobSucceeded, Result: upRes, Time: at(3*time.Hour - 40*time.Second)})
 	must(err)

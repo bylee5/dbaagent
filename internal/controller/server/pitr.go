@@ -13,6 +13,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/oplog"
 	"github.com/bylee5/dbaagent/internal/s3store"
 )
@@ -93,6 +94,19 @@ func (s *Server) handlePITR(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// mssqlCoverage is the PITR reach of one SQL Server backup for the databases a restore takes
+// (all when include is empty); no cache, as a restore plan reads it once.
+func (s *Server) mssqlCoverage(ctx context.Context, bucket *s3store.Store, b api.Backup, include []string) api.PITRInfo {
+	m := b.Manifest
+	info := api.PITRInfo{Hostname: m.Hostname, Env: m.Env, Engine: m.Engine, Fulls: []time.Time{}, Ranges: []api.PITRRange{}}
+	objs, err := bucket.List(ctx, mssqllog.HostPrefix(string(m.Env), m.Hostname))
+	if err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	return mssqlRanges(info, objs, []api.Backup{b}, m.StartedAt.Add(-time.Hour), include...)
+}
+
 func (s *Server) pitrFor(ctx context.Context, bucket *s3store.Store, env api.Env, host, engine string, bs []api.Backup, since, now time.Time, days int) api.PITRInfo {
 	ck := fmt.Sprintf("%s/%s/%s/%d", env, host, engine, days)
 	s.pitr.mu.Lock()
@@ -109,6 +123,8 @@ func (s *Server) pitrFor(ctx context.Context, bucket *s3store.Store, env api.Env
 		prefix = fmt.Sprintf("backups/%s/%s/mysql/binlog/", env, host)
 	case api.EngineMongoDB:
 		prefix = oplog.HostPrefix(string(env), host)
+	case api.EngineMSSQL:
+		prefix = mssqllog.HostPrefix(string(env), host)
 	default:
 		info.Error = "unknown engine " + engine
 		return info
@@ -118,9 +134,17 @@ func (s *Server) pitrFor(ctx context.Context, bucket *s3store.Store, env api.Env
 		info.Error = err.Error()
 		return info
 	}
-	if engine == api.EngineMySQL {
+	switch engine {
+	case api.EngineMySQL:
 		info = binlogRanges(info, objs, bs, since)
-	} else {
+	case api.EngineMSSQL:
+		all := mssqlRanges(info, objs, bs, since)
+		for _, db := range mssqlFullDBs(bs) {
+			one := mssqlRanges(api.PITRInfo{Ranges: []api.PITRRange{}}, objs, bs, since, db)
+			all.Databases = append(all.Databases, api.PITRDB{Name: db, Ranges: one.Ranges})
+		}
+		info = all
+	default:
 		info = oplogRanges(info, objs, bs, since)
 	}
 	s.pitr.mu.Lock()
@@ -253,6 +277,82 @@ func oplogRanges(info api.PITRInfo, objs []s3store.Object, bs []api.Backup, sinc
 		}
 		if end := cur.Time(); end.After(m.StartedAt) {
 			ranges = append(ranges, api.PITRRange{From: m.StartedAt, To: end})
+		}
+	}
+	info.Ranges = mergeRanges(ranges, since)
+	sortTimes(info.Fulls)
+	return info
+}
+
+// mssqlRanges: a full backup reaches as far as every FULL recovery database's log chain from it
+// continues (docs/windows-mssql.md 5.2); a backup without FULL databases restores its own point.
+// only, when not empty, limits that to the databases a restore takes.
+// mssqlFullDBs are the FULL-recovery databases of the backups, sorted.
+func mssqlFullDBs(bs []api.Backup) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, b := range bs {
+		if b.Status != api.BackupOK {
+			continue
+		}
+		for _, d := range b.Manifest.Databases {
+			if d.Recovery == "FULL" && d.Name != "model" && !seen[d.Name] {
+				seen[d.Name] = true
+				out = append(out, d.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func mssqlRanges(info api.PITRInfo, objs []s3store.Object, bs []api.Backup, since time.Time, only ...string) api.PITRInfo {
+	want := map[string]bool{}
+	for _, n := range only {
+		want[n] = true
+	}
+	byDB := map[string][]mssqllog.Backup{}
+	for _, o := range objs {
+		l, ok := mssqllog.Parse(o.Key)
+		if !ok {
+			continue
+		}
+		byDB[l.DB] = append(byDB[l.DB], l)
+		if info.LastUpload == nil || o.LastModified.After(*info.LastUpload) {
+			t := o.LastModified
+			info.LastUpload = &t
+		}
+	}
+	for db := range byDB {
+		mssqllog.Sort(byDB[db])
+	}
+	var ranges []api.PITRRange
+	for _, b := range bs {
+		m := b.Manifest
+		if b.Status != api.BackupOK || len(m.Databases) == 0 {
+			continue
+		}
+		if !m.StartedAt.Before(since) {
+			info.Fulls = append(info.Fulls, m.StartedAt)
+		}
+		var end time.Time
+		full := 0
+		for _, d := range m.Databases {
+			if d.Recovery != "FULL" || d.Name == "model" || (len(want) > 0 && !want[d.Name]) {
+				continue
+			}
+			full++
+			c := mssqllog.Chain(byDB[d.Name], d.LastLSN, m.FinishedAt)
+			if len(c) == 0 {
+				end = time.Time{}
+				break
+			}
+			if e := c[len(c)-1].End; full == 1 || e.Before(end) {
+				end = e
+			}
+		}
+		if full > 0 && end.After(m.FinishedAt) {
+			ranges = append(ranges, api.PITRRange{From: m.FinishedAt, To: end})
 		}
 	}
 	info.Ranges = mergeRanges(ranges, since)

@@ -40,7 +40,7 @@ func jobKo(s api.JobState) string {
 // backupKo is a backup status as the web UI shows it.
 func backupKo(s string) string {
 	if k, ok := map[string]string{"ok": "성공", "failed": "실패", "running": "진행 중", "deleted": "삭제됨",
-		"auto": "자동", "manual": "수동", "logical": "논리", "physical": "물리", "full": "전체", "incremental": "증분",
+		"auto": "자동", "manual": "수동", "logical": "논리", "physical": "물리", "native": "네이티브", "full": "전체", "incremental": "증분",
 		"s3": "S3", "local": "로컬", "both": "로컬+S3", "none": "사본 없음"}[s]; ok {
 		return k
 	}

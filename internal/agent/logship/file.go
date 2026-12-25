@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf16"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -83,7 +85,7 @@ func (f *fileSource) run(ctx context.Context) {
 			continue
 		}
 		f.setFile(path)
-		fh, err := os.Open(path)
+		fh, err := openLog(path)
 		if err != nil {
 			msg := ""
 			if !errors.Is(err, os.ErrNotExist) {
@@ -104,7 +106,7 @@ func (f *fileSource) run(ctx context.Context) {
 			sleep(ctx, f.retry)
 			continue
 		}
-		dev, ino := fileID(fi)
+		dev, ino := fileID(path, fi)
 		var off int64
 		skip := false
 		switch {
@@ -148,13 +150,13 @@ func (f *fileSource) drainOld(ctx context.Context, path string, p pos) {
 			if err != nil || !fi.Mode().IsRegular() {
 				continue
 			}
-			if d, i := fileID(fi); d != p.Dev || i != p.Ino {
+			if d, i := fileID(filepath.Join(dir, e.Name()), fi); d != p.Dev || i != p.Ino {
 				continue
 			}
 			if fi.Size() <= p.Off {
 				return // read to the end before the rotation
 			}
-			fh, err := os.Open(filepath.Join(dir, e.Name()))
+			fh, err := openLog(filepath.Join(dir, e.Name()))
 			if err != nil {
 				break
 			}
@@ -174,13 +176,33 @@ func (f *fileSource) drainOld(ctx context.Context, path string, p pos) {
 // the first partial line when starting at the end of a file being written. drain reads a rotated
 // file to its end and returns.
 func (f *fileSource) tail(ctx context.Context, fh *os.File, path string, dev, ino uint64, off int64, skip, drain bool) error {
+	// UTF-16LE with a BOM (SQL Server's ERRORLOG, docs/windows-mssql.md 7.1): lines end in
+	// "\n\x00" at even offsets and are turned into UTF-8; offsets stay those of the file
+	bom := make([]byte, 2)
+	u16 := false
+	if n, _ := fh.ReadAt(bom, 0); n == 2 && bom[0] == 0xFF && bom[1] == 0xFE {
+		u16 = true
+		if off < 2 {
+			off = 2
+		}
+		if off%2 == 1 {
+			off++ // never inside a code unit
+		}
+	}
 	if _, err := fh.Seek(off, io.SeekStart); err != nil {
 		return err
 	}
 	if skip && off > 0 {
-		b := make([]byte, 1)
-		if _, err := fh.ReadAt(b, off-1); err == nil && b[0] == '\n' {
-			skip = false // the end is a line boundary
+		if u16 {
+			b := make([]byte, 2)
+			if _, err := fh.ReadAt(b, off-2); err == nil && b[0] == '\n' && b[1] == 0 {
+				skip = false
+			}
+		} else {
+			b := make([]byte, 1)
+			if _, err := fh.ReadAt(b, off-1); err == nil && b[0] == '\n' {
+				skip = false // the end is a line boundary
+			}
 		}
 	} else {
 		skip = false
@@ -225,7 +247,11 @@ func (f *fileSource) tail(ctx context.Context, fh *os.File, path string, dev, in
 			skip = false
 			return nil
 		}
-		if fr, ok := f.framer.Push(string(bytes.TrimSuffix(line, []byte{'\r'})), at); ok {
+		text := string(line)
+		if u16 {
+			text = decodeUTF16LE(line)
+		}
+		if fr, ok := f.framer.Push(strings.TrimSuffix(text, "\r"), at); ok {
 			return emit(fr)
 		}
 		return nil
@@ -237,23 +263,27 @@ func (f *fileSource) tail(ctx context.Context, fh *os.File, path string, dev, in
 			carry = append(carry, buf[:n]...)
 			start := 0
 			for {
-				i := bytes.IndexByte(carry[start:], '\n')
+				i, w := lineEnd(carry[start:], u16)
 				if i < 0 {
 					break
 				}
 				if err := push(carry[start:start+i], next); err != nil {
 					return err
 				}
-				next += int64(i + 1)
-				start += i + 1
+				next += int64(i + w)
+				start += i + w
 			}
 			carry = append(carry[:0], carry[start:]...)
 			if len(carry) > logparse.MaxRecord { // a line without end: take what there is
-				if err := push(carry, next); err != nil {
+				n := len(carry)
+				if u16 {
+					n &^= 1 // whole code units
+				}
+				if err := push(carry[:n], next); err != nil {
 					return err
 				}
-				next += int64(len(carry))
-				carry = carry[:0]
+				next += int64(n)
+				carry = append(carry[:0], carry[n:]...)
 			}
 			continue
 		}
@@ -323,6 +353,29 @@ func (f *fileSource) tail(ctx context.Context, fh *os.File, path string, dev, in
 	}
 }
 
+// lineEnd finds the end of the first line of b: its index and the newline's width. In UTF-16LE
+// the newline is "\n\x00" at an even index.
+func lineEnd(b []byte, u16 bool) (int, int) {
+	if !u16 {
+		return bytes.IndexByte(b, '\n'), 1
+	}
+	for i := 0; i+1 < len(b); i += 2 {
+		if b[i] == '\n' && b[i+1] == 0 {
+			return i, 2
+		}
+	}
+	return -1, 2
+}
+
+// decodeUTF16LE turns UTF-16LE bytes into UTF-8 (a trailing odd byte is dropped).
+func decodeUTF16LE(b []byte) string {
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	return string(utf16.Decode(u))
+}
+
 // What path names now, against the file being read.
 const (
 	fileSame      = iota
@@ -339,7 +392,7 @@ func rotation(path string, dev, ino uint64, read int64) int {
 		}
 		return fileSame
 	}
-	if d, i := fileID(fi); d != dev || i != ino {
+	if d, i := fileID(path, fi); d != dev || i != ino {
 		return fileReplaced
 	}
 	if fi.Size() < read {

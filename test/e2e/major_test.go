@@ -52,7 +52,7 @@ func TestMajorUpgrade(t *testing.T) {
 		ctx, cancel := context.WithCancel(e.ctx)
 		done := make(chan error, 1)
 		go func() {
-			done <- agent.RunWith(ctx, cfg, logger(), agent.Options{Packages: fake, System: &fakeSystemd{pkg: fake},
+			done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux", Packages: fake, System: &fakeSystemd{pkg: fake},
 				Probe:    func(context.Context, int) error { return nil },
 				ToolExec: func(context.Context, string, ...string) ([]byte, error) { return []byte("2.14.3\n"), nil }})
 		}()

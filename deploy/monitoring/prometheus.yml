@@ -64,3 +64,21 @@ scrape_configs:
           ca_file: /etc/prometheus/dba-ca.crt
         authorization:
           credentials_file: /etc/prometheus/dba-sd.token
+
+  - job_name: windows
+    http_sd_configs:
+      - url: https://dba-controller.internal.example:9443/sd/v1/targets?type=windows_exporter
+        refresh_interval: 60s
+        tls_config:
+          ca_file: /etc/prometheus/dba-ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/dba-sd.token
+
+  - job_name: mssql
+    http_sd_configs:
+      - url: https://dba-controller.internal.example:9443/sd/v1/targets?type=sql_exporter
+        refresh_interval: 60s
+        tls_config:
+          ca_file: /etc/prometheus/dba-ca.crt
+        authorization:
+          credentials_file: /etc/prometheus/dba-sd.token

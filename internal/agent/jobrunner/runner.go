@@ -46,15 +46,26 @@ type checkpointer struct {
 	job api.Job
 }
 
+type saveKey struct{}
+
+// WithCheckpoint returns a context in which Checkpoint hands the state to save: for a
+// handler's tests, which run it outside a Runner.
+func WithCheckpoint(ctx context.Context, save func(json.RawMessage) error) context.Context {
+	return context.WithValue(ctx, saveKey{}, save)
+}
+
 // Checkpoint saves v as the resumable state of the job running in ctx.
 func Checkpoint(ctx context.Context, v any) error {
-	cp, ok := ctx.Value(checkpointKey{}).(checkpointer)
-	if !ok {
-		return errors.New("checkpoint outside a job")
-	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	if save, ok := ctx.Value(saveKey{}).(func(json.RawMessage) error); ok {
+		return save(b)
+	}
+	cp, ok := ctx.Value(checkpointKey{}).(checkpointer)
+	if !ok {
+		return errors.New("checkpoint outside a job")
 	}
 	return cp.r.saveErr(record{ID: cp.job.ID, Type: cp.job.Type, Phase: api.JobRunning, StartedAt: time.Now(), Job: &cp.job, State: b})
 }

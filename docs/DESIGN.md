@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.69 (2026-12-24)
+- 상태: 초안 v0.5.70 (2026-12-24)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 수집·저장, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.70 | **Windows·MSSQL 구현**([windows-mssql.md](windows-mssql.md) v1.1, 15장).<br>- Windows dba-agent: 서비스·경로·ACL, `install-dba-agent.ps1`, `dist.sh`의 `windows/dba-agent1/` zip, `agent_update`(exe 바꿔치기와 되돌리기).<br>- MSSQL: `mssql_adopt`, 네이티브 DB백업(전체·5분 로그·수동), 로그 사슬 검사, DB복구(new-host·in-place·rename·시점), restore_test, 옛 DB 정리, `dba_exporter` 로그인과 sql_exporter 설정.<br>- WindowsProvider(6.2): windows_exporter·sql_exporter·mssqltop, `LATEST`(버전만)·`SHA256SUMS`.<br>- 로그 수집 L6: ERRORLOG·SQLAGENT.OUT(UTF-16LE), XE `dba_agent_slow`, audit(있을 때만), 이벤트 로그.<br>- 웹: 엔진 `mssql`의 네이티브 DB백업, rename 복구, DB별 PITR 막대, 파일백업 가상 파일 `mssql-config.txt`. API `PITRInfo.databases`.<br>- 알림 `DBAMSSQLServiceDown`·`DBAWindowsDiskUsageHigh`·`DBAMSSQLLogChainBroken`, `DBAPITRLagHigh`에 mssql 문구. Grafana `dba-fleet`에 Windows 행 |
 | v0.5.69 | **C1~C3(로그수집)과 D6(서버진단) 구현**([log-collection.md](log-collection.md) 14장, [diag.md](diag.md) 14장).<br>- C1: 모든 로그 표에 원문·`fingerprint`·`digest`·`norm_ver`(`deploy/clickhouse/0002_normalize.sql`, `schema_version` 2). **digest는 MD5(fingerprint)의 16진 32자 전부, `String`**(Percona Toolkit 3.7 `make_checksum`의 실제 값. v0.5.68의 "마지막 64비트·UInt64"를 고침). 옛 xxhash 값은 `fp_xxhash` 열에 남고 다시 계산하지 않는다. 조회 기간 최대 7일, prod viewer에게 prod의 fingerprint·원문을 가림.<br>- C2: 웹 '로그수집' 4탭(수집 현황·수집 정책·로그 조회·저장소), API `GET /v1/logs/volume`·`/v1/logs/storage`, 조회의 `digest`·`q`·`before`. reader 계정에 `system.tables`·`system.parts` 읽기.<br>- C3: 로그인 실패 급증 알림·알림 요약 기본 꺼짐, dbactl의 집계 옵션 지움.<br>- D6: 진단 수집을 ClickHouse 다섯 표에 저장(`0003_diag.sql`, `schema_version` 3, relay 계정 `INSERT`·`ALTER DELETE`), 메타DB 마이그레이션 `0030_diag_clickhouse.sql`이 `diag_blobs`·`diag_captures`를 지움. 정책 `keep_days` 기본 30일, `diag.max_total_gib` 기본 100. ClickHouse가 없으면 받기 410. 보기 API·요약·그래프·mutex·lsof 요약 지움, 상세 화면은 파일·검색 탭만 |
 | v0.5.68 | **서버진단도 수집 관점으로**([diag.md](diag.md) v2.0, [log-collection.md](log-collection.md) v2.1).<br>- 트리거·수집·정책·안전장치는 dba-agent에 그대로. 저장은 메타DB에서 **ClickHouse**로: 원본 묶음 `diag_bundles`와 구조화 행 `diag_sessions`(processlist·currentOp·INNODB_TRX·lock 대기, 쿼리에 fingerprint·digest)·`diag_status`(status·serverStatus 1초 원래 값)·`diag_os`(OS 1초 원래 값)·`diag_captures`. 메타DB에는 `diag_policies`만 남고 `diag_blobs`·`diag_captures`는 지운다(옛 수집은 옮기지 않음). 보존은 `expire_at` TTL로 기본 30일, 전체 상한 기본 100GiB(v1.1은 14일·20GiB). ClickHouse가 없으면 서버진단은 꺼진다.<br>- 요약·그래프·증상 안내·수집 간 비교 화면과 `view` API를 지운다. 화면은 목록·정책·파일 원문·검색·내려받기·삭제. 해석은 로그 분석 시스템의 추후 과제(log-collection.md 16장).<br>- 용어를 Percona Toolkit에 맞춤(log-collection.md 6.4): **fingerprint**는 값을 `?`로 바꾼 추상화 문장(pt-fingerprint와 같은 규칙, 골든은 pt-fingerprint 출력), **digest**는 fingerprint의 MD5 마지막 64비트로 pt-query-digest의 query ID와 같은 값. 모든 표(slow·general·audit·DDL·메시지·진단 세션)에 `fingerprint String`·`digest UInt64`. C1에서 `slow_queries`의 `fp_text`→`fingerprint`, `fingerprint`(xxhash64)→`digest`로 이름을 바꾼다. 단계 D6, 구현 전 |
 | v0.5.67 | **로그 수집·저장으로 범위를 좁힘**([log-collection.md](log-collection.md) v2.0, 옛 `log-analysis.md`).<br>- dba-agent는 수집·저장·수집 감시·원문 조회와 분석 시스템과의 계약까지만 맡는다. 패턴 묶기·이상 탐지·원인 분석·AI 요약은 따로 만들 로그 분석 시스템으로 넘기고 추후 과제로 남긴다(LA43, 16장).<br>- 모든 행에 원문·정규화 문장·지문: `logs.msg_norm`·`msg_fp`, `query_events`·`change_events`의 `fingerprint`·`fp_text`, `norm_ver`. 메시지 정규화 규칙(날짜·숫자·UUID·GTID·주소·따옴표 값을 `?`로, 오류 코드는 남김), agent가 넣을 때 계산, 옛 행은 다시 계산하지 않음(LA44·LA45, 6.4). 읽기 전용 계정 `analyzer`(LA46).<br>- 웹 메뉴 '로그분석'을 '로그수집'으로. 탭: 수집 현황(기본)·수집 정책·로그 조회·저장소(LA48, 9장). 웹의 집계(p95·그래프·묶음)는 빼고, 로그인 실패 급증 알림과 알림 요약은 코드를 남기되 기본 꺼짐(LA47).<br>- 단계 C1(정규화·지문)→C2(웹 4탭)→C3(분석 기능 정리), 구현 전 |
@@ -254,6 +255,7 @@
 | MongoDB | `datadog` | Datadog agent | `/etc/datadog-agent/conf.d/mongo.d/conf.yaml` (dd-agent 0640) | 미구현: MySQL `datadog`과 같다 |
 | MongoDB | keyFile (`rs0` 내부 인증) | mongod | `/etc/mongodb/keyfile` (mongodb:mongodb 0400. 패키지 `%post`가 만든 값을 agent가 그대로 escrow) | ✅ `mongodb.keyfile` (멤버를 추가할 때 같은 파일 필요) |
 | MSSQL (2차) | `dba_agent` SQL 로그인 (**혼합 인증 모드** 필요) | agent, sqlcmd | `C:\ProgramData\dba-agent\secrets\mssql.cnf` (ACL: SYSTEM, Administrators) | ✅ |
+| MSSQL (2차) | `dba_exporter` SQL 로그인 (`VIEW SERVER STATE`, `VIEW ANY DEFINITION`, `CONNECT ANY DATABASE`) | sql_exporter | `C:\ProgramData\DBA\sql_exporter\sql_exporter.yml`의 `data_source_name` (ACL: SYSTEM, Administrators) | ✅ `mssql.dba_exporter` |
 | controller 메타DB | `dba_controller` | dba-controller | `/etc/dba-controller/secrets/mysql.cnf` (dba-controller 0600) | ✗ (자기 자신이라 escrow 불가). master key와 함께 별도 보관(3.5.5) |
 
 **`/etc/dba-agent/secrets/mysql.cnf` 형식** (MySQL 클라이언트 옵션 파일 그대로)
@@ -509,8 +511,8 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 - 검증: `sh test/linux/run.sh pkgmgr`가 AL2023 컨테이너에 서명된 테스트 저장소를 만들고 실제 dnf로 설치·업그레이드·다운그레이드·계열 충돌·서명 없는 패키지 거부를 확인한다.
 
 ### 6.2 Windows (WindowsProvider, 2차)
-- `windows/<저장소ID>/`의 `LATEST`와 `SHA256SUMS`를 읽어 SHA256을 확인하고, MSI는 Authenticode 서명자까지 검증한다(`install-mongodb-msi.ps1` 로직을 옮김).
-- 대상: MSSQL(설치 미디어, CU), windows_exporter, sql_exporter, `*top`(winzip, 서버 Python 필요), datadog-agent7.
+- `windows/<저장소ID>/`의 `LATEST`(버전만)와 `SHA256SUMS`를 읽어 SHA256을 확인한다(rpmbuilder `msi-lib.ps1` 규칙을 옮김, `internal/agent/winpkg`). windows_exporter MSI에는 서명이 없어 Authenticode는 보지 않는다.
+- 대상(v0.5.70): windows_exporter(MSI), sql_exporter(zip), mssqltop(MSI). MSSQL 엔진 설치·CU와 datadog-agent는 사람이 한다([windows-mssql.md](windows-mssql.md) 4·15장).
 
 ### 6.3 DB백업 도구 호환 (D15)
 - **MySQL**: rpmbuilder는 MySQL Shell을 메이저별로 나누지 않고 저장소 `mysqlsh`(패키지 `mysql-shell`) 하나에 **항상 최신 Shell**을 둔다. 최신 Shell은 8.0 이상 서버를 모두 지원한다. 규칙은 **Shell 버전 ≥ 서버 버전(x.y.z)**이다. 긴급 수정 릴리스(8.4.13.1)는 앞의 세 자리로 비교한다. 새 서버 버전이 Shell보다 먼저 저장소에 올라오면 그 버전의 install과 update를 막는다.
@@ -746,7 +748,8 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
   - PITR: DB백업의 `oplog_ts`를 포함하는 조각부터 목표 시각에 닿는 조각까지 **끊김 없이** 이어지는지 아무것도 바꾸기 전에 확인한다. 조각을 풀어 하나의 `oplog.bson`으로 만들고 `mongorestore --oplogReplay --oplogLimit=<목표 초>:0`으로 적용한다. 덤프에 담긴 oplog는 끝까지 적용되므로 **목표 시각은 DB백업이 끝난 뒤**여야 한다. 덤프와 겹치는 항목은 oplog의 멱등성으로 다시 적용해도 된다.
   - 사후 확인: primary, `dba_admin` 접속, mongodb_exporter `mongodb_up 1`.
 
-### 7.9 MSSQL (2차, 메모)
+### 7.9 MSSQL (2차)
+- 설계와 구현은 [windows-mssql.md](windows-mssql.md)에 있다(v0.5.70 구현). 아래는 처음 정한 원칙이다.
 - SQL Server 2022의 `BACKUP TO URL`(S3)은 **정적 access key를 `CREDENTIAL`에 저장해야** 한다. 3.4 원칙에 어긋나므로 쓰지 않는다.
 - 대신 `BACKUP DATABASE ... TO DISK`(로컬 또는 staging 볼륨)로 받고, agent가 Instance Role로 S3에 올린다.
 - MSSQL의 `BACKUP DATABASE`는 엔진 고유 형식의 전체 DB백업이다. MSSQL에는 실용적인 논리 DB백업 도구가 사실상 없으므로 **MSSQL만 예외로 `BACKUP DATABASE`를 허용한다**(D21). "논리 DB백업만" 원칙(D6)의 다른 엔진 적용은 그대로다. 대신 restore_test로 실제 DB복구를 검증하는 것을 조건으로 둔다.
@@ -1081,7 +1084,7 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 | 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
 | 6 | 다른 환경 DB복구 마스킹 | prod → stg/dev DB복구 때 개인정보 마스킹 훅 | 3.6 |
 | 7 | PostgreSQL | 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter | D6 |
-| 8 | Windows(MSSQL) | 로그 수집(1) C3 뒤에 시작한다([log-collection.md](log-collection.md) LQ17). dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
+| 8 | Windows(MSSQL) | **구현(v0.5.70, [windows-mssql.md](windows-mssql.md))**. 로그 수집(1) C3 뒤에 시작한다([log-collection.md](log-collection.md) LQ17). dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
 | 9 | 지표 장기 보관 | Thanos 또는 Mimir (9.1) | |
 
 ---

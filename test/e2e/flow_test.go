@@ -152,7 +152,9 @@ func (e *env) startAgentWith(t *testing.T, host string, envName api.Env, pkg pkg
 	cfg := e.agentConfig(t, host, envName)
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan error, 1)
-	go func() { done <- agent.RunWith(ctx, cfg, logger().With("host", host), agent.Options{Packages: pkg}) }()
+	go func() {
+		done <- agent.RunWith(ctx, cfg, logger().With("host", host), agent.Options{GOOS: "linux", Packages: pkg})
+	}()
 	t.Cleanup(func() { cancel(); <-done })
 
 	deadline := time.Now().Add(10 * time.Second)
@@ -362,7 +364,7 @@ func TestEnrollment(t *testing.T) {
 	t.Run("running agent stops when its certificate is superseded", func(t *testing.T) {
 		cfg := e.agentConfig(t, "db-s", api.EnvDev)
 		done := make(chan error, 1)
-		go func() { done <- agent.Run(e.ctx, cfg, logger()) }()
+		go func() { done <- agent.RunWith(e.ctx, cfg, logger(), agent.Options{GOOS: "linux"}) }()
 		waitFor(t, func() bool { return client.Enrolled(cfg.StateDir) })
 		cfg2 := e.agentConfig(t, "db-s", api.EnvDev)
 		cfg2.StateDir += "-2"
@@ -382,7 +384,7 @@ func TestEnrollment(t *testing.T) {
 	t.Run("refused token ends Run; unreachable controller is retried", func(t *testing.T) {
 		cfg := e.agentConfig(t, "db-r", api.EnvDev)
 		cfg.Env = api.EnvStg // binding mismatch: refused and burned
-		if err := agent.Run(e.ctx, cfg, logger()); !errors.Is(err, client.ErrEnrollRejected) {
+		if err := agent.RunWith(e.ctx, cfg, logger(), agent.Options{GOOS: "linux"}); !errors.Is(err, client.ErrEnrollRejected) {
 			t.Fatalf("want ErrEnrollRejected, got %v", err)
 		}
 
@@ -395,7 +397,7 @@ func TestEnrollment(t *testing.T) {
 		ln.Close()
 		ctx, cancel := context.WithCancel(e.ctx)
 		done := make(chan error, 1)
-		go func() { done <- agent.Run(ctx, cfg, logger()) }()
+		go func() { done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux"}) }()
 		select {
 		case err := <-done:
 			t.Fatalf("agent gave up on an unreachable controller: %v", err)

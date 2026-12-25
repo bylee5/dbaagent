@@ -35,6 +35,8 @@ func TestForJob(t *testing.T) {
 		{"prod upgrade check", JobUpgradeCheck, api.EnvProd, ``, api.RoleOperator, false, nil},
 		{"prod fcv is admin", JobMongoFCV, api.EnvProd, ``, api.RoleAdmin, true, nil},
 		{"stg fcv", JobMongoFCV, api.EnvStg, ``, api.RoleOperator, true, nil},
+		{"prod mssql adopt is admin with confirm", JobMSSQLAdopt, api.EnvProd, ``, api.RoleAdmin, true, nil},
+		{"dev mssql adopt is admin", JobMSSQLAdopt, api.EnvDev, ``, api.RoleAdmin, false, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

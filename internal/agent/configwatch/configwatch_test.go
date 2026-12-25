@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -279,5 +280,34 @@ func TestPolicyOff(t *testing.T) {
 	pol.Enabled, pol.IntervalMin = true, 7
 	if !f.w.Enabled() || f.w.every() != 7*time.Minute {
 		t.Fatalf("on: %v %v", f.w.Enabled(), f.w.every())
+	}
+}
+
+// TestVirtualFile: a file made by Read (SQL Server's settings) is kept like a file, a change
+// of its text is a new copy, and it reads as missing while the engine cannot give it.
+func TestVirtualFile(t *testing.T) {
+	f := setup(t)
+	text, rerr := "[server]\nmax degree of parallelism = 0\n", error(nil)
+	f.w.Files = []File{{Engine: "mssql", Path: "mssql-config.txt", Read: func(context.Context) ([]byte, error) { return []byte(text), rerr }}}
+	r, err := f.w.Check(context.Background(), "mssql")
+	if err != nil || r.Key == "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	s := f.snapshot(t, r.Key)
+	if s.Content != text || s.Mode != "virtual" || s.Path != "mssql-config.txt" {
+		t.Fatalf("%+v", s)
+	}
+	f.now = f.now.Add(time.Minute)
+	text = "[server]\nmax degree of parallelism = 4\n"
+	r2, err := f.w.Check(context.Background(), "mssql")
+	if err != nil || r2.Key == r.Key || len(f.reports) != 2 || f.reports[1].Change != api.ConfigModified {
+		t.Fatalf("%+v %v %+v", r2, err, f.reports)
+	}
+	if c := f.w.Candidates(context.Background()); len(c) != 1 || c[0].Missing || c[0].Format != "ini" {
+		t.Fatalf("candidates %+v", c)
+	}
+	rerr = fs.ErrNotExist // not adopted (any more): no copy, no error
+	if _, err := f.w.Check(context.Background(), "mssql"); err != nil {
+		t.Fatal(err)
 	}
 }

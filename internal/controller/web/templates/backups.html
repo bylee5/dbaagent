@@ -33,8 +33,8 @@
       {{else}}
       <div class="pitr">
         {{range .Bars}}
-        <span class="mono">{{.Host}}</span>
-        <svg class="pitr-bar" viewBox="0 -5 1000 24" preserveAspectRatio="none" role="img" aria-label="{{.Host}} PITR 범위">
+        {{if .DB}}<span class="mono small muted">&nbsp;&nbsp;└ {{.DB}}</span>{{else}}<span class="mono">{{.Host}}</span>{{end}}
+        <svg class="pitr-bar" viewBox="0 -5 1000 24" preserveAspectRatio="none" role="img" aria-label="{{.Host}}{{if .DB}} {{.DB}}{{end}} PITR 범위">
           <rect x="0" y="0" width="1000" height="14" rx="3" class="pb-no"/>
           {{range .Rects}}<rect x="{{.X}}" y="0" width="{{.W}}" height="14" class="pb-ok"/>{{end}}
           {{range .Ticks}}<rect x="{{.}}" y="-4" width="3" height="22" class="pb-full"/>{{end}}
@@ -45,7 +45,7 @@
       </div>
       <div class="pitr-pick" data-pitr-pick>
         <label class="inline-field"><span class="muted small">서버</span><select class="input sm-input" data-pitr-host>
-          {{range .Bars}}<option value="{{.Host}}" data-ranges="{{.Ranges}}">{{.Host}} ({{.Env}})</option>{{end}}</select></label>
+          {{range .Bars}}{{if not .DB}}<option value="{{.Host}}" data-ranges="{{.Ranges}}">{{.Host}} ({{.Env}})</option>{{end}}{{end}}</select></label>
         <label class="inline-field"><span class="muted small">시점 (KST)</span><input class="input sm-input" type="datetime-local" step="1" data-pitr-at></label>
         <span class="chip" data-pitr-state>시점을 고르세요</span>
         <span class="bar-right"><a class="btn primary" data-pitr-go="restore_test" href="/restore?test=1">이 시점으로 DB복구 시험…</a><a class="btn" data-pitr-go="restore" href="/restore">DB복구…</a></span>
@@ -60,7 +60,7 @@
           <tr>
             <th scope="row" class="mono">{{.ID}}</th>
             <td class="mono">{{.Manifest.Hostname}} <span class="chip env-{{.Manifest.Env}}">{{.Manifest.Env}}</span></td>
-            <td><span class="chip{{if eq .Kind "manual"}} warn{{end}}">{{backupKo .Manifest.KindOf}}</span> <span class="chip">{{backupKo .Manifest.MethodOf}}</span>{{if eq .Manifest.LevelOf "incremental"}} <span class="chip">증분</span>{{end}}{{if .Manifest.Note}}<div class="small muted" title="{{.Manifest.Note}}">{{if .CreatedBy}}{{.CreatedBy}}: {{end}}{{short .Manifest.Note 40}}</div>{{end}}</td>
+            <td><span class="chip{{if eq .Kind "manual"}} warn{{end}}">{{backupKo .Manifest.KindOf}}</span> <span class="chip">{{backupKo .Manifest.MethodOf}}</span>{{if eq .Manifest.LevelOf "incremental"}} <span class="chip">증분</span>{{end}}{{with .Manifest.Databases}}<details class="small"><summary>DB {{len .}}개</summary>{{range .}}<div class="mono">{{.Name}} · {{.Recovery}} · {{bytes .Size}}{{if .CopyOnly}} · COPY_ONLY{{end}}</div>{{end}}</details>{{end}}{{if .Manifest.Note}}<div class="small muted" title="{{.Manifest.Note}}">{{if .CreatedBy}}{{.CreatedBy}}: {{end}}{{short .Manifest.Note 40}}</div>{{end}}</td>
             <td class="nowrap">{{range .Manifest.CopiesOf}}{{if .DeletedAt}}<span class="chip off" title="{{.DeletedBy}} 삭제 · {{utc (ptime .DeletedAt)}}"><del>{{copyName .}}</del></span> {{else}}<span class="chip" title="{{if .Path}}{{.Path}}{{else}}{{.Bucket}}{{end}}">{{copyName .}}</span> {{end}}{{end}}{{if .CanCopy}}<button type="button" class="btn sm" data-backup-copy="{{.ID}}">S3로 복사</button>{{end}}</td>
             <td><span class="chip {{if eq .Status "ok"}}ok{{else if eq .Status "failed"}}bad{{end}}">{{backupKo .Status}}</span>{{if and (eq .Status "ok") (not .Manifest.Consistent)}} <span class="chip warn" title="PITR 불가">일관성 없음</span>{{end}}</td>
             <td><span title="{{utc .Manifest.StartedAt}}">{{when .Manifest.StartedAt}}</span></td>

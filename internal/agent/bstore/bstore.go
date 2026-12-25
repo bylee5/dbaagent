@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -69,7 +71,8 @@ func (o *Opener) Local(dir string) (*s3store.Store, error) {
 	if dir == "" {
 		dir = api.DefaultLocalPath
 	}
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) == "/" {
+	dir = hostPath(dir)
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) == "/" || filepath.Dir(filepath.Clean(dir)) == filepath.Clean(dir) {
 		return nil, fmt.Errorf("local backup path %q must be an absolute directory other than /", dir)
 	}
 	return s3store.NewLocal(dir)
@@ -403,4 +406,17 @@ func ReadParts(ctx context.Context, st *s3store.Store, parts []api.ManifestPart,
 		}
 	}
 	return nil
+}
+
+// hostPath maps a Linux-style local path to the system drive on Windows (/backup is
+// C:\backup there), so the policy default works on both (docs/windows-mssql.md 5.2).
+func hostPath(dir string) string {
+	if runtime.GOOS == "windows" && strings.HasPrefix(dir, "/") {
+		drive := os.Getenv("SystemDrive")
+		if drive == "" {
+			drive = "C:"
+		}
+		return drive + filepath.FromSlash(dir)
+	}
+	return dir
 }

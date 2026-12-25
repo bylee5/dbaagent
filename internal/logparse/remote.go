@@ -447,8 +447,23 @@ func (p *windowsXML) Parse(rec Record) ([]Row, bool) {
 	if e.System.RecordID != "" {
 		key = e.System.Channel + ":" + e.System.RecordID // 6.3: host, channel, EventRecordID
 	}
-	return []Row{&LogRow{Meta: p.src.meta(ts, key, TableLogs), Level: lv, Component: e.System.Provider.Name,
-		Code: e.System.EventID, Message: msg, Attrs: p.src.attrs(attrs), Truncated: cut || rec.Truncated}}, true
+	rows := []Row{&LogRow{Meta: p.src.meta(ts, key, TableLogs), Level: lv, Component: e.System.Provider.Name,
+		Code: e.System.EventID, Message: msg, Attrs: p.src.attrs(attrs), Truncated: cut || rec.Truncated}}
+	if e.System.Channel == "Security" && e.System.EventID == "4625" { // a failed Windows logon (log-collection 12)
+		user := attrs["data.TargetUserName"]
+		if d := attrs["data.TargetDomainName"]; d != "" && d != "-" && user != "" {
+			user = d + `\` + user
+		}
+		client := attrs["data.IpAddress"]
+		if client == "-" {
+			client = ""
+		}
+		q := &QueryRow{Meta: p.src.meta(ts, key, TableQuery), Kind: KindAudit, Op: OpFailedConnect, User: user,
+			Client: client, Retcode: 4625, Object: attrs["data.LogonType"]}
+		q.Query, _ = Clip("logon failure "+attrs["data.Status"]+" "+attrs["data.SubStatus"]+" via "+attrs["data.LogonProcessName"], MaxLine)
+		rows = append(rows, q)
+	}
+	return rows, true
 }
 
 // ---------- text: each record as it is, at the read time ----------

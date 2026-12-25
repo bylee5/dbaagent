@@ -33,7 +33,7 @@ func TestToolUpdate(t *testing.T) {
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- agent.RunWith(ctx, cfg, logger(), agent.Options{Packages: fake, System: &fakeSystemd{pkg: fake}, ToolExec: version})
+		done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux", Packages: fake, System: &fakeSystemd{pkg: fake}, ToolExec: version})
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 

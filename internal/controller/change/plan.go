@@ -139,18 +139,39 @@ func stateOf(a api.Agent) state {
 	return st
 }
 
-// installed says whether the engine's server package is on the host.
+// installed says whether the engine's server package is on the host; SQL Server is no
+// package of ours, so its instance counts.
 func (st state) installed(engine string) bool {
-	_, ok := st.pkgs[engine]
-	return ok
+	if _, ok := st.pkgs[engine]; ok {
+		return true
+	}
+	_, ok := st.instances[engine]
+	return ok && engine == api.EngineMSSQL
+}
+
+// osOf is the agent's OS as its heartbeat reports it; linux for older agents.
+func osOf(a api.Agent) string {
+	if a.OS == "" {
+		return "linux"
+	}
+	return a.OS
 }
 
 // Programs lists the server's programs for the edit table: every engine (a host may run MySQL
 // and MongoDB side by side), dba-agent, and the tools and exporters of the installed engines.
 func Programs(a api.Agent) []Program {
 	st := stateOf(a)
+	goos := osOf(a)
 	var out []Program
-	for _, e := range Engines {
+	engines := Engines
+	if goos == "windows" { // SQL Server is installed and updated on the server by hand (docs/windows-mssql.md 4.1)
+		engines = nil
+		if in, ok := st.instances[api.EngineMSSQL]; ok {
+			out = append(out, Program{Name: api.EngineMSSQL, Kind: KindEngine, Installed: in.Version, Active: in.Active,
+				Note: "SQL Server는 서버에서 직접 설치·업데이트합니다"})
+		}
+	}
+	for _, e := range engines {
 		p := Program{Name: e, Kind: KindEngine}
 		if pk, ok := st.pkgs[e]; ok {
 			in := st.instances[e]
@@ -177,7 +198,7 @@ func Programs(a api.Agent) []Program {
 	}
 	out = append(out, ag)
 	for _, t := range catalog.Tools {
-		if !st.installed(t.Engine) {
+		if !t.ForOS(goos) || !st.installed(t.Engine) {
 			continue
 		}
 		p := Program{Name: t.Package, Kind: KindTool, Engine: t.Engine, Repo: t.Repo}
@@ -198,7 +219,7 @@ func Programs(a api.Agent) []Program {
 		out = append(out, p)
 	}
 	for _, e := range catalog.Exporters {
-		if e.Engine != "" && !st.installed(e.Engine) {
+		if !e.ForOS(goos) || (e.Engine != "" && !st.installed(e.Engine)) {
 			continue
 		}
 		p := Program{Name: e.Name, Kind: KindExporter, Engine: e.Engine, Repo: e.Repo}

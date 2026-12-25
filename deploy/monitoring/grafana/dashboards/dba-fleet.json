@@ -649,6 +649,260 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 14,
+      "title": "Windows · SQL Server",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 15,
+      "title": "Windows CPU busy",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dba-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dba-prometheus"
+          },
+          "refId": "A",
+          "expr": "1 - avg by (hostname) (rate(windows_cpu_time_total{mode=\"idle\",env=~\"$env\",hostname=~\"$hostname\"}[5m]))",
+          "legendFormat": "{{hostname}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 16,
+      "title": "Windows memory used",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dba-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dba-prometheus"
+          },
+          "refId": "A",
+          "expr": "1 - windows_memory_available_bytes{env=~\"$env\",hostname=~\"$hostname\"} / windows_cs_physical_memory_bytes{env=~\"$env\",hostname=~\"$hostname\"}",
+          "legendFormat": "{{hostname}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "title": "Windows disk used",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dba-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dba-prometheus"
+          },
+          "refId": "A",
+          "expr": "1 - windows_logical_disk_free_bytes{volume!~\"HarddiskVolume.*\",env=~\"$env\",hostname=~\"$hostname\"} / windows_logical_disk_size_bytes{volume!~\"HarddiskVolume.*\",env=~\"$env\",hostname=~\"$hostname\"}",
+          "legendFormat": "{{hostname}} {{volume}}"
+        }
+      ],
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 0.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "title": "SQL Server service",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dba-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dba-prometheus"
+          },
+          "refId": "A",
+          "expr": "windows_service_state{name=~\"(?i)mssqlserver|mssql\\\\$.+\",state=\"running\",env=~\"$env\",hostname=~\"$hostname\"}",
+          "legendFormat": "{{hostname}} {{name}}"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "멈춤",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "실행 중",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 19,
+      "title": "SQL Server log backup lag",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dba-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 30,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dba-prometheus"
+          },
+          "refId": "A",
+          "expr": "dba_pitr_lag_seconds{engine=\"mssql\",env=~\"$env\",hostname=~\"$hostname\"}",
+          "legendFormat": "{{hostname}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
+      "title": "Log chain broken (DB)",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "dba-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 38,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "dba-prometheus"
+          },
+          "refId": "A",
+          "expr": "dba_mssql_log_chain_broken{env=~\"$env\",hostname=~\"$hostname\"} == 1",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
     }
   ]
 }

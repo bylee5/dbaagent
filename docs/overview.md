@@ -138,7 +138,7 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | L4 | 웹 '로그수집' 화면, 검색 명령, 로그인 실패 급증 알림 | 완료 |
 | L5 | 얼럿에 AI 요약 답글 | 완료(기본 꺼짐). 실제 Slack·모델 API 확인 남음 |
 | C1~C3 | fingerprint·digest, 웹 4탭, 분석 기능 정리 | 완료. 실습 환경에서 digest 저장과 웹 4탭 확인(2026-12-24) |
-| L6 | Windows 로컬(MSSQL·이벤트 로그) | Windows dba-agent 뒤 |
+| L6 | Windows 로컬(MSSQL·이벤트 로그) | 완료(v0.5.70). 실제 Windows Server 확인 남음 |
 
 ## 5. 권한과 안전 규칙
 
@@ -177,11 +177,12 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
 | 메이저 업그레이드 1차 | 구현 완료 |
 | 얼럿로그 | 구현 완료 |
-| 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6 대기(4.6) |
+| 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70) |
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
+| Windows(MSSQL) | 구현 완료(v0.5.70, [windows-mssql.md](windows-mssql.md)): Windows 서비스·설치 스크립트·자체 업데이트, `mssql_adopt`, 네이티브 DB백업·로그 백업(PITR)·DB복구(rename 포함), windows_exporter·sql_exporter, L6 로그. 이 PC의 SQL Server 컨테이너로 확인. **실제 Windows Server·MSI 설치는 운영 배포 때 확인** |
 | 운영 배포 | 예정 |
 
-**2차 (순서)**: 로그 수집(L6 남음) → 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → Windows(MSSQL) → 지표 장기 보관. 로그분석·진단분석은 분석 서버로 따로 만듭니다.
+**2차 (순서)**: 비밀번호 교체 → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → PostgreSQL → 지표 장기 보관. Windows(MSSQL)는 v0.5.70에 구현했습니다. 로그분석·진단분석은 분석 서버로 따로 만듭니다.
 
 ## 8. DBA 팀에 확인받고 싶은 것
 

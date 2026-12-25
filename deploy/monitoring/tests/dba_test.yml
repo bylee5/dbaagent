@@ -116,6 +116,22 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'dba_mssql_log_chain_broken{job="dba-agent",instance="win1",hostname="win1",env="prod",db="shop"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DBAMSSQLLogChainBroken
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: DBAMSSQLLogChainBroken
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-agent, instance: win1, hostname: win1, env: prod, db: shop}
+            exp_annotations:
+              summary: "win1: SQL Server shop 로그 백업을 다른 도구가 받음"
+              description: "다른 도구가 shop 의 로그 백업을 받아 dba-agent의 로그 백업을 멈췄습니다. 이 DB는 PITR이 되지 않습니다. msdb.dbo.backupset 에서 그 도구를 찾아 로그 백업을 끄면 7일 뒤 자동으로 다시 받습니다."
+
+  - interval: 1m
+    input_series:
       - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="db3",hostname="db3",env="stg",engine="mysql"}'
         values: '60x1700'
       - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="db4",hostname="db4",env="stg",engine="mysql"}'
@@ -240,3 +256,47 @@ tests:
             exp_annotations:
               summary: "db2: MySQL 접속 실패 5분 150건"
               description: "5분 동안 접속 실패·중단(aborted_connects)이 100건을 넘었습니다. 무차별 대입이나 비밀번호가 바뀐 계정을 의심하세요. error log의 Access denied 줄(dbactl log search --host db2 --q 'Access denied')을 보세요 (docs/log-collection.md 11.4)."
+
+  - interval: 1m
+    input_series:
+      - series: 'dba_pitr_lag_seconds{job="dba-agent",instance="win1",hostname="win1",env="prod",engine="mssql"}'
+        values: '1000x20'
+      - series: 'windows_logical_disk_free_bytes{job="windows",instance="win1",hostname="win1",env="prod",volume="D:"}'
+        values: '5x20'
+      - series: 'windows_logical_disk_size_bytes{job="windows",instance="win1",hostname="win1",env="prod",volume="D:"}'
+        values: '100x20'
+      - series: 'windows_logical_disk_free_bytes{job="windows",instance="win1",hostname="win1",env="prod",volume="HarddiskVolume1"}'
+        values: '1x20'
+      - series: 'windows_logical_disk_size_bytes{job="windows",instance="win1",hostname="win1",env="prod",volume="HarddiskVolume1"}'
+        values: '100x20'
+      - series: 'windows_service_state{job="windows",instance="win1",hostname="win1",env="prod",name="MSSQLSERVER",state="running"}'
+        values: '1 1 0 0 0 0 0'
+      - series: 'windows_service_state{job="windows",instance="win1",hostname="win1",env="prod",name="mssql$inst01",state="running"}'
+        values: '1x6'
+      - series: 'windows_service_state{job="windows",instance="win1",hostname="win1",env="prod",name="sqlbrowser",state="running"}'
+        values: '0x6'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DBAPITRLagHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, job: dba-agent, instance: win1, hostname: win1, env: prod, engine: mssql}
+            exp_annotations:
+              summary: "win1: mssql 로그 백업 업로드 16m 40s 지연"
+              description: "S3에 SQL Server 로그 백업이 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). C:\\ProgramData\\dba-agent\\logs\\dba-agent.log 에서 mssql log backup 오류를 확인하세요."
+      - eval_time: 11m
+        alertname: DBAWindowsDiskUsageHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, job: windows, instance: win1, hostname: win1, env: prod, volume: "D:"}
+            exp_annotations:
+              summary: "win1: D: 사용률 95%"
+              description: "디스크 사용률이 90%를 넘었습니다. DB백업 스테이징(BackupDirectory\\dba-agent)과 데이터·로그 파일 증가를 확인하세요."
+      - eval_time: 3m
+        alertname: DBAMSSQLServiceDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: DBAMSSQLServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: windows, instance: win1, hostname: win1, env: prod, name: MSSQLSERVER, state: running}
+            exp_annotations:
+              summary: "win1: SQL Server 서비스 MSSQLSERVER 멈춤"
+              description: "MSSQLSERVER 서비스가 2분 넘게 실행 중이 아닙니다. 이벤트 로그(System, Application)와 ERRORLOG를 확인하세요."

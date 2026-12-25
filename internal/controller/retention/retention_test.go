@@ -8,6 +8,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/configfile"
+	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/oplog"
 )
 
@@ -222,5 +223,17 @@ func TestConfigLocalCap(t *testing.T) {
 		if strings.Join(got, ",") != c.want || left != c.left || over != c.over {
 			t.Errorf("max %d doomed %v: %v left %d over %v; want %q %d %v", c.max, c.doomed, got, left, over, c.want, c.left, c.over)
 		}
+	}
+}
+
+func TestMSSQLLogs(t *testing.T) {
+	now := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	key := func(end time.Time) string { return mssqllog.Key(mssqllog.Prefix("dev", "w", "shop"), end, "1", "2") }
+	old, mid, recent := now.AddDate(0, 0, -30), now.AddDate(0, 0, -10), now.AddDate(0, 0, -1)
+	objs := []Object{{Key: key(old)}, {Key: key(mid)}, {Key: key(recent)}}
+	kept := []api.Backup{{Manifest: api.Manifest{StartedAt: now.AddDate(0, 0, -12), Databases: []api.ManifestDB{{Name: "shop"}}}}}
+	got := MSSQLLogs(objs, kept, 7, now)
+	if len(got) != 1 || got[0] != key(old) {
+		t.Fatalf("got %v", got) // mid ends after the oldest kept backup started: kept
 	}
 }

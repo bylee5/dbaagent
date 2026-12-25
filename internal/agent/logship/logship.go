@@ -4,6 +4,7 @@ package logship
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -53,6 +54,11 @@ type Options struct {
 	Mongo func() (*mongo.Client, error)
 	// AuditVars reads the MySQL server_audit variables; nil without MySQL (11.2).
 	AuditVars func(context.Context) (map[string]string, error)
+	// MSSQL opens the SQL Server connection of the XE slow and audit sources; nil without SQL
+	// Server (docs/windows-mssql.md 7.2, 7.3). The caller's *sql.DB is kept open.
+	MSSQL func(context.Context) (*sql.DB, error)
+	// EventLog says whether the Windows event log can be read (7.4).
+	EventLog bool
 
 	now        func() time.Time
 	journalCmd journalCmd
@@ -77,6 +83,7 @@ type Manager struct {
 }
 
 type running struct {
+	name   string
 	key    string // what the reader was started with; a change restarts it
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -205,6 +212,16 @@ func (m *Manager) apply(ctx context.Context, plan api.LogPlan) {
 	for _, r := range stop {
 		r.cancel()
 		<-r.done
+		if r.name == api.LogSrcMSSQLSlow && want[r.name] == "" && m.o.MSSQL != nil {
+			// the policy turned slow off: the session the agent made goes too (7.2)
+			if db, err := m.o.MSSQL(ctx); err == nil {
+				if err := DropXESession(ctx, db); err != nil {
+					m.o.Log.Error("log source: dropping the XE session", "session", XESession, "err", err)
+				} else {
+					m.o.Log.Info("log source: XE session dropped", "session", XESession)
+				}
+			}
+		}
 	}
 	m.remote.apply(ctx, plan.Remote)
 	m.mu.Lock()
@@ -232,6 +249,12 @@ func (m *Manager) available(src string) bool {
 	switch src {
 	case api.LogSrcJournalSystem, api.LogSrcJournalAgent:
 		return m.o.Journal
+	case api.LogSrcEventLog:
+		return m.o.EventLog
+	case api.LogSrcMSSQLSlow, api.LogSrcMSSQLAudit:
+		if m.o.MSSQL == nil {
+			return false
+		}
 	}
 	if m.o.Files == nil {
 		return false
@@ -287,13 +310,20 @@ func (m *Manager) start(ctx context.Context, name, key string, plan api.LogPlan)
 		}
 		j := &journalSource{shipper: sh, store: m.store, unit: unit, backfill: backfill, every: 5 * time.Second, cmd: m.o.journalCmd}
 		run = j.run
+	case api.LogSrcMSSQLSlow, api.LogSrcMSSQLAudit:
+		x := &mssqlFileSource{shipper: sh, store: m.store, db: m.o.MSSQL, audit: name == api.LogSrcMSSQLAudit,
+			backfill: backfill, poll: 5 * time.Second, retry: m.o.retry}
+		run = x.run
+	case api.LogSrcEventLog:
+		ev := &eventLogSource{shipper: sh, store: m.store, backfill: backfill, poll: 5 * time.Second, retry: m.o.retry}
+		run = ev.run
 	default:
 		f := &fileSource{shipper: sh, store: m.store, framer: logparse.NewFramer(src.Format), backfill: backfill,
 			poll: m.o.poll, retry: m.o.retry, path: func() (string, error) { return m.o.Files(name) }}
 		run = f.run
 	}
 	rctx, cancel := context.WithCancel(ctx)
-	r := &running{key: key, cancel: cancel, done: make(chan struct{}), ship: sh}
+	r := &running{name: name, key: key, cancel: cancel, done: make(chan struct{}), ship: sh}
 	go func() {
 		defer close(r.done)
 		run(rctx)

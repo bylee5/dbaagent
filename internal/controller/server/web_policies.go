@@ -205,7 +205,7 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		for _, in := range a.Inventory.Instances {
-			if in.Engine != api.EngineMySQL && in.Engine != api.EngineMongoDB {
+			if !api.BackupEngine(in.Engine) {
 				continue
 			}
 			p := api.DefaultBackupPolicy(a.Env, in.Engine)

@@ -38,8 +38,9 @@
         <legend class="small muted">방식</legend>
         <label class="check"><input type="radio" name="mode" value="new-host" checked> new-host · 애플리케이션 데이터가 없는 서버에</label>
         <label class="check"><input type="radio" name="mode" value="in-place"> in-place · 지금 데이터를 옆으로 옮기고 교체 (서비스 중단)</label>
-        <label class="check"><input type="radio" name="mode" value="partial"> partial · 일부 스키마·테이블만 (논리 DB백업만)</label>
-        <label class="field" data-partial hidden><span>대상 (쉼표로: app, app.users)</span><input class="input mono" name="include" autocomplete="off"></label>
+        <label class="check" data-not-mssql><input type="radio" name="mode" value="partial"> partial · 일부 스키마·테이블만 (논리 DB백업만)</label>
+        <label class="check" data-mssql hidden><input type="radio" name="mode" value="rename"> rename · 원래 DB 옆에 &lt;DB&gt;_restored_&lt;시각&gt; 이름으로 (MSSQL, 서비스 중단 없음)</label>
+        <label class="field" data-partial hidden><span data-include-label>대상 (쉼표로: app, app.users)</span><input class="input mono" name="include" autocomplete="off"></label>
       </fieldset>
     </section>
 

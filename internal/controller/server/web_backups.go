@@ -19,6 +19,7 @@ const pitrDays = 7
 
 type pitrBar struct {
 	Host, Engine string
+	DB           string // a SQL Server database under its server's bar (docs/windows-mssql.md 8)
 	Env          api.Env
 	Rects        []svgSpan
 	Ticks        []float64
@@ -96,6 +97,8 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case in.Error != "":
 			bar.Note, bar.NoteClass = in.Error, "t-bad"
+		case len(in.Ranges) == 0 && len(in.Databases) > 0:
+			bar.Note, bar.NoteClass = "모든 DB를 같은 시점으로 되돌릴 구간 없음 · 아래 DB별 막대", "muted"
 		case len(in.Ranges) == 0:
 			bar.Note, bar.NoteClass = "로그가 없어 전체 DB백업 시점으로만 DB복구", "muted"
 		default:
@@ -114,6 +117,19 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(in.Ranges)
 		bar.Ranges = string(b)
 		v.Bars = append(v.Bars, bar)
+		for _, d := range in.Databases {
+			db := pitrBar{Host: in.Hostname, Env: in.Env, Engine: in.Engine, DB: d.Name}
+			for _, rg := range d.Ranges {
+				db.Rects = append(db.Rects, svgSpan{X: x(rg.From), W: max(x(rg.To)-x(rg.From), 2)})
+			}
+			db.Ticks = bar.Ticks
+			if len(d.Ranges) == 0 {
+				db.Note, db.NoteClass = "로그 사슬 없음", "t-warn"
+			} else {
+				db.Note, db.NoteClass = "~ "+shortDur(now.Sub(d.Ranges[len(d.Ranges)-1].To))+" 전", "muted"
+			}
+			v.Bars = append(v.Bars, db)
+		}
 	}
 	for i := 0; i <= 4; i++ {
 		t := since.Add(time.Duration(i) * now.Sub(since) / 4)

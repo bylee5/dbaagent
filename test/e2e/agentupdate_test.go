@@ -95,7 +95,7 @@ func TestAgentUpdateAcrossRestart(t *testing.T) {
 		sys.mu.Unlock()
 		done := make(chan error, 1)
 		go func() {
-			done <- agent.RunWith(ctx, cfg, logger().With("v", version), agent.Options{Packages: fake, System: sys, Version: version})
+			done <- agent.RunWith(ctx, cfg, logger().With("v", version), agent.Options{GOOS: "linux", Packages: fake, System: sys, Version: version})
 		}()
 		t.Cleanup(cancel)
 		return done

@@ -35,7 +35,7 @@ func TestDatadog(t *testing.T) {
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- agent.RunWith(ctx, cfg, logger(), agent.Options{Packages: fake, System: sys, DatadogConfig: yaml,
+		done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux", Packages: fake, System: sys, DatadogConfig: yaml,
 			Probe: func(context.Context, int) error { return nil },
 			ToolExec: func(_ context.Context, name string, args ...string) ([]byte, error) {
 				if name == "datadog-agent" && len(args) == 1 && args[0] == "health" {

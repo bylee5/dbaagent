@@ -10,6 +10,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/configfile"
+	"github.com/bylee5/dbaagent/internal/mssqllog"
 	"github.com/bylee5/dbaagent/internal/oplog"
 )
 
@@ -127,6 +128,35 @@ func Oplogs(objs []Object, kept []api.Backup, days int, now time.Time) []string 
 		}
 		if _, last, ok := oplog.ParseName(o.Key); ok && oldest != nil &&
 			path.Base(path.Dir(o.Key)) == oldest.Position.ReplicaSetID && pos.Before(last) {
+			continue
+		}
+		out = append(out, o.Key)
+	}
+	return out
+}
+
+// MSSQLLogs picks SQL Server log backups to delete (docs/windows-mssql.md 5.2): those that
+// ended before the oldest kept full backup started and are older than days. A kept backup's
+// chain starts at a log that ends after it, so it is never cut.
+func MSSQLLogs(objs []Object, kept []api.Backup, days int, now time.Time) []string {
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	var oldest *api.Manifest
+	for i := range kept {
+		m := &kept[i].Manifest
+		if len(m.Databases) == 0 {
+			continue
+		}
+		if oldest == nil || m.StartedAt.Before(oldest.StartedAt) {
+			oldest = m
+		}
+	}
+	if oldest != nil && oldest.StartedAt.Before(cutoff) {
+		cutoff = oldest.StartedAt
+	}
+	var out []string
+	for _, o := range objs {
+		l, ok := mssqllog.Parse(o.Key)
+		if !ok || !l.End.Before(cutoff) {
 			continue
 		}
 		out = append(out, o.Key)

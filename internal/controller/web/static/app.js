@@ -710,6 +710,13 @@ document.addEventListener('DOMContentLoaded', function () {
       phys.disabled = !(h && h.engine === 'mysql');
       if (phys.disabled && e.method.value === 'physical') e.method.value = 'logical';
     }
+    var ms = h && h.engine === 'mssql', nat = $('[data-mssql-only]', e.method), logi = $('option[value=logical]', e.method);
+    if (nat && logi) { // SQL Server takes only its own BACKUP DATABASE (docs/windows-mssql.md 5.2)
+      nat.disabled = !ms;
+      logi.disabled = !!ms;
+      if (ms) e.method.value = 'native';
+      else if (e.method.value === 'native') e.method.value = 'logical';
+    }
     var r = rule(h), stop = [], warn = [];
     if (!h) stop.push('엔진이 설치된 서버가 없습니다');
     else {
@@ -744,11 +751,11 @@ document.addEventListener('DOMContentLoaded', function () {
     dlg.classList.toggle('danger-dialog', !!r.confirm);
     var ul = $('[data-c-list]', dlg);
     clearNode(ul);
-    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine + ' 수동 전체 DB백업 (' + (p.method === 'physical' ? '물리' : '논리') + ', ' +
+    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine + ' 수동 전체 DB백업 (' + ({ physical: '물리', native: '네이티브' }[p.method] || '논리') + ', ' +
       ({ s3: 'S3', local: '로컬', both: '로컬+S3' }[p.location] || 'S3') + (p.storage ? ' ' + p.storage : '') + ') · 메모: ' + p.note]));
     ul.appendChild(el('li', { text: (later ? kstText(new Date(req.not_before)) + ' KST에 시작' : '지금 시작') +
       (req.not_after ? ', ' + kstText(new Date(req.not_after)) + '까지 시작하지 못하면 만료' : '') }));
-    ul.appendChild(el('li', { text: (h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : '서비스는 멈추지 않습니다') + '. 직접 지울 때까지 남습니다' }));
+    ul.appendChild(el('li', { text: (h.engine === 'mysql' ? '서비스는 멈추지 않습니다. 시작할 때 잠깐 쓰기를 잠가 일관된 시점을 잡습니다' : h.engine === 'mssql' ? '서비스는 멈추지 않습니다. 로그 백업 사슬은 끊지 않습니다(COPY_ONLY)' : '서비스는 멈추지 않습니다') + '. 직접 지울 때까지 남습니다' }));
     ul.appendChild(el('li', {}, ['감사 로그에 ', el('b', { text: user + ' (웹)' }), '으로 남습니다']));
     var box = $('[data-c-confirm]', dlg), inp = $('input', box), go = $('[data-c-go]', dlg), err = $('[data-c-error]', dlg);
     box.hidden = !r.confirm;
@@ -1171,7 +1178,13 @@ document.addEventListener('DOMContentLoaded', function () {
   function sync() {
     var test = e.test.checked, eng = key().split('|')[1] || '';
     $$('[data-not-test]', f).forEach(function (x) { x.hidden = test; });
-    $('[data-partial]', f).hidden = test || mode() !== 'partial';
+    var ms = eng === 'mssql'; // SQL Server: databases, not tables (docs/windows-mssql.md 5.3)
+    $$('[data-mssql]', f).forEach(function (x) { x.hidden = !ms; });
+    $$('[data-not-mssql]', f).forEach(function (x) { x.hidden = ms; });
+    var cm = $('input[name=mode]:checked', f);
+    if (cm && cm.parentNode.hidden) $('input[name=mode][value=new-host]', f).checked = true;
+    $('[data-partial]', f).hidden = test || !(ms || mode() === 'partial');
+    $('[data-include-label]', f).textContent = ms ? '대상 DB (쉼표로, 비우면 전부: shop, crm)' : '대상 (쉼표로: app, app.users)';
     $('[data-target-label]', f).textContent = test ? '시험 서버 (데이터가 지워집니다)' : 'DB복구할 서버';
     $$('option', e.target).forEach(function (o) {
       o.disabled = (' ' + o.dataset.engines).indexOf(' ' + eng + ' ') < 0;
@@ -1190,7 +1203,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (e.until.value) r.until = kstISO(e.until.value);
     if (!e.test.checked) {
       r.mode = mode();
-      if (r.mode === 'partial') r.include = e.include.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (r.mode === 'partial' || (key().split('|')[1] === 'mssql' && e.include.value.trim())) r.include = e.include.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
     }
     return { hostname: e.target.value, restore: r, test: e.test.checked };
   }

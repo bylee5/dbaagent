@@ -1,4 +1,4 @@
-// Package config loads /etc/dba-agent/agent.yaml.
+// Package config loads /etc/dba-agent/agent.yaml (C:\ProgramData\dba-agent\agent.yaml on Windows).
 package config
 
 import (
@@ -51,12 +51,40 @@ type Config struct {
 	// ConfigEvery, when set, overrides the interval of the server's conf policy
 	// (docs/conf-backup-redesign.md 5.1); for labs and tests. 0 (the default) follows the policy.
 	ConfigEvery time.Duration `yaml:"config_every"`
+	// MSSQL locates the SQL Server instance on Windows hosts (docs/windows-mssql.md 5.1).
+	MSSQL MSSQLConfig `yaml:"mssql"`
+}
+
+// MSSQLConfig is the agent.yaml mssql section (docs/windows-mssql.md 5.1).
+type MSSQLConfig struct {
+	// Instance picks the instance when a host has more than one: MSSQLSERVER for the default
+	// instance or the instance name (SQLEXPRESS). Empty: the only instance found.
+	Instance string `yaml:"instance"`
+	// Server overrides the address the agent connects to (host,port); tests and hosts where
+	// the instance does not listen on localhost.
+	Server string `yaml:"server"`
+	// BackupDir is where BACKUP DATABASE/LOG write before the upload (docs/windows-mssql.md 5.2).
+	// Empty: <the instance's BackupDirectory>\dba-agent.
+	BackupDir string `yaml:"backup_dir"`
+	// BackupDirLocal is the same directory as the agent sees it, when SQL Server runs elsewhere
+	// (a test container with a bind mount). Empty: BackupDir.
+	BackupDirLocal string `yaml:"backup_dir_local"`
+	// LogEvery is how often log backups are taken (the RPO); 0 is 5 minutes.
+	LogEvery time.Duration `yaml:"log_every"`
+}
+
+// LogEveryOr is LogEvery, or def when unset.
+func (m MSSQLConfig) LogEveryOr(def time.Duration) time.Duration {
+	if m.LogEvery > 0 {
+		return m.LogEvery
+	}
+	return def
 }
 
 // Default returns production defaults.
 func Default() Config {
 	return Config{
-		StateDir:          "/var/lib/dba-agent",
+		StateDir:          DefaultStateDir,
 		HeartbeatInterval: 30 * time.Second,
 		PollWait:          30 * time.Second,
 		CertRenewCheck:    time.Hour,

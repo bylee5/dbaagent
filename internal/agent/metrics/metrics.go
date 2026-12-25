@@ -167,6 +167,29 @@ func (m *Metrics) PITRLag(engine string, lag func() (time.Duration, bool)) {
 	})
 }
 
+// LogChainBroken exports dba_mssql_log_chain_broken{db} = 1 for each database whose log
+// backups the agent stopped because another tool backs up its log (docs/windows-mssql.md 5.2).
+func (m *Metrics) LogChainBroken(broken func() map[string]string) {
+	m.reg.MustRegister(brokenChains{
+		desc: prometheus.NewDesc("dba_mssql_log_chain_broken",
+			"1 for a SQL Server database whose log another tool backs up, so the agent's log backups stopped.",
+			[]string{"db"}, nil),
+		broken: broken,
+	})
+}
+
+type brokenChains struct {
+	desc   *prometheus.Desc
+	broken func() map[string]string
+}
+
+func (b brokenChains) Describe(ch chan<- *prometheus.Desc) { ch <- b.desc }
+func (b brokenChains) Collect(ch chan<- prometheus.Metric) {
+	for db := range b.broken() {
+		ch <- prometheus.MustNewConstMetric(b.desc, prometheus.GaugeValue, 1, db)
+	}
+}
+
 type optionalGauge struct {
 	desc  *prometheus.Desc
 	value func() (float64, bool)

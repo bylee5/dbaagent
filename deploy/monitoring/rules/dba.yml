@@ -108,6 +108,27 @@ groups:
           summary: "{{ $labels.hostname }}: {{ $labels.mountpoint }} 사용률 {{ $value | humanizePercentage }}"
           description: "디스크 사용률이 85%를 넘었습니다. 백업 스테이징과 binlog 보존을 확인하세요."
 
+      # Windows servers (docs/windows-mssql.md 6): windows_exporter's logical_disk and service
+      - alert: DBAWindowsDiskUsageHigh
+        expr: |
+          (1 - windows_logical_disk_free_bytes{volume!~"HarddiskVolume.*"}
+             / windows_logical_disk_size_bytes{volume!~"HarddiskVolume.*"}) > 0.90
+        for: 10m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: {{ $labels.volume }} 사용률 {{ $value | humanizePercentage }}"
+          description: "디스크 사용률이 90%를 넘었습니다. DB백업 스테이징(BackupDirectory\\dba-agent)과 데이터·로그 파일 증가를 확인하세요."
+
+      - alert: DBAMSSQLServiceDown
+        expr: windows_service_state{name=~"(?i)mssqlserver|mssql\\$.+", state="running"} == 0
+        for: 2m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: SQL Server 서비스 {{ $labels.name }} 멈춤"
+          description: "{{ $labels.name }} 서비스가 2분 넘게 실행 중이 아닙니다. 이벤트 로그(System, Application)와 ERRORLOG를 확인하세요."
+
   - name: dba-backup
     rules:
       - alert: DBABackupMissing
@@ -135,8 +156,19 @@ groups:
         labels:
           severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
         annotations:
-          summary: "{{ $labels.hostname }}: {{ $labels.engine }} binlog/oplog 업로드 {{ $value | humanizeDuration }} 지연"
-          description: "S3에 binlog/oplog가 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). journalctl -u dba-agent 에서 binlog/oplog shipping 오류를 확인하세요."
+          summary: "{{ $labels.hostname }}: {{ $labels.engine }} {{ if eq $labels.engine \"mssql\" }}로그 백업{{ else }}binlog/oplog{{ end }} 업로드 {{ $value | humanizeDuration }} 지연"
+          description: "{{ if eq $labels.engine \"mssql\" }}S3에 SQL Server 로그 백업이 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). C:\\ProgramData\\dba-agent\\logs\\dba-agent.log 에서 mssql log backup 오류를 확인하세요.{{ else }}S3에 binlog/oplog가 15분 넘게 올라가지 않아 PITR 가능 시점이 뒤처졌습니다(RPO 5분). journalctl -u dba-agent 에서 binlog/oplog shipping 오류를 확인하세요.{{ end }}"
+
+      # another tool (a maintenance plan, a backup product) takes log backups of a SQL Server
+      # database: the agent stopped its own so as not to split the chain (docs/windows-mssql.md 5.2)
+      - alert: DBAMSSQLLogChainBroken
+        expr: dba_mssql_log_chain_broken == 1
+        for: 10m
+        labels:
+          severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'
+        annotations:
+          summary: "{{ $labels.hostname }}: SQL Server {{ $labels.db }} 로그 백업을 다른 도구가 받음"
+          description: "다른 도구가 {{ $labels.db }} 의 로그 백업을 받아 dba-agent의 로그 백업을 멈췄습니다. 이 DB는 PITR이 되지 않습니다. msdb.dbo.backupset 에서 그 도구를 찾아 로그 백업을 끄면 7일 뒤 자동으로 다시 받습니다."
 
       # restore_test runs on a test server; source is the host whose backup it restored (DESIGN 8)
       - alert: DBARestoreRTOExceeded

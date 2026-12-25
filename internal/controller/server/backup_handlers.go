@@ -33,7 +33,7 @@ func (s *Server) handleAgentPutBackup(w http.ResponseWriter, r *http.Request) {
 	case b.Status != api.BackupOK && b.Status != api.BackupFailed:
 		writeErr(w, http.StatusBadRequest, "status must be ok or failed")
 		return
-	case mf.Engine != api.EngineMySQL && mf.Engine != api.EngineMongoDB:
+	case !api.BackupEngine(mf.Engine):
 		writeErr(w, http.StatusBadRequest, "unknown engine")
 		return
 	case !strings.HasPrefix(mf.Prefix, "backups/"+string(a.Env)+"/"+a.Hostname+"/"):
@@ -44,7 +44,7 @@ func (s *Server) handleAgentPutBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, c := range mf.Copies {
-		if (c.Location != api.LocationS3 && c.Location != api.LocationLocal) || (c.Location == api.LocationLocal && !strings.HasPrefix(c.Path, "/")) {
+		if (c.Location != api.LocationS3 && c.Location != api.LocationLocal) || (c.Location == api.LocationLocal && !api.ValidLocalPath(c.Path)) {
 			writeErr(w, http.StatusBadRequest, "copies: location s3 or local (with an absolute path)")
 			return
 		}

@@ -661,3 +661,35 @@ func TestLogSourceCheck(t *testing.T) {
 		t.Errorf("unreachable source passed: %+v", r)
 	}
 }
+
+// TestRemoteSkipsLocalWindows: a Windows server whose dba-agent reads ERRORLOG and the event
+// log locally is skipped in its CloudWatch upload (docs/windows-mssql.md 7.5, LA13); a kind it
+// does not read locally (SQLAGENT.OUT here) is still collected.
+func TestRemoteSkipsLocalWindows(t *testing.T) {
+	cw, url := newFakeCW(t)
+	at := t0.Add(-30 * time.Minute)
+	cw.add("/aws/ec2/instance/win-db-02/error", "i-1", at, "2026-12-23 00:30:00.12 Server      Microsoft SQL Server 2022")
+	cw.add("/aws/ec2/instance/win-db-02/system", "i-1", at,
+		`<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Disk'/><EventID>7</EventID><Level>2</Level><TimeCreated SystemTime='2026-12-23T00:30:03Z'/><EventRecordID>5</EventRecordID><Channel>System</Channel><Computer>WIN</Computer></System></Event>`)
+	cw.add("/aws/ec2/instance/win-db-02/agent", "i-1", at, "2026-12-23 00:30:00 - ? [100] Microsoft SQLServerAgent version 16")
+	plan := api.LogPlan{Env: api.EnvProd, Hostname: "ctl-01", BackfillHours: 2, Sink: api.LogSink{Kind: api.LogSinkRelay},
+		Remote: &api.LogRemotePlan{
+			Sources: []api.LogSource{{Name: "ec2-cw", Env: api.EnvProd, Kind: api.LogKindEC2, Location: api.LogLocation{Region: "r", Endpoint: url},
+				SkipManaged: true, CollectorID: "a-coll", Enabled: true}},
+			Managed: []api.LogManagedHost{{Hostname: "win-db-02", Env: api.EnvProd, Engines: []string{"mssql"},
+				Sources: []string{api.LogSrcMSSQLError, api.LogSrcEventLog}}},
+			DatabasePrefix: "dba_logs"}}
+	co := newCollector(t, t.TempDir(), newClock(t0), remoteDeps{cw: defaultCW}, plan)
+	defer co.stop()
+	for key, want := range map[string]string{
+		"ec2:ec2-cw/win-db-02/error":  api.LogStateSkipped,
+		"ec2:ec2-cw/win-db-02/system": api.LogStateSkipped,
+	} {
+		if s := co.statusOf(t, key); s.State != want {
+			t.Errorf("%s: %s %s", key, s.State, s.Error)
+		}
+	}
+	if s := co.statusOf(t, "ec2:ec2-cw/win-db-02/agent"); s.State == api.LogStateSkipped {
+		t.Errorf("SQLAGENT.OUT is not read locally here: %+v", s)
+	}
+}

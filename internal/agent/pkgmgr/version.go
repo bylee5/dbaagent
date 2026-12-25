@@ -16,12 +16,17 @@ type NEVRA struct {
 	Arch    string `json:"arch,omitempty"`
 }
 
-// EVR is epoch:version-release (epoch omitted when 0).
+// EVR is epoch:version-release (epoch omitted when 0; release omitted when empty, as for
+// the Windows packages, docs/windows-mssql.md 4.1).
 func (n NEVRA) EVR() string {
-	if n.Epoch == "" || n.Epoch == "0" {
-		return n.Version + "-" + n.Release
+	v := n.Version
+	if n.Release != "" {
+		v += "-" + n.Release
 	}
-	return n.Epoch + ":" + n.Version + "-" + n.Release
+	if n.Epoch == "" || n.Epoch == "0" {
+		return v
+	}
+	return n.Epoch + ":" + v
 }
 
 // String is the dnf package spec name-[epoch:]version-release[.arch].

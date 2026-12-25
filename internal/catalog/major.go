@@ -116,4 +116,20 @@ func RepoOfInstalled(pkg, version, def string) string {
 
 // MajorPackage reports whether pkg is installed from repositories numbered by major, so a
 // major upgrade can apply.
-func MajorPackage(pkg string) bool { return familyOf(pkg) != "" }
+func MajorPackage(pkg string) bool { return familyOf(pkg) != "" && !windowsPackage(pkg) }
+
+// windowsPackage: the Windows packages (docs/windows-mssql.md 4.1) have no major upgrade; a
+// new major is a new rpmbuilder repository the operator installs by hand.
+func windowsPackage(pkg string) bool {
+	for _, e := range Exporters {
+		if e.Package == pkg && e.OS == "windows" {
+			return true
+		}
+	}
+	for _, t := range Tools {
+		if t.Package == pkg && t.OS == "windows" {
+			return true
+		}
+	}
+	return false
+}

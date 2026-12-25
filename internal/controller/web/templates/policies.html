@@ -104,7 +104,7 @@
         <div class="row3">
           <label class="field"><span>env</span><select class="input" name="env">{{range .Envs}}<option>{{.}}</option>{{end}}</select></label>
           <label class="field"><span>종류</span><select class="input" name="job_type">{{range .Types}}<option>{{.}}</option>{{end}}</select></label>
-          <label class="field" data-show-for="update backup restore_test"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option></select></label>
+          <label class="field" data-show-for="update backup restore_test"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option><option>mssql</option></select></label>
         </div>
         <label class="field"><span>이름</span><input class="input mono" name="name" required pattern="[a-z0-9][a-z0-9._\-]{0,99}" autocomplete="off" placeholder="stg-restore-test"></label>
         <label class="field" data-show-for="restore_test"><span>원본 서버</span><select class="input" name="source_host">{{range $env, $hs := .Hosts}}{{range $hs}}<option data-env="{{$env}}">{{.}}</option>{{end}}{{end}}</select></label>
@@ -144,8 +144,9 @@
           <div class="row2">
             <label class="field"><span>DB백업 도구</span>
               <select class="input" name="method">
+                {{if eq .Engine "mssql"}}<option value="native" selected>네이티브 · BACKUP DATABASE</option>{{else}}
                 <option value="logical"{{if ne .Method "physical"}} selected{{end}}>논리 · {{if eq .Engine "mongodb"}}mongodump{{else}}mysqlsh{{end}}</option>
-                <option value="physical"{{if eq .Method "physical"}} selected{{end}}{{if not .Physical}} disabled{{end}}>물리 · {{if eq .Engine "mongodb"}}지원 안 함{{else}}XtraBackup{{if not .PhysicalReady}} (도구 설치 필요){{end}}{{end}}</option>
+                <option value="physical"{{if eq .Method "physical"}} selected{{end}}{{if not .Physical}} disabled{{end}}>물리 · {{if eq .Engine "mongodb"}}지원 안 함{{else}}XtraBackup{{if not .PhysicalReady}} (도구 설치 필요){{end}}{{end}}</option>{{end}}
               </select>
             </label>
             <label class="field"><span>방식</span>
@@ -197,8 +198,8 @@
         </fieldset>
         <fieldset class="stack">
           <legend><label class="check"><input type="checkbox" name="pitr"{{if .PITR}} checked{{end}}> 시점 DB복구 (PITR)</label></legend>
-          <p class="muted small">{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}}를 5분마다 버킷에 올립니다. 기준이 될 전체 DB백업(자동 또는 수동)이 있어야 시점 DB복구가 됩니다.</p>
-          <label class="field"><span>{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}} 보관 (일)</span><input class="input" type="number" min="1" name="binlog_days" value="{{.BinlogDays}}"></label>
+          <p class="muted small">{{if eq .Engine "mssql"}}FULL 복구 모델인 DB마다 트랜잭션 로그를 5분마다(agent.yaml <span class="mono">mssql.log_every</span>) BACKUP LOG로 받아 기본 버킷에 올립니다. 다른 도구가 로그 백업을 받으면 사슬이 끊겨 알림이 갑니다{{else}}{{if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}}를 5분마다 버킷에 올립니다{{end}}. 기준이 될 전체 DB백업(자동 또는 수동)이 있어야 시점 DB복구가 됩니다.</p>
+          <label class="field"><span>{{if eq .Engine "mssql"}}로그 백업{{else if eq .Engine "mongodb"}}oplog{{else}}binlog{{end}} 보관 (일)</span><input class="input" type="number" min="1" name="binlog_days" value="{{.BinlogDays}}"></label>
         </fieldset>
         {{if .AdminOff}}<p class="note-warn small">prod에서 자동 DB백업이나 PITR을 끄려면 admin 역할이 필요합니다.</p>{{end}}
         <p class="err" data-form-error hidden></p>

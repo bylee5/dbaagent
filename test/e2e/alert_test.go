@@ -64,7 +64,7 @@ func runAgent(t *testing.T, ctx context.Context, cfg agentcfg.Config) (stop func
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- agent.Run(ctx, cfg, logger()) }()
+	go func() { done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux"}) }()
 	var once sync.Once
 	stop = func() { once.Do(func() { cancel(); <-done }) }
 	t.Cleanup(stop)

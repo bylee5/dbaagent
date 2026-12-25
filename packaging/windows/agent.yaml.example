@@ -1,0 +1,37 @@
+# C:\ProgramData\dba-agent\agent.yaml  (SYSTEM·Administrators만 읽기, install-dba-agent.ps1 이 ACL을 겁니다)
+#
+# 형식: 옵션명: 값                    # 기본: 기본값 — 설명
+#   - "기본: 없음" 은 비워 두면 해당 기능이 꺼지거나 시작이 거부되는 항목입니다.
+#   - 시간 값은 Go duration 형식입니다 (예: 30s, 5m, 1h).
+#   - Windows 경로는 작은따옴표로 감쌉니다 (예: 'D:\dba-backup').
+#   install-dba-agent.ps1 이 처음 설치할 때 아래 등록 다섯 줄을 채웁니다.
+
+# ── 컨트롤러 등록 ────────────────────────────────────────────────────────────
+controller_url: https://dba-controller.internal.example:8443  # 기본: 없음(필수) — 컨트롤러 주소, https 만 허용
+env: prod                       # 기본: 없음(필수) — prod | stg | dev, 토큰을 발급한 env 와 같아야 함
+hostname: win-db-01             # 기본: OS 호스트명 — 컨트롤러에 등록되는 이름
+ca_fingerprint: 0000000000000000000000000000000000000000000000000000000000000000  # 기본: 없음(필수) — 컨트롤러 CA 의 sha256(64자리 hex)
+bootstrap_token: ""             # 기본: 없음 — 최초 등록 때 한 번만 사용, 첫 기동 후 삭제
+
+# ── 동작 주기 ────────────────────────────────────────────────────────────────
+heartbeat_interval: 30s         # 기본: 30s
+poll_wait: 30s                  # 기본: 30s
+inventory_interval: 5m          # 기본: 5m
+
+# ── 로컬 경로 · 저장소 · 메트릭 ─────────────────────────────────────────────────
+state_dir: 'C:\ProgramData\dba-agent\state'  # 기본: 이 값 — 키, 인증서, 작업 상태 DB 위치
+# 저장소 루트: <루트>/windows/dba-agent1/LATEST, SHA256SUMS, zip (agent_update)
+repo_base_url: https://dba-repo.s3.ap-northeast-2.amazonaws.com  # 기본: 없음 — 비우면 agent_update 가 실패
+metrics_listen: ":9900"         # 기본: ":9900" — Prometheus 용 /metrics, "" 이면 끔. 모니터링 서버에만 열 것
+
+# ── 백업 (docs/windows-mssql.md 5.2) ──────────────────────────────────────────
+backup:
+  bucket: ""                    # 기본: 없음 — 백업 버킷, 비우면 S3 백업·로그 백업 끔
+  region: ap-northeast-2        # 기본: 없음 — bucket 을 지정하면 필수
+
+# ── SQL Server ───────────────────────────────────────────────────────────────
+mssql:
+  instance: ""                  # 기본: 서버에 하나 있는 인스턴스 — MSSQLSERVER 또는 이름 있는 인스턴스 이름
+  server: ""                    # 기본: 레지스트리의 TCP 포트로 127.0.0.1,<포트> — 다른 주소로 접속할 때만
+  backup_dir: ""                # 기본: 인스턴스의 BackupDirectory\dba-agent — BACKUP 이 쓰는 임시 폴더
+  log_every: 5m                 # 기본: 5m — 로그 백업 주기, 곧 PITR 의 RPO

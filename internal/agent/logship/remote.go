@@ -497,6 +497,15 @@ func localSourceOf(format, engine string) string {
 		return api.LogSrcJournalSystem
 	case logparse.FormatMySQLBinlog:
 		return api.LogSrcMySQLBinlog
+	// Windows servers with dba-agent (docs/windows-mssql.md 7.5)
+	case logparse.FormatMSSQLError:
+		return api.LogSrcMSSQLError
+	case logparse.FormatMSSQLAgent:
+		return api.LogSrcMSSQLAgent
+	case logparse.FormatMSSQLAudit:
+		return api.LogSrcMSSQLAudit
+	case logparse.FormatWindowsXML:
+		return api.LogSrcEventLog
 	}
 	return ""
 }

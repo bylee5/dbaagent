@@ -11,6 +11,11 @@
 #                                              controller.yaml.example
 #   SHA256SUMS                                 두 tarball의 sha256 (sha256sum -c)
 #   <tarball>.sha256                           tarball마다 하나: spec의 source_checksum sha256 검증용
+#   windows/dba-agent1/                        Windows agent (docs/windows-mssql.md 3.2): 저장소의
+#     dba-agent-<버전>-x86_64.zip                windows/dba-agent1/ 에 그대로 올린다
+#       (dba-agent.exe, install-dba-agent.ps1, agent.yaml.example)
+#     LATEST                                   최신 버전 한 줄 (rpmbuilder msi-lib.ps1 의 규칙)
+#     SHA256SUMS                               zip의 sha256 (저장소에 올릴 때 이전 버전 줄과 합친다)
 #
 # rpmbuilder 저장소에서는 이 tarball을 sources/ 에 두고
 #   sh build-rpm.sh packages/dba/dba-agent1/dba-agent1.spec al2023 --define "app_ver <버전>"
@@ -56,3 +61,27 @@ for t in "${tars[@]}"; do
   (cd "$OUT" && sha256sum "$t" | sed 's/ \*/  /' > "$t.sha256")
   echo "wrote $OUT/$t.sha256"
 done
+
+# Windows agent zip (docs/windows-mssql.md 3.2): install-dba-agent.ps1 과 agent_update 가 읽는 배치
+win="$OUT/windows/dba-agent1"
+wname="dba-agent-$VERSION-x86_64"
+mkdir -p "$win" "$work/$wname"
+(cd "$ROOT" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o "$work/$wname/dba-agent.exe" ./cmd/dba-agent)
+cp "$ROOT/packaging/windows/install-dba-agent.ps1" "$ROOT/packaging/windows/agent.yaml.example" "$work/$wname/"
+rm -f "$win/$wname.zip"
+if command -v zip >/dev/null 2>&1; then
+  (cd "$work" && zip -qrX "$win/$wname.zip" "$wname")
+else
+  python3 - "$work" "$wname" "$win/$wname.zip" <<'PY'
+import os, sys, zipfile
+root, name, out = sys.argv[1:]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for d, _, files in os.walk(os.path.join(root, name)):
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            z.write(p, os.path.relpath(p, root).replace(os.sep, "/"))
+PY
+fi
+echo "$VERSION" > "$win/LATEST"
+(cd "$win" && sha256sum "$wname.zip" | sed 's/ \*/  /' > SHA256SUMS)
+echo "built $win/$wname.zip (LATEST, SHA256SUMS)"

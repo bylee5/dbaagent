@@ -40,6 +40,10 @@ var packages = map[string]string{
 	"prometheus":       "prometheus",
 	"grafana":          "grafana",
 	"alertmanager":     "alertmanager",
+	// Windows (docs/windows-mssql.md 4.1): the repositories are windows/<ID>/
+	"windows-exporter": "windows-exporter",
+	"sql-exporter":     "sql-exporter",
+	"mssqltop":         "mssqltop",
 }
 
 // Package returns the main package of a repository, or "" if unknown.
@@ -60,6 +64,18 @@ type Exporter struct {
 	// no Prometheus target; its own health command is checked instead, and it needs a
 	// configuration file the package does not ship (docs/package-view.md 2.2).
 	Monitor bool
+	// OS is "windows" for the Windows exporters (docs/windows-mssql.md 4.1); "" is Linux.
+	OS string
+}
+
+// ForOS reports whether the exporter runs on goos (runtime.GOOS).
+func (e Exporter) ForOS(goos string) bool { return osMatch(e.OS, goos) }
+
+func osMatch(want, goos string) bool {
+	if want == "" {
+		return goos != "windows"
+	}
+	return want == goos
 }
 
 // RestartUnit is the systemd unit a conf restore may restart for a package's file
@@ -89,6 +105,9 @@ var Exporters = []Exporter{
 	{Name: "mysqld_exporter", Repo: "mysqld-exporter0", Package: "mysqld-exporter", Unit: "mysqld_exporter.service", Port: 9104, NeedsDB: true, Engine: "mysql"},
 	{Name: "mongodb_exporter", Repo: "mongodb-exporter0", Package: "mongodb-exporter", Unit: "mongodb_exporter.service", Port: 9216, NeedsDB: true, Engine: "mongodb"},
 	{Name: "datadog-agent", Repo: "datadog-agent7", Package: "datadog-agent", Unit: "datadog-agent.service", Monitor: true},
+	// Windows: the unit is the Windows service name
+	{Name: "windows_exporter", Repo: "windows-exporter0", Package: "windows-exporter", Unit: "windows_exporter", Port: 9182, OS: "windows"},
+	{Name: "sql_exporter", Repo: "sql-exporter0", Package: "sql-exporter", Unit: "sql_exporter", Port: 9399, NeedsDB: true, Engine: "mssql", OS: "windows"},
 }
 
 // ExporterByName returns the exporter called name.
@@ -109,6 +128,8 @@ type Tool struct {
 	// Backup tools must stay new enough for the installed server (D15); the controller's
 	// pkg_compat rule for the server, when there is one, names their repository and minimum.
 	Backup bool
+	// OS is "windows" for the Windows tools; "" is Linux.
+	OS string
 	// Physical is the engine's physical backup tool (Percona XtraBackup, docs/backup-redesign.md
 	// 4): needed only by servers whose settings take physical backups.
 	Physical bool
@@ -124,7 +145,11 @@ var Tools = []Tool{
 	// the TUI monitors (rpmbuilder mysqltop0, mongodbtop0): no service, no data
 	{Package: "mysqltop", Repo: "mysqltop0", Engine: "mysql"},
 	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
+	{Package: "mssqltop", Repo: "mssqltop0", Engine: "mssql", OS: "windows"},
 }
+
+// ForOS reports whether the tool runs on goos (runtime.GOOS).
+func (t Tool) ForOS(goos string) bool { return osMatch(t.OS, goos) }
 
 // ToolByPackage finds a tool by its package name.
 func ToolByPackage(name string) (Tool, bool) {
@@ -141,6 +166,7 @@ var TrackedPackages = []string{
 	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup-84", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
 	"prometheus", "alertmanager", "grafana", "dba-controller",
+	"windows-exporter", "sql-exporter", "mssqltop", // Windows
 }
 
 // BackedUp are the server packages D15 applies to: a build is installed only if a backup

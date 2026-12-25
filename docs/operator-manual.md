@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: dba-agent v0.5.69 (2026-12-24)
+> 대상: DBA 운영자 · 기준: dba-agent v0.5.70 (2026-12-24)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
@@ -54,6 +54,28 @@ dbactl role set alice dev admin
 4. 등록이 끝나면 `agent.yaml`에서 `bootstrap_token` 줄을 지웁니다(한 번 쓰면 다시 쓸 수 없습니다).
 5. 동작 확인: `dbactl job create --host db-prod-02 --type noop --wait` → `SUCCEEDED`.
 6. 새 서버는 **자동 DB백업·파일백업·서버진단·로그 수집이 모두 꺼져 있습니다.** 아래 3~8장대로 필요한 것을 켭니다.
+
+### 2.1 Windows 서버 (MSSQL)
+
+자세한 설계는 [windows-mssql.md](windows-mssql.md)에 있습니다.
+
+1. 토큰 발급은 같습니다(`dbactl agent token --host win-db-01 --env prod`).
+2. Windows 서버에서 관리자 PowerShell로 설치합니다. 스크립트가 zip의 SHA256을 확인하고, `C:\Program Files\dba-agent`와 `C:\ProgramData\dba-agent`에 ACL(SYSTEM·Administrators)을 걸고, 서비스 `dba-agent`를 등록·시작합니다.
+
+   ```powershell
+   .\install-dba-agent.ps1 -RepoUrl https://<저장소> -Controller https://<controller>:9443 -AgentEnv prod -Token <토큰> -CaFingerprint <지문>
+   Get-Content C:\ProgramData\dba-agent\logs\dba-agent.log -Tail 20   # "enrolled" 확인
+   ```
+
+3. SQL Server는 **혼합 인증 모드**여야 합니다. agent 계정을 한 번 만듭니다. 관리자 로그인은 터미널에서 숨김 입력으로 받고 agent 공개키로 봉인해 넘기며, 어디에도 남지 않습니다.
+
+   ```bash
+   dbactl mssql adopt win-db-01 --confirm win-db-01   # prod는 --confirm, 인스턴스가 둘 이상이면 --instance SQLEXPRESS
+   ```
+
+4. exporter는 서버 수정에서 windows_exporter·sql_exporter를 설치합니다. sql_exporter용 로그인 `dba_exporter`는 agent가 만들고 비밀번호를 vault(`mssql.dba_exporter`)에 맡깁니다.
+5. PITR을 켜기 전에, 다른 도구(유지관리 계획, 백업 솔루션)가 로그 백업을 받고 있으면 끕니다. 받고 있으면 그 DB는 `DBAMSSQLLogChainBroken` 알림이 가고 dba-agent의 로그 백업이 멈춥니다.
+6. agent 업데이트는 Linux와 같이 controller에서 합니다(`dba-agent:update`). 새 exe가 5분 안에 뜨지 않으면 옛 exe로 되돌립니다.
 
 dba-agent 업데이트는 서버에 접속하지 않고 controller에서 합니다.
 

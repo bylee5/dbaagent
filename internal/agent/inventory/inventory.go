@@ -2,11 +2,8 @@
 package inventory
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"os"
-	"strings"
+	"runtime"
 
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
@@ -34,12 +31,30 @@ type Collector struct {
 	OldDirs func([]api.Instance) []api.OldDir
 	// ConfFiles lists the files the agent can file-back up (nil: not reported).
 	ConfFiles func(context.Context) []api.ConfTarget
+	// JobKey is the agent's job key recipient (docs/windows-mssql.md 5.1).
+	JobKey string
+	// GOOS picks the exporters and tools of that OS (runtime.GOOS when empty).
+	GOOS string
+}
+
+func (c Collector) goos() string {
+	if c.GOOS != "" {
+		return c.GOOS
+	}
+	return runtime.GOOS
 }
 
 // Collect returns the current inventory. Lookups that fail are left out.
 func (c Collector) Collect(ctx context.Context) api.Inventory {
-	inv := api.Inventory{OSRelease: osRelease(), Kernel: kernel(), MetricsPort: c.MetricsPort}
-	if c.Pkg == nil {
+	inv := api.Inventory{OSRelease: osRelease(), Kernel: kernel(), MetricsPort: c.MetricsPort, JobKey: c.JobKey}
+	if c.Pkg == nil { // Windows: no dnf; the engines are still reported
+		c.instances(ctx, &inv)
+		if c.OldDirs != nil {
+			inv.OldDirs = c.OldDirs(inv.Instances)
+		}
+		if c.ConfFiles != nil {
+			inv.ConfFiles = c.ConfFiles(ctx)
+		}
 		return inv
 	}
 	installed := map[string]*pkgmgr.NEVRA{}
@@ -56,6 +71,9 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 		inv.Packages = append(inv.Packages, p)
 	}
 	for _, e := range catalog.Exporters {
+		if !e.ForOS(c.goos()) {
+			continue
+		}
 		n, ok := installed[e.Package]
 		if !ok {
 			continue
@@ -69,16 +87,9 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 		}
 		inv.Exporters = append(inv.Exporters, st)
 	}
-	for _, detect := range c.Engines {
-		if in := detect(ctx); in != nil {
-			if c.Stopped != nil {
-				in.Stopped = c.Stopped(in.Engine)
-			}
-			inv.Instances = append(inv.Instances, *in)
-		}
-	}
+	c.instances(ctx, &inv)
 	if c.Latest != nil {
-		inv.Available = c.available(ctx, installed)
+		inv.Available = c.available(ctx, installed, inv.Instances)
 	}
 	if c.OldDirs != nil {
 		inv.OldDirs = c.OldDirs(inv.Instances)
@@ -91,13 +102,24 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 
 // available looks up the exporters and tools that fit this host but are not installed:
 // node_exporter everywhere, an engine's exporter and tools where that engine is installed.
-func (c Collector) available(ctx context.Context, installed map[string]*pkgmgr.NEVRA) []api.AvailablePackage {
+func (c Collector) available(ctx context.Context, installed map[string]*pkgmgr.NEVRA, instances []api.Instance) []api.AvailablePackage {
 	var out []api.AvailablePackage
+	present := func(engine string) bool { // SQL Server is no package of ours: its instance counts
+		if installed[engine] != nil {
+			return true
+		}
+		for _, in := range instances {
+			if in.Engine == engine {
+				return true
+			}
+		}
+		return false
+	}
 	look := func(pkg, repo, engine string) {
 		if _, ok := installed[pkg]; ok {
 			return
 		}
-		if engine != "" && installed[engine] == nil {
+		if engine != "" && !present(engine) {
 			return
 		}
 		if evr, all, at := c.Latest.List(ctx, repo, pkg); evr != "" {
@@ -105,32 +127,25 @@ func (c Collector) available(ctx context.Context, installed map[string]*pkgmgr.N
 		}
 	}
 	for _, e := range catalog.Exporters {
-		look(e.Package, e.Repo, e.Engine)
+		if e.ForOS(c.goos()) {
+			look(e.Package, e.Repo, e.Engine)
+		}
 	}
 	for _, t := range catalog.Tools {
-		look(t.Package, t.Repo, t.Engine)
+		if t.ForOS(c.goos()) {
+			look(t.Package, t.Repo, t.Engine)
+		}
 	}
 	return out
 }
 
-func osRelease() string {
-	b, err := os.ReadFile("/etc/os-release")
-	if err != nil {
-		return ""
-	}
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	for sc.Scan() {
-		if v, ok := strings.CutPrefix(sc.Text(), "PRETTY_NAME="); ok {
-			return strings.Trim(v, `"'`)
+func (c Collector) instances(ctx context.Context, inv *api.Inventory) {
+	for _, detect := range c.Engines {
+		if in := detect(ctx); in != nil {
+			if c.Stopped != nil {
+				in.Stopped = c.Stopped(in.Engine)
+			}
+			inv.Instances = append(inv.Instances, *in)
 		}
 	}
-	return ""
-}
-
-func kernel() string {
-	b, err := os.ReadFile("/proc/sys/kernel/osrelease")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
 }

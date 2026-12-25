@@ -17,7 +17,7 @@ type webRule struct {
 	Err     string   `json:"err,omitempty"` // no role may do this (e.g. dev data into prod)
 }
 
-var restoreModes = []string{api.RestoreNewHost, api.RestoreInPlace, api.RestorePartial}
+var restoreModes = []string{api.RestoreNewHost, api.RestoreInPlace, api.RestorePartial, api.RestoreRename}
 
 // webRules answers every case of the web's job types for o, keyed "type|env|mode|source env".
 // mode and source env are empty except for restore (mode, source) and restore_test (source).

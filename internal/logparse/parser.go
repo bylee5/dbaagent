@@ -37,6 +37,9 @@ func FormatOf(source string) string {
 	if strings.HasPrefix(source, "journal:") {
 		return FormatJournal
 	}
+	if source == SourceEventLog {
+		return FormatWindowsXML
+	}
 	return source
 }
 
@@ -125,6 +128,8 @@ func newParser(src Source) (Parser, error) {
 		return &mssqlError{src: src, agent: true}, nil
 	case FormatMSSQLAudit:
 		return &mssqlAudit{src: src}, nil
+	case FormatMSSQLSlow:
+		return &mssqlSlow{src: src}, nil
 	case FormatSyslog:
 		return &syslog{src: src}, nil
 	case FormatWindowsXML:

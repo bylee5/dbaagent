@@ -30,7 +30,7 @@ func TestExporterInventoryMetrics(t *testing.T) {
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- agent.RunWith(ctx, cfg, logger(), agent.Options{Packages: fake, System: sys,
+		done <- agent.RunWith(ctx, cfg, logger(), agent.Options{GOOS: "linux", Packages: fake, System: sys,
 			Probe: func(_ context.Context, port int) error {
 				probes.Add(1)
 				if port != 9100 {

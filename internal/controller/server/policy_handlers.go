@@ -34,11 +34,13 @@ func validPolicy(p api.BackupPolicy) error {
 	switch {
 	case !p.Env.Valid():
 		return fmt.Errorf("invalid env %q", p.Env)
-	case p.Engine != api.EngineMySQL && p.Engine != api.EngineMongoDB:
+	case !api.BackupEngine(p.Engine):
 		return fmt.Errorf("unknown engine %q", p.Engine)
 	case !hostnameRe.MatchString(p.Hostname):
 		return fmt.Errorf("invalid hostname %q: backup settings are per server", p.Hostname)
-	case p.Method != api.MethodLogical && p.Method != api.MethodPhysical:
+	case p.Engine == api.EngineMSSQL && p.Method != api.MethodNative:
+		return fmt.Errorf("SQL Server backups are %s (BACKUP DATABASE)", api.MethodNative)
+	case p.Engine != api.EngineMSSQL && p.Method != api.MethodLogical && p.Method != api.MethodPhysical:
 		return fmt.Errorf("method must be %s or %s", api.MethodLogical, api.MethodPhysical)
 	case p.Method == api.MethodPhysical && p.Engine != api.EngineMySQL:
 		return errors.New("physical backups are MySQL only (Percona XtraBackup)")
@@ -78,8 +80,8 @@ func validPolicy(p api.BackupPolicy) error {
 func (s *Server) handleAgentBackupPolicy(w http.ResponseWriter, r *http.Request) {
 	a := agentFrom(r)
 	engine := r.URL.Query().Get("engine")
-	if engine != api.EngineMySQL && engine != api.EngineMongoDB {
-		writeErr(w, http.StatusBadRequest, "engine must be mysql or mongodb")
+	if !api.BackupEngine(engine) {
+		writeErr(w, http.StatusBadRequest, "engine must be mysql, mongodb or mssql")
 		return
 	}
 	p, err := s.effectivePolicy(r.Context(), a.Env, a.Hostname, engine)
@@ -141,7 +143,7 @@ func (s *Server) handlePutBackupPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.Method == "" {
-		p.Method = api.MethodLogical
+		p.Method = api.DefaultBackupMethod(p.Engine)
 	}
 	if p.Mode == "" {
 		p.Mode = api.LevelFull
