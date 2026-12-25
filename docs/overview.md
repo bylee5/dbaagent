@@ -45,9 +45,9 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 | 구성 | 하는 일 |
 | --- | --- |
 | **폐쇄망 VDI 영역** | 브라우저로 관리 웹 UI(HTTPS :8444, ID·비밀번호 + OTP)와 분석 웹 UI에 접속 |
-| **(EC2) 컨트롤 서버** | dba-controller: DB 엔진·툴 설치·업그레이드, 백업, 설정 적용 Job, 롤아웃·예약·실행 큐·승인, API·비밀 보관·내부 CA·로그 중계. dbactl(운영자 CLI), 메타DB(MySQL 8.4), 관리 웹 UI :8444. Slack으로 얼럿(글자만)<br>dba-agent: S3 로그 버킷에서 수집, CloudWatch Logs에서 로그 수집. 읽은 로그를 ClickHouse에 INSERT<br>로그/쿼리 저장(ClickHouse): DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 원문 + 지문(fingerprint)·digest, env별 데이터베이스, 보존 TTL. dba-controller(로그 중계·진단 행)와 dba-agent(S3·CloudWatch 로그)가 INSERT |
+| **(EC2) 컨트롤 서버** | dba-controller: DB 엔진·툴 설치·업그레이드, 백업, 설정 적용 Job, 롤아웃·예약·실행 큐·승인, API·비밀 보관·내부 CA·로그 중계. dbactl(운영자 CLI), 메타DB(MySQL 8.4), 관리 웹 UI :8444(설치·백업·로그수집·서버OS메트릭수집). Slack으로 얼럿(글자만)<br>dba-agent: S3 로그 버킷에서 수집, CloudWatch Logs에서 로그 수집. 읽은 로그를 ClickHouse에 INSERT<br>로그/쿼리 저장(ClickHouse): DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 원문 + 지문(fingerprint)·digest, env별 데이터베이스, 보존 TTL. dba-controller(로그 중계·진단 행)와 dba-agent(S3·CloudWatch 로그)가 INSERT |
 | **(EC2) DB 서버 × N** | dba-agent: 설치·업그레이드·백업·설정 적용·수집(쿼리, 메시지). DB 엔진·관련 툴(MySQL, MongoDB, exporter 등). 로그는 agent → 중계, CloudWatch agent → CloudWatch Logs |
-| **S3** | rpm/msi 레포지토리 버킷, DB백업 버킷(SSE-S3 기본, KMS 선택. agent는 PutObject만, 삭제 권한 없음), 로그 버킷(EC2·RDS가 올린 로그. 컨트롤 서버의 dba-agent가 읽음) |
+| **S3** | rpm/msi 레포지토리 버킷(yum · mysql · mongodb 등), DB백업 버킷(SSE-S3 기본, KMS 선택. agent는 PutObject만, 삭제 권한 없음), 로그 버킷(EC2·RDS가 올린 로그. 컨트롤 서버의 dba-agent가 읽음) |
 | **CloudWatch Logs** | `/aws/ec2/instance/{host}/{type}`, RDS·Aurora 로그. 컨트롤 서버의 dba-agent가 읽어 ClickHouse에 INSERT |
 | **(EC2) 분석 서버** (새로 만들 시스템) | 컨트롤 서버의 ClickHouse를 analyzer 계정으로 읽기만 함. 로그분석 → 이상탐지·진단분석·얼럿 요약, 웹 UI(이상탐지·진단 설정과 보기). Anthropic API(요약 요청, prod 로그 원문 포함)를 부르는 곳은 이 서버뿐. Slack으로 얼럿(글자만) |
 | **인터넷 영역** | Slack: 컨트롤 서버와 분석 서버가 얼럿(글자만)을 보냄. Anthropic API: 분석 서버만 부름 |
@@ -78,7 +78,7 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 | 보존 | GFS(기본 일 7 · 주 4 · 월 12). controller가 매일 계산해 삭제. 로컬은 엔진마다 용량 상한(`local_max_gb`) |
 | DB복구 | new-host · in-place · partial(스키마·테이블) · PITR. 실행 전 사전 확인 |
 | DB복구 검증 | 시험 서버에 주 1회 `restore_test`로 실제 DB복구, 걸린 시간 측정, 목표 초과 시 알림 |
-| 다른 환경 DB복구 마스킹 | prod DB백업을 stg·dev 서버에 복구할 때 마스킹 규칙 묶음(또는 `no_mask`와 사유)이 필수. 복구한 같은 실행 안에서 개인정보 컬럼을 바꿉니다(해시·고정값·지우기 등). 규칙 묶음은 DB복구 화면의 '규칙 묶음 보기·고치기'(`/masks`)에서 관리, prod admin만 저장 ([masking.md](masking.md)) |
+| 다른 환경 DB복구 마스킹 | prod DB백업을 stg·dev 서버에 복구할 때 마스킹 규칙 묶음 또는 `마스킹 없이 복구`(감사로그에 남음)가 필수. 복구한 같은 실행 안에서 개인정보 컬럼을 바꿉니다(해시·고정값·지우기 등). 규칙 묶음은 DB복구 화면의 '규칙 묶음 보기·고치기'(`/masks`)에서 관리, prod admin만 저장 ([masking.md](masking.md)) |
 | replica에서 DB백업 | MySQL replica에서 논리 DB백업을 하면 덤프 동안만 SQL 스레드를 멈춰 잠금 없이 일관된 DB백업을 만듭니다. 그동안 복제 알림은 보내지 않습니다 |
 
 **기본 목표 (논리 DB백업 기준, restore_test 실측으로 확정 예정)**
