@@ -247,6 +247,9 @@ func (e *Engine) Detect(ctx context.Context) *api.Instance {
 	if e.Sys != nil {
 		in.Active, _ = e.Sys.UnitStatus(ctx, Unit)
 	}
+	if in.Active && in.Managed {
+		in.Replication = e.Replication(ctx)
+	}
 	return in
 }
 

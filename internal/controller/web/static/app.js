@@ -725,9 +725,12 @@ document.addEventListener('DOMContentLoaded', function () {
       if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
     }
     if (!e.note.value.trim()) stop.push('메모를 적으세요 (왜 DB백업하는지)');
+    var roll = others().length > 0;
+    if (roll && e.not_before.value) stop.push('롤아웃은 시작 칸을 비우고 다음 화면에서 시작 시점(즉시·각 서버의 유지관리 시간)을 고르세요');
     showErr(msg, stop.concat(warn).join(' · '));
     msg.className = stop.length ? 'err' : 'note-warn';
     next.disabled = stop.length > 0;
+    next.textContent = roll ? '다음: 롤아웃 확인 (' + (others().length + 1) + '대)' : '다음: 확인';
 
     var req = build(), p = req.params;
     var parts = ['dbactl backup run --host ' + req.hostname, '--engine ' + p.engine, "--note '" + p.note.replace(/'/g, '') + "'"];
@@ -781,6 +784,205 @@ document.addEventListener('DOMContentLoaded', function () {
   f.addEventListener('change', render);
   f.addEventListener('input', render);
   render();
+});
+
+// the config apply page (docs/config-apply.md 10): a config_apply job, confirmed in a dialog
+document.addEventListener('DOMContentLoaded', function () {
+  var page = $('[data-configapply-page]');
+  if (!page) return;
+  var f = $('[data-configapply]', page), e = f.elements, rules = rulesOf(page), user = page.dataset.user;
+  var presets = {};
+  try { presets = JSON.parse(page.dataset.presets || '{}'); } catch (x) { presets = {}; }
+  var msg = $('[data-rule-msg]', f), next = $('[data-next]', f), cmd = $('[data-cmd]', f);
+  var help = {
+    mysql: 'my.cnf [mysqld] 옵션. 동적 변수는 SET GLOBAL로 바로, 나머지는 재시작이 필요합니다. 예: long_query_time=2',
+    postgresql: 'conf.d/zz-config-apply.conf에 씁니다. reload로 반영되고 shared_buffers·max_connections 등은 재시작이 필요합니다. 예: work_mem=8MB',
+    mongodb: 'mongod.conf 점 표기 키. setParameter.*, systemLog.verbosity, operationProfiling.slowOpThresholdMs는 바로, 나머지는 재시작이 필요합니다. 예: operationProfiling.slowOpThresholdMs=250',
+    mssql: 'sp_configure 옵션. 대부분 RECONFIGURE로 바로, user connections 같은 일부는 서비스 재시작(SQL Server Agent 포함)이 필요합니다. 예: cost threshold for parallelism=30'
+  };
+
+  function info() {
+    var o = e.host.options[e.host.selectedIndex];
+    return o ? { host: o.value, env: o.dataset.env, engine: o.dataset.engine || '', offline: !!o.dataset.offline } : null;
+  }
+  function parseSet() {
+    var set = {}, bad = [];
+    e.set.value.split('\n').forEach(function (l) {
+      l = l.trim();
+      if (!l || l.charAt(0) === '#') return;
+      var i = l.indexOf('=');
+      if (i <= 0) { bad.push(l); return; }
+      set[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+    });
+    return { set: set, bad: bad };
+  }
+  function restart() { return !!e.restart.checked; }
+  // other servers of the same engine: picking any makes a rollout (docs/config-apply.md 10.1)
+  var more = $('[data-more-hosts]', f), moreList = $('[data-more-list]', f);
+  function fillMore() {
+    var h = info();
+    clearNode(moreList);
+    var n = 0;
+    Array.prototype.forEach.call(e.host.options, function (o) {
+      if (!h || o.value === h.host || o.dataset.engine !== h.engine || h.engine === 'mssql') return;
+      n++;
+      moreList.appendChild(el('label', { class: 'facet' }, [el('input', { type: 'checkbox', name: 'more', value: o.value }), ' ' + o.textContent]));
+    });
+    more.hidden = n === 0;
+  }
+  function others() {
+    return Array.prototype.map.call(f.querySelectorAll('input[name=more]:checked'), function (c) { return c.value; });
+  }
+  function reviewURL() {
+    var h = info(), q = new URLSearchParams(), set = parseSet().set;
+    q.append('a', 'config');
+    [h.host].concat(others()).forEach(function (x) { q.append('h', x); });
+    Object.keys(set).sort().forEach(function (k) { q.append('s', k + '=' + set[k]); });
+    if (restart()) q.append('restart', '1');
+    return '/packages/' + encodeURIComponent(h.engine) + '/review?' + q.toString();
+  }
+  function rule(h) { return h ? rules[h.env + '|' + restart()] || null : null; }
+  function build() {
+    var h = info(), p = { engine: h ? h.engine : '', set: parseSet().set };
+    if (restart()) p.restart = true;
+    var r = { hostname: h ? h.host : '', type: 'config_apply', params: p };
+    var nb = e.not_before.value ? new Date(kstISO(e.not_before.value)) : null;
+    if (nb) r.not_before = nb.toISOString();
+    if (e.not_after.value) r.not_after = new Date((nb || new Date()).getTime() + parseInt(e.not_after.value, 10) * 3600e3).toISOString();
+    return r;
+  }
+  function fillPresets() {
+    var h = info(), cur = e.preset.value;
+    while (e.preset.options.length > 1) e.preset.remove(1);
+    Object.keys(presets).sort().forEach(function (n) {
+      if (h && presets[n].engine === h.engine) e.preset.appendChild(el('option', { value: n, text: n }));
+    });
+    e.preset.value = presets[cur] && h && presets[cur].engine === h.engine ? cur : '';
+    $('[data-preset-field]', f).hidden = e.preset.options.length <= 1;
+  }
+  function render() {
+    var h = info();
+    $('[data-engine-help]', f).textContent = h ? help[h.engine] || '' : '';
+    $('[data-restart-field]', f).hidden = !h;
+    var r = rule(h), ps = parseSet(), stop = [], warn = [];
+    if (!h) stop.push('agent가 관리하는 엔진이 있는 서버가 없습니다');
+    else {
+      if (r && r.err) stop.push(r.err);
+      else if (r && !r.ok) stop.push(h.env + '에서 ' + r.role + ' 역할이 필요합니다');
+      if (h.offline) warn.push(h.host + '는 오프라인입니다. 다시 연결되면 시작합니다');
+    }
+    if (ps.bad.length) stop.push('이름=값 형식이 아닌 줄: ' + ps.bad.join(', '));
+    else if (!Object.keys(ps.set).length) stop.push('바꿀 값을 적으세요');
+    showErr(msg, stop.concat(warn).join(' · '));
+    msg.className = stop.length ? 'err' : 'note-warn';
+    next.disabled = stop.length > 0;
+
+    var req = build(), p = req.params;
+    var parts = ['dbactl conf apply ' + req.hostname, '--engine ' + p.engine];
+    Object.keys(p.set).sort().forEach(function (k) { parts.push("--set '" + (k + '=' + p.set[k]).replace(/'/g, '') + "'"); });
+    if (p.restart) parts.push('--restart');
+    if (req.not_before) parts.push('--not-before ' + kstRFC3339(new Date(req.not_before)));
+    if (r && r.confirm) parts.push('--confirm ' + req.hostname);
+    cmd.textContent = parts.join(' ');
+  }
+
+  e.preset.addEventListener('change', function () {
+    var pr = presets[e.preset.value];
+    if (pr) e.set.value = Object.keys(pr.set).sort().map(function (k) { return k + '=' + pr.set[k]; }).join('\n');
+  });
+  e.host.addEventListener('change', fillPresets);
+  e.host.addEventListener('change', function () { fillMore(); render(); });
+  fillMore();
+
+  var dlg = $('#confirm-dialog');
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (next.disabled) return;
+    if (others().length) { location.href = reviewURL(); return; }
+    var h = info(), r = rule(h) || {}, req = build(), p = req.params, later = !!req.not_before;
+    $('[data-c-title]', dlg).textContent = h.env + ' 서버의 ' + h.engine + ' 설정을 ' + (later ? '바꾸도록 예약합니다' : '바꿉니다');
+    dlg.classList.toggle('danger-dialog', !!r.confirm);
+    var ul = $('[data-c-list]', dlg);
+    clearNode(ul);
+    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine]));
+    Object.keys(p.set).sort().forEach(function (k) { ul.appendChild(el('li', { class: 'mono', text: k + ' = ' + p.set[k] })); });
+    ul.appendChild(el('li', { text: p.restart ? '재시작이 필요한 값이면 서비스를 재시작합니다(그동안 접속이 끊깁니다)' :
+      '재시작이 필요한 값이 있으면 아무것도 바꾸지 않고 실패합니다' }));
+    ul.appendChild(el('li', { text: (later ? kstText(new Date(req.not_before)) + ' KST에 시작' : '지금 시작') +
+      (req.not_after ? ', ' + kstText(new Date(req.not_after)) + '까지 시작하지 못하면 만료' : '') }));
+    ul.appendChild(el('li', {}, ['감사 로그에 ', el('b', { text: user + ' (웹)' }), '으로 남습니다']));
+    var box = $('[data-c-confirm]', dlg), inp = $('input', box), go = $('[data-c-go]', dlg), err = $('[data-c-error]', dlg);
+    box.hidden = !r.confirm;
+    inp.value = '';
+    showErr(err, '');
+    $('[data-c-host]', dlg).textContent = h.host;
+    go.textContent = later ? '예약' : '적용';
+    go.className = 'btn ' + (r.confirm ? 'danger' : 'primary');
+    var ready = function () { go.disabled = !!r.confirm && inp.value.trim() !== h.host; };
+    inp.oninput = ready;
+    ready();
+    go.onclick = function () {
+      go.disabled = true;
+      var body = build();
+      if (r.confirm) body.confirm = inp.value.trim();
+      api('POST', '/v1/jobs', body).then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+        .catch(function (x) { showErr(err, x.message); go.disabled = false; });
+    };
+    dlg.showModal();
+    if (r.confirm) inp.focus();
+  });
+
+  f.addEventListener('change', render);
+  f.addEventListener('input', render);
+  fillPresets();
+  render();
+});
+
+// the mask set page (docs/masking.md 5): rules as dbactl mask set --rule writes them
+function parseMaskRule(engine, line) {
+  var i = line.indexOf('=');
+  if (i <= 0) throw new Error(line + ': db.table.column=방법 형식이 아닙니다');
+  var path = line.slice(0, i).trim(), method = line.slice(i + 1).trim(), value = '';
+  var j = method.indexOf(':');
+  if (j >= 0) { value = method.slice(j + 1); method = method.slice(0, j); }
+  var p = path.split('.'), r = { method: method };
+  if (value) r.value = value;
+  if ((engine === 'postgresql' || engine === 'mssql') && p.length === 4) { r.db = p[0]; r.table = p[1] + '.' + p[2]; r.column = p[3]; }
+  else if (engine === 'mongodb' && p.length >= 3) { r.db = p[0]; r.table = p[1]; r.column = p.slice(2).join('.'); }
+  else if (p.length === 3) { r.db = p[0]; r.table = p[1]; r.column = p[2]; }
+  else throw new Error(line + ': db.table.column 형식이 아닙니다');
+  return r;
+}
+document.addEventListener('DOMContentLoaded', function () {
+  var f = $('[data-mask-form]');
+  if (!f) return;
+  var e = f.elements, err = $('[data-mask-err]', f);
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    showErr(err, '');
+    var name = e.name.value.trim(), rules = [];
+    try {
+      e.rules.value.split('\n').forEach(function (l) {
+        l = l.trim();
+        if (l && l.charAt(0) !== '#') rules.push(parseMaskRule(e.engine.value, l));
+      });
+    } catch (x) { showErr(err, x.message); return; }
+    if (!name) { showErr(err, '이름을 적으세요'); return; }
+    if (!rules.length) { showErr(err, '규칙이 없습니다'); return; }
+    var save = $('[data-mask-save]', f);
+    save.disabled = true;
+    api('PUT', '/v1/mask-sets/' + encodeURIComponent(name), { engine: e.engine.value, rules: rules, note: e.note.value.trim() })
+      .then(function () { location.href = '/masks?name=' + encodeURIComponent(name); })
+      .catch(function (x) { showErr(err, x.message); save.disabled = false; });
+  });
+  var del = $('[data-mask-delete]', f);
+  if (del) del.addEventListener('click', function () {
+    var name = e.name.value.trim();
+    if (!confirm(name + ' 묶음을 지웁니다. 되돌릴 수 없습니다.')) return;
+    api('DELETE', '/v1/mask-sets/' + encodeURIComponent(name))
+      .then(function () { location.href = '/masks'; })
+      .catch(function (x) { showErr(err, x.message); });
+  });
 });
 
 // ---------- server edit (docs/server-edit.md 2.2): actions per program, versions from one job ----------
@@ -1222,6 +1424,8 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!e.test.checked) {
       r.mode = mode();
       if (r.mode === 'partial' || (key().split('|')[1] === 'mssql' && e.include.value.trim())) r.include = e.include.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (e.mask_set && e.mask_set.value) r.mask_set = e.mask_set.value;
+      if (e.no_mask && e.no_mask.checked) r.no_mask = true;
     }
     return { hostname: e.target.value, restore: r, test: e.test.checked };
   }
@@ -1263,7 +1467,7 @@ document.addEventListener('DOMContentLoaded', function () {
       .catch(function (x) { showErr(err, x.message); go.disabled = false; });
   });
   e.source.addEventListener('change', function () { filterBackups(); sync(); });
-  ['backup', 'until', 'target', 'include'].forEach(function (n) { e[n].addEventListener('change', sync); });
+  ['backup', 'until', 'target', 'include', 'mask_set', 'no_mask'].forEach(function (n) { if (e[n]) e[n].addEventListener('change', sync); });
   e.test.addEventListener('change', sync);
   $$('input[name=mode]', f).forEach(function (x) { x.addEventListener('change', sync); });
   filterBackups();

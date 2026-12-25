@@ -1,0 +1,21 @@
+# /etc/systemd/system/thanos@.service: one unit for the four Thanos services
+# (docs/metrics-longterm.md 5): thanos@sidecar, thanos@store, thanos@query, thanos@compact.
+# The rpmbuilder package thanos0 should ship it; until then copy it with the thanos binary in
+# /usr/local/bin. The sidecar reads the Prometheus TSDB, so every instance runs as prometheus
+# with /data/thanos owned by prometheus.
+[Unit]
+Description=Thanos %i
+After=network-online.target prometheus.service
+
+[Service]
+User=prometheus
+EnvironmentFile=/etc/thanos/thanos.env
+ExecStart=/bin/sh -c 'case %i in sidecar) exec /usr/local/bin/thanos sidecar $SIDECAR_OPTS;; store) exec /usr/local/bin/thanos store $STORE_OPTS;; query) exec /usr/local/bin/thanos query $QUERY_OPTS;; compact) exec /usr/local/bin/thanos compact $COMPACT_OPTS;; *) echo "unknown thanos service %i" >&2; exit 2;; esac'
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

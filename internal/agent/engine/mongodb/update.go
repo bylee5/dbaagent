@@ -29,6 +29,7 @@ type updatePlan struct {
 	rule       api.CompatRule
 	tool       *pkgmgr.NEVRA
 	needChange bool
+	primary    bool // the member was the primary before the stop: it must be again after
 }
 
 func (h Update) plan(ctx context.Context, j api.Job) (updatePlan, error) {
@@ -102,6 +103,11 @@ func (h Update) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (js
 		}
 	}
 	if pl.needChange {
+		primary, err := h.role(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pl.primary = primary
 		if h.Pause != nil {
 			resume := h.Pause()
 			defer resume()
@@ -118,7 +124,7 @@ func (h Update) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (js
 			return nil, err
 		}
 		prog("starting mongod "+pl.target.Version, 0.6)
-		if err := h.start(ctx, c); err != nil {
+		if err := h.start(ctx, c, pl.primary); err != nil {
 			return nil, h.rollback(ctx, pl, c, err)
 		}
 		res.Changed = true
@@ -129,8 +135,8 @@ func (h Update) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (js
 	return json.Marshal(res)
 }
 
-// start starts mongod and waits until it is the primary again.
-func (e *Engine) start(ctx context.Context, c serverConf) error {
+// start starts mongod and waits until it is the primary again (primary) or a secondary.
+func (e *Engine) start(ctx context.Context, c serverConf, primary bool) error {
 	if err := e.Sys.Control(ctx, "start", Unit); err != nil {
 		return err
 	}
@@ -142,7 +148,7 @@ func (e *Engine) start(ctx context.Context, c serverConf) error {
 		return err
 	}
 	defer cl.Disconnect(context.WithoutCancel(ctx))
-	return waitPrimary(ctx, cl, 2*time.Minute)
+	return waitRole(ctx, cl, primary, 2*time.Minute)
 }
 
 // rollback reinstalls the previous build when the new one does not come up.
@@ -151,7 +157,7 @@ func (h Update) rollback(ctx context.Context, pl updatePlan, c serverConf, cause
 	if err := h.Pkg.Install(ctx, pl.repo, pl.inst); err != nil {
 		return fmt.Errorf("%w; going back to %s failed: %v", cause, pl.inst.EVR(), err)
 	}
-	if err := h.start(ctx, c); err != nil {
+	if err := h.start(ctx, c, pl.primary); err != nil {
 		return fmt.Errorf("%w; %s is reinstalled but does not come up: restore from a backup: %v", cause, pl.inst.EVR(), err)
 	}
 	return fmt.Errorf("%w; rolled back to %s, which runs", cause, pl.inst.EVR())
@@ -174,18 +180,11 @@ func (h Update) Postcheck(ctx context.Context, _ api.Job, prog jobrunner.Progres
 	if version != inst.Version {
 		return fmt.Errorf("server reports %s, package is %s", version, inst.Version)
 	}
-	var st struct {
-		OK      float64 `bson:"ok"`
-		Members []struct {
-			StateStr string `bson:"stateStr"`
-		} `bson:"members"`
-	}
-	if err := run(ctx, cl, "admin", bsonCmd("replSetGetStatus"), &st); err != nil {
+	// this member's own state (members[0] of replSetGetStatus is the first member of the set)
+	primary, err := isPrimary(ctx, cl)
+	if err != nil {
 		return err
 	}
-	if len(st.Members) == 0 || st.Members[0].StateStr != "PRIMARY" {
-		return fmt.Errorf("replSetGetStatus: %+v", st.Members)
-	}
-	prog("MongoDB "+version+" is PRIMARY", 1)
+	prog("MongoDB "+version+" is "+map[bool]string{true: "PRIMARY", false: "SECONDARY"}[primary], 1)
 	return nil
 }

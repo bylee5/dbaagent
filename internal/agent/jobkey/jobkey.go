@@ -1,7 +1,8 @@
 // Package jobkey keeps the agent's age key for secrets an operator hands to one job, such as
 // the administrator login mssql_adopt uses once (docs/windows-mssql.md 5.1). The public half is
 // in the inventory; dbactl encrypts to it, so the controller stores only ciphertext and the
-// value is never escrowed.
+// value is never escrowed. The controller also seals its own vault secrets to it for one job,
+// such as the replication password (docs/ha.md 6).
 package jobkey
 
 import (
@@ -61,7 +62,7 @@ func (k *Key) Open(armored string) ([]byte, error) {
 	return io.ReadAll(r)
 }
 
-// Seal encrypts data to an agent's recipient (dbactl).
+// Seal encrypts data to an agent's recipient (dbactl, the controller).
 func Seal(recipient string, data []byte) (string, error) {
 	rc, err := age.ParseX25519Recipient(recipient)
 	if err != nil {

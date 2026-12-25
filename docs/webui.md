@@ -197,6 +197,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET/PUT /v1/recommendations`, `DELETE /v1/recommendations/{program}/{repo}` | ✅ | 권장 버전. 쓰기는 모든 env admin |
 | `GET /v1/backups`, `GET /v1/backups/{id}`, `GET /v1/pitr` | ✅ | `pitr`(7) |
 | `DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `POST /v1/restores/plan` | ✅ | DB백업 삭제, S3로 복사, DB복구 사전 확인([backup-redesign.md](backup-redesign.md) 8·10) |
+| `GET`·`PUT`·`DELETE /v1/mask-sets/{name}`, `GET /v1/mask-sets` | ✅ | 마스킹 규칙 묶음 화면(`/masks`). 저장·지우기는 처리기가 prod admin을 확인([masking.md](masking.md) 5) |
 | `GET/PUT /v1/storages`, `DELETE /v1/storages/{name}`, `GET /v1/storages/usage` | ✅ | 스토리지 화면. 쓰기는 모든 env admin |
 | `GET/PUT/DELETE /v1/backup-policies`, `GET .../effective` | ✅ | |
 | `GET/POST /v1/schedules`, `GET /v1/schedules/{key}`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용(`pkg_versions`는 뺀다) |
@@ -296,6 +297,8 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|
 | backup | **수동 DB백업** `/backups/new`: 서버(엔진마다 한 줄), DB백업 도구, 저장 위치, 메모(필수), 시작(`not_before`)·만료(`not_after`), prod는 확인 창에서 서버 이름 입력. DB백업 화면의 `수동 DB백업…`과 서버 상세 DB백업 카드에서 온다 |
 | restore, restore_test | **DB복구** 화면 `/restore`(6.10). 사전 확인을 거친다 |
+| mask set | **마스킹 규칙 묶음** `/masks`([masking.md](masking.md) 5장): 목록·편집기, prod admin만 저장·지우기. DB복구 화면에서 링크 |
+| config_apply | **설정 적용** `/config/apply`([config-apply.md](config-apply.md) 10장): 서버(관리하는 엔진마다 한 줄), 프리셋(그 엔진 것만), `이름=값` 줄, 재시작 허락(MSSQL은 없음), 시작·만료, 같은 dbactl 명령. 재시작 허락이나 prod는 확인 창에서 서버 이름 입력. 서버 상세의 안내문에서 온다. 같은 엔진의 다른 서버를 함께 고르면 롤아웃 확인 화면 `/packages/<엔진>/review?a=config`로(10.1, MSSQL 제외) |
 | 패키지 작업 | 패키지 화면(6.9)과 서버 수정(6.8) |
 
 - 예전 주소 `/jobs/new?type=…`는 위 화면으로 넘긴다(원본·DB백업·시점·대상 파라미터는 그대로).
@@ -383,7 +386,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | ① 상세 | `/servers/{host}` | operator면 `수정` 버튼. 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼. 유지관리 카드(자동 마이너 업그레이드, 유지관리 시간 바꾸기, 다음 유지관리, env 순서), 보류 중인 유지관리 표(`지금 적용`, `다음 유지관리 시간에 적용`, `예약 취소`, `이번 건 건너뛰기`), DB백업 카드(읽기 전용). [server-maintenance.md](server-maintenance.md) |
 | ② 수정 | `/servers/{host}/edit` | 프로그램마다 작업(유지·설치·업그레이드·삭제·중지·시작)을 고른다. 버전 목록은 agent 인벤토리의 목록을 쓰고(최신·권장·사용 중 서버 수 표시), 인벤토리에 없는 저장소만 `pkg_versions` Job으로 묻는다. `지금 다시 조회`. DB백업 도구가 없는 버전(D15)은 고를 수 없다. 엔진 설치는 저장소도 고른다. `메이저 업그레이드`는 갈 저장소를 고르고, 버전 목록은 그 저장소의 것 ([major-upgrade.md](major-upgrade.md) 6.3) |
-| ③ 요약 | `/servers/{host}/review` | 단계(순서·영향·필요한 남은 시간), 시작 시점(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, 확인 입력, 같은 dbactl 명령. `변경 전 파일백업`(기본 켬), `변경 전 수동 DB백업`(기본 끔, 아직 지원하지 않아 켜면 적용 불가) |
+| ③ 요약 | `/servers/{host}/review` | 단계(순서·영향·필요한 남은 시간), 시작 시점(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, 확인 입력, 같은 dbactl 명령. `변경 전 파일백업`(기본 켬), `변경 전 수동 DB백업`(기본 끔, 켜면 엔진 단계 앞에 수동 DB백업) |
 | ④ 진행 | `/changes/{id}` | 단계별 Job 상태와 진행률. 끝날 때까지 3초마다 갱신. `남은 단계 취소` |
 
 - 상세의 프로그램 표 아래 `메이저 업그레이드 [프로그램 저장소 → 갈 저장소] 점검…`은 `upgrade_check`를 만들고 실행이력으로 간다. 실행이력은 점검 결과를 막음·경고·통과 표로 보여 준다. MongoDB가 있으면 `FCV 올리기…`(서버 이름 입력, `mongodb_fcv`).

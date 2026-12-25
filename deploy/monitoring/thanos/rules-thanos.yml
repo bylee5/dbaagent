@@ -1,0 +1,42 @@
+# /etc/prometheus/rules/thanos.yml: long-term storage alerts (docs/metrics-longterm.md 7).
+# Copied only when Thanos is set up. Tested by deploy/monitoring/tests/thanos_test.yml.
+groups:
+  - name: dba-thanos
+    rules:
+      - alert: DBAThanosDown
+        expr: up{job="thanos"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} 응답 없음"
+          description: "5분 넘게 {{ $labels.instance }}의 /metrics를 수집하지 못했습니다. systemctl status thanos@{{ reReplaceAll \"thanos-\" \"\" $labels.instance }} 로 확인하세요."
+
+      - alert: DBAThanosSidecarNoPrometheus
+        expr: thanos_sidecar_prometheus_up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "thanos sidecar가 Prometheus에 붙지 못함"
+          description: "sidecar가 5분 넘게 Prometheus(127.0.0.1:9090)를 읽지 못했습니다. 이 동안 새 블록이 올라가지 않습니다."
+
+      - alert: DBAThanosUploadStale
+        expr: |
+          time() - max by (instance) (thanos_objstore_bucket_last_successful_upload_time{instance="thanos-sidecar"}) > 5 * 3600
+          and max by (instance) (thanos_objstore_bucket_last_successful_upload_time{instance="thanos-sidecar"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "지표 블록이 {{ $value | humanizeDuration }} 동안 저장소에 올라가지 않음"
+          description: "Prometheus는 2시간마다 블록을 만들고 sidecar가 올립니다. 5시간 넘게 올리지 못했습니다. sidecar 로그와 저장소 권한(objstore.yml, 인스턴스 역할)을 확인하세요. 로컬 보존(15일)이 지나면 그 구간은 사라집니다."
+
+      - alert: DBAThanosCompactHalted
+        expr: thanos_compact_halted == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "thanos compact 멈춤"
+          description: "compactor가 오류로 멈췄습니다(겹치는 블록 등). 이 동안 다운샘플링과 보존 삭제가 되지 않습니다. journalctl -u thanos@compact 를 확인하세요."

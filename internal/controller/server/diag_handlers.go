@@ -25,7 +25,9 @@ import (
 // controller reads the bundle into rows and keeps both in ClickHouse, and serves the files as
 // they are. Reading them (graphs, verdicts) is the analysis system's.
 
-func validDiagEngine(e string) bool { return e == api.EngineMySQL || e == api.EngineMongoDB }
+func validDiagEngine(e string) bool {
+	return e == api.EngineMySQL || e == api.EngineMongoDB || e == api.EnginePostgreSQL
+}
 
 // effectiveDiagPolicy is the stored policy, else the default (off).
 func (s *Server) effectiveDiagPolicy(ctx context.Context, env api.Env, host, engine string) (api.DiagPolicy, error) {
@@ -607,7 +609,7 @@ func (s *Server) handleListDiagPolicies(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		engines := diagEngines(a)
-		for _, e := range []string{api.EngineMongoDB, api.EngineMySQL} {
+		for _, e := range []string{api.EngineMongoDB, api.EngineMySQL, api.EnginePostgreSQL} {
 			p, ok := byKey[[3]string{string(a.Env), a.Hostname, e}]
 			if !ok && !containsStr(engines, e) {
 				continue

@@ -138,6 +138,9 @@ type Job struct {
 	// N+1 starts only after step N succeeded.
 	ChangeID string `json:"change_id,omitempty"`
 	Step     int    `json:"step,omitempty"`
+	// After is a job, maybe of another server, that must succeed first (a replica setup, docs/
+	// ha.md 6): the job waits for it and is canceled when it ends otherwise.
+	After string `json:"after,omitempty"`
 }
 
 // JobEvent is reported by the agent for every state change or progress update.
@@ -482,6 +485,19 @@ type ExportKeysRequest struct {
 	Passphrase string `json:"passphrase"`
 }
 
+// VaultStatus is the controller vault's state (docs/credential-reset.md 4): never the key.
+type VaultStatus struct {
+	Sealed bool   `json:"sealed"`           // the key is not loaded: run dbactl vault unseal
+	Mode   string `json:"mode"`             // file (opened by itself at start) | sealed (passphrase)
+	KeyID  string `json:"key_id,omitempty"` // when unsealed
+}
+
+// VaultSealRequest turns sealed mode on, or off with Disable, or unseals with Passphrase.
+type VaultSealRequest struct {
+	Passphrase string `json:"passphrase,omitempty"`
+	Disable    bool   `json:"disable,omitempty"`
+}
+
 // ExportKeysResponse carries the age-encrypted, armored backup.
 type ExportKeysResponse struct {
 	Backup string   `json:"backup"`
@@ -655,6 +671,8 @@ type Instance struct {
 	Edition string `json:"edition,omitempty"`
 	// Databases are the SQL Server databases, read while the agent can connect.
 	Databases []InstanceDB `json:"databases,omitempty"`
+	// Replication is read while the agent can connect (MySQL, MongoDB; docs/ha.md 3).
+	Replication *Replication `json:"replication,omitempty"`
 }
 
 // InstanceDB is one database of an instance (SQL Server).
@@ -924,21 +942,24 @@ type Manifest struct {
 	// Kind is auto (the host's schedule) or manual (a backup job); Method logical or physical;
 	// Level full or incremental (docs/backup-redesign.md 3-5). Empty in older manifests: auto,
 	// logical, full.
-	Kind        string         `json:"kind,omitempty"`
-	Method      string         `json:"method,omitempty"`
-	Level       string         `json:"level,omitempty"`
-	Note        string         `json:"note,omitempty"` // why a manual backup was taken
-	StartedAt   time.Time      `json:"started_at"`
-	FinishedAt  time.Time      `json:"finished_at"`
-	Bucket      string         `json:"bucket"`
-	Prefix      string         `json:"prefix"` // backups/<env>/<host>/<engine>/full/<id>/
-	Position    BackupPosition `json:"position"`
-	Consistent  bool           `json:"consistent"`
-	Compression string         `json:"compression"`
-	Checksum    bool           `json:"checksum"`
-	DataBytes   int64          `json:"data_bytes"`   // uncompressed table data
-	StoredBytes int64          `json:"stored_bytes"` // objects in the bucket
-	Objects     int            `json:"objects"`
+	Kind       string         `json:"kind,omitempty"`
+	Method     string         `json:"method,omitempty"`
+	Level      string         `json:"level,omitempty"`
+	Note       string         `json:"note,omitempty"` // why a manual backup was taken
+	StartedAt  time.Time      `json:"started_at"`
+	FinishedAt time.Time      `json:"finished_at"`
+	Bucket     string         `json:"bucket"`
+	Prefix     string         `json:"prefix"` // backups/<env>/<host>/<engine>/full/<id>/
+	Position   BackupPosition `json:"position"`
+	Consistent bool           `json:"consistent"`
+	// ReplicaOf is the source (host:port) when the backup was taken on a MySQL replica
+	// (docs/ha.md 7.4); Position is then the replica's own.
+	ReplicaOf   string `json:"replica_of,omitempty"`
+	Compression string `json:"compression"`
+	Checksum    bool   `json:"checksum"`
+	DataBytes   int64  `json:"data_bytes"`   // uncompressed table data
+	StoredBytes int64  `json:"stored_bytes"` // objects in the bucket
+	Objects     int    `json:"objects"`
 	// Parts are the archive parts in order (MongoDB): restore concatenates them.
 	Parts []ManifestPart `json:"parts,omitempty"`
 	// Config is the engine configuration file when the backup was taken (DESIGN 8.2): the sha256
@@ -1362,6 +1383,12 @@ type RestoreParams struct {
 	Storage   string   `json:"storage,omitempty"`
 	Resolved  *Storage `json:"resolved,omitempty"`
 	LocalPath string   `json:"local_path,omitempty"`
+	// MaskSet names the rules that mask the restored data (docs/masking.md); the controller
+	// copies them into Mask. A prod backup restored on a stg or dev server needs a MaskSet or
+	// NoMask.
+	MaskSet string     `json:"mask_set,omitempty"`
+	NoMask  bool       `json:"no_mask,omitempty"`
+	Mask    []MaskRule `json:"mask,omitempty"`
 }
 
 // RestoreResult is the result of a restore job.
@@ -1384,6 +1411,8 @@ type RestoreResult struct {
 	Logs         int      `json:"logs,omitempty"`
 	OldDatabases []string `json:"old_databases,omitempty"`
 	OrphanUsers  []string `json:"orphan_users,omitempty"`
+	// Masked is what the masking after the restore changed (docs/masking.md 4).
+	Masked *MaskResult `json:"masked,omitempty"`
 }
 
 // SourceObject is an object of another env's backup, listed for a restore job (DESIGN 3.4).
@@ -2026,6 +2055,9 @@ const (
 	ActionStart   = "start"
 	// ActionMajor moves an engine, tool or exporter to another major (docs/major-upgrade.md 6)
 	ActionMajor = "major"
+	// ActionConfig sets engine options with config_apply (docs/config-apply.md 11): a change
+	// step, so a rollout can set the same options on many servers.
+	ActionConfig = "config"
 
 	ChangeNow         = "now"
 	ChangeMaintenance = "maintenance"
@@ -2048,7 +2080,10 @@ type ChangeItem struct {
 	Version        string            `json:"version,omitempty"`
 	Repo           string            `json:"repo,omitempty"` // engine install: mysql84; major: the target repository
 	AllowDowngrade bool              `json:"allow_downgrade,omitempty"`
-	Settings       map[string]string `json:"settings,omitempty"` // engine install
+	Settings       map[string]string `json:"settings,omitempty"` // engine install; config: the options to set
+	// Restart lets the config action restart the engine when an option needs it
+	// (docs/config-apply.md 11).
+	Restart bool `json:"restart,omitempty"`
 }
 
 // ChangeRequest asks for a change (POST /v1/changes, ?dry_run=1 only plans it).
@@ -2060,13 +2095,16 @@ type ChangeRequest struct {
 	// ConfBackup takes a manual file backup as the change's first step (the web review's
 	// "변경 전 파일백업", on by default there and in dbactl; docs/conf-backup-redesign.md 4.2)
 	ConfBackup bool `json:"conf_backup,omitempty"`
-	// DBBackup takes a manual DB backup before the change (off by default; not implemented
-	// yet: a change asking for it is refused; docs/major-upgrade.md 6.2)
+	// DBBackup takes a manual DB backup of each engine the change updates or upgrades, before
+	// that step (off by default; docs/major-upgrade.md 6.2)
 	DBBackup bool `json:"db_backup,omitempty"`
 }
 
 // ActionConfBackup is the action of a change's file backup step.
 const ActionConfBackup = "conf_backup"
+
+// ActionDBBackup is the action of a change's DB backup step (docs/major-upgrade.md 6.2).
+const ActionDBBackup = "db_backup"
 
 // PlanStep is one job of a planned change.
 type PlanStep struct {
@@ -2162,13 +2200,16 @@ func RolloutDone(state string) bool { return state != RolloutRunning && state !=
 // RolloutRequest is one package action on many servers (POST /v1/rollouts): one change per
 // server, run within the rollout's limits.
 type RolloutRequest struct {
-	Program        string   `json:"program"`
-	Action         string   `json:"action"`
-	Version        string   `json:"version,omitempty"`
-	Repo           string   `json:"repo,omitempty"`
-	AllowDowngrade bool     `json:"allow_downgrade,omitempty"`
-	Hosts          []string `json:"hosts"`
-	When           string   `json:"when"` // now | maintenance (each server's own window)
+	Program        string `json:"program"`
+	Action         string `json:"action"`
+	Version        string `json:"version,omitempty"`
+	Repo           string `json:"repo,omitempty"`
+	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
+	// Settings and Restart are the config action's options (docs/config-apply.md 11).
+	Settings map[string]string `json:"settings,omitempty"`
+	Restart  bool              `json:"restart,omitempty"`
+	Hosts    []string          `json:"hosts"`
+	When     string            `json:"when"` // now | maintenance (each server's own window)
 	// MaxParallel is how many servers run at once (default 1).
 	MaxParallel int `json:"max_parallel,omitempty"`
 	// ContinueOnFailure keeps the other servers going when one fails; by default the

@@ -90,7 +90,7 @@ func diagListCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&f.Env, "env", "", "prod | stg | dev")
 	cmd.Flags().StringVar(&f.Host, "host", "", "server")
-	cmd.Flags().StringVar(&f.Engine, "engine", "", "mysql | mongodb")
+	cmd.Flags().StringVar(&f.Engine, "engine", "", "mysql | mongodb | postgresql")
 	cmd.Flags().StringVar(&f.Trigger, "trigger", "", "trigger name, or manual")
 	cmd.Flags().StringVar(&f.Status, "status", "", "ok | failed | deleted")
 	cmd.Flags().DurationVar(&since, "since", 0, "only captures started within this long (24h, 168h)")
@@ -283,7 +283,7 @@ func diagCaptureCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&req.Engine, "engine", "", "mysql | mongodb (required)")
+	cmd.Flags().StringVar(&req.Engine, "engine", "", "mysql | mongodb | postgresql (required)")
 	cmd.Flags().IntVar(&req.RunTimeSec, "run-time", 0, "seconds to collect (5-300; default the policy's)")
 	cmd.Flags().StringVar(&req.Note, "note", "", "why (shown with the capture)")
 	_ = cmd.MarkFlagRequired("engine")
@@ -478,7 +478,7 @@ func diagPolicyCmd() *cobra.Command {
 		},
 	}
 	f := set.Flags()
-	f.StringVar(&engine, "engine", "", "mysql | mongodb (required)")
+	f.StringVar(&engine, "engine", "", "mysql | mongodb | postgresql (required)")
 	f.BoolVar(&enable, "enable", false, "turn the trigger on")
 	f.BoolVar(&disable, "disable", false, "turn the trigger off")
 	f.IntVar(&runTime, "run-time", 30, "seconds a capture collects (5-300)")
@@ -486,7 +486,7 @@ func diagPolicyCmd() *cobra.Command {
 	f.IntVar(&perHour, "max-per-hour", 4, "captures a trigger may take in an hour")
 	f.IntVar(&keepDays, "keep-days", 14, "days a capture is kept")
 	f.StringVar(&notify, "notify", "info", "off | info: tell Slack of trigger captures")
-	f.StringArrayVar(&triggers, "trigger", nil, "add or replace a trigger: name:source:var[/s]>value[xN] (sources status, replica_lag, server_status, cpu; /s compares the rate)")
+	f.StringArrayVar(&triggers, "trigger", nil, "add or replace a trigger: name:source:var[/s]>value[xN] (sources status, replica_lag, server_status, pg_stat, cpu; /s compares the rate)")
 	f.StringArrayVar(&drop, "drop-trigger", nil, "remove the trigger of this name")
 	f.BoolVar(&clear, "clear-triggers", false, "remove every trigger first")
 	f.BoolVar(&lsof, "lsof", false, "also list the engine's open files")

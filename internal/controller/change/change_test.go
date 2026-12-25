@@ -1,6 +1,7 @@
 package change
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -135,7 +136,7 @@ func names(ps []Program) string {
 
 func TestPrograms(t *testing.T) {
 	got := names(Programs(mysqlHost().Agent))
-	want := "mysql[update,major,stop,remove] mongodb[install] postgresql[install] dba-agent[update] mysql-shell[update] percona-xtrabackup-84[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install]"
+	want := "mysql[update,major,stop,remove,config] mongodb[install] postgresql[install] dba-agent[update,major] mysql-shell[update] percona-xtrabackup-84[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install]"
 	if got != want {
 		t.Errorf("mysql host:\n got %s\nwant %s", got, want)
 	}
@@ -144,13 +145,13 @@ func TestPrograms(t *testing.T) {
 	both.Inventory.Packages = append(both.Inventory.Packages, api.InstalledPackage{Name: "mongodb", EVR: "8.3.16-1.DBA"})
 	both.Inventory.Instances = append(both.Inventory.Instances, api.Instance{Engine: "mongodb", Version: "8.3.16-1.DBA", Active: true, Managed: true})
 	got = names(Programs(both))
-	for _, w := range []string{"mongodb[update,major,stop,remove]", "mongodb-tools[install]", "mongosh[install]", "mongodbtop[install]", "mongodb_exporter[install]", "mysql-shell[update]", "mysqld_exporter[update,major,stop,remove]"} {
+	for _, w := range []string{"mongodb[update,major,stop,remove,config]", "mongodb-tools[install]", "mongosh[install]", "mongodbtop[install]", "mongodb_exporter[install]", "mysql-shell[update]", "mysqld_exporter[update,major,stop,remove]"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("both engines: %s missing in\n%s", w, got)
 		}
 	}
 	empty := names(Programs(api.Agent{AgentVersion: "0.1.0", Inventory: &api.Inventory{}}))
-	if want := "mysql[install] mongodb[install] postgresql[install] dba-agent[update] node_exporter[install] datadog-agent[install]"; empty != want {
+	if want := "mysql[install] mongodb[install] postgresql[install] dba-agent[update,major] node_exporter[install] datadog-agent[install]"; empty != want {
 		t.Errorf("empty host:\n got %s\nwant %s", empty, want)
 	}
 	for _, p := range Programs(mysqlHost().Agent) {
@@ -166,6 +167,27 @@ func stepsOf(steps []api.PlanStep) string {
 		out = append(out, s.Program+":"+s.Action+"="+s.Type)
 	}
 	return strings.Join(out, " ")
+}
+
+func TestPlanConfig(t *testing.T) {
+	steps, blocks := Plan(mysqlHost(), []api.ChangeItem{{Program: "mysql", Action: api.ActionConfig,
+		Settings: map[string]string{"long_query_time": "2", "slow_query_log": "ON"}, Restart: true}})
+	if len(blocks) > 0 || len(steps) != 1 {
+		t.Fatal(steps, blocks)
+	}
+	s := steps[0]
+	var p api.ConfigApplyParams
+	_ = json.Unmarshal(s.Params, &p)
+	if s.Type != "config_apply" || p.Engine != "mysql" || !p.Restart || p.Set["long_query_time"] != "2" ||
+		s.To != "long_query_time=2, slow_query_log=ON" || !strings.Contains(s.Impact, "재시작") {
+		t.Fatalf("%+v %+v", s, p)
+	}
+	if _, blocks := Plan(mysqlHost(), []api.ChangeItem{{Program: "mysql", Action: api.ActionConfig}}); len(blocks) == 0 {
+		t.Fatal("config without settings planned")
+	}
+	if _, blocks := Plan(mysqlHost(), []api.ChangeItem{{Program: "mongodb", Action: api.ActionConfig, Settings: map[string]string{"a.b": "1"}}}); len(blocks) == 0 {
+		t.Fatal("config of an engine not installed planned")
+	}
 }
 
 func TestPlanOrder(t *testing.T) {

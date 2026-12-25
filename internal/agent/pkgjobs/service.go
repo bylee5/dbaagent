@@ -33,6 +33,9 @@ type Service struct {
 	Wait time.Duration
 	// Monitors check the monitoring agents (datadog-agent) by name.
 	Monitors map[string]Monitor
+	// Alive checks that a started engine accepts connections, by engine; without one the
+	// active unit is enough. mysqld is active long before it answers (crash recovery).
+	Alive map[string]func(ctx context.Context) error
 }
 
 type serviceTarget struct {
@@ -133,6 +136,10 @@ func (h Service) Postcheck(ctx context.Context, j api.Job, prog jobrunner.Progre
 			err = fmt.Errorf("%s is still active=%v enabled=%v", t.unit, active, enabled)
 		case t.action == api.ActionStart && !active:
 			err = fmt.Errorf("%s is not active", t.unit)
+		case t.action == api.ActionStart && t.engine && h.Alive[t.program] != nil:
+			if aerr := h.Alive[t.program](ctx); aerr != nil {
+				err = fmt.Errorf("%s is active but does not answer: %w", t.unit, aerr)
+			}
 		case t.action == api.ActionStart && t.monitor != nil:
 			err = t.monitor.Health(ctx)
 		case t.action == api.ActionStart && t.port > 0:

@@ -153,6 +153,9 @@ func (e *Engine) Detect(ctx context.Context) *api.Instance {
 	if e.Sys != nil {
 		in.Active, _ = e.Sys.UnitStatus(ctx, Unit)
 	}
+	if in.Active && in.Managed {
+		in.Replication = e.Replication(ctx)
+	}
 	return in
 }
 
@@ -484,4 +487,17 @@ func (e *Engine) needBackupTool(ctx context.Context) error {
 		return fmt.Errorf("backup tool %s is not installed: install it from the server edit page (tool_install)", bt.Package)
 	}
 	return nil
+}
+
+// Ping connects, when the agent manages the engine, as the agent account (a service start waits for it, docs/server-edit.md 4.4).
+func (e *Engine) Ping(ctx context.Context) error {
+	if !e.Managed() {
+		return nil // no agent account to connect with
+	}
+	db, err := e.open()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.PingContext(ctx)
 }

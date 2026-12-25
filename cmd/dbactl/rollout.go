@@ -20,17 +20,34 @@ server fails the servers that have not started are canceled (docs/package-view.m
 Servers that are busy, not allowed or have nothing to do are left out.
 
 Engine install, remove and stop are not rolled out: use dbactl change, one server at a time.
+The config action sets engine options with config_apply on every server (--set name=value,
+--restart; docs/config-apply.md 11).
 
 Examples:
   dbactl rollout plan  --program node_exporter --action update --env dev,stg,prod --at now
-  dbactl rollout apply --program mysql --action update --version 8.4.13.1 --hosts db-stg-01,db-prod-01 --at maintenance --confirm prod`,
+  dbactl rollout apply --program mysql --action update --version 8.4.13.1 --hosts db-stg-01,db-prod-01 --at maintenance --confirm prod
+  dbactl rollout apply --program mysql --action config --set long_query_time=2 --env dev,stg --at now`,
 	}
 
 	var req api.RolloutRequest
-	var hosts, envs []string
+	var hosts, envs, sets []string
 	request := func(cmd *cobra.Command) (api.RolloutRequest, error) {
 		r := req
 		r.Hosts = nil
+		r.Settings = nil
+		for _, kv := range sets {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok || strings.TrimSpace(k) == "" {
+				return r, fmt.Errorf("--set %q: want name=value", kv)
+			}
+			if r.Settings == nil {
+				r.Settings = map[string]string{}
+			}
+			r.Settings[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+		if (r.Action == api.ActionConfig) != (len(r.Settings) > 0) {
+			return r, fmt.Errorf("--set goes with --action config, and --action config needs --set")
+		}
 		for _, h := range hosts {
 			if h = strings.TrimSpace(h); h != "" {
 				r.Hosts = append(r.Hosts, h)
@@ -59,7 +76,9 @@ Examples:
 	flags := func(cmd *cobra.Command, withConfirm bool) {
 		f := cmd.Flags()
 		f.StringVar(&req.Program, "program", "", "program (required): mysql, mongodb, dba-agent, a tool or an exporter")
-		f.StringVar(&req.Action, "action", "", "install | update | remove | stop | start (required)")
+		f.StringVar(&req.Action, "action", "", "install | update | remove | stop | start | major | config (required)")
+		f.StringArrayVar(&sets, "set", nil, "config: an option, name=value (repeat)")
+		f.BoolVar(&req.Restart, "restart", false, "config: restart the engine when an option needs it")
 		f.StringVar(&req.Version, "version", "", "version (default: the newest)")
 		f.StringVar(&req.Repo, "repo", "", "repository")
 		f.BoolVar(&req.AllowDowngrade, "allow-downgrade", false, "allow versions lower than the installed ones")

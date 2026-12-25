@@ -106,6 +106,9 @@ func programRows(a api.Agent, q url.Values) []programRow {
 		}
 		row.Options = []actionOption{{Value: "", Label: "유지", Selected: row.Action == ""}}
 		for _, act := range p.Actions {
+			if act == api.ActionConfig { // options are set on the config apply page
+				continue
+			}
 			row.Options = append(row.Options, actionOption{Value: act, Label: change.ActionKo(act), Selected: row.Action == act})
 		}
 		out = append(out, row)

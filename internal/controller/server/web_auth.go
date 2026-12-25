@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/bylee5/dbaagent/internal/controller/store"
+	"github.com/bylee5/dbaagent/internal/controller/vault"
 	"github.com/bylee5/dbaagent/internal/controller/webauth"
 )
 
@@ -226,6 +227,10 @@ func (s *Server) handleTOTP(w http.ResponseWriter, r *http.Request, sess store.W
 	ctx := r.Context()
 	rec := store.TOTPRecord(u)
 	secret, err := s.vault.Open(rec.KeyID, secretAAD(rec.AgentID, rec.Name, rec.Version), rec.WrappedDEK, rec.Ciphertext)
+	if errors.Is(err, vault.ErrSealed) {
+		http.Error(w, "the controller vault is sealed: an administrator must run dbactl vault unseal", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		s.log.Error("web totp secret", "user", u.User, "err", err)
 		http.Error(w, "cannot read the OTP secret", http.StatusInternalServerError)

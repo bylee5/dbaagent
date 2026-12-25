@@ -56,3 +56,10 @@ func TestMajorCheckUnmanaged(t *testing.T) {
 func majorTarget() major.Target {
 	return major.Target{Program: "mysql", Package: "mysql", FromRepo: "mysql84", ToRepo: "mysql97"}
 }
+
+func TestPluginLibs(t *testing.T) {
+	in := "[mysqld]\nplugin-load-add = server_audit.so\n[client]\nplugin-load-add = x.so\n[mysqld]\nplugin_load = \"a=one.so;two.so\"\nplugin-load-add=server_audit.so\n"
+	if got := pluginLibs(in); strings.Join(got, ",") != "server_audit.so,one.so,two.so" {
+		t.Fatalf("libs %v", got)
+	}
+}

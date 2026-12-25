@@ -239,7 +239,7 @@ func (s *Server) handlePackagePage(w http.ResponseWriter, r *http.Request) {
 				}
 				var acts []string
 				for _, a := range p.Actions {
-					if rolloutForbidden(name, a) == "" {
+					if rolloutForbidden(name, a) == "" && a != api.ActionConfig { // config rollouts: dbactl
 						acts = append(acts, a)
 						can[a] = true
 					}
@@ -318,6 +318,18 @@ func rolloutForm(name string, q url.Values) api.RolloutRequest {
 	if req.Action != api.ActionInstall && req.Action != api.ActionUpdate {
 		req.Version, req.AllowDowngrade = "", false
 	}
+	if req.Action == api.ActionConfig {
+		// from the config apply page (docs/config-apply.md 10.1): s=name=value (repeated), restart=1
+		for _, kv := range q["s"] {
+			if k, v, ok := strings.Cut(kv, "="); ok && strings.TrimSpace(k) != "" {
+				if req.Settings == nil {
+					req.Settings = map[string]string{}
+				}
+				req.Settings[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+		req.Restart = q.Get("restart") == "1"
+	}
 	return req
 }
 
@@ -338,7 +350,9 @@ type rolloutWhen struct {
 
 type rolloutReviewView struct {
 	Name, Kind, Action, Version string
-	Query                       string // back to the package page
+	Back                        string // the page the selection came from
+	Settings                    []string
+	Restart                     bool
 	Request                     string // JSON of the request without when
 	When                        []rolloutWhen
 	ConfirmWith                 string
@@ -440,7 +454,15 @@ func (s *Server) handlePackageReviewPage(w http.ResponseWriter, r *http.Request)
 			back[k] = vs
 		}
 	}
-	v.Query = back.Encode()
+	v.Back = "/packages/" + url.PathEscape(name) + "?" + back.Encode()
+	if req.Action == api.ActionConfig {
+		for k, val := range req.Settings {
+			v.Settings = append(v.Settings, k+" = "+val)
+		}
+		sort.Strings(v.Settings)
+		v.Restart = req.Restart
+		v.Back = "/config/apply?" + url.Values{"host": {req.Hosts[0]}, "engine": {name}}.Encode()
+	}
 	s.render(w, http.StatusOK, "layout", "packagereview", s.appPage(r, "/packages", v))
 }
 

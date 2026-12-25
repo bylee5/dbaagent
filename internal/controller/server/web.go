@@ -109,6 +109,10 @@ var webAPI = []string{
 	"PUT /v1/storages",
 	"DELETE /v1/storages/{name}",
 	"POST /v1/restores/plan",
+	"GET /v1/mask-sets",
+	"GET /v1/mask-sets/{name}",
+	"PUT /v1/mask-sets/{name}",    // the handler checks the role: admin for prod rules (docs/masking.md 5)
+	"DELETE /v1/mask-sets/{name}", // same
 	"GET /v1/pitr",
 	"GET /v1/backup-policies",
 	"GET /v1/backup-policies/effective",

@@ -82,7 +82,7 @@ func (h Handler) resolve(program string) (pkg, kind string, exp catalog.Exporter
 	if _, ok := h.Engines[program]; ok {
 		return program, "engine", exp, nil
 	}
-	if program == api.EngineMySQL || program == api.EngineMongoDB {
+	if program == api.EngineMySQL || program == api.EngineMongoDB || program == api.EnginePostgreSQL {
 		return "", "", exp, fmt.Errorf("this agent does not manage %s", program)
 	}
 	if t, ok := catalog.ToolByPackage(program); ok {

@@ -249,8 +249,21 @@ func TestMSSQLBackupPITR(t *testing.T) {
 	saExec(t, addr, sa, "INSERT INTO e2eshop.dbo.orders VALUES (6)")
 	time.Sleep(8 * time.Second)
 
-	params, _ := json.Marshal(api.RestoreParams{Engine: api.EngineMSSQL, Mode: api.RestoreRename, BackupID: m.BackupID,
-		Include: []string{"e2eshop"}, Until: &target})
+	rp := api.RestoreParams{Engine: api.EngineMSSQL, Mode: api.RestoreRename, BackupID: m.BackupID,
+		Include: []string{"e2eshop"}, Until: &target}
+	// the log backups reach the target on their own schedule: slower when the machine is busy
+	deadline = time.Now().Add(2 * time.Minute)
+	for {
+		pl, err := e.op.RestorePlan(e.ctx, api.RestorePlanRequest{Hostname: host, Restore: rp})
+		if err == nil && pl.OK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no log coverage up to the target: %+v %v", pl.Checks, err)
+		}
+		time.Sleep(3 * time.Second)
+	}
+	params, _ := json.Marshal(rp)
 	j = e.job(t, host, "restore", string(params), nil)
 	d = e.waitLong(t, j.ID, 3*time.Minute)
 	if d.Job.State != api.JobSucceeded {

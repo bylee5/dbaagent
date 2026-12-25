@@ -33,14 +33,15 @@ const (
 	probUpdate   = "update"
 	probExporter = "exporter"
 	probJob      = "job"
+	probRepl     = "repl"
 )
 
 var problemLabels = map[string]string{
 	probOffline: "오프라인", probCert: "인증서 30일 이내", probBackup: "DB백업 늦음",
-	probUpdate: "업데이트 있음", probExporter: "exporter 멈춤", probJob: "최근 실행 실패",
+	probUpdate: "업데이트 있음", probExporter: "exporter 멈춤", probJob: "최근 실행 실패", probRepl: "복제 이상",
 }
 
-var problemOrder = []string{probOffline, probBackup, probCert, probExporter, probJob, probUpdate}
+var problemOrder = []string{probOffline, probRepl, probBackup, probCert, probExporter, probJob, probUpdate}
 
 type chip struct {
 	Text, Class, Title string
@@ -194,6 +195,17 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				}
 				if in.Binlog {
 					row.Features = append(row.Features, chip{Text: "binlog"})
+				}
+				// replication (docs/ha.md 5)
+				if r := in.Replication; r != nil {
+					if t := r.Summary(); t != "" {
+						row.Features = append(row.Features, chip{Text: t})
+					}
+					if p := r.Problem(); p != "" {
+						add(probRepl, chip{Text: in.Engine + " 복제 이상", Class: "bad", Title: p})
+					} else if lag, ok := r.Lagging(); ok {
+						add(probRepl, chip{Text: fmt.Sprintf("%s 복제 지연 %d초", in.Engine, lag), Class: "warn"})
+					}
 				}
 			}
 			// tools that came with the engines (tool_update)

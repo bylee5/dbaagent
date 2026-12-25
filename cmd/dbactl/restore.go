@@ -15,8 +15,8 @@ import (
 func restoreCmd() *cobra.Command {
 	c := &cobra.Command{Use: "restore", Short: "Restore a full backup, optionally to a point in time (DESIGN 7.5)"}
 
-	var host, backup, mode, until, include, confirm, location, storage string
-	var planOnly bool
+	var host, backup, mode, until, include, confirm, location, storage, maskSet string
+	var planOnly, noMask bool
 	var threads int
 	var wait bool
 	run := &cobra.Command{
@@ -47,7 +47,8 @@ backup (XtraBackup) restores its whole chain and cannot be restored partially.`,
 				return fmt.Errorf("backup %s is %s", b.ID, b.Status)
 			}
 			p := api.RestoreParams{Engine: b.Manifest.Engine, Mode: mode, BackupID: b.ID,
-				SourceHost: b.Manifest.Hostname, SourceEnv: b.Manifest.Env, Threads: threads, Location: location, Storage: storage}
+				SourceHost: b.Manifest.Hostname, SourceEnv: b.Manifest.Env, Threads: threads, Location: location, Storage: storage,
+				MaskSet: maskSet, NoMask: noMask}
 			if until != "" {
 				t, err := time.Parse(time.RFC3339, until)
 				if err != nil {
@@ -111,6 +112,15 @@ backup (XtraBackup) restores its whole chain and cannot be restored partially.`,
 			if r.OldDatadir != "" {
 				fmt.Printf("the old data is in %s on %s: delete it when no longer needed\n", r.OldDatadir, host)
 			}
+			if r.Masked != nil {
+				for _, c := range r.Masked.Columns {
+					if c.Skipped != "" {
+						fmt.Printf("mask %s: skipped (%s)\n", c.Rule, c.Skipped)
+					} else {
+						fmt.Printf("mask %s: %d row(s)\n", c.Rule, c.Rows)
+					}
+				}
+			}
 			return nil
 		},
 	}
@@ -126,6 +136,8 @@ backup (XtraBackup) restores its whole chain and cannot be restored partially.`,
 	f.StringVar(&location, "location", "", "read this copy: s3 or local (default: S3 if there is one)")
 	f.StringVar(&storage, "storage", "", "with --location s3: the named storage of the copy")
 	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
+	f.StringVar(&maskSet, "mask-set", "", "mask the restored data with this mask set (dbactl mask list); a prod backup on a stg or dev server needs it or --no-mask")
+	f.BoolVar(&noMask, "no-mask", false, "restore a prod backup on a stg or dev server without masking (recorded in the audit log)")
 	_ = run.MarkFlagRequired("host")
 	_ = run.MarkFlagRequired("backup")
 

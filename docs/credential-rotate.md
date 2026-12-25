@@ -8,7 +8,7 @@
 
 | 들어가는 것 | 빠지는 것(이 판) |
 | --- | --- |
-| agent가 만든 DB 계정의 비밀번호를 새 무작위 값으로 바꾸기: escrow → DB → 로컬 파일 → exporter 재시작 → 확인 | 분실 시 재설정(`credential_reset`: `--skip-grant-tables` 재시작). 그대로 runbook |
+| agent가 만든 DB 계정의 비밀번호를 새 무작위 값으로 바꾸기: escrow → DB → 로컬 파일 → exporter 재시작 → 확인 | 분실 시 재설정·비밀 파일 복원: [credential-reset.md](credential-reset.md)(v0.5.73) |
 | MySQL `dba_agent`·`exporter`·`root`, MongoDB `dba_admin`·`dba_backup`·`dba_exporter`, MSSQL `dba_agent`·`dba_exporter`, PostgreSQL `dba_agent`·`dba_exporter` | MongoDB keyFile(멤버 전체 재시작이 필요해 이중화 연동 때), Datadog 계정(만들지 않음) |
 | 수동 실행(웹 서버 화면, `dbactl credential rotate`), 주기 교체(선택, 기본 꺼짐) | 애플리케이션 계정(사람이 관리) |
 | 실패하면 이전 비밀번호로 되돌림, agent가 중간에 죽어도 이어서 끝냄 | controller 메타DB 계정 `dba_controller`(escrow 밖, 3.5.5) |

@@ -213,6 +213,21 @@ func (c *Client) Rekey(ctx context.Context) (api.RekeyResponse, error) {
 	return out, c.do(ctx, http.MethodPost, "/v1/vault/rekey", nil, &out)
 }
 
+func (c *Client) VaultStatus(ctx context.Context) (api.VaultStatus, error) {
+	var out api.VaultStatus
+	return out, c.do(ctx, http.MethodGet, "/v1/vault", nil, &out)
+}
+
+func (c *Client) VaultSeal(ctx context.Context, passphrase string, disable bool) (api.VaultStatus, error) {
+	var out api.VaultStatus
+	return out, c.do(ctx, http.MethodPost, "/v1/vault/seal", api.VaultSealRequest{Passphrase: passphrase, Disable: disable}, &out)
+}
+
+func (c *Client) VaultUnseal(ctx context.Context, passphrase string) (api.VaultStatus, error) {
+	var out api.VaultStatus
+	return out, c.do(ctx, http.MethodPost, "/v1/vault/unseal", api.VaultSealRequest{Passphrase: passphrase}, &out)
+}
+
 func (c *Client) ExportKeys(ctx context.Context, passphrase string) (api.ExportKeysResponse, error) {
 	var out api.ExportKeysResponse
 	return out, c.do(ctx, http.MethodPost, "/v1/vault/export", api.ExportKeysRequest{Passphrase: passphrase}, &out)
@@ -290,6 +305,46 @@ func (c *Client) DeleteStorage(ctx context.Context, name string) error {
 func (c *Client) RestorePlan(ctx context.Context, req api.RestorePlanRequest) (api.RestorePlan, error) {
 	var out api.RestorePlan
 	return out, c.do(ctx, http.MethodPost, "/v1/restores/plan", req, &out)
+}
+
+// Replica plans (dry) or creates a replica: three jobs, each after the one before (docs/ha.md 6).
+func (c *Client) Replica(ctx context.Context, req api.ReplicaRequest, dry bool) (api.ReplicaPlan, error) {
+	var out api.ReplicaPlan
+	path := "/v1/replicas"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
+// Switchover plans (dry) or starts a switchover (docs/ha.md 7.1).
+func (c *Client) Switchover(ctx context.Context, req api.SwitchoverRequest, dry bool) (api.ReplicaPlan, error) {
+	var out api.ReplicaPlan
+	path := "/v1/switchovers"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
+// ReplicaRemove plans (dry) or starts removing a MongoDB member (docs/ha.md 7.3).
+func (c *Client) ReplicaRemove(ctx context.Context, req api.ReplicaRemoveRequest, dry bool) (api.ReplicaPlan, error) {
+	var out api.ReplicaPlan
+	path := "/v1/replicas/remove"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
+// RollingUpgrade plans (dry) or starts a MySQL rolling major upgrade (docs/ha.md 7.5).
+func (c *Client) RollingUpgrade(ctx context.Context, req api.RollingUpgradeRequest, dry bool) (api.ReplicaPlan, error) {
+	var out api.ReplicaPlan
+	path := "/v1/rolling-upgrades"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
 }
 
 // ListBackupPolicies lists the stored backup policies of env ("" for all).
@@ -873,4 +928,25 @@ func (c *Client) AddLogAuthException(ctx context.Context, req api.LogAuthExcepti
 
 func (c *Client) DeleteLogAuthException(ctx context.Context, id int64) error {
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/v1/log-auth-exceptions/%d", id), nil, nil)
+}
+
+// Mask sets (docs/masking.md 2).
+
+func (c *Client) ListMaskSets(ctx context.Context) ([]api.MaskSet, error) {
+	var out []api.MaskSet
+	return out, c.do(ctx, http.MethodGet, "/v1/mask-sets", nil, &out)
+}
+
+func (c *Client) GetMaskSet(ctx context.Context, name string) (api.MaskSet, error) {
+	var out api.MaskSet
+	return out, c.do(ctx, http.MethodGet, "/v1/mask-sets/"+url.PathEscape(name), nil, &out)
+}
+
+func (c *Client) PutMaskSet(ctx context.Context, m api.MaskSet) (api.MaskSet, error) {
+	var out api.MaskSet
+	return out, c.do(ctx, http.MethodPut, "/v1/mask-sets/"+url.PathEscape(m.Name), m, &out)
+}
+
+func (c *Client) DeleteMaskSet(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/mask-sets/"+url.PathEscape(name), nil, nil)
 }

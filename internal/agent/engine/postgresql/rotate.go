@@ -2,7 +2,9 @@ package postgresql
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -96,10 +98,16 @@ func (r Rotator) Store(ctx context.Context, acct, pw string) (func(context.Conte
 	}
 	if acct == userAgent {
 		prev, err := os.ReadFile(r.Paths.Secrets)
-		if err != nil {
+		missing := errors.Is(err, fs.ErrNotExist) // the agent's own file: secret_restore makes it again
+		if err != nil && !missing {
 			return nil, err
 		}
-		undo := func(context.Context) error { return writePrivate(r.Paths.Secrets, string(prev)) }
+		undo := func(context.Context) error {
+			if missing {
+				return os.Remove(r.Paths.Secrets)
+			}
+			return writePrivate(r.Paths.Secrets, string(prev))
+		}
 		return undo, writePrivate(r.Paths.Secrets, pgpassLine(hostOr(r.Paths.Host), port, userAgent, pw))
 	}
 	prev, err := os.ReadFile(r.Paths.ExporterEnv)

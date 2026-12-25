@@ -1,0 +1,10 @@
+# /etc/thanos/objstore.yml on the AWS monitoring EC2 (docs/metrics-longterm.md 4).
+# No keys: the EC2 instance role gives s3:ListBucket, GetObject, PutObject and DeleteObject on
+# this bucket only. Owner root:thanos, 0640.
+type: S3
+config:
+  bucket: dba-metrics-<account>
+  endpoint: s3.ap-northeast-2.amazonaws.com
+  region: ap-northeast-2
+  sse_config:
+    type: SSE-S3

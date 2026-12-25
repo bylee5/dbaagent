@@ -139,6 +139,7 @@ type Store interface {
 	ChangeStore
 	ConfStore
 	DiagStore
+	MaskStore
 	AlertStore
 	LogStore
 	LogExportStore

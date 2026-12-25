@@ -1,0 +1,54 @@
+{{define "title"}}설정 적용{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" data-configapply-page data-rules="{{.Rules}}" data-presets="{{.Presets}}" data-user="{{.User}}">
+  <div class="head-row"><h1>설정 적용</h1><a href="/servers" class="small">← 서버 목록</a></div>
+  {{if not .CanAny}}<p class="err">설정을 바꿀 수 있는 env가 없습니다. operator 역할이 필요합니다.</p>{{end}}
+  {{if not .Hosts}}<p class="err">agent가 관리하는 엔진이 있는 서버가 없습니다.</p>{{end}}
+  <section class="card pad-card newjob">
+    <form class="stack" data-configapply novalidate>
+      <label class="field"><span>서버</span>
+        <select class="input" name="host">
+          {{range .Hosts}}<option value="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}"{{if .Offline}} data-offline="1"{{end}}{{if and (eq .Host $.Data.Host) (or (eq $.Data.Engine "") (eq .Engine $.Data.Engine))}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
+      <fieldset class="field" data-more-hosts hidden><legend>다른 서버에도 (롤아웃)</legend>
+        <p class="small muted">고르면 한 대씩 차례로 적용하는 롤아웃이 됩니다(dev → stg → prod, 한 대가 실패하면 나머지 취소). 다음 화면에서 시작 시점과 동시 대수를 고릅니다.</p>
+        <div class="facets" data-more-list></div>
+      </fieldset>
+      <p class="err" data-rule-msg hidden></p>
+
+      <label class="field" data-preset-field><span>프리셋</span>
+        <select class="input" name="preset"><option value="">없음 (아래에 직접 적기)</option></select>
+      </label>
+      <label class="field"><span>바꿀 값 (한 줄에 <span class="mono">이름=값</span>)</span>
+        <textarea class="input mono" name="set" rows="5" autocomplete="off" spellcheck="false"></textarea>
+      </label>
+      <p class="muted small" data-engine-help></p>
+      <label class="facet" data-restart-field><input type="checkbox" name="restart"> 재시작이 필요한 값이면 재시작을 허락 (확인 입력 필요)</label>
+
+      <div class="row2">
+        <label class="field"><span>시작 (not_before, KST)</span><input class="input" type="datetime-local" name="not_before"></label>
+        <label class="field"><span>만료 (not_after)</span>
+          <select class="input" name="not_after"><option value="">없음</option><option value="1h">시작 1시간 뒤</option><option value="4h" selected>시작 4시간 뒤</option><option value="24h">시작 24시간 뒤</option></select>
+        </label>
+      </div>
+
+      <div class="cmd"><span class="muted small">같은 dbactl 명령</span><code class="mono" data-cmd></code></div>
+      <div class="dialog-actions"><a href="/servers" class="btn">취소</a><button class="btn primary" data-next>다음: 확인</button></div>
+    </form>
+  </section>
+</main>
+
+<dialog id="confirm-dialog" class="dialog">
+  <form method="dialog" class="dialog-body">
+    <h2 data-c-title></h2>
+    <ul class="c-list" data-c-list></ul>
+    <label class="field" data-c-confirm hidden><span>확인을 위해 서버 이름 <b class="mono" data-c-host></b>을 입력하세요</span><input class="input mono" name="confirm" autocomplete="off"></label>
+    <p class="err" data-c-error hidden></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn">돌아가기</button>
+      <button type="button" class="btn primary" data-c-go>실행</button>
+    </div>
+  </form>
+</dialog>
+{{end}}{{end}}

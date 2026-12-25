@@ -244,13 +244,21 @@ func (s *Server) handleExportKeys(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	files := append([]string{s.vault.Path()}, pki.Files(s.cfg.StateDir)...)
+	// the master key comes from memory: in sealed mode there is no plain file to read, and a
+	// restored controller starts in file mode (docs/credential-reset.md 4.2)
+	key, err := s.vault.Key()
+	if err != nil {
+		s.secretErr(w, err)
+		return
+	}
+	files := pki.Files(s.cfg.StateDir)
 	if s.cfg.Store.Type == "mysql" {
 		files = append(files, s.cfg.Store.MySQLCnf)
 	}
 	s.rekeyMu.Lock() // not in the middle of a key change
-	b, err := vault.Export(files, req.Passphrase, 0)
+	b, err := vault.Export(files, req.Passphrase, 0, vault.BackupFile{Path: s.vault.Path(), Mode: 0o400, Data: key})
 	s.rekeyMu.Unlock()
+	files = append([]string{s.vault.Path()}, files...)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

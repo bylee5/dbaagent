@@ -33,11 +33,13 @@ const MinPassphrase = 16
 // Export reads paths (the master key, the CA key and certificate, the metadata DB
 // credentials) and encrypts them with passphrase (age, scrypt). The metadata DB backup
 // cannot decrypt the escrow without this bundle (DESIGN 3.5.5).
-func Export(paths []string, passphrase string, workFactor int) ([]byte, error) {
+//
+// extra are files given by content (the master key from memory).
+func Export(paths []string, passphrase string, workFactor int, extra ...BackupFile) ([]byte, error) {
 	if len(passphrase) < MinPassphrase {
 		return nil, fmt.Errorf("passphrase must be at least %d characters", MinPassphrase)
 	}
-	b := bundle{CreatedAt: time.Now().UTC()}
+	b := bundle{CreatedAt: time.Now().UTC(), Files: extra}
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {

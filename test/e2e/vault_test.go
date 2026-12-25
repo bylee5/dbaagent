@@ -10,6 +10,7 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/agent/client"
 	"github.com/bylee5/dbaagent/internal/api"
+	ctrlcfg "github.com/bylee5/dbaagent/internal/controller/config"
 	"github.com/bylee5/dbaagent/internal/controller/server"
 	"github.com/bylee5/dbaagent/internal/controller/vault"
 )
@@ -145,4 +146,61 @@ func TestVault(t *testing.T) {
 			t.Fatalf("%q %v", plain, err)
 		}
 	})
+}
+
+// TestVaultSealed: a controller that starts with only master.key.sealed refuses secrets with
+// 503 until an admin unseals it (docs/credential-reset.md 4).
+func TestVaultSealed(t *testing.T) {
+	const pass = "a long enough passphrase"
+	keyDir := t.TempDir()
+	keyFile := filepath.Join(keyDir, "master.key")
+	v, err := vault.Open(keyFile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SealWith(pass, 10); err != nil {
+		t.Fatal(err)
+	}
+	e := startController(t, func(c *ctrlcfg.Config) { c.MasterKeyFile = keyFile })
+	a := e.enrolledClient(t, "db-s1")
+
+	st, err := e.op.VaultStatus(e.ctx)
+	if err != nil || !st.Sealed || st.Mode != "sealed" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	var se *client.StatusError
+	if _, err := a.PutSecret(e.ctx, "mysql.dba_agent", "pw"); !errors.As(err, &se) || se.Code != 503 {
+		t.Fatalf("put while sealed: %v", err)
+	}
+	if _, err := e.op.ExportKeys(e.ctx, pass); err == nil {
+		t.Fatal("key backup while sealed")
+	}
+	if _, err := e.op.VaultUnseal(e.ctx, "the wrong passphrase!"); err == nil {
+		t.Fatal("wrong passphrase unsealed")
+	}
+	if st, err = e.op.VaultUnseal(e.ctx, pass); err != nil || st.Sealed || st.KeyID == "" {
+		t.Fatalf("unseal: %+v %v", st, err)
+	}
+	if _, err := a.PutSecret(e.ctx, "mysql.dba_agent", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.op.Rekey(e.ctx); err == nil {
+		t.Fatal("rekey in sealed mode")
+	}
+	r, err := e.op.ExportKeys(e.ctx, pass)
+	if err != nil || len(r.Files) != 3 {
+		t.Fatalf("export from memory: %+v %v", r.Files, err)
+	}
+	if st, err = e.op.VaultSeal(e.ctx, "", true); err != nil || st.Mode != "file" {
+		t.Fatalf("disable: %+v %v", st, err)
+	}
+	if _, err := os.Stat(keyFile); err != nil {
+		t.Fatal("master.key not written back")
+	}
+	if st, err = e.op.VaultSeal(e.ctx, pass, false); err != nil || st.Mode != "sealed" || st.Sealed {
+		t.Fatalf("seal: %+v %v", st, err)
+	}
+	if e.alerts.count("unsealed the controller vault") != 1 {
+		t.Fatal("no alert for the unseal")
+	}
 }

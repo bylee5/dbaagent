@@ -35,24 +35,28 @@ func ServerOptions(content string) map[string]string {
 }
 
 // EditServer sets and removes [mysqld] options, keeping comments and the order of the file.
-// A set option replaces the existing line (the last one if repeated) or is added at the end of
-// the section; an empty value writes the bare option name (e.g. skip_name_resolve). A removed
-// option is commented out, so the change stays visible to whoever reads the file.
+// A set option replaces the existing line (the last one if repeated, in any [mysqld] section:
+// the one mysqld uses) or is added at the end of the first [mysqld] section; an empty value
+// writes the bare option name (e.g. skip_name_resolve). A removed option is commented out
+// everywhere, so the change stays visible to whoever reads the file. A file may have more
+// than one [mysqld] section (the packages add one for the audit plugin).
 func EditServer(content string, set map[string]string, remove []string, note string) (string, error) {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
-	start, end := -1, len(lines) // [mysqld] header line, first line after the section
+	start, end := -1, len(lines) // the first [mysqld] header line, first line after that section
+	inServer := make([]bool, len(lines))
+	in := false
 	for i, l := range lines {
 		if s, ok := section(l); ok {
-			if start >= 0 && end == len(lines) {
+			if start >= 0 && in && end == len(lines) {
 				end = i
 			}
-			if s == "mysqld" {
-				if start >= 0 {
-					return "", fmt.Errorf("my.cnf has more than one [mysqld] section")
-				}
+			in = s == "mysqld"
+			if in && start < 0 {
 				start, end = i, len(lines)
 			}
+			continue
 		}
+		inServer[i] = in
 	}
 	if start < 0 {
 		return "", fmt.Errorf("my.cnf has no [mysqld] section")
@@ -80,14 +84,14 @@ func EditServer(content string, set map[string]string, remove []string, note str
 		return l
 	}
 	last := map[string]int{}
-	for i := start + 1; i < end; i++ {
-		if k, _, ok := cnfLine(lines[i]); ok {
+	for i := range lines {
+		if k, _, ok := cnfLine(lines[i]); ok && inServer[i] {
 			last[k] = i
 		}
 	}
-	for i := start + 1; i < end; i++ {
+	for i := range lines {
 		k, _, ok := cnfLine(lines[i])
-		if !ok {
+		if !ok || !inServer[i] {
 			continue
 		}
 		switch {

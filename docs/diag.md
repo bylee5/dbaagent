@@ -1,6 +1,6 @@
 # 진단 수집(diag) 상세 설계
 
-- 상태: 설계 v2.0 (2026-12-24). D0~D5는 구현 완료(2026-12-22, v1.1 기준). **v2.0: 수집 관점으로 범위를 좁힘**. 트리거·수집·정책·안전장치는 dba-agent에 그대로 두고, 저장은 메타DB에서 **ClickHouse**로 옮기며(원본 묶음 + 세션·status·OS 행), 요약·그래프·증상 안내·비교 화면은 지운다. 해석은 따로 만들 로그 분석 시스템의 몫이다([log-collection.md](log-collection.md) 16장). 바꾸는 구현 D6(14장)도 구현함(2026-12-24, 실습 확인 마침). DESIGN v0.5.69.
+- 상태: 설계 v2.0 (2026-12-24). D0~D5는 구현 완료(2026-12-22, v1.1 기준). **v2.0: 수집 관점으로 범위를 좁힘**. 트리거·수집·정책·안전장치는 dba-agent에 그대로 두고, 저장은 메타DB에서 **ClickHouse**로 옮기며(원본 묶음 + 세션·status·OS 행), 요약·그래프·증상 안내·비교 화면은 지운다. 해석은 따로 만들 로그 분석 시스템의 몫이다([log-collection.md](log-collection.md) 16장). 바꾸는 구현 D6(14장)도 구현함(2026-12-24, 실습 확인 마침). DESIGN v0.5.69. **PostgreSQL 추가(DESIGN v0.5.78)**: source `pg_stat`, 파일 `pgstat`·`pg-activity`·`pg-lock-waits` 등, 세션 kind `pg_activity`·`pg_lock_wait`. 자세한 것은 [postgresql.md](postgresql.md) 13장.
 - 원본: https://github.com/bylee5/RainGauge (`develop`, Box RainGauge 포크). 원본 구조, 옮긴 함수, 옮기지 않은 보안 문제는 12장.
 - 관련: DESIGN 3.2(agent API), 4(메타DB), 5.1(Job), 8.3(진단 수집 저장), 9.2·9.6(지표·알림), [conf-backup-redesign.md](conf-backup-redesign.md)(정책·outbox 패턴), [webui.md](webui.md)
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | Q1 | RainGauge를 **dbaagent 기능으로 흡수**한다. 독립 프로젝트로 두지 않는다 | 인증·비밀·배포·보존·알림을 다시 만들지 않음 |
 | Q2 | ~~수집 묶음은 controller 메타DB(`diag_blobs`)에 저장한다~~ → **v2.0에서 Q6으로 바꿈**. 처음에는 S3 `diag/` prefix, v1.1에서 메타DB였다 | 메타DB에 두면 분석 시스템이 메타DB를 읽어야 해서 두 시스템이 묶이고, 메타DB 백업이 커짐 |
-| Q3 | 1차 범위는 **MySQL + MongoDB** | |
+| Q3 | 1차 범위는 **MySQL + MongoDB**. PostgreSQL은 v0.5.78에 더함([postgresql.md](postgresql.md) 13장) | |
 | Q4 | **prod** 수집 상세(쿼리 원문이 들어간 파일 내용·검색·다운로드)는 **operator 이상**. 목록·트리거 정보는 viewer. dev·stg 상세는 viewer | processlist·InnoDB status·currentOp에 쿼리 원문이 들어감 |
 | Q5 | 기존 RainGauge `collected/`를 옮기는 import는 **만들지 않는다**. 새 수집부터 쌓는다 | |
 | E1 | 수집은 **agent 안의 Go 코드**로 한다. `mysql`·`mysqladmin`·`mongosh`·pt-stalk를 실행하지 않는다. OS 지표는 `/proc`를 직접 읽고, `top`·`vmstat`은 설치돼 있을 때만 쓴다 | 2장의 실측: 새 클라이언트가 `\G`를 거부, 26.10 버전 판별 실패, AL2023 기본 이미지에 netstat·iostat·mpstat·lsof·hostname 없음. percona-toolkit은 rpmbuilder 저장소에 없음 |
@@ -220,7 +220,7 @@ OS (공통, `/proc`를 직접 읽음)
 |---|---|---|---|
 | `diag_captures` | 수집 한 건(목록) | `agent_id`, `trigger_name`, `trigger_values Map(String, Float64)`, `job_id`, `status`(`ok`·`failed`), `message`, `size`, `sha256`, `files Array(String)`, `file_sizes Array(UInt64)`, `dropped`, `errors`, `stopped`, `note`, `started_at`, `finished_at`, `recorded_at` | `(env, host, started_at, capture_id)`, `ReplacingMergeTree(recorded_at)` |
 | `diag_bundles` | 원본 묶음 tar.gz(내려받기·원문 보기) | `started_at`, `size`, `sha256`, `data String CODEC(NONE)`(이미 gzip) | `(env, host, capture_id)` |
-| `diag_sessions` | 1초마다의 세션·작업 | `ts DateTime64(3)`, `kind`(`processlist`·`currentop`·`innodb_trx`·`lock_wait`), `sid`(thread id·opid), `user`, `client`, `db`, `command`, `state`, `time_sec Float64`, `waiting UInt8`(잠금 대기), `blocking_sid`(lock_wait), `plan`(MongoDB `planSummary`), `query`(원문, 64KiB), `fingerprint`(추상화 문장), `digest String`(32자리 hex, 로그와 같은 값), `norm_ver`, `attrs Map(String,String)` | `(env, host, capture_id, ts, kind, sid)` |
+| `diag_sessions` | 1초마다의 세션·작업 | `ts DateTime64(3)`, `kind`(`processlist`·`currentop`·`innodb_trx`·`lock_wait`, PostgreSQL `pg_activity`·`pg_lock_wait`), `sid`(thread id·opid), `user`, `client`, `db`, `command`, `state`, `time_sec Float64`, `waiting UInt8`(잠금 대기), `blocking_sid`(lock_wait), `plan`(MongoDB `planSummary`), `query`(원문, 64KiB), `fingerprint`(추상화 문장), `digest String`(32자리 hex, 로그와 같은 값), `norm_ver`, `attrs Map(String,String)` | `(env, host, capture_id, ts, kind, sid)` |
 | `diag_status` | 1초마다의 status·serverStatus 값 | `ts DateTime64(3)`, `name LowCardinality(String)`(MySQL `Threads_running`, MongoDB 점 경로 `opcounters.insert`), `value Float64`(**원래 값**. 카운터의 초당 변화량은 분석의 일이라 계산하지 않음) | `(env, host, capture_id, name, ts)` |
 | `diag_os` | 1초마다의 OS 값 | `ts DateTime64(3)`, `metric LowCardinality(String)`(`cpu.user`·`cpu.iowait`·`mem.available`·`swap.in`·`disk.<dev>.io_ms`·`net.<if>.rx_bytes`·`load.1` …), `value Float64`(원래 값) | `(env, host, capture_id, metric, ts)` |
 
@@ -374,7 +374,7 @@ dbactl diag list [--env] [--host] [--engine] [--trigger] [--status] [--since 24h
 dbactl diag show <capture-id> [--file <이름|종류>] [--page N]
 dbactl diag search <capture-id> <문자열> [--file <이름|종류>] [--context 3]
 dbactl diag download <capture-id> [-o 파일|-]
-dbactl diag capture <host> --engine mysql|mongodb [--run-time 30] [--note ...]
+dbactl diag capture <host> --engine mysql|mongodb|postgresql [--run-time 30] [--note ...]
 dbactl diag delete <capture-id> --confirm <host>
 dbactl diag policy get [<host>]
 dbactl diag policy set <host> --engine mysql [--enable|--disable] [--run-time] [--cooldown] [--max-per-hour] [--keep-days] [--notify off|info]

@@ -11,7 +11,6 @@ import (
 
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
-	"github.com/bylee5/dbaagent/internal/catalog"
 )
 
 // The server page's maintenance, pending maintenance and backup cards
@@ -195,7 +194,7 @@ func (s *Server) backupCardsOf(r *http.Request, a api.Agent, mi api.MaintenanceI
 		return nil
 	}
 	for _, in := range a.Inventory.Instances {
-		if catalog.BackedUp[in.Engine] {
+		if api.BackupEngine(in.Engine) { // every engine with DB backups (not only those D15 checks)
 			if c := s.backupCardOf(r, a, in.Engine, mi, errs); c != nil {
 				out = append(out, c)
 			}
@@ -222,6 +221,8 @@ func (s *Server) backupCardOf(r *http.Request, a api.Agent, engine string, mi ap
 			c.PITR = fmt.Sprintf("oplog %d일", p.BinlogDays)
 		case api.EnginePostgreSQL:
 			c.PITR = fmt.Sprintf("WAL %d일", p.BinlogDays)
+		case api.EngineMSSQL:
+			c.PITR = fmt.Sprintf("로그 백업 %d일", p.BinlogDays)
 		}
 	}
 	now := s.now()

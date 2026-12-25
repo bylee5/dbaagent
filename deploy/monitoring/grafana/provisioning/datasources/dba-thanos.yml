@@ -1,0 +1,16 @@
+# /etc/grafana/provisioning/datasources/dba.yml when Thanos is set up (docs/metrics-longterm.md 8):
+# copy this file over dba.yml. Same name and uid, so the dba-fleet dashboard stays as it is,
+# but queries go to Thanos Query, which reads recent data through the sidecar and older data
+# from the bucket (5m and 1h downsampled for long ranges).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: dba-prometheus
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:10904
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 30s
+      prometheusType: Thanos

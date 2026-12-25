@@ -99,7 +99,8 @@ func (r Rotator) Store(ctx context.Context, acct, pw string) (func(context.Conte
 	case Login:
 		a, err := ReadAccount(r.X.Secrets)
 		if err != nil {
-			return nil, err
+			// the file also holds the server address: it cannot be made from the escrow alone
+			return nil, fmt.Errorf("%s: %v (run mssql_adopt again if it is gone)", r.X.Secrets, err)
 		}
 		prev := a
 		undo := func(context.Context) error { return WriteAccount(r.X.Secrets, prev) }

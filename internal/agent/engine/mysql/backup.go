@@ -254,9 +254,30 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	if err == nil {
 		tables, err = userTables(ctx, db)
 	}
-	db.Close()
 	if err != nil {
+		db.Close()
 		return nil, fmt.Errorf("connecting as %s: %w", userAgent, err)
+	}
+	defer db.Close()
+	// on a running replica: a still copy without a lock (docs/ha.md 7.4)
+	var rd *replicaDump
+	if !p.Inconsistent {
+		if rd, err = pauseReplica(ctx, db, m.BackupID); err != nil {
+			return nil, err
+		}
+	}
+	still, replicaPos := false, rd
+	if rd != nil {
+		m.ReplicaOf = rd.Source
+		prog("replica of "+rd.Source+": SQL thread stopped for the dump", 0.05)
+		defer func() {
+			if rd == nil {
+				return
+			}
+			if _, ferr := rd.finish(ctx, db); ferr != nil && err == nil {
+				err = ferr
+			}
+		}()
 	}
 
 	threads := p.Threads
@@ -266,7 +287,7 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	data := m.Prefix + "data"
 	path, opts := dumpTarget(bucket, data)
 	for k, v := range map[string]any{"threads": threads, "compression": "zstd", "bytesPerChunk": "256M",
-		"consistent": !p.Inconsistent, "checksum": tables > 0, "showProgress": false} {
+		"consistent": !p.Inconsistent && rd == nil, "checksum": tables > 0, "showProgress": false} {
 		opts[k] = v
 	}
 	if bucket.Local() {
@@ -279,6 +300,15 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 		return nil, err
 	}
 
+	if rd != nil {
+		var ferr error
+		still, ferr = rd.finish(ctx, db)
+		rd = nil
+		if ferr != nil {
+			return nil, ferr
+		}
+		prog("SQL thread started again", 0.85)
+	}
 	prog("reading the dump metadata", 0.9)
 	var meta struct {
 		BinlogFile     string `json:"binlogFile"`
@@ -298,6 +328,11 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	m.Position.BinlogFile, m.Position.BinlogPos, m.Position.GTIDExecuted = meta.BinlogFile, meta.BinlogPosition, meta.GTIDExecuted
 	if meta.Inconsistent {
 		m.Consistent = false
+	}
+	if replicaPos != nil {
+		// the replica's own position, read while its SQL thread stood still
+		m.Position.BinlogFile, m.Position.BinlogPos, m.Position.GTIDExecuted = replicaPos.File, replicaPos.Pos, replicaPos.GTID
+		m.Consistent = still
 	}
 	m.DataBytes = done.DataBytes
 	objs, err := bucket.List(ctx, data+"/")

@@ -57,6 +57,13 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("GET /v1/secrets/{host}/{name}", s.handleReadSecret)
 	mux.HandleFunc("POST /v1/vault/rekey", s.handleRekey)
 	mux.HandleFunc("POST /v1/vault/export", s.handleExportKeys)
+	mux.HandleFunc("GET /v1/vault", s.handleVaultStatus)
+	mux.HandleFunc("GET /v1/mask-sets", s.handleListMaskSets)
+	mux.HandleFunc("GET /v1/mask-sets/{name}", s.handleGetMaskSet)
+	mux.HandleFunc("PUT /v1/mask-sets/{name}", s.handlePutMaskSet)
+	mux.HandleFunc("DELETE /v1/mask-sets/{name}", s.handleDeleteMaskSet)
+	mux.HandleFunc("POST /v1/vault/seal", s.handleVaultSeal)
+	mux.HandleFunc("POST /v1/vault/unseal", s.handleVaultUnseal)
 	mux.HandleFunc("POST /v1/schedules", s.handleCreateSchedule)
 	mux.HandleFunc("GET /v1/schedules", s.handleListSchedules)
 	mux.HandleFunc("GET /v1/schedules/{key}", s.handleGetSchedule)
@@ -74,6 +81,10 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/storages", s.handlePutStorage)
 	mux.HandleFunc("DELETE /v1/storages/{name}", s.handleDeleteStorage)
 	mux.HandleFunc("POST /v1/restores/plan", s.handleRestorePlan)
+	mux.HandleFunc("POST /v1/replicas", s.handleCreateReplica)
+	mux.HandleFunc("POST /v1/switchovers", s.handleSwitchover)
+	mux.HandleFunc("POST /v1/replicas/remove", s.handleRemoveMember)
+	mux.HandleFunc("POST /v1/rolling-upgrades", s.handleRollingUpgrade)
 	mux.HandleFunc("GET /v1/pitr", s.handlePITR)
 	mux.HandleFunc("GET /v1/backup-policies", s.handleListBackupPolicies)
 	mux.HandleFunc("GET /v1/backup-policies/effective", s.handleEffectiveBackupPolicy)
@@ -280,10 +291,28 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	case policy.JobConfDelete:
 		writeErr(w, http.StatusBadRequest, "file copies are deleted by retention and DELETE /v1/conf/backups/{id}")
 		return
+	case policy.JobReplAccount, policy.JobReplicaStart, policy.JobRSJoin, policy.JobRSMemberAdd:
+		writeErr(w, http.StatusBadRequest, "a replica is set up with POST /v1/replicas (dbactl replica setup)")
+		return
+	case policy.JobRSMemberRemove:
+		writeErr(w, http.StatusBadRequest, "a member is removed with POST /v1/replicas/remove (dbactl replica remove)")
+		return
+	case policy.JobSwitchoverDemote, policy.JobSwitchoverPromote, policy.JobSwitchoverRevert, policy.JobRSStepDown:
+		writeErr(w, http.StatusBadRequest, "a switchover is made with POST /v1/switchovers (dbactl replica switchover)")
+		return
 	case policy.JobMajorUpgrade:
 		// docs/major-upgrade.md 3: one server at a time, in its window, with the file backup
 		writeErr(w, http.StatusBadRequest, "a major upgrade is a change step: dbactl change apply --host <host> --item <program>:major@<repo> (check it first with dbactl upgrade check)")
 		return
+	case policy.JobAgentUpdate:
+		var p struct {
+			Repo string `json:"repo"`
+		}
+		if json.Unmarshal(req.Params, &p) == nil && p.Repo != "" {
+			// docs/major-upgrade.md 11: like the other majors, one server at a time as a change
+			writeErr(w, http.StatusBadRequest, "a dba-agent major update is a change step: dbactl change apply --host <host> --item dba-agent:major@<repo>")
+			return
+		}
 	}
 	if req.NotBefore != nil && req.NotAfter != nil && !req.NotAfter.After(*req.NotBefore) {
 		writeErr(w, http.StatusBadRequest, "not_after must be after not_before")
@@ -399,6 +428,7 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, o.User, "job.cancel", j.ID, j.Env, nil)
+	s.switchoverEnded(ctx, j)
 	if j.ChangeID != "" {
 		s.settleChange(ctx, j.ChangeID)
 	}

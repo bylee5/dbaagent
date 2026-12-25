@@ -35,4 +35,10 @@ func TestKeyParseChain(t *testing.T) {
 	if c := Chain(mix, "110", at(0)); len(c) != 2 || c[0].Key != "n1" || c[1].Key != "n2" {
 		t.Fatalf("recreated database chain %+v", c)
 	}
+	// A log backup ran while a long full backup did (started at 0, finished at 10): it holds
+	// the full backup's last LSN and ended at 5, before the full backup finished.
+	during := []Backup{{Key: "l1", FirstLSN: "100", LastLSN: "150", End: at(5)}, {Key: "l2", FirstLSN: "150", LastLSN: "200", End: at(12)}}
+	if c := Chain(during, "120", at(0)); len(c) != 2 || c[0].Key != "l1" {
+		t.Fatalf("log taken during the full backup: %+v", c)
+	}
 }

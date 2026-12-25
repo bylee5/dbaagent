@@ -1,0 +1,56 @@
+{{define "title"}}마스킹 규칙 묶음{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" data-masks-page>
+  <div class="head-row"><h1>마스킹 규칙 묶음</h1><span class="bar-right"><a href="/restore" class="small">← DB복구</a>{{if .CanEdit}} <a href="/masks?new=1" class="btn primary">새 묶음…</a>{{end}}</span></div>
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <p class="muted small">prod DB백업을 stg·dev 서버에 DB복구할 때 고르는 규칙입니다. 읽기는 누구나, 만들기·고치기·지우기는 prod admin입니다(docs/masking.md).</p>
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">이름</th><th scope="col">엔진</th><th scope="col">규칙</th><th scope="col">설명</th><th scope="col">바꾼 사람</th><th scope="col">바꾼 시각</th></tr></thead>
+      <tbody>
+      {{range .Sets}}
+        <tr>
+          <th scope="row" class="mono"><a href="/masks?name={{.Name}}">{{.Name}}</a></th>
+          <td>{{.Engine}}</td>
+          <td>{{len .Rules}}개</td>
+          <td>{{short .Note 60}}</td>
+          <td>{{.UpdatedBy}}</td>
+          <td>{{if not .UpdatedAt.IsZero}}<span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
+        </tr>
+      {{else}}
+        <tr><td colspan="6" class="empty">규칙 묶음이 없습니다.</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  {{with .Edit}}
+  <section class="card pad-card newjob" aria-labelledby="mask-edit-h">
+    <h2 id="mask-edit-h" class="card-h">{{if $.Data.New}}새 묶음{{else}}{{.Name}}{{end}}</h2>
+    <form class="stack" data-mask-form data-new="{{if $.Data.New}}1{{end}}" novalidate>
+      <fieldset class="stack"{{if not $.Data.CanEdit}} disabled{{end}}>
+        <div class="row2">
+          <label class="field"><span>이름 (소문자·숫자·-·_)</span><input class="input mono" name="name" value="{{.Name}}" maxlength="64" autocomplete="off"{{if not $.Data.New}} readonly{{end}}></label>
+          <label class="field"><span>엔진</span>
+            <select class="input" name="engine">{{range $.Data.Engines}}<option value="{{.}}"{{if eq . $.Data.Edit.Engine}} selected{{end}}>{{.}}</option>{{end}}</select>
+          </label>
+        </div>
+        <label class="field"><span>규칙 (한 줄에 <span class="mono">db.table.column=방법[:값]</span>)</span>
+          <textarea class="input mono" name="rules" rows="12" spellcheck="false" autocomplete="off">{{.Text}}</textarea>
+        </label>
+        <p class="muted small">방법: {{range $i, $m := $.Data.Methods}}{{if $i}} · {{end}}<span class="mono">{{$m}}</span>{{end}}. PostgreSQL·MSSQL은 <span class="mono">db.schema.table.column</span>(없으면 public·dbo), MongoDB는 <span class="mono">db.collection.field.sub</span>. <span class="mono">fixed</span>만 값을 받습니다(예: <span class="mono">app.users.name=fixed:회원</span>).</p>
+        <label class="field"><span>설명</span><input class="input" name="note" value="{{.Note}}" maxlength="500" autocomplete="off"></label>
+      </fieldset>
+      <p class="err" data-mask-err hidden></p>
+      {{if $.Data.CanEdit}}
+      <div class="dialog-actions">
+        {{if not $.Data.New}}<button type="button" class="btn danger" data-mask-delete>지우기…</button>{{end}}
+        <a href="/masks" class="btn">닫기</a>
+        <button class="btn primary" data-mask-save>저장</button>
+      </div>
+      {{else}}<p class="muted small">고치려면 prod admin 역할이 필요합니다.</p>{{end}}
+    </form>
+  </section>
+  {{end}}
+</main>
+{{end}}{{end}}

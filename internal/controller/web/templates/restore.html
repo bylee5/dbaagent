@@ -41,6 +41,9 @@
         <label class="check" data-not-mssql><input type="radio" name="mode" value="partial"> partial · 일부 스키마·테이블만, PostgreSQL은 DB 단위 (논리 DB백업만)</label>
         <label class="check" data-mssql hidden><input type="radio" name="mode" value="rename"> rename · 원래 DB 옆에 &lt;DB&gt;_restored_&lt;시각&gt; 이름으로 (MSSQL, 서비스 중단 없음)</label>
         <label class="field" data-partial hidden><span data-include-label>대상 (쉼표로: app, app.users)</span><input class="input mono" name="include" autocomplete="off"></label>
+        <label class="field"><span>마스킹 규칙 <span class="muted small">prod DB백업을 stg·dev 서버에 복구할 때 고르거나 아래를 켭니다 · <a href="/masks">규칙 묶음 보기·고치기</a></span></span>
+          <select class="input" name="mask_set"><option value="">마스킹 안 함</option>{{range .MaskSets}}<option value="{{.Name}}">{{.Name}} ({{.Engine}}, 규칙 {{len .Rules}}개)</option>{{end}}</select></label>
+        <label class="check"><input type="checkbox" name="no_mask"> 마스킹 없이 복구 (prod → stg·dev, 감사 기록)</label>
       </fieldset>
     </section>
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -197,6 +198,21 @@ func (h Major) configCheck(ctx context.Context, t major.Target, add major.Add) {
 		return
 	}
 	base := filepath.Join(dir, "opt", "mysql")
+	// mysqld --validate-config does not load plugins: a library my.cnf loads and the new build
+	// lacks only fails at the first start (server_audit.so in 9.7, not in 26.10)
+	if b, err := os.ReadFile(h.Paths.MyCnf); err == nil {
+		var missing []string
+		for _, lib := range pluginLibs(string(b)) {
+			if _, err := os.Stat(filepath.Join(base, "lib", "plugin", lib)); err != nil {
+				missing = append(missing, lib)
+			}
+		}
+		if len(missing) > 0 {
+			add(api.FindingBlock, "plugin", fmt.Sprintf("%s loads %s, which mysqld %s does not have: remove it from plugin-load-add (and its options) before the upgrade",
+				h.Paths.MyCnf, strings.Join(missing, ", "), t.To.Version))
+			return
+		}
+	}
 	if bad, err := h.validateConfig(ctx, base); err != nil {
 		add(api.FindingBlock, "config", fmt.Sprintf("mysqld %s does not accept %s: %s", t.To.Version, h.Paths.MyCnf, err))
 		return
@@ -205,6 +221,32 @@ func (h Major) configCheck(ctx context.Context, t major.Target, add major.Add) {
 		return
 	}
 	add(api.FindingOK, "config", fmt.Sprintf("mysqld %s accepts %s", t.To.Version, h.Paths.MyCnf))
+}
+
+// pluginLibs are the libraries of the [mysqld] plugin_load and plugin_load_add options
+// ("name=lib.so;lib2.so"), in every [mysqld] section.
+func pluginLibs(content string) []string {
+	var libs []string
+	in := false
+	for _, l := range strings.Split(content, "\n") {
+		if s, ok := section(l); ok {
+			in = s == "mysqld"
+			continue
+		}
+		k, v, ok := cnfLine(l)
+		if !ok || !in || (k != "plugin_load" && k != "plugin_load_add" && k != "loose_plugin_load_add") {
+			continue
+		}
+		for _, part := range strings.Split(strings.Trim(v, "\"'"), ";") {
+			if _, lib, ok := strings.Cut(part, "="); ok {
+				part = lib
+			}
+			if part = strings.TrimSpace(part); part != "" && !slices.Contains(libs, part) {
+				libs = append(libs, part)
+			}
+		}
+	}
+	return libs
 }
 
 // validateConfig runs mysqld --validate-config of the build under base (/opt/mysql when

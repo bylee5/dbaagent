@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -15,7 +16,13 @@ const (
 	DiagSourceReplicaLag   = "replica_lag"   // MySQL SHOW REPLICA STATUS Seconds_Behind_Source
 	DiagSourceServerStatus = "server_status" // MongoDB serverStatus dotted path
 	DiagSourceCPU          = "cpu"           // /proc/stat busy percent
+	DiagSourcePGStat       = "pg_stat"       // PostgreSQL pg_stat_activity and pg_stat_database (DiagPGStatVars)
 )
+
+// DiagPGStatVars are the values of the pg_stat source: the agent reads them in one query
+// (docs/postgresql.md 13). The last five are counters: use them with delta.
+var DiagPGStatVars = []string{"connections", "active", "idle_in_xact", "lock_waits", "longest_xact",
+	"xact_commit", "xact_rollback", "deadlocks", "temp_bytes", "tup_returned"}
 
 // Capture states.
 const (
@@ -92,6 +99,13 @@ func DefaultDiagPolicy(env Env, host, engine string) DiagPolicy {
 			{Name: "queue", Source: DiagSourceServerStatus, Var: "globalLock.currentQueue.total", Op: ">", Value: 20, Cycles: 5},
 			{Name: "cpu", Source: DiagSourceCPU, Op: ">", Value: 50, Cycles: 5},
 		}
+	case EnginePostgreSQL:
+		p.Triggers = []DiagTrigger{
+			{Name: "replica_lag", Source: DiagSourceReplicaLag, Op: ">", Value: 10, Cycles: 10},
+			{Name: "active", Source: DiagSourcePGStat, Var: "active", Op: ">", Value: 100, Cycles: 5},
+			{Name: "lock_waits", Source: DiagSourcePGStat, Var: "lock_waits", Op: ">", Value: 20, Cycles: 5},
+			{Name: "cpu", Source: DiagSourceCPU, Op: ">", Value: 50, Cycles: 5},
+		}
 	}
 	return p
 }
@@ -116,6 +130,13 @@ func DiagTriggerPresets(engine string) []DiagTrigger {
 			DiagTrigger{Name: "queue_writers", Source: DiagSourceServerStatus, Var: "globalLock.currentQueue.writers", Op: ">", Value: 20, Cycles: 5},
 			DiagTrigger{Name: "qps", Source: DiagSourceServerStatus, Var: "opcounters.query", Op: ">", Value: 20000, Delta: true, Cycles: 3},
 			DiagTrigger{Name: "page_faults", Source: DiagSourceServerStatus, Var: "extra_info.page_faults", Op: ">", Value: 100, Delta: true, Cycles: 5})
+	case EnginePostgreSQL:
+		t = append(t,
+			DiagTrigger{Name: "connections", Source: DiagSourcePGStat, Var: "connections", Op: ">", Value: 500, Cycles: 3},
+			DiagTrigger{Name: "idle_in_xact", Source: DiagSourcePGStat, Var: "idle_in_xact", Op: ">", Value: 20, Cycles: 5},
+			DiagTrigger{Name: "longest_xact", Source: DiagSourcePGStat, Var: "longest_xact", Op: ">", Value: 600, Cycles: 3},
+			DiagTrigger{Name: "deadlocks", Source: DiagSourcePGStat, Var: "deadlocks", Op: ">", Value: 1, Delta: true, Cycles: 1},
+			DiagTrigger{Name: "tps", Source: DiagSourcePGStat, Var: "xact_commit", Op: ">", Value: 20000, Delta: true, Cycles: 3})
 	}
 	return t
 }
@@ -123,6 +144,9 @@ func DiagTriggerPresets(engine string) []DiagTrigger {
 // DiagVars are common variables (MySQL global status) and serverStatus paths, offered as a list
 // when a trigger is edited; any other name may be typed.
 func DiagVars(engine string) []string {
+	if engine == EnginePostgreSQL {
+		return append([]string(nil), DiagPGStatVars...)
+	}
 	if engine == EngineMongoDB {
 		return []string{"connections.current", "connections.active", "connections.available",
 			"globalLock.currentQueue.total", "globalLock.currentQueue.readers", "globalLock.currentQueue.writers",
@@ -145,8 +169,8 @@ var (
 
 // Validate checks a policy before it is stored or used.
 func (p DiagPolicy) Validate() error {
-	if p.Engine != EngineMySQL && p.Engine != EngineMongoDB {
-		return fmt.Errorf("engine %q: mysql or mongodb", p.Engine)
+	if p.Engine != EngineMySQL && p.Engine != EngineMongoDB && p.Engine != EnginePostgreSQL {
+		return fmt.Errorf("engine %q: mysql, mongodb or postgresql", p.Engine)
 	}
 	for _, r := range []struct {
 		name     string
@@ -195,12 +219,16 @@ func (t DiagTrigger) validate(engine string) error {
 			return errors.New("status: a MySQL status variable name")
 		}
 	case DiagSourceReplicaLag:
-		if engine != EngineMySQL || t.Var != "" || t.Delta {
-			return errors.New("replica_lag: MySQL only, no var, no delta")
+		if (engine != EngineMySQL && engine != EnginePostgreSQL) || t.Var != "" || t.Delta {
+			return errors.New("replica_lag: MySQL or PostgreSQL, no var, no delta")
 		}
 	case DiagSourceServerStatus:
 		if engine != EngineMongoDB || !diagPath.MatchString(t.Var) {
 			return errors.New("server_status: a MongoDB serverStatus path")
+		}
+	case DiagSourcePGStat:
+		if engine != EnginePostgreSQL || !slices.Contains(DiagPGStatVars, t.Var) {
+			return fmt.Errorf("pg_stat: PostgreSQL, var one of %v", DiagPGStatVars)
 		}
 	case DiagSourceCPU:
 		if t.Var != "" || t.Delta {

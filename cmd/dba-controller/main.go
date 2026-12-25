@@ -76,6 +76,11 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if v.Sealed() {
+		// docs/credential-reset.md 4: secrets, web logins and alerts wait for the passphrase
+		log.Warn("vault is sealed: run dbactl vault unseal (secret reads and writes, web logins and Slack alerts are refused until then)",
+			"key_file", cfg.MasterKeyFile+".sealed")
+	}
 	if !pki.Exists(cfg.StateDir) {
 		agents, err := st.ListAgents(ctx)
 		if err != nil {

@@ -44,10 +44,11 @@ type Point struct {
 const MaxSessionQuery = 64 << 10
 
 // SessionKinds maps a bundle file kind to the diag_sessions kind it fills.
-var SessionKinds = map[string]string{"processlist": "processlist", "innodb-trx": "innodb_trx", "lock-waits": "lock_wait", "currentop": "currentop"}
+var SessionKinds = map[string]string{"processlist": "processlist", "innodb-trx": "innodb_trx", "lock-waits": "lock_wait", "currentop": "currentop",
+	"pg-activity": "pg_activity", "pg-lock-waits": "pg_lock_wait"}
 
 // StatusKinds are the files whose values go to diag_status.
-var StatusKinds = map[string]bool{"mysqladmin": true, "serverstatus": true}
+var StatusKinds = map[string]bool{"mysqladmin": true, "serverstatus": true, "pgstat": true}
 
 // OSKinds are the files whose values go to diag_os.
 var OSKinds = map[string]bool{"procstat": true, "meminfo": true, "procvmstat": true, "diskstats": true, "netdev": true,
@@ -160,6 +161,18 @@ func sessionOf(kind string, ts time.Time, row Row) Session {
 		s.Command = "lock wait"
 		s.State = strings.TrimSpace(nullable(row.Get("waiting_lock_type")) + " " + nullable(row.Get("waiting_lock_mode")))
 		use("waiting_thread", "wait_time", "waiting_query", "blocking_thread", "waiting_schema", "waiting_lock_type", "waiting_lock_mode")
+	case "pg_activity":
+		s.SID, s.User, s.Client, s.DB = row.Get("pid"), nullable(row.Get("usename")), nullable(row.Get("client_addr")), nullable(row.Get("datname"))
+		s.Command, s.State, s.TimeSec, s.Query = row.Get("backend_type"), nullable(row.Get("state")), atof(row.Get("query_sec")), nullable(row.Get("query"))
+		s.Waiting = row.Get("wait_event_type") == "Lock"
+		use("pid", "usename", "client_addr", "datname", "backend_type", "state", "query_sec", "query")
+	case "pg_lock_wait":
+		s.SID, s.TimeSec, s.Query = row.Get("waiting_pid"), atof(row.Get("wait_sec")), nullable(row.Get("waiting_query"))
+		s.Waiting, s.BlockingSID = true, row.Get("blocking_pid")
+		s.DB, s.User = nullable(row.Get("waiting_db")), nullable(row.Get("waiting_user"))
+		s.Command = "lock wait"
+		s.State = strings.TrimSpace(nullable(row.Get("wait_event_type")) + " " + nullable(row.Get("wait_event")))
+		use("waiting_pid", "wait_sec", "waiting_query", "blocking_pid", "waiting_db", "waiting_user", "wait_event_type", "wait_event")
 	}
 	s.Query = cut(s.Query, MaxSessionQuery)
 	for _, f := range row {
@@ -176,7 +189,7 @@ func StatusPoints(kind string, r io.Reader, start time.Time) ([]Point, error) {
 	var sr *Series
 	var err error
 	switch kind {
-	case "mysqladmin":
+	case "mysqladmin", "pgstat": // pgstat is written as a status table like mysqladmin
 		sr, err = Mysqladmin(r)
 	case "serverstatus":
 		sr, err = ServerStatusSeries(r)

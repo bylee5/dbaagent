@@ -24,7 +24,7 @@ const (
 func RepoOf(name string, n pkgmgr.NEVRA) string {
 	switch name {
 	case catalog.AgentPackage:
-		return catalog.AgentRepo
+		return catalog.RepoOfInstalled(name, n.Version, catalog.AgentRepo)
 	case "mysql", "mongodb":
 		if p := strings.SplitN(n.Version, ".", 3); len(p) >= 2 {
 			return name + p[0] + p[1]

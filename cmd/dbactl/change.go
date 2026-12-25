@@ -83,7 +83,7 @@ Examples:
 		f.StringSliceVar(&items, "item", nil, "program:action[:version][@repo] (repeatable, required); the version may have an epoch: mysql:update:2:8.4.13.1-1.DBA")
 		f.BoolVar(&down, "allow-downgrade", false, "allow versions lower than the installed ones")
 		f.BoolVar(&noConfBackup, "no-conf-backup", false, "skip the manual file backup the change takes first")
-		f.BoolVar(&dbBackup, "db-backup", false, "take a manual DB backup first (not supported yet: the change is refused)")
+		f.BoolVar(&dbBackup, "db-backup", false, "take a manual DB backup of each engine before its update or major upgrade (a failed backup cancels the rest)")
 		if withConfirm {
 			f.StringVar(&confirm, "confirm", "", "repeat the host name when the change needs it (prod, engine remove)")
 		}

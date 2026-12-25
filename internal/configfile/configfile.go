@@ -18,6 +18,9 @@ import (
 const (
 	MySQL   = "mysql"
 	MongoDB = "mongodb"
+	// MSSQL's file is virtual: the agent writes its settings as text (docs/windows-mssql.md
+	// 5.4). It is recorded like the others and never restored.
+	MSSQL = "mssql"
 )
 
 // Name is the file name used in the bucket (config/<name>/).
@@ -27,6 +30,8 @@ func Name(engine string) string {
 		return "my.cnf"
 	case MongoDB:
 		return "mongod.conf"
+	case MSSQL:
+		return "mssql-config.txt"
 	}
 	return ""
 }

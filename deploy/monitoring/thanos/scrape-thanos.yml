@@ -1,0 +1,14 @@
+# /etc/prometheus/scrape.d/thanos.yml: the Thanos services on this host
+# (docs/metrics-longterm.md 6). Copied only when Thanos is set up; prometheus.yml reads
+# scrape.d/*.yml.
+scrape_configs:
+  - job_name: thanos
+    static_configs:
+      - targets: ["127.0.0.1:10902"]
+        labels: {instance: thanos-sidecar}
+      - targets: ["127.0.0.1:10906"]
+        labels: {instance: thanos-store}
+      - targets: ["127.0.0.1:10904"]
+        labels: {instance: thanos-query}
+      - targets: ["127.0.0.1:10912"]
+        labels: {instance: thanos-compact}

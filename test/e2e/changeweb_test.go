@@ -221,12 +221,16 @@ func TestServerChangeWeb(t *testing.T) {
 
 	// the maintenance window, on the detail page: a stop for the next window waits, and can be
 	// canceled
+	// a day two days ahead (KST), so that the window is never the one running now
+	day := time.Now().In(time.FixedZone("KST", 9*3600)).AddDate(0, 0, 2).Weekday()
+	dayKey := []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}[day]
+	dayKo := []string{"일", "월", "화", "수", "목", "금", "토"}[day]
 	do(chromedp.Navigate(base + "/servers/db-web"))
 	until("detail 2", `document.querySelector('[data-maint-edit]')`)
 	eval(`(() => { document.querySelector('[data-maint-edit]').click();
-		const w = document.querySelector('[data-maint] input[name=window]'); w.value = 'sat,sun 02:00-04:30';
+		const w = document.querySelector('[data-maint] input[name=window]'); w.value = '` + dayKey + ` 02:00-04:30';
 		document.querySelector('[data-maint] button[type=submit]').click(); return ''; })()`)
-	until("window saved", `document.body.innerText.includes('토·일 02:00-04:30')`)
+	until("window saved", `document.body.innerText.includes('`+dayKo+` 02:00-04:30')`)
 	do(chromedp.Navigate(base + "/servers/db-web/edit"))
 	until("edit 2", `document.querySelector('select[name="a.node_exporter"]')`)
 	eval(`(() => { const a = document.querySelector('select[name="a.node_exporter"]'); a.value = 'stop';

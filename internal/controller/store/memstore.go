@@ -34,9 +34,10 @@ type Mem struct {
 	usage    []api.StorageUsage
 	webU     map[string]*WebUser
 	webS     map[string]WebSession
-	cf       *memConf          // conf backup (memconf.go)
-	dg       *memDiag          // diagnostic capture (memdiag.go)
-	alerts   []api.AlertRecord // the alert log (memalerts.go)
+	cf       *memConf               // conf backup (memconf.go)
+	dg       *memDiag               // diagnostic capture (memdiag.go)
+	masks    map[string]api.MaskSet // mask sets (memmask.go)
+	alerts   []api.AlertRecord      // the alert log (memalerts.go)
 	sums     []api.AlertSummary
 	lg       *memLog       // log analysis (memlog.go)
 	lr       *memLogRemote // remote log sources (memlogremote.go)
@@ -298,6 +299,19 @@ func (m *Mem) ClaimNextJob(_ context.Context, agentID string, now time.Time) (*a
 			j.State, j.Message, j.FinishedAt = api.JobExpired, expiredMsg, &now
 			continue
 		}
+		if j.After != "" {
+			var st api.JobState
+			dep, ok := m.jobs[j.After]
+			if ok {
+				st = dep.State
+			}
+			if wait, why := afterBlocks(st, ok, j.After); wait {
+				continue
+			} else if why != "" {
+				j.State, j.Message, j.FinishedAt = api.JobCanceled, why, &now
+				continue
+			}
+		}
 		if r := m.runs[j.RunID]; r != nil && active[j.RunID] >= r.MaxParallel {
 			continue
 		}
@@ -435,6 +449,20 @@ func (m *Mem) Audit() []AuditEntry {
 }
 
 // activeState: claimed and not finished; counts against a run's max_parallel.
+// afterBlocks says whether a job waits for its After job (state st, found), or why it is
+// canceled because that job ended without success or is gone.
+func afterBlocks(st api.JobState, found bool, after string) (wait bool, cancel string) {
+	switch {
+	case !found:
+		return false, "canceled: job " + after + " it waits for does not exist"
+	case st == api.JobSucceeded:
+		return false, ""
+	case st.Terminal():
+		return false, fmt.Sprintf("canceled: job %s it waits for ended %s", after, st)
+	}
+	return true, ""
+}
+
 func activeState(s api.JobState) bool {
 	switch s {
 	case api.JobAccepted, api.JobPrecheck, api.JobRunning, api.JobPostcheck:

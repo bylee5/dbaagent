@@ -1,0 +1,9 @@
+# /etc/thanos/objstore.yml on the Alibaba Cloud monitoring ECS (docs/metrics-longterm.md 4).
+# Thanos' OSS client takes an AccessKey: use a RAM user limited to this bucket. Owner
+# root:thanos, 0640. The key is never kept in this repository.
+type: ALIYUNOSS
+config:
+  bucket: dba-metrics-<account>
+  endpoint: oss-<region>-internal.aliyuncs.com
+  access_key_id: <RAM user AccessKey ID>
+  access_key_secret: <RAM user AccessKey secret>

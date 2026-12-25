@@ -147,6 +147,9 @@ func (e *Engine) Detect(ctx context.Context) *api.Instance {
 	if e.Sys != nil {
 		in.Active, _ = e.Sys.UnitStatus(ctx, Unit)
 	}
+	if in.Active && in.Managed && in.Binlog {
+		in.Replication = e.Replication(ctx)
+	}
 	return in
 }
 
@@ -269,7 +272,58 @@ func run(ctx context.Context, cl *mongo.Client, db string, cmd bson.D, out any) 
 
 type hello struct {
 	IsWritablePrimary bool   `bson:"isWritablePrimary"`
+	Secondary         bool   `bson:"secondary"`
 	SetName           string `bson:"setName"`
+}
+
+// isPrimary reads whether the member is the writable primary; a member that is neither the
+// primary nor a secondary (recovering, starting) is an error: it is not stopped for a change.
+func isPrimary(ctx context.Context, cl *mongo.Client) (bool, error) {
+	var h hello
+	if err := run(ctx, cl, "admin", bsonCmd("hello"), &h); err != nil {
+		return false, err
+	}
+	if !h.IsWritablePrimary && !h.Secondary {
+		return false, fmt.Errorf("the member of %q is neither PRIMARY nor SECONDARY", h.SetName)
+	}
+	return h.IsWritablePrimary, nil
+}
+
+// waitRole waits until the member is the writable primary again (primary) or a secondary.
+// A secondary of a replica set stays one after a restart; waiting for primary there would
+// wait for an election it does not win (docs/ha.md 7.6).
+func waitRole(ctx context.Context, cl *mongo.Client, primary bool, within time.Duration) error {
+	if primary {
+		return waitPrimary(ctx, cl, within)
+	}
+	deadline := time.Now().Add(within)
+	for {
+		var h hello
+		err := run(ctx, cl, "admin", bsonCmd("hello"), &h)
+		if err == nil && (h.Secondary || h.IsWritablePrimary) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the member did not become SECONDARY within %s (err %v)", within, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// role reads isPrimary with the admin account.
+func (e *Engine) role(ctx context.Context) (bool, error) {
+	cl, _, err := e.admin()
+	if err != nil {
+		return false, err
+	}
+	defer cl.Disconnect(context.WithoutCancel(ctx))
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return isPrimary(cctx, cl)
 }
 
 // waitAlive waits until mongod answers hello (no credentials needed) or the unit fails.
@@ -664,4 +718,17 @@ func (e *Engine) needBackupTool(ctx context.Context) error {
 		return fmt.Errorf("backup tool %s is not installed: install it from the server edit page (tool_install)", bt.Package)
 	}
 	return nil
+}
+
+// Ping connects, when the agent manages the engine, as dba_admin (a service start waits for it, docs/server-edit.md 4.4).
+func (e *Engine) Ping(ctx context.Context) error {
+	if !e.Managed() {
+		return nil // no agent account to connect with
+	}
+	cl, _, err := e.admin()
+	if err != nil {
+		return err
+	}
+	defer cl.Disconnect(context.WithoutCancel(ctx))
+	return run(ctx, cl, "admin", bsonCmd("ping"), nil)
 }

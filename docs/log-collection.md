@@ -911,9 +911,9 @@ binlog·oplog, audit log, 로그인 실패 로그를 모아 **보안 사고(해�
 ### 11.2 MySQL audit (LA40)
 
 - **지금: 설치 기본값 그대로(꺼짐)**(2026-12-23 결정). rpmbuilder 기본은 `server_audit_logging=OFF`, `server_audit_events=CONNECT`다. 이 기능은 설정을 바꾸지 않는다.
-- **나중: `config_apply`(설정 파일을 바꿔 반영하는 기능, 로드맵 2차)가 생기면** 그것으로 모든 MySQL 서버에 켠다.
+- **켜는 방법: `config_apply` 프리셋 `mysql-audit`**(v0.5.74, [config-apply.md](config-apply.md) 5, `dbactl conf apply <host> --preset mysql-audit`). 서버마다 DBA가 정해서 켠다.
   - 값: `server_audit_logging=ON`, `server_audit_events=CONNECT,QUERY_DDL,QUERY_DCL`(접속 성공·실패, DDL·DCL 원문). 읽기(`QUERY`·`TABLE`)는 양이 general log에 가까워 그때 서버마다 정한다.
-  - `server_audit.cnf`의 두 줄을 바꾸고 재시작 없이 `SET GLOBAL`로 반영한다. `SET PERSIST`는 쓰지 않는다(값이 파일백업이 추적하는 설정 파일 밖에 남음).
+  - my.cnf의 `loose-server_audit_logging`·`loose-server_audit_events` 두 줄(rpmbuilder가 `server_audit.cnf` 내용을 my.cnf에 덧붙임)을 바꾸고 재시작 없이 `SET GLOBAL`로 반영한다. `SET PERSIST`는 쓰지 않는다(값이 파일백업이 추적하는 설정 파일 밖에 남음).
   - 파일·회전은 rpmbuilder 기본(`/data/mysql/logs/audit.log`, 9개 회전)을 그대로 쓴다.
 - **그전까지 수집**: audit이 켜진 서버(DBA가 따로 켠 서버)의 `audit.log`, RDS·Aurora MySQL이 CloudWatch로 내보낸 audit을 **있는 그대로** 읽는다. 켜진 사건이 무엇이든(읽기 사건 포함) 넣는다. DCL 원문의 비밀번호는 11.1과 같은 규칙으로 지운다.
 - **audit이 꺼진 동안 빠지는 것** (MySQL만):

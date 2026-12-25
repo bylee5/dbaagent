@@ -1,12 +1,22 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.72 (2026-12-25)
+- 상태: 초안 v0.5.82 (2026-12-26)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 수집·저장, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.82 | **MongoDB replica set 순차 메이저 업그레이드**([ha.md](ha.md) v1.4, 7.6, 2차 로드맵 4·5번의 남은 것): `POST /v1/rolling-upgrades`에 `engine: mongodb`, dbactl `replica upgrade --engine mongodb`. `--replica` → 다른 SECONDARY → `rs_stepdown`(PRIMARY를 `--replica`로) → 옛 PRIMARY 순서의 `major_upgrade`. 모든 멤버가 agent 관리여야 함. agent의 MongoDB `major_upgrade`·`update`가 SECONDARY에서도 돌고(멈추기 전 역할로 다시 기다림), `update` postcheck가 자기 역할을 봄. 실습 db-stg-02·db-stg-03 8.3.17 → 9.0.8 통과(4분).<br>- **MSSQL 재시작 옵션**([config-apply.md](config-apply.md) v1.3, 9.1, 2차 로드맵 3번의 남은 것): `config_apply` engine `mssql`에 `restart`. 재시작이 필요한 `sp_configure` 옵션은 값을 쓴 뒤 SQL Server Agent(돌고 있었으면)를 멈추고 SQL Server 서비스를 재시작, Agent를 다시 시작, 연결을 최대 3분 기다린 뒤 `value_in_use`를 확인. Windows 서비스가 없는 서버(agent.yaml `mssql.server`)는 거부. 웹 설정 적용 화면에서 MSSQL에도 재시작 허락을 보임. 단위 시험 통과, Windows 실제 재시작은 시험 안 함(관리자 시험 허락 필요) |
+| v0.5.81 | **MongoDB 전환·멤버 제거, MySQL replica에서 DB백업, MySQL 순차 메이저 업그레이드**([ha.md](ha.md) v1.3, 7.2~7.5, 2차 로드맵 4·5번).<br>- `POST /v1/switchovers`에 `engine: mongodb`, dbactl `replica switchover --engine mongodb`: PRIMARY에서 Job `rs_stepdown` 하나(대상 SECONDARY의 priority를 가장 높게 올리고 `replSetStepDown`, 2분 안에 PRIMARY가 되는지 확인). 투표권 없는 멤버는 거절.<br>- `POST /v1/replicas/remove`, dbactl `replica remove --primary --member`: PRIMARY에서 Job `rs_member_remove`(PRIMARY 자신·과반을 잃는 제거 거절, 투표 수가 짝수가 되면 동기화를 마친 joining 멤버에 투표권).<br>- `rs_join`이 같은 복제 세트에서 빠진(REMOVED) 서버를 다시 받아들임.<br>- **replica에서 DB백업**(7.4 4번 구현): 복제가 도는 replica의 논리 DB백업은 SQL 스레드를 멈추고 잠금 없이 덤프한 뒤 다시 켠다. manifest `replica_of`, 위치는 replica 자신의 것. inventory `paused`로 그동안 복제 멈춤·지연 알림을 하지 않음.<br>- **순차 메이저 업그레이드** `POST /v1/rolling-upgrades`, dbactl `replica upgrade --primary --replica --repo`: `major_upgrade`(replica) → 전환(demote·promote) → `major_upgrade`(옛 원본) → `replica_start`(옛 원본). 옛 원본은 새 메이저가 된 뒤에 복제를 시작. MySQL 한 쌍만.<br>- 고침: 업그레이드 검사 `plugin`(my.cnf가 읽는 플러그인 라이브러리가 새 빌드에 없으면 BLOCK), my.cnf의 여러 `[mysqld]` 섹션 편집(9.7 패키지 새 설치 실패), 엔진 `service start`가 접속될 때까지 기다림.<br>- **웹에서 설정 롤아웃**([config-apply.md](config-apply.md) 10.1): 설정 적용 화면에서 같은 엔진 서버를 여럿 고르면 패키지 롤아웃 확인 화면으로(동작 `config`).<br>- 시험 고침: `TestServerChangeWeb`이 토요일 02:00~04:30 KST에 돌면 유지관리 시간 안이라 실패하던 것(이틀 뒤 요일로).<br>- 실습 db-dev-01 ↔ db-dev-02 양방향 전환, 제거, 다시 넣기, db-stg-02(replica) DB백업, db-stg-02·db-stg-03(새 컨테이너 db6) 9.7 → 26.10 순차 업그레이드(전환 동안 쓰기 멈춤 9초) 통과 |
+| v0.5.80 | **MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환**([ha.md](ha.md) v1.2, 6·7장, 2차 로드맵 5번 2·3단계).<br>- `POST /v1/replicas`(`dry_run`), dbactl `replica setup --source --replica [--backup] [--confirm] [--plan] [--wait]`. 점검: 같은 env·같은 메이저, 원본 binlog, replica standalone, job key, DB백업(물리 또는 일관성 있는 덤프), DB복구 계획 그대로, 권한은 세 Job 중 가장 높은 것.<br>- Job 3개를 순서대로: `repl_account`(원본, `dba_repl@'%'` REQUIRE SSL) → `restore` new-host(replica) → `replica_start`(replica: `server_id`·`read_only`·`super_read_only`·`report_host`, 물리 복구면 새 `server_uuid`, GTID 자동 위치·SSL, IO·SQL Yes까지 기다림).<br>- **서버 사이 비밀 전달**: 복제 계정 비밀번호는 vault에 원본의 `mysql.dba_repl`, 각 Job에는 그 agent의 job key로 암호화해 넣는다.<br>- MongoDB(`--engine mongodb`): `rs_join`(새 멤버: 원본의 keyFile·agent 비밀번호를 봉인해 받아 escrow, 데이터 디렉터리를 옆으로, 빈 mongod) → `rs_member_add`(PRIMARY: priority 0·votes 0으로 더하고 initial sync를 기다린 뒤 투표 멤버가 홀수로 남는 만큼 투표권).<br>- **MySQL 전환** `POST /v1/switchovers`, dbactl `replica switchover`: `switchover_demote`(원본 super_read_only, replica가 GTID를 따라잡을 때까지, 못 하면 스스로 쓰기 다시 엶) → `switchover_promote`(replica: GTID 적용, 복제에서 빠지고 쓰기 받음) → `replica_start`(옛 원본). 승격 전 실패면 컨트롤 서버가 `switchover_revert`(replica가 읽기 전용일 때만 옛 원본 쓰기 엶)를 만든다. 실습에서 양방향 전환과 따라잡기 실패 되돌림 통과.<br>- 웹 허용 목록에 `/v1/mask-sets` 읽기·쓰기를 더함(v0.5.79 규칙 묶음 화면이 저장하지 못하던 문제).<br>- **MSSQL 고침**([windows-mssql.md](windows-mssql.md) 15.2): 전체 DB백업 중에 받은 로그 백업이 사슬에서 빠지던 것(PITR 범위·DB복구), DB복구 postcheck가 다른 DB의 RESTORING을 보던 것, 설정 가상 파일 기록이 거절되던 것.<br>- **Job 순서** `Job.after`(migration 0032): 앞 Job이 끝나야 가져가고, 실패하면 취소.<br>- 실습: 컨테이너 db4(db-stg-02)를 더해 db-stg-01의 replica로 만듦(복제 Yes, 지연 0, 쓰기 거절) |
+| v0.5.79 | **설정 적용 PostgreSQL·MongoDB·MSSQL**([config-apply.md](config-apply.md) v1.1, 7·8·9장). 2차 로드맵 3번의 남은 것.<br>- `config_apply` engine `mssql`: `sp_configure` + `RECONFIGURE`, 바로 반영되는 옵션만(재시작 필요는 거부), 고급 옵션은 `show advanced options`를 잠깐 켬, 외부 코드를 여는 옵션은 막음. SQL Server 2022 시험 컨테이너에서 통과.<br>- 웹 화면 `/config/apply`(10장): 서버·프리셋·`이름=값`·재시작 허락, 확인 창, 서버 상세에서 링크.<br>- 여러 서버(11장): change 동작 `config`(`ChangeItem.settings`·`restart`) → 롤아웃 그대로(동시 대수, env 순서, 실패 시 취소). dbactl `rollout plan|apply --action config --set … [--restart]`. 실습 db-stg-01 롤아웃 통과.<br>- `config_apply` engine `mongodb`: `mongod.conf` 점 표기 키를 주석을 지키며 쓰고, `setParameter.*`·`systemLog.verbosity`·`operationProfiling.slowOpThresholdMs`는 명령으로 바로, 나머지는 `restart`로. 경로·포트·복제·보안·로그 키는 막음. 실습 db-dev-01 시험 통과.<br>- `config_apply` engine `postgresql`: `conf.d/zz-config-apply.conf`에 쓰고 reload 전에 `pg_file_settings`로 오류·재시작 필요·ALTER SYSTEM에 가려짐을 확인, `pg_reload_conf()` 또는 `restart`로 재시작. 경로·WAL 보관·복구·로그 형식 설정은 막음. agent는 엔진별로 처리기를 고름.<br>- 실습 db-dev-01 시험 통과(live, 재시작 거부·허락, 잘못된 값).<br>- **MSSQL 마스킹**([masking.md](masking.md) v1.1, 8장, 2차 로드맵 6번의 남은 것): 규칙 묶음 엔진 mssql(`schema.table`, 기본 dbo), `HASHBYTES`·`REPLICATE` 방언, 복구 뒤 컬럼마다 UPDATE.<br>- 규칙 묶음 화면 `/masks`: 목록·편집기(`db.table.column=방법[:값]` 줄), prod admin만 저장·지우기.<br>- 로드맵 표 1번을 실제 상태로 고침(C1~C3·L6 구현됨) |
+| v0.5.78 | **PostgreSQL 나머지**([postgresql.md](postgresql.md) v1.1). 2차 로드맵 7번.<br>- 서버진단(13장): 트리거 source `pg_stat`(`active`·`lock_waits`·`idle_in_xact`·`longest_xact`·누적 `xact_commit`·`deadlocks` 등), `replica_lag`. 수집 파일 `pgstat`(1초, `diag_status`), `pg-activity`·`pg-lock-waits`(1초, `diag_sessions` kind `pg_activity`·`pg_lock_wait`), `pg-settings`·`pg-stat-database`·`pg-replication`(시작·끝). agent는 `psql` 한 번에 쿼리 하나. 정책 기본은 꺼짐.<br>- 복제 상태(14장): 인벤토리 `replication`에 standby(`replica`)·primary·standalone, 재생 멈춤, 지연. 알림은 MySQL과 같음([ha.md](ha.md) v1.1).<br>- 메이저 업그레이드(15장): `major_upgrade` engine `postgresql`, 같은 서버에서 `pg_upgrade --link`. 새 메이저 rpm을 풀어(설치 않고) initdb·pg_upgrade 실행 → 패키지 교체 → 데이터 디렉터리 교체. 링크 뒤 실패는 `pg_control.old`로 옛 클러스터를 되살림, 새 서버가 뜨지 않으면 DB복구 필요. 변경 전 DB백업이 없으면 계획 block. 실제 pg_upgrade 16→17 lab 시험(되돌림 포함) 통과. rpmbuilder 다음 메이저가 없어 실습은 못 함.<br>- **지표 장기 보관**([metrics-longterm.md](metrics-longterm.md) v1.0, 2차 로드맵 9번): Thanos sidecar 방식(Mimir 아님), 모니터링 서버 한 대에 sidecar·store·query·compact, 클라우드마다 버킷(S3 인스턴스 역할, OSS RAM 사용자). 보존 원본 90일·5분 1년·1시간 3년, Prometheus 로컬 15일. Grafana 데이터소스 uid는 그대로 두고 주소만 Query로. 설정·단위 파일·알림 4개(`deploy/monitoring/thanos/`, promtool 시험). 실습 S3에서 실제 Thanos(v0.37.2) 구동 시험: 업로드·S3 실패 뒤 재시도·store 조회·compactor·알림·Grafana 데이터소스 통과(다운샘플링·보존 삭제는 시간이 필요해 못 함). rpmbuilder `thanos0` 패키지는 아직 없음.<br>- `prometheus.yml`에 job `postgres`(postgres_exporter)와 `scrape_config_files` 추가, `DBAExporterDown`에 postgres·windows·mssql 추가, `dba-fleet` CPU 패널 `$__rate_interval` |
+| v0.5.77 | **다른 환경 DB복구 마스킹**([masking.md](masking.md) v1.0). 2차 로드맵 6번.<br>- 규칙 묶음(mask set, 메타DB `mask_sets`, 마이그레이션 0031): 엔진별 `db.table.column` + 방법 `hash`·`email`·`keep_last4`·`fixed`·`null`. 만들기·바꾸기는 prod admin. `dbactl mask`.<br>- prod DB백업을 stg·dev 서버로 복구할 때 `mask_set` 또는 `no_mask`가 필수(계획 점검 `mask`). 컨트롤 서버가 규칙을 Job params `mask`에 복사.<br>- agent는 복구 뒤 같은 Job에서 마스킹(MySQL·PostgreSQL `UPDATE`, MongoDB `updateMany`·bulk write). 소금은 Job마다 임의. 복구되지 않은 표는 건너뛰고, 규칙이 맞지 않으면 Job 실패("NOT fully masked").<br>- 복구 화면에 묶음 선택. MSSQL은 아직 없음 |
+| v0.5.76 | **이중화 연동 1단계: 복제 상태 보기·알림**([ha.md](ha.md) v1.0). 2차 로드맵 5번의 첫 단계.<br>- 인벤토리 `instances[].replication`: MySQL(`SHOW REPLICA STATUS`·`SHOW REPLICAS`·read_only), MongoDB(`replSetGetStatus`)의 역할·source·IO/SQL·지연·멤버.<br>- 컨트롤 서버가 인벤토리를 받을 때 직전 값과 비교해 복제 멈춤·멤버 이상·지연 300초 이상과 그 복구를 알림.<br>- 서버 목록 칩·문제 필터 `복제 이상`, 서버 상세 `복제` 카드.<br>- 자동 failover는 하지 않음. replica 만들기·멤버 추가(2단계), 계획된 전환·순차 업그레이드(3단계)는 설계만 |
+| v0.5.75 | **메이저 업그레이드 2차**([major-upgrade.md](major-upgrade.md) 11장). 2차 로드맵 4번.<br>- 변경 전 수동 DB백업: `db_backup`을 켜면 엔진 업데이트·메이저 단계 앞에 그 엔진의 수동 `backup` 단계(백업 정책의 방식·저장 위치, 메모 `<변경 ID>: 변경 전 DB백업`). 실패하면 뒤 단계 취소. 엔진 단계가 없으면 막음.<br>- dba-agent 메이저 교체: `--item dba-agent:major@dba-agent2` → `agent_update`에 `repo`. 저장소를 바꾸고 dnf, 새 agent가 이어받아 원래 저장소 정리. 실패하면 원래 저장소로. `repo`가 든 `agent_update` 직접 생성은 400.<br>- 새 서버 전환·복제 순차 업그레이드는 기능으로 만들지 않고 이중화 연동(5번)과 절차로 넘김 |
+| v0.5.74 | **설정 적용 `config_apply` 구현**([config-apply.md](config-apply.md) v1.0). 2차 로드맵 3번(첫 판은 MySQL).<br>- `my.cnf` `[mysqld]` 옵션을 쓰고(`loose-` 형태 유지) `SET GLOBAL`로 반영. 읽기 전용 변수는 `restart`가 있을 때만 재시작, 없으면 파일까지 원래대로. 재시작 실패 시 원래 파일로 다시 띄움. 끝에 실행 중인 값을 확인.<br>- PITR·경로 관련 옵션은 막음. `SET PERSIST`는 쓰지 않음. 파일 변경은 Hold로 Job에 붙음.<br>- `dbactl conf apply`(프리셋 `mysql-audit`·`mysql-audit-off`). 권한 operator, prod admin+`confirm`, `restart`는 `confirm` |
+| v0.5.73 | **비밀 복원·비밀번호 재설정·vault 봉인 구현**([credential-reset.md](credential-reset.md) v1.0). 2차 로드맵 2번 끝.<br>- Job `secret_restore`(`dbactl secret restore`): escrow 최신 값으로 로컬 비밀 파일을 다시 쓴다. DB는 안 바꿈, escrow 값으로 접속돼야 함. agent 자신의 파일은 없으면 새로 만들고, 설치 안 된 exporter·파일 없는 계정은 건너뜀. operator, prod는 admin과 `confirm`.<br>- Job `credential_reset`(`dbactl credential reset`): escrow를 믿을 수 없을 때 지금 비밀번호 없이 새 값으로. escrow 먼저 → MySQL은 임시 유닛의 `mysqld --skip-grant-tables --skip-networking`, MongoDB는 standalone `mongod`(127.0.0.1, 임시 포트, 인증 없음), PostgreSQL은 peer 인증으로(재시작 없음) → 서버 유닛 다시 시작 → 로컬 파일. MSSQL은 거부(runbook). 모든 env의 admin과 `confirm`.<br>- vault `sealed` 모드(`dbactl vault status|seal|unseal`, `seal --disable`): master key를 passphrase로 암호화한 `master.key.sealed`로만 둔다. 봉인 상태로 뜬 controller는 vault가 필요한 요청을 503으로 거부. 봉인 모드에서 `rekey` 거부, `vault export`는 메모리의 키를 넣는다 |
 | v0.5.72 | **PostgreSQL 구현**([postgresql.md](postgresql.md) v1.0).<br>- 설치(`conf.d/dba-agent.conf`, 계정 `dba_agent`·`dba_exporter`, 비밀번호는 Go가 만든 SCRAM-SHA-256 verifier로만 서버에 감), 같은 메이저 안 업데이트, postgres_exporter·postgresqltop.<br>- DB백업: physical(`pg_basebackup` tar를 zstd로 바로 S3에, 자동 DB백업 기본)과 logical(`pg_dumpall -g` + DB마다 `pg_dump -F c`). WAL은 `archive_command`로 로컬에 모으고 agent가 30초마다 `postgresql/wal/<system_id>/`로 올림.<br>- DB복구: physical new-host·in-place(시점 지정은 WAL 재생, 항상 새 timeline), logical new-host·in-place·partial(DB 단위, 기존 DB는 `_before_restore_` 이름으로 남김). 같은 메이저만.<br>- 비밀번호 교체 엔진 추가, 로컬 로그 소스 `postgresql`(날짜별 새 파일을 따라감, slow·로그인 실패 분류).<br>- controller: PITR 막대·보존(WAL)·정책(physical 기본, 증분 없음)·DB복구 계획 검사, 패키지 목록(`postgresql19`·`postgres-exporter0`·`postgresqltop0`). 예외: 역할 만들기와 physical 복구 뒤 비밀번호 다시 넣기는 peer 인증(`runuser -u postgres`)으로 한다(3.5.1) |
 | v0.5.71 | **비밀번호 교체 구현**([credential-rotate.md](credential-rotate.md) v1.0).<br>- Job `credential_rotate`: escrow → DB → 로컬 파일 → exporter 재시작 → 확인. 실패하면 이전 값으로 되돌리고 새 버전으로 다시 escrow해서, 끝나면 escrow 최신 버전이 항상 DB 값과 같다. 체크포인트로 agent가 죽어도 이어간다.<br>- 엔진: MySQL(`RETAIN CURRENT PASSWORD`, `sql_log_bin=0`), MongoDB(`updateUser`), MSSQL(`ALTER LOGIN`). 권한 operator, prod는 admin과 `confirm`.<br>- 주기 교체: controller 설정 `credential.rotate_days`(기본 0 = 끔). 오래된 엔진에 다음 유지관리 시간으로 Job을 만든다(만든 사람 `scheduler`).<br>- `GET /v1/credentials`, `dbactl credential status|rotate`, 웹 서버 화면 "DB 계정" 카드 |
 | v0.5.70 | **Windows·MSSQL 구현**([windows-mssql.md](windows-mssql.md) v1.1, 15장).<br>- Windows dba-agent: 서비스·경로·ACL, `install-dba-agent.ps1`, `dist.sh`의 `windows/dba-agent1/` zip, `agent_update`(exe 바꿔치기와 되돌리기).<br>- MSSQL: `mssql_adopt`, 네이티브 DB백업(전체·5분 로그·수동), 로그 사슬 검사, DB복구(new-host·in-place·rename·시점), restore_test, 옛 DB 정리, `dba_exporter` 로그인과 sql_exporter 설정.<br>- WindowsProvider(6.2): windows_exporter·sql_exporter·mssqltop, `LATEST`(버전만)·`SHA256SUMS`.<br>- 로그 수집 L6: ERRORLOG·SQLAGENT.OUT(UTF-16LE), XE `dba_agent_slow`, audit(있을 때만), 이벤트 로그.<br>- 웹: 엔진 `mssql`의 네이티브 DB백업, rename 복구, DB별 PITR 막대, 파일백업 가상 파일 `mssql-config.txt`. API `PITRInfo.databases`.<br>- 알림 `DBAMSSQLServiceDown`·`DBAWindowsDiskUsageHigh`·`DBAMSSQLLogChainBroken`, `DBAPITRLagHigh`에 mssql 문구. Grafana `dba-fleet`에 Windows 행 |
@@ -278,11 +288,11 @@ socket=/tmp/mysql.sock
 - 같은 서버에 키를 두고 로컬 파일을 암호화해도 보호 효과가 없다. 그래서 **파일 권한으로 보호**하고, 디스크 수준은 EBS 암호화에 맡긴다.
 
 #### 3.5.3 비밀번호를 잃었을 때
-1. **1순위, escrow에서 복원**: admin이 `dbactl secret get <host> <name>`으로 값을 읽어 로컬 파일(3.5.2)을 손으로 다시 쓴다. DB는 재시작하지 않는다. agent가 escrow 값으로 파일을 다시 만드는 명령(`secret restore`)은 2차다.
-2. **escrow도 없을 때 (최후 수단, 서비스 중단)**: 2차 `credential_reset` Job으로 처리한다. `confirm` 필수다.
-   - MySQL: `--skip-grant-tables --skip-networking`으로 재시작 → 비밀번호 재설정 → 정상 재시작.
-   - MongoDB: `security.authorization` 없이 localhost에만 바인딩해 재시작 → 재설정 → 정상 재시작.
-   - 그전까지는 runbook으로 수동 처리한다.
+1. **1순위, escrow에서 복원**: admin이 `dbactl secret get <host> <name>`으로 값을 읽어 로컬 파일(3.5.2)을 손으로 다시 쓴다. DB는 재시작하지 않는다. agent가 escrow 값으로 파일을 다시 만드는 `secret_restore` Job(`dbactl secret restore`, v0.5.73)도 있다.
+2. **escrow도 없을 때 (최후 수단, 서비스 중단)**: `credential_reset` Job(v0.5.73, [credential-reset.md](credential-reset.md) 3). 모든 env의 admin과 `confirm`.
+   - MySQL: 임시 유닛에서 `--skip-grant-tables --skip-networking`으로 띄움 → 비밀번호 재설정 → 서버 유닛 다시 시작.
+   - MongoDB: 임시 유닛에서 standalone(인증·복제 없음, 127.0.0.1, 임시 포트)으로 띄움 → 재설정 → 서버 유닛 다시 시작.
+   - PostgreSQL: 재시작 없이 peer 인증으로. MSSQL은 runbook(단일 사용자 모드).
 
 #### 3.5.4 DB복구와 계정
 - **MySQL**: DB복구할 때 `util.loadDump`의 `loadUsers: true`와 `excludeUsers`로 **agent가 관리하는 계정**(`root`, `dba_agent`, `exporter`, `datadog`)은 덤프에서 가져오지 않는다. 대상 서버의 계정과 비밀번호를 그대로 유지하므로 **원본 서버의 비밀을 받을 필요가 없다.** 애플리케이션 계정은 덤프에서 그대로 온다.
@@ -295,7 +305,7 @@ socket=/tmp/mysql.sock
 - **master key**:
   - controller EC2의 `/etc/dba-controller/keys/master.key` (dba-controller:dba-controller 0400, 256bit 무작위. `keys/`는 0700이며 systemd `ProtectSystem=strict`에서 유일하게 쓰기 가능한 /etc 경로). EBS 암호화 볼륨에 둔다. KMS는 쓰지 않는다(D17).
   - controller는 기동할 때 파일에서 master key를 읽는다(자동 unseal). 사람이 개입하지 않아도 재시작할 수 있게 하기 위해서다.
-  - (2차) `sealed` 모드: 파일 대신 운영자가 passphrase를 넣어야 열리게 하는 선택 기능. 1차에는 없다.
+  - `sealed` 모드(v0.5.73, [credential-reset.md](credential-reset.md) 4): 파일 대신 운영자가 passphrase를 넣어야 열리게 하는 선택 기능(`dbactl vault seal`·`unseal`).
   - controller가 멈춰도 **agent의 반복 DB백업은 영향이 없다.** 비밀번호가 이미 로컬 파일에 있기 때문이다.
   - master key 교체: `dbactl vault rekey`. 모든 data key를 새 master key로 다시 감싼다.
 - **보관 이중화**: 메타DB백업만으로는 복호화할 수 없다(의도된 동작). master key, CA 개인키, 메타DB 접속 파일은 **별도 보관**한다.
@@ -322,7 +332,7 @@ socket=/tmp/mysql.sock
 - **rekey** (`dbactl vault rekey`, 모든 env admin): 새 key를 `master.key.new`로 쓰고 → 모든 data key를 한 트랜잭션으로 다시 감싸고 → 파일을 교체한다. 중간에 죽으면 다음 기동 때 저장된 key_id를 보고 `.new`를 채택하거나 버린다. rekey 후에는 키 DB백업을 새로 해야 한다.
 - **키 DB백업** (`dbactl vault export --out <file>`, 모든 env admin): master key, CA 인증서와 개인키, 메타DB 접속 파일을 age(scrypt) passphrase로 암호화한 ASCII 파일을 만든다. passphrase는 16자 이상이다. 복원은 새 controller에서 `dba-controller -restore-keys <file> [-restore-root /] [-force]`.
 - **복원과 기동 순서** (M5): 복원한 파일은 들어간 디렉터리의 소유자를 따른다(rpm이 만든 `keys/`, `secrets/`, state 디렉터리는 dba-controller). controller는 메타DB와 vault를 먼저 열고 CA를 나중에 읽는다. 그래서 키 DB백업을 복원하기 전에 기동하면 아무것도 만들지 않고 멈춘다. 등록된 agent가 있는데 CA 파일이 없으면 **새 CA를 만들지 않고 거부한다.** 연습 절차는 `docs/operations.md` 3절이다.
-- 2차: `sealed` 모드. 다른 서버의 비밀을 Job에 임시로 허가하는 기능(`secret_grants`)은 DB복구가 원본 비밀 없이 되므로(3.5.4) 만들지 않았다. 이중화의 멤버 추가 때 다시 본다.
+- `sealed` 모드는 v0.5.73에 구현했다. 다른 서버의 비밀을 Job에 임시로 허가하는 기능(`secret_grants`)은 DB복구가 원본 비밀 없이 되므로(3.5.4) 만들지 않았다. 이중화의 멤버 추가 때 다시 본다.
 
 ### 3.6 환경 이름 규칙 (`prod` / `stg` / `dev`)
 
@@ -343,7 +353,7 @@ socket=/tmp/mysql.sock
 | restore `in-place` | operator + `confirm` | operator + `confirm` | **admin** + `confirm` |
 | major_upgrade, mongodb_fcv | operator + `confirm` | operator + `confirm` | **admin** + `confirm` |
 | engine_remove | admin + `confirm` | admin + `confirm` | admin + `confirm` |
-| 다른 환경으로 DB복구 | prod → stg/dev DB복구는 **admin만**. 감사 로그 + Slack. 2차에 마스킹 훅 검토 | | |
+| 다른 환경으로 DB복구 | prod → stg/dev DB복구는 **admin만**, 마스킹 규칙 묶음(`mask_set`) 또는 `no_mask` 필수(v0.5.77, [masking.md](masking.md)). 감사 로그 + Slack | | |
 | 금지 | **dev/stg DB백업을 prod로 DB복구하는 것은 금지** | | |
 
 - 규칙은 `internal/controller/policy`(`ForJob`)에 있고, 웹·dbactl·예약·change가 모두 같은 규칙을 거친다. 유지관리 시간은 강제하지 않고 change에서 고른다([server-edit.md](server-edit.md) 4.2).
@@ -419,7 +429,7 @@ diag_captures(id, agent_id, hostname, env, engine, trigger_name, trigger_values 
 diag_blobs(capture_id, data LONGBLOB)                                               -- 수집 묶음(tar.gz)
 ```
 
-- 엔진 인스턴스의 `role`·`cluster_id`(이중화용)는 아직 없다. 인벤토리의 인스턴스는 엔진마다 하나이고 단일 서버다. 이중화(11.2)에서 더한다.
+- 엔진 인스턴스의 복제 상태는 `replication`(역할·source·지연·멤버, v0.5.76, [ha.md](ha.md) 3장)이다. 여러 서버를 묶는 `cluster_id`는 아직 없다(ha.md 2단계).
 - 처음 설계의 `instances` 표, `secret_grants` 표, `jobs.idempotency_key`는 만들지 않았다.
 
 ---
@@ -449,9 +459,10 @@ diag_blobs(capture_id, data LONGBLOB)                                           
 | `conf_backup` / `conf_delete` / `conf_restore` | ✅ | 수동 파일백업 / 로컬 파일백업 사본 지우기(controller가 만듦) / 사본으로 파일 복원([conf-backup-redesign.md](conf-backup-redesign.md) 4.2, 9, 13) |
 | `diag_capture` | ✅ | params `{"engine", "run_time_sec", "note"}`. 진단 수집을 지금 한 번 한다(8.3). 정책이 꺼져 있어도 되고 횟수 제한을 받지 않는다. 인스턴스 잠금 없음. 모든 env operator, `confirm` 없음 |
 | `noop` | ✅ | 연결 확인용(아무것도 하지 않음) |
-| `config_apply` | 2차 | my.cnf, mongod.conf 변경 |
+| `config_apply` | ✅ | params `{"engine", "set", "restart"}`. my.cnf 옵션을 쓰고 반영([config-apply.md](config-apply.md)). 지금은 MySQL만. 인스턴스 잠금. operator, prod admin+`confirm`, `restart`는 `confirm` |
 | `credential_rotate` | ✅ | params `{"engine", "accounts"}`(비우면 그 엔진의 관리 계정 전부). 비밀번호 교체([credential-rotate.md](credential-rotate.md)). 인스턴스 잠금. operator, prod는 admin과 `confirm` |
-| `credential_reset` | 2차 | escrow 분실 시 재설정(지금은 runbook) |
+| `credential_reset` | ✅ | params `{"engine", "accounts"}`. escrow 분실 시 재설정([credential-reset.md](credential-reset.md) 3). MySQL·MongoDB는 인증 없는 임시 기동, PostgreSQL은 peer. MSSQL 거부. 인스턴스 잠금. 모든 env admin과 `confirm` |
+| `secret_restore` | ✅ | params `{"engine", "accounts"}`. escrow 값으로 로컬 비밀 파일을 다시 씀([credential-reset.md](credential-reset.md) 2). 인스턴스 잠금. operator, prod는 admin과 `confirm` |
 
 - Job 타입 목록과 권한은 `internal/controller/policy`(`knownTypes`, `ForJob`), agent 쪽 처리기는 `internal/agent/agent.go`의 `runner.Register`가 기준이다.
 - 예약(5.3)으로 만들 수 없는 타입: `restore`, `major_upgrade`, `mongodb_fcv`, `engine_remove`, `backup_delete`, `restore_cleanup`, `conf_delete`, `conf_restore`(`policy.Schedulable`).
@@ -654,7 +665,7 @@ rpmbuilder의 go-bin 규칙을 따른다. spec은 이 저장소의 `packaging/rp
     1. 실제 쓰기 부하로 history list 증가량을 측정해 알림 임계값을 정한다(아직 history list 알림 규칙은 없다, 9.3).
     2. 덤프 시간을 줄인다: `threads` 상향, zstd 빠른 압축 수준, gp3 처리량 상향.
     3. 쓰기가 많은 대형 인스턴스는 `innodb_undo_log_truncate=ON`(기본값)을 확인하고, undo 테이블스페이스 크기를 알림 대상에 넣는다.
-    4. **이중화 이후(근본 해결)**: replica에서 `STOP REPLICA SQL_THREAD` → `consistent: false`로 덤프 → `START REPLICA SQL_THREAD`. replica는 그동안 데이터가 바뀌지 않으므로 **잠금과 긴 트랜잭션 없이 일관된 덤프**가 된다. 기준 GTID는 replica의 `gtid_executed`이고, primary에는 영향이 없다.
+    4. **이중화 이후(근본 해결, 구현 v0.5.81, [ha.md](ha.md) 7.4)**: replica에서 `STOP REPLICA SQL_THREAD` → `consistent: false`로 덤프 → `START REPLICA SQL_THREAD`. replica는 그동안 데이터가 바뀌지 않으므로 **잠금과 긴 트랜잭션 없이 일관된 덤프**가 된다. 기준 GTID는 replica의 `gtid_executed`이고, primary에는 영향이 없다.
   - 무결성: `checksum: true`로 덤프 시 체크섬을 만들고, DB복구할 때 확인한다.
 - **binlog 수집 (PITR, 서버별 설정, 기본 꺼짐)**: 위치는 PITR 설정을 따른다(S3 또는 로컬, [backup-redesign.md](backup-redesign.md) 6, 8.5).
   - (v0.5.12 변경) `mysqlbinlog --read-from-remote-server --stop-never`를 상주 실행하지 않고, agent가 **서버가 쓴 binlog 파일을 디스크에서 직접** 읽어 올린다. 별도 접속·프로세스를 감시할 필요가 없고, mysqld가 죽어도 디스크에 남은 파일은 올라간다.
@@ -844,7 +855,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 - **수동 파일백업·복원**: `conf_backup` Job(메모 필수, 보존 없음), `conf_restore` Job(가린 값은 지금 파일 값으로 채움, 검사·재시작·실패 시 롤백). 서버 수정 확인 화면의 "변경 전 파일백업"은 change 첫 단계 `conf_backup`이다([conf-backup-redesign.md](conf-backup-redesign.md) 13, 14.6).
 - **보존**: S3 사본은 controller 일일 보존 주기(8)가 지운다(감사 로그 `retention.config`, 지표 `dba_controller_retention_deleted_total{kind="config"}`). 로컬 사본은 controller가 정해 `conf_delete` Job으로 지운다(로컬 개수·`local_max_mb`). 파일마다 가장 최근 사본, 수동 사본은 남긴다.
 - **API·dbactl**: 운영자 API `GET /v1/config/history|show|diff`, `GET /v1/conf/files`, `GET|POST /v1/conf/backups`, `DELETE /v1/conf/backups/{id}`, `POST /v1/conf/restores`, `GET|PUT /v1/conf-policies`. dbactl `conf`(별칭 `config`): `history|show|diff`(`--engine` 또는 `--path`), `files`, `policy show|set|apply|file`, `backup run|list|show|delete`, `restore`.
-- 범위 밖: 파일 값과 실행 중인 값(`SHOW GLOBAL VARIABLES`, `getParameter`)의 차이 비교. 설정 값을 바꿔 적용하는 `config_apply`는 2차다.
+- 범위 밖: 파일 값과 실행 중인 값(`SHOW GLOBAL VARIABLES`, `getParameter`)의 차이 비교. 설정 값을 바꿔 적용하는 것은 `config_apply`(v0.5.74, [config-apply.md](config-apply.md))다.
 
 ### 8.3 진단 수집 (M8)
 
@@ -867,11 +878,11 @@ backup_id = 20261208T030000Z-<short_uuid>
 - 패키지는 rpmbuilder로 만들고, **이 서버에도 dba-agent를 설치**한다.
 - 설정 파일은 `deploy/monitoring/`에 있고, 설치 절차는 `docs/deploy-monitoring.md`에 있다. 규칙은 `promtool test rules`로 단위 테스트하고, `test/linux/run.sh monitoring`이 실제 Prometheus·Alertmanager·Grafana 컨테이너로 수집까지 확인한다.
 - 패키지는 rpmbuilder의 `prometheus313`, `alertmanager0`, `grafana13`, `node-exporter1`이다.
-- 보존 기간: 로컬 TSDB 30일(기본). 장기 보관이 필요하면 2차에 Thanos나 Mimir를 검토한다.
+- 보존 기간: 로컬 TSDB 30일(기본). 장기 보관은 Thanos(선택, v0.5.78, [metrics-longterm.md](metrics-longterm.md)): 켜면 로컬 15일, 버킷에 원본 90일·5분 1년·1시간 3년.
 - 크기 추정: 서버 1대당 시계열 약 3~5천 개. 100대 기준 메모리 8GB, 디스크 100GB 수준에서 시작한다.
 
 ### 9.2 수집 대상
-- **exporter**: node_exporter(9100), mysqld_exporter(9104), mongodb_exporter(9216). 2차에 windows_exporter(9182), sql_exporter(9399).
+- **exporter**: node_exporter(9100), mysqld_exporter(9104), mongodb_exporter(9216), postgres_exporter(9187, job `postgres`), windows_exporter(9182), sql_exporter(9399).
 - **agent `/metrics`** (`metrics_listen`, 기본 `:9900`):
   - M2에 구현: `dba_agent_info{version}`(env·hostname은 http_sd 대상 라벨로 붙음), `dba_agent_controller_connected`, `dba_agent_controller_last_contact_timestamp_seconds`, `dba_job_total{type,state}`, `dba_agent_cert_expiry_timestamp_seconds`, Go·process 기본 지표.
   - M3에 구현: `dba_backup_last_success_timestamp_seconds{engine}`, `dba_backup_duration_seconds{engine}`, `dba_backup_bytes{engine}`(마지막 성공 DB백업 기준, agent 재시작 후에도 유지), `dba_pitr_lag_seconds{engine}`(7.4, 7.8. M4에서 `engine` 라벨 추가).
@@ -899,7 +910,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 | `DBAServiceDiscoveryFailing` | http_sd 실패, 10분 | warning |
 | `DBAAgentDown` / `DBAAgentControllerDisconnected` | agent `/metrics` down 5분 / controller 연결 끊김 10분 | prod critical, 그 외 warning |
 | `DBAAgentCertExpiring` | agent 인증서 14일 안에 만료 | prod critical, 그 외 warning |
-| `DBAExporterDown` | node·mysqld·mongodb exporter down 5분 | prod critical, 그 외 warning |
+| `DBAExporterDown` | node·mysqld·mongodb·postgres·windows·mssql exporter down 5분 | prod critical, 그 외 warning |
 | `DBADiskUsageHigh` | 디스크 사용률 85% 이상 10분 | prod critical, 그 외 warning |
 | `DBABackupMissing` / `DBABackupNever` | 26시간 동안 DB백업 성공 없음 / PITR 수집은 도는데 성공 기록이 26시간 없음 | prod critical, 그 외 warning |
 | `DBAPITRLagHigh` | `dba_pitr_lag_seconds > 900` (RPO 5분의 3배), 5분 | prod critical, 그 외 warning |
@@ -1080,15 +1091,15 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 
 | 순서 | 항목 | 내용 | 선행·관련 |
 |---|---|---|---|
-| 1 | 로그 수집·저장 | 로그를 ClickHouse에 원문·fingerprint·digest와 함께 모은다(D22). 설계는 [log-collection.md](log-collection.md)(v2.0). L0~L5 됨, C1~C3 남음. 정밀 분석(패턴·이상 탐지·원인 분석·AI 요약)은 따로 만들 로그 분석 시스템의 추후 과제다(16장). 아래는 처음 계획: dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
-| 2 | 비밀번호·vault | **`credential_rotate` 구현(v0.5.71, [credential-rotate.md](credential-rotate.md))**. 남은 것: `credential_reset`(escrow 분실 시 최후 수단), escrow 값으로 로컬 비밀 파일을 다시 만드는 `secret restore`, vault `sealed` 모드 | 3.5 |
-| 3 | 설정 적용 | `config_apply`: my.cnf·mongod.conf 값을 바꾸는 Job, 파일백업 이력(8.2)에 실행자를 남긴다. 첫 적용 대상은 MySQL audit 켜기(`server_audit.cnf`, [log-collection.md](log-collection.md) 11.2). 사본으로 파일을 되돌리는 것은 1차 `conf_restore`로 됐다 | 8.2 |
-| 4 | 메이저 업그레이드 2차 | 1차(기존 서버에서 바로 올림)는 구현됨([major-upgrade.md](major-upgrade.md)). 남은 것: 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용), 변경 전 수동 DB백업(지금은 선택 항목만 두고 켜면 막음), 복제·다중 멤버 순차 업그레이드, dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`) | D20, [major-upgrade.md](major-upgrade.md) 9 |
-| 5 | 이중화 연동 | MySQL 복제, MongoDB 다중 멤버 replica set. 대용량 DB의 RTO 대책 | Q10 |
-| 6 | 다른 환경 DB복구 마스킹 | prod → stg/dev DB복구 때 개인정보 마스킹 훅 | 3.6 |
-| 7 | PostgreSQL | **구현(v0.5.72, [postgresql.md](postgresql.md))**. 설치·업데이트·physical/logical DB백업·PITR(WAL)·DB복구·비밀번호 교체·로그 수집, postgres_exporter. 남은 것: 메이저 업그레이드, 서버진단(diag), 이중화 | D6 |
+| 1 | 로그 수집·저장 | 로그를 ClickHouse에 원문·fingerprint·digest와 함께 모은다(D22). 설계는 [log-collection.md](log-collection.md)(v2.0). **구현**: L0~L5, C1~C3, L6(Windows, v0.5.70). 정밀 분석(패턴·이상 탐지·원인 분석·AI 요약)은 따로 만들 로그 분석 시스템의 추후 과제다(16장). 아래는 처음 계획: dba-agent가 로컬 로그(MySQL error·slow·general·audit·binlog 요약, mongod·oplog 요약, OS journal)를 직접 읽고, RDS·Aurora 로그와 서버가 aws cli로 올린 파일은 수집 담당 agent가 CloudWatch·S3에서 읽어 넣는다(D24). Windows 로컬은 Windows dba-agent(8) 뒤. controller는 Job·감사·설정 변경·알림 이벤트를 넣는다. 로그는 마스킹 없이 넘긴다. 모델은 외부 API로 시작해 자체 로컬 LLM으로 바꾼다. **첫 기능: 알림이 오면 알림 전후 30분의 관련 로그(같은 host·engine)와 그 사이의 Job·설정 변경을 모아 AI가 요약하고, 알림과 같은 Slack 스레드에 붙인다.** 읽기·요약만 하고 조치는 하지 않는다 | D22 |
+| 2 | 비밀번호·vault | **구현**: `credential_rotate`(v0.5.71, [credential-rotate.md](credential-rotate.md)), `secret_restore`·`credential_reset`·vault `sealed` 모드(v0.5.73, [credential-reset.md](credential-reset.md)) | 3.5 |
+| 3 | 설정 적용 | **`config_apply` 구현(v0.5.74, [config-apply.md](config-apply.md))**: MySQL my.cnf 옵션을 쓰고 `SET GLOBAL`·재시작으로 반영, 프리셋 `mysql-audit`. PostgreSQL·MongoDB·MSSQL(v0.5.79), 웹 화면, 여러 서버(change `config`·롤아웃), 웹에서 설정 롤아웃(v0.5.81), MSSQL 재시작 옵션(v0.5.82, Windows 실제 재시작 시험은 관리자 허락 뒤) | 8.2 |
+| 4 | 메이저 업그레이드 2차 | **구현(v0.5.75, [major-upgrade.md](major-upgrade.md) 11장)**: 변경 전 수동 DB백업 단계, dba-agent 메이저 교체(`agent_update` `repo`). 새 서버 전환·복제 순차 업그레이드는 이중화 연동(5번)과 절차로 넘김. **MySQL 원본·replica 순차 업그레이드 구현(v0.5.81, [ha.md](ha.md) 7.5)**, MongoDB replica set 순차 업그레이드(v0.5.82, 7.6) | D20, [major-upgrade.md](major-upgrade.md) 11 |
+| 5 | 이중화 연동 | **1단계 구현(v0.5.76, [ha.md](ha.md))**: 복제 상태 보기·알림(MySQL 복제, MongoDB replica set). MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환(v0.5.80, 서버 사이 비밀 전달·Job 순서 포함), MongoDB 전환·멤버 제거, replica에서 DB백업, MySQL 순차 메이저 업그레이드(v0.5.81), MongoDB 순차 메이저 업그레이드(v0.5.82). 자동 failover는 하지 않음 | Q10, [ha.md](ha.md) |
+| 6 | 다른 환경 DB복구 마스킹 | **구현(v0.5.77, [masking.md](masking.md))**: 규칙 묶음, prod → stg/dev 복구 때 필수, 복구 뒤 같은 Job에서 마스킹(MySQL·MongoDB·PostgreSQL). MSSQL·규칙 묶음 화면(v0.5.79) | 3.6 |
+| 7 | PostgreSQL | **구현(v0.5.72·v0.5.78, [postgresql.md](postgresql.md))**. 설치·업데이트·physical/logical DB백업·PITR(WAL)·DB복구·비밀번호 교체·로그 수집, postgres_exporter, 서버진단, 복제 상태·알림. 메이저 업그레이드(`pg_upgrade --link`). 남은 것: 실습 환경 메이저 업그레이드(rpmbuilder 다음 메이저가 생기면), 복제 구성·전환(이중화 2·3단계) | D6 |
 | 8 | Windows(MSSQL) | **구현(v0.5.70, [windows-mssql.md](windows-mssql.md))**. 로그 수집(1) C3 뒤에 시작한다([log-collection.md](log-collection.md) LQ17). dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
-| 9 | 지표 장기 보관 | Thanos 또는 Mimir (9.1) | |
+| 9 | 지표 장기 보관 | **구현(v0.5.78, [metrics-longterm.md](metrics-longterm.md))**: Thanos sidecar, 알림 4개, 실습 S3 실제 구동 시험 통과. 남은 것: rpmbuilder `thanos0` 패키지(운영 설치용) | 9.1 |
 
 ---
 

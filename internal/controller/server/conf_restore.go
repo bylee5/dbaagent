@@ -64,6 +64,10 @@ func (s *Server) handleConfRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, req.Key+" records the file as deleted: nothing to write")
 		return
 	}
+	if snap.Engine == configfile.MSSQL {
+		writeErr(w, http.StatusBadRequest, "the SQL Server settings are not a file: change them with sp_configure (docs/windows-mssql.md 5.4)")
+		return
+	}
 	pkg := snap.Package
 	if pkg == "" {
 		pkg = snap.Engine

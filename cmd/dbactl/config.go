@@ -184,7 +184,7 @@ RFC 3339); a time means the copy in effect then. "config" is the old name of thi
 	files.Flags().StringVar(&filesHost, "host", "", "host")
 	_ = files.MarkFlagRequired("host")
 
-	c.AddCommand(hist, show, diff, files, confPolicyCmd(), confBackupCmd(), confRestoreCmd())
+	c.AddCommand(hist, show, diff, files, confPolicyCmd(), confBackupCmd(), confRestoreCmd(), confApplyCmd())
 	return c
 }
 

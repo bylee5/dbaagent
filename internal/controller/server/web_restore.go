@@ -59,6 +59,7 @@ type restoreView struct {
 	CanAny   bool
 	Errors   []string
 	OldBytes int64
+	MaskSets []api.MaskSet // docs/masking.md 5
 }
 
 func (s *Server) handleRestorePage(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +74,9 @@ func (s *Server) handleRestorePage(w http.ResponseWriter, r *http.Request) {
 	}
 	var agents []api.Agent
 	if err := s.apiGet(r, "/v1/agents", &agents); err != nil {
+		v.Errors = append(v.Errors, err.Error())
+	}
+	if err := s.apiGet(r, "/v1/mask-sets", &v.MaskSets); err != nil {
 		v.Errors = append(v.Errors, err.Error())
 	}
 	var backups []api.Backup

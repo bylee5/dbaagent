@@ -1,6 +1,6 @@
-# 메이저 업그레이드 (1차 설계)
+# 메이저 업그레이드 (1차·2차 설계)
 
-- 상태: 1차 구현 완료 (2026-12-17). 코드 위치와 실습 결과는 10장, 하지 않은 것은 9장
+- 상태: 1차 구현 완료 (2026-12-17). 2차(변경 전 DB백업, dba-agent 메이저 교체) 구현 (2026-12-25, DESIGN v0.5.75, 11장). PostgreSQL 엔진(`pg_upgrade --link`)은 DESIGN v0.5.78, [postgresql.md](postgresql.md) 15장. 코드 위치와 실습 결과는 10장, 하지 않은 것은 9장·11.3
 - 관련: DESIGN D15(DB백업 도구 호환)·D20(패키지를 지우고 새 메이저 설치)·5.1·6.1·11.2 4번, [server-edit.md](server-edit.md), [conf-backup-redesign.md](conf-backup-redesign.md)
 
 ## 1. 결정 사항 (1차)
@@ -8,10 +8,10 @@
 | 항목 | 결정 |
 |---|---|
 | 방식 | **기존 서버에서 바로 올린다**(in-place). 새 서버에 설치하고 DB복구한 뒤 전환하는 방식은 2차 |
-| 범위 | **엔진**(MySQL, MongoDB)과 **도구**(mysql-shell, mongodb-tools, mongosh, mysqltop, mongodbtop)·**exporter**(node_exporter, mysqld_exporter, mongodb_exporter, datadog-agent). dba-agent 자신의 메이저 교체는 2차 |
+| 범위 | **엔진**(MySQL, MongoDB)과 **도구**(mysql-shell, mongodb-tools, mongosh, mysqltop, mongodbtop)·**exporter**(node_exporter, mysqld_exporter, mongodb_exporter, datadog-agent). dba-agent 자신의 메이저 교체는 2차(11.2) |
 | 엔진 경로 | MySQL **8.4 → 9.7**, **9.7 → 26.10**. MongoDB **8.3 → 9.0**. 작업 한 번에 한 단계만(8.4 → 26.10은 두 번) |
 | 사전 점검 | 서버를 바꾸지 않고 점검만 하는 **`upgrade_check`** 작업을 둔다. `major_upgrade`도 시작 전에 같은 점검을 한다 |
-| 변경 전 수동 DB백업 | 변경(change)에 **선택 항목**으로 둔다. **기본은 끔**. 기능은 추후 구현이므로, 지금 켜면 계획 단계에서 "아직 지원하지 않습니다"로 막는다 |
+| 변경 전 수동 DB백업 | 변경(change)에 **선택 항목**으로 둔다. **기본은 끔**. 켜면 엔진 단계 앞에 그 엔진의 수동 DB백업 단계가 들어간다(2차, 11.1) |
 | 되돌리기 | 새 버전이 데이터를 바꾸기 전에 실패하면 이전 메이저로 되돌린다. 새 버전이 데이터를 바꾼 뒤에는 되돌리지 않고 **직전 DB백업으로 DB복구**한다(다운그레이드 없음) |
 
 ## 2. 저장소와 경로
@@ -100,6 +100,7 @@
 |---|---|---|
 | `upgrade_checker` | MySQL Shell `util check-for-server-upgrade --target-version=<대상> --output-format=JSON --config-path=my.cnf`(dba_agent 계정). 오류가 있는 검사는 block, 경고는 warn. 설치된 Shell이 대상보다 낮으면(D15로 새 Shell을 먼저 설치해야 하면) warn으로 남기고, `major_upgrade`가 새 Shell을 설치한 직후 다시 돌려 오류가 있으면 서버를 바꾸지 않고 멈춘다. Shell이 없으면 warn | block / warn |
 | `config` | 대상 mysqld로 지금 `my.cnf`를 `--validate-config` 검사. 새 메이저에서 없어진 옵션을 기동 전에 찾는다 | block |
+| `plugin` | (v0.5.81) `my.cnf`의 `plugin-load`·`plugin-load-add` 라이브러리가 대상 빌드의 `lib/plugin`에 있는지. `--validate-config`는 플러그인을 읽지 않아, 실습에서 9.7 패키지의 `server_audit.so`(26.10 패키지에는 없음)가 업그레이드 뒤 첫 기동에서야 `[ERROR]`로 드러났다 | block |
 | `managed` | agent가 관리하는 엔진인가(비밀 파일이 있는가) | block |
 | `running` | mysqld가 돌고 있고 agent 계정으로 접속되는가 | block |
 
@@ -108,7 +109,7 @@
 | 코드 | 확인 | 수준 |
 |---|---|---|
 | `fcv` | featureCompatibilityVersion이 지금 메이저와 같은가(8.3). 낮으면 먼저 `mongodb_fcv` | block |
-| `replset` | replica set이 정상이고 이 서버가 PRIMARY인가(1차는 단일 멤버) | block |
+| `replset` | replica set이 정상이고 이 서버가 PRIMARY 또는 SECONDARY인가(v0.5.82부터 SECONDARY도, 순차 업그레이드 [ha.md](ha.md) 7.6). 다시 시작한 뒤 같은 역할이 될 때까지 기다린다 | block |
 | `managed`·`running` | agent가 관리하는 엔진인가, mongod가 돌고 있고 접속되는가 | block |
 | `config` | 지금 `mongod.conf`가 읽히는가. mongod에는 설정만 검사하는 옵션이 없어 대상 버전이 아는 옵션인지는 기동해 봐야 안다. 기동에 실패하면 FCV가 그대로라 이전 버전으로 되돌린다 | block |
 
@@ -147,7 +148,7 @@ MySQL과 같은 순서다. 차이는 다음과 같다.
 - 단계 2는 oplog 수집을 멈춘다. 단계 3은 `systemctl stop mongod`다. 단계 8(설정 검사)은 없다.
 - 설정 파일은 `/etc/mongodb/mongod.conf`, keyfile은 패키지가 지우지 않으므로 그대로 둔다.
 - **FCV는 올리지 않는다.** 바이너리만 바꾸고 FCV는 그대로 두므로, FCV를 올리기 전에는 이전 바이너리로 돌아갈 여지가 남는다. 며칠 지켜본 뒤 `mongodb_fcv`로 따로 올린다.
-- 사후 확인: 버전, replica set PRIMARY, mongodb_exporter 응답. 새 mongod가 뜨지 않거나 버전이 다르면 이전 메이저로 되돌리고 시작한다(FCV가 그대로이므로 DB복구가 필요 없다).
+- 사후 확인: 버전, 멈추기 전과 같은 역할(PRIMARY 또는 SECONDARY), mongodb_exporter 응답. 새 mongod가 뜨지 않거나 버전이 다르면 이전 메이저로 되돌리고 시작한다(FCV가 그대로이므로 DB복구가 필요 없다).
 - `mongodb_fcv`는 `setFeatureCompatibilityVersion: <실행 중 major.minor>, confirm: true`다. 실행 중인 버전보다 높거나 낮은 값, 이미 같은 값은 PRECHECK에서 거부한다.
 
 ### 5.3 도구·exporter
@@ -166,14 +167,14 @@ MySQL과 같은 순서다. 차이는 다음과 같다.
 
 - 동작 **`major`**("메이저 업그레이드")를 둔다. `--item mysql:major@mysql97`, `--item mongosh:major:3.0.1@mongosh3`처럼 갈 저장소를 붙인다.
 - 엔진에 `major`를 고르면 그 엔진의 DB백업 도구는 Job 안에서 D15대로 맞추므로 따로 고르지 않아도 된다.
-- 단계 순서: 변경 전 파일백업 → (변경 전 수동 DB백업, 추후) → 엔진 메이저 → 도구·exporter 메이저 → 나머지(기존 순서).
+- 단계 순서: 변경 전 파일백업 → 변경 전 수동 DB백업(켰을 때, 엔진 단계 바로 앞) → 엔진 메이저 → 도구·exporter 메이저 → 나머지(기존 순서). dba-agent 메이저는 맨 뒤(11.2).
 - 엔진 메이저는 유지보수 시간이 60분 이상 남아야 시작한다. 도구·exporter는 기존과 같이 5분.
 - 엔진의 `update`와 `major`는 한 변경에서 함께 고를 수 없다.
 
 ### 6.2 변경 전 수동 DB백업 선택
 
 - 변경 요청에 `db_backup`(기본 `false`)을 둔다. dbactl `--db-backup`, 화면 확인 단계에 체크박스(기본 해제).
-- 지금은 켜면 계획이 "변경 전 수동 DB백업은 아직 지원하지 않습니다(추후 구현)"로 막힌다. 기능을 구현하면 이 자리에 1단계로 들어간다.
+- 켜면 엔진 업데이트·메이저 업그레이드 단계마다 그 앞에 수동 DB백업 단계가 들어간다(11.1). 엔진 단계가 없는 변경에서 켜면 계획이 막힌다.
 
 ### 6.3 화면
 
@@ -201,18 +202,19 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01 [--version 9.0]
 | 수준 | 내용 |
 |---|---|
 | 단위 | 경로 규칙, 계획(동작·순서·막힘), 저장소 교체와 되돌리기, 사전 점검 판정 |
-| e2e | 가짜 agent·가짜 패키지 관리자로 변경 → 단계 → 결과, 권한(prod admin), `db_backup` 막힘 |
+| e2e | 가짜 agent·가짜 패키지 관리자로 변경 → 단계 → 결과, 권한(prod admin), `db_backup` 단계(11.1), dba-agent 메이저 계획(11.2) |
 | 실습(AL2023) | MySQL 8.4.13 → 9.7 → 26.10, MongoDB 8.3 → 9.0 → FCV 9.0, 실패 주입(없어진 옵션이 든 my.cnf) |
 
 - 실습 시험은 rpmbuilder에 다음 메이저 rpm이 있는 것만 한다(mysql97, mysql2610, mongodb90). 도구·exporter의 다음 메이저 rpm은 아직 없으므로 실습 시험을 하지 않고 단위·e2e 시험(가짜 패키지 관리자)으로만 확인한다.
 
 ## 9. 1차에서 하지 않는 것
 
-- 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용)
-- 변경 전 수동 DB백업 기능 자체(선택 항목만 둠)
-- 복제·다중 멤버 replica set 순차 업그레이드(이중화 2차)
+- 새 서버에 설치하고 DB복구해 전환하는 방식(큰 DB용): 2차에서도 기능으로 만들지 않고 절차로 둔다(11.3)
+- ~~변경 전 수동 DB백업 기능 자체~~: 2차 구현(11.1)
+- 복제·다중 멤버 replica set 순차 업그레이드: 이중화 연동(DESIGN 11.2 5번)으로 넘김(11.3)
 - 데이터가 바뀐 뒤의 자동 되돌리기(DB복구로 대신)
-- dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`)
+- ~~dba-agent 메이저 교체(`dba-agent1` → `dba-agent2`)~~: 2차 구현(11.2)
+- ~~PostgreSQL 엔진~~: v0.5.78 구현([postgresql.md](postgresql.md) 15장). MySQL·MongoDB와 달리 `MajorPaths`가 없고 같은 계열의 더 높은 메이저면 되며, 변경 전 DB백업이 필수다
 - 변경 확인 화면에 최근 `upgrade_check` 결과 보이기, 인벤토리의 FCV 보고
 
 ## 10. 코드 위치
@@ -225,6 +227,8 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01 [--version 9.0]
 | 엔진 | `internal/agent/engine/mysql/major.go`, `internal/agent/engine/mongodb/major.go` (`mongodb_fcv` 포함) |
 | 계획·화면 | `internal/controller/change/plan.go` (`major` 동작, `MajorRepos`, `MajorMinLeft`), 서버 수정·확인·상세, 실행이력의 점검 결과 표 |
 | dbactl | `dbactl upgrade check`, `dbactl upgrade fcv`, `change --db-backup` |
+| 변경 전 DB백업 (2차) | `internal/controller/server/change_handlers.go` (`dbBackupSteps`, `withBackupPolicy`, 메모는 `createChange`) |
+| dba-agent 메이저 (2차) | `internal/agent/pkgjobs/agentupdate.go` (`repo` 매개변수, 저장소 교체·마무리), `internal/agent/pkgmgr/major.go` (`SettleSwitch`), `internal/controller/change/plan.go` (dba-agent `major` → `agent_update`), `internal/catalog/major.go` (dba-agent 0.x·1.x → `dba-agent1`) |
 
 ### 10.1 실습 결과 (2026-12-17, `lab.sh up` + `lab.sh majors`)
 
@@ -246,3 +250,47 @@ rpmbuilder 빌드 mysql-9.7.4.1-8, mysql-26.10.0.1-6, mongodb-9.0.8-3을 실습 
 - AL2023 dnf에는 `download` 명령이 없다(dnf-plugins-core 없음): `dnf install --downloadonly --downloaddir`로 받는다.
 - rpm 안의 `/usr/local/bin` 심볼릭 링크는 상위 디렉터리 항목이 없어 cpio가 만들지 못한다: `rpm -qlp`로 디렉터리를 먼저 만든다.
 - 서버 수정에서 메이저를 고르면 버전 칸 첫 항목이 지금 저장소의 최신을 보여 주던 것을 "저장소 최신"으로.
+
+## 11. 2차 (v0.5.75)
+
+### 11.1 변경 전 수동 DB백업
+
+- 변경 요청의 `db_backup`을 켜면, 엔진 **업데이트**(`update`)나 **메이저 업그레이드**(`major`) 단계마다 바로 앞에 `backup` Job 단계("변경 전 DB백업")를 넣는다. 엔진 하나에 한 번만 받는다. 순서는 파일백업 → DB백업 → 엔진 단계다.
+- 백업은 수동(`kind: manual`)이라 지울 때까지 보관한다. 메모는 `<변경 ID>: 변경 전 DB백업`이다.
+- 방식(logical·physical)과 저장 위치(S3·local·both, 저장소, 로컬 경로)는 그 엔진의 **백업 정책**을 따른다. 정책이 없으면 수동 백업 기본값이다. 저장 위치 검사(`prepareStorageParams`)도 일반 수동 백업과 같다.
+- DB백업 단계가 실패하면 뒤 단계는 모두 취소된다(변경의 일반 규칙). 엔진은 건드리지 않는다.
+- 엔진 단계가 없는 변경(도구·exporter만)에서 켜면 계획이 막힌다: "변경 전 DB백업은 엔진 업그레이드·메이저 업그레이드가 있는 변경에만 씁니다".
+- 권한은 그 단계의 `backup` Job 규칙을 따르고, 변경 전체의 권한은 단계 중 가장 높은 것이다.
+- 데이터가 크면(3TB 등) 백업이 유지보수 시간을 다 쓸 수 있다. 큰 DB는 변경 전에 따로 DB백업을 받고 `db_backup`은 끄는 편이 낫다. 단계의 남은 시간 요건(`MinLeftMinutes`)은 엔진 단계에만 있다.
+
+### 11.2 dba-agent 메이저 교체
+
+- 서버 수정의 dba-agent 줄에 `메이저 업그레이드`가 생긴다(Linux만). `--item dba-agent:major@dba-agent2`. 저장소 규칙은 도구와 같다(끝 숫자가 더 큰 같은 계열 저장소). dba-agent 0.x·1.x는 `dba-agent1`에서 온 것으로 본다.
+- `major_upgrade`(패키지를 지우고 설치)를 쓰지 않는다. agent가 자기 자신을 지우면 Job이 중간에 끊기기 때문이다. 대신 **`agent_update`에 `repo`**를 넘긴다.
+  1. 체크포인트에 원래·새 저장소를 남긴다.
+  2. `SwitchRepo(dba-agent1, dba-agent2)`: 원래 저장소 파일은 `dba-agent1.repo.major`로 비켜 둔다.
+  3. 새 저장소에서 `dnf install`을 transient unit으로 돌린다(일반 업데이트와 같음). 패키지가 바뀌면 agent가 재시작된다.
+  4. 새 agent가 Job을 이어받아 설치된 판과 실행 중인 판을 확인하고, 맞으면 비켜 둔 원래 저장소 파일을 지운다(`SettleSwitch keep`).
+- 되돌리기: dnf가 실패하거나, 새 agent가 이어받았는데 설치된 판이 원래 판 그대로면 원래 저장소 파일을 되돌리고 새 파일을 지운다(`SettleSwitch put-back`). 새 판이 설치됐지만 agent가 뜨지 않는 경우는 자동으로 못 돌린다(운영자 매뉴얼 12장).
+- 메이저 교체 뒤의 업데이트·인벤토리 최신 판은 설치된 메이저의 저장소(`dba-agent2`)를 본다.
+- `POST /v1/jobs`로 `repo`가 든 `agent_update`를 만들면 400이다. 다른 메이저처럼 서버 한 대씩 변경의 단계로만 건다.
+- Windows agent(zip 배포, `windows/dba-agent1/`)는 메이저 교체가 없다.
+- 컨트롤 서버와 새 메이저 agent의 API 호환은 배포 판 관리의 문제로 보고 여기서 검사하지 않는다. 새 메이저를 내기 전에 컨트롤 서버를 먼저 올린다.
+
+### 11.3 기능으로 만들지 않는 것
+
+| 항목 | 결정 |
+|---|---|
+| 새 서버에 설치하고 DB복구해 전환 | 기능으로 만들지 않고 절차로 둔다. 새 서버에 새 메이저를 설치(변경 `install`)하고, 원본 DB백업을 새 서버로 DB복구(new-host, 같은 메이저만이므로 logical DB백업)한 뒤, 복제로 따라잡게 하고 응용 접속을 옮긴다. 복제로 따라잡기와 전환은 이중화 연동(DESIGN 11.2 5번)에서 다룬다 |
+| 복제·다중 멤버 replica set 순차 업그레이드 | 이중화 연동(5번)으로 넘긴다. 복제본부터 한 대씩 올리고 마지막에 전환하는 순서는 토폴로지를 알아야 하기 때문이다. **MySQL 원본·replica 한 쌍은 v0.5.81에서 구현**([ha.md](ha.md) 7.5, `dbactl replica upgrade`). **MongoDB replica set은 v0.5.82**(7.6, `--engine mongodb`) |
+
+### 11.4 시험
+
+| 수준 | 내용 | 결과 |
+|---|---|---|
+| 단위 | `pkgjobs` `TestAgentUpdateMajor`: 점검(다른 계열·없는 저장소·판), 메이저 교체 뒤 새 agent에서 이어받아 원래 저장소 정리, dnf 실패 시 저장소 되돌림, 아무것도 설치되지 않은 채 이어받으면 되돌림, 일반 업데이트는 저장소를 바꾸지 않음 | 통과 |
+| 단위 | `pkgmgr` `TestSettleSwitch`: 되돌림·정리 파일, 두 번 해도 됨, 잘못된 저장소 ID | 통과 |
+| 단위 | `change` `TestPrograms`: dba-agent 줄에 `major` | 통과 |
+| e2e | `TestMajorUpgrade`: `db_backup` 단계(순서·매개변수·메모), 엔진 단계 없는 변경 막힘, dba-agent 메이저 계획, `repo`가 든 `agent_update` 직접 생성 400 | 통과 |
+
+- 실습: `dba-agent2` 빌드가 rpmbuilder에 없어 dba-agent 메이저 교체는 실습하지 않았다. 변경 전 DB백업은 기존 수동 DB백업 Job을 그대로 쓴다.

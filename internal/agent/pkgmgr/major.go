@@ -21,6 +21,13 @@ type RepoSwitcher interface {
 	SwitchRepo(ctx context.Context, from, to string) (Switch, error)
 }
 
+// RepoSettler finishes a switch that outlived the process that started it (dba-agent's own
+// major update restarts the agent): keep drops the old repository, otherwise the old one comes
+// back and the new one goes. Doing it twice is harmless. The dnf provider implements it.
+type RepoSettler interface {
+	SettleSwitch(from, to string, keep bool) error
+}
+
 // Switch is a repository change in progress: Undo puts the old repository back, Done drops it
 // once the upgrade is final.
 type Switch struct {
@@ -88,6 +95,33 @@ func (d *Dnf) SwitchRepo(ctx context.Context, from, to string) (Switch, error) {
 		}
 	}
 	return Switch{Undo: undo, Done: done}, nil
+}
+
+// SettleSwitch finishes SwitchRepo(from, to) by the file names it uses.
+func (d *Dnf) SettleSwitch(from, to string, keep bool) error {
+	if err := validRepoID(from); err != nil {
+		return err
+	}
+	if err := validRepoID(to); err != nil {
+		return err
+	}
+	aside := filepath.Join(d.ReposDir, from+".repo.major")
+	if keep {
+		if err := os.Remove(aside); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if _, err := os.Stat(aside); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s is gone: the old repository cannot come back", aside)
+		}
+		return err
+	}
+	if err := os.Remove(filepath.Join(d.ReposDir, to+".repo")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Rename(aside, filepath.Join(d.ReposDir, from+".repo"))
 }
 
 // Extract downloads pkg with a private repository directory (nothing on the host changes) and

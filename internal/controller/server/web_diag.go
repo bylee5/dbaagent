@@ -437,8 +437,11 @@ func (s *Server) handleDiagPolicyPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := diagPolicyView{P: p, CanEdit: opFrom(r).can(p.Env, api.RoleOperator)}
 	v.Sources = []string{api.DiagSourceStatus, api.DiagSourceReplicaLag, api.DiagSourceCPU}
-	if p.Engine == api.EngineMongoDB {
+	switch p.Engine {
+	case api.EngineMongoDB:
 		v.Sources = []string{api.DiagSourceServerStatus, api.DiagSourceCPU}
+	case api.EnginePostgreSQL:
+		v.Sources = []string{api.DiagSourcePGStat, api.DiagSourceReplicaLag, api.DiagSourceCPU}
 	}
 	v.Rows = append(v.Rows, p.Triggers...)
 	for len(v.Rows) < 10 && len(v.Rows) < len(p.Triggers)+3 {

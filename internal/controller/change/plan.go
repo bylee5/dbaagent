@@ -87,8 +87,9 @@ func majorRepos(pkg, evr string) []string {
 	if to, ok := catalog.MajorPaths[from]; ok {
 		return to
 	}
-	// PostgreSQL majors need pg_upgrade, which major_upgrade does not do (docs/postgresql.md 1)
-	if pkg == api.EngineMySQL || pkg == api.EngineMongoDB || pkg == api.EnginePostgreSQL {
+	// MySQL and MongoDB move only along MajorPaths; PostgreSQL goes to the next major with
+	// pg_upgrade (docs/postgresql.md 15)
+	if pkg == api.EngineMySQL || pkg == api.EngineMongoDB {
 		return nil
 	}
 	if to := catalog.NextMajor(from); to != "" {
@@ -170,6 +171,9 @@ func Programs(a api.Agent) []Program {
 		if in, ok := st.instances[api.EngineMSSQL]; ok {
 			out = append(out, Program{Name: api.EngineMSSQL, Kind: KindEngine, Installed: in.Version, Active: in.Active,
 				Note: "SQL Server는 서버에서 직접 설치·업데이트합니다"})
+			if in.Managed && in.Active {
+				out[len(out)-1].Actions = []string{api.ActionConfig}
+			}
 		}
 	}
 	for _, e := range engines {
@@ -184,6 +188,9 @@ func Programs(a api.Agent) []Program {
 				p.Actions = append(p.Actions, api.ActionStart)
 			}
 			p.Actions = append(p.Actions, api.ActionRemove)
+			if in.Managed && in.Active {
+				p.Actions = append(p.Actions, api.ActionConfig)
+			}
 			p = withMajor(p, e)
 		} else {
 			p.Actions = []string{api.ActionInstall}
@@ -191,11 +198,16 @@ func Programs(a api.Agent) []Program {
 		out = append(out, p)
 	}
 	ag := Program{Name: catalog.AgentPackage, Kind: KindAgent, Repo: catalog.AgentRepo, Active: true,
-		Actions: []string{api.ActionUpdate}, Note: "dba-agent는 업그레이드만 할 수 있습니다"}
+		Actions: []string{api.ActionUpdate}, Note: "dba-agent는 업데이트·메이저 업그레이드만 할 수 있습니다"}
 	if pk, ok := st.pkgs[catalog.AgentPackage]; ok {
 		ag.Installed, ag.Latest = pk.EVR, pk.Latest
 	} else {
 		ag.Installed = a.AgentVersion
+	}
+	if goos != "windows" {
+		// Windows agents update from a zip (windows/dba-agent1/), with no major update yet
+		ag.Repo = catalog.RepoOfInstalled(catalog.AgentPackage, evrVersion(ag.Installed), catalog.AgentRepo)
+		ag = withMajor(ag, catalog.AgentPackage)
 	}
 	out = append(out, ag)
 	for _, t := range catalog.Tools {
@@ -267,7 +279,7 @@ func order(kind, action string) int {
 		return 1
 	case kind == KindEngine && action == api.ActionInstall:
 		return 2
-	case kind == KindEngine && (action == api.ActionUpdate || action == api.ActionMajor):
+	case kind == KindEngine && (action == api.ActionUpdate || action == api.ActionMajor || action == api.ActionConfig):
 		return 3
 	case kind == KindTool && (action == api.ActionInstall || action == api.ActionUpdate || action == api.ActionMajor):
 		return 4
@@ -426,6 +438,28 @@ func step(p Program, it api.ChangeItem, h Host, st state) (api.PlanStep, error) 
 			return s, fmt.Errorf("%s 설치: %s는 %s 저장소가 아닙니다", p.Name, it.Repo, p.Name)
 		}
 		s.Type, params = policy.JobInstall, api.InstallParams{Engine: p.Name, Repo: it.Repo, Version: it.Version, Settings: it.Settings}
+	case p.Kind == KindAgent && it.Action == api.ActionMajor:
+		// dba-agent cannot replace itself with major_upgrade (it would stop mid-job): agent_update
+		// switches the repository and resumes in the new agent (docs/major-upgrade.md 11)
+		mp, err := majorStep(p, it, h)
+		if err != nil {
+			return s, err
+		}
+		s.Type, params = policy.JobAgentUpdate, struct {
+			Version string `json:"version,omitempty"`
+			Repo    string `json:"repo"`
+		}{it.Version, mp.Repo}
+		s.To = mp.Repo
+		if it.Version != "" {
+			s.To = mp.Repo + " " + it.Version
+		}
+		b, err := json.Marshal(params)
+		if err != nil {
+			return s, err
+		}
+		s.Params = b
+		s.Impact = fmt.Sprintf("저장소를 %s로 바꾸고 새 메이저를 설치한 뒤 agent가 다시 시작합니다(DB는 영향 없음). 설치가 실패하면 이전 저장소로 되돌립니다", mp.Repo)
+		return s, nil
 	case it.Action == api.ActionMajor:
 		mp, err := majorStep(p, it, h)
 		if err != nil {
@@ -445,6 +479,23 @@ func step(p Program, it api.ChangeItem, h Host, st state) (api.PlanStep, error) 
 		}
 		s.Params = b
 		s.Impact = majorImpact(p, mp, h)
+		return s, nil
+	case p.Kind == KindEngine && it.Action == api.ActionConfig:
+		if len(it.Settings) == 0 {
+			return s, fmt.Errorf("%s 설정 적용: 바꿀 값이 없습니다", p.Name)
+		}
+		s.Type, params = policy.JobConfigApply, api.ConfigApplyParams{Engine: p.Name, Set: it.Settings, Restart: it.Restart}
+		s.To = settingsText(it.Settings)
+		s.MinLeftMinutes = int(OtherMinLeft / time.Minute)
+		b, err := json.Marshal(params)
+		if err != nil {
+			return s, err
+		}
+		s.Params = b
+		s.Impact = "실행 중인 서버에 바로 반영합니다. 재시작이 필요한 값이면 아무것도 바꾸지 않고 실패합니다"
+		if it.Restart {
+			s.Impact = "실행 중인 서버에 반영하고, 재시작이 필요한 값이면 재시작합니다(그동안 접속이 끊김)"
+		}
 		return s, nil
 	case p.Kind == KindEngine && it.Action == api.ActionUpdate:
 		s.Type, params = policy.JobUpdate, api.UpdateParams{Engine: p.Name, Version: it.Version, AllowDowngrade: it.AllowDowngrade}
@@ -587,10 +638,27 @@ func actionKo(a string) string {
 		return "시작"
 	case api.ActionConfBackup:
 		return "변경 전 파일백업"
+	case api.ActionDBBackup:
+		return "변경 전 DB백업"
 	case api.ActionMajor:
 		return "메이저 업그레이드"
+	case api.ActionConfig:
+		return "설정 적용"
 	}
 	return a
+}
+
+// settingsText is the options of a config step, name=value in name order.
+func settingsText(set map[string]string) string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for i, k := range keys {
+		keys[i] = k + "=" + set[k]
+	}
+	return strings.Join(keys, ", ")
 }
 
 func noteSuffix(n string) string {

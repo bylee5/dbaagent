@@ -40,14 +40,33 @@ func credentialCmd() *cobra.Command {
 		},
 	}
 
+	rotate := credentialJobCmd("rotate <host>", "credential_rotate",
+		"Give the agent's DB accounts new passwords: escrow, database, local files, exporter (prod: admin and --confirm)",
+		`  dbactl credential rotate db-dev-01 --engine mongodb
+  dbactl credential rotate db-prod-01 --engine mysql --account exporter --confirm db-prod-01`,
+		"mysql | mongodb | mssql | postgresql (required)")
+	reset := credentialJobCmd("reset <host>", "credential_reset",
+		"Last resort when the escrow is wrong or lost: new passwords without the old ones (restarts MySQL and MongoDB; admin and --confirm)",
+		`  dbactl credential reset db-dev-01 --engine mysql --confirm db-dev-01`,
+		"mysql | mongodb | postgresql (required)")
+	reset.Long = `Try "dbactl secret restore" first: it needs no restart. credential_reset restarts MySQL with
+--skip-grant-tables --skip-networking (MongoDB: standalone on 127.0.0.1 without authentication),
+sets new passwords, escrows them and writes the local files (docs/credential-reset.md 3).
+PostgreSQL changes them over peer authentication without a restart. MSSQL is not supported.`
+	c.AddCommand(status, rotate, reset)
+	return c
+}
+
+// credentialJobCmd creates a job that takes api.CredentialRotateParams: credential_rotate,
+// credential_reset and secret_restore.
+func credentialJobCmd(use, jobType, short, example, engineHelp string) *cobra.Command {
 	var engine, accounts, confirm, notBefore string
 	var wait bool
-	rotate := &cobra.Command{
-		Use:   "rotate <host>",
-		Short: "Give the agent's DB accounts new passwords: escrow, database, local files, exporter (prod: admin and --confirm)",
-		Example: `  dbactl credential rotate db-dev-01 --engine mongodb
-  dbactl credential rotate db-prod-01 --engine mysql --account exporter --confirm db-prod-01`,
-		Args: cobra.ExactArgs(1),
+	c := &cobra.Command{
+		Use:     use,
+		Short:   short,
+		Example: example,
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p := api.CredentialRotateParams{Engine: engine}
 			for _, a := range strings.Split(accounts, ",") {
@@ -60,7 +79,7 @@ func credentialCmd() *cobra.Command {
 				return err
 			}
 			raw, _ := json.Marshal(p)
-			j, err := cl().CreateJob(cmd.Context(), api.CreateJobRequest{Hostname: args[0], Type: "credential_rotate",
+			j, err := cl().CreateJob(cmd.Context(), api.CreateJobRequest{Hostname: args[0], Type: jobType,
 				Params: raw, Confirm: confirm, NotBefore: nb})
 			if err != nil {
 				return err
@@ -69,18 +88,17 @@ func credentialCmd() *cobra.Command {
 				if asJSON {
 					return printJSON(j)
 				}
-				fmt.Printf("created %s (credential_rotate %s on %s, %s)\n", j.ID, engine, j.Hostname, j.State)
+				fmt.Printf("created %s (%s %s on %s, %s)\n", j.ID, jobType, engine, j.Hostname, j.State)
 				return nil
 			}
 			return waitAndPrint(cmd.Context(), j.ID)
 		},
 	}
-	rotate.Flags().StringVar(&engine, "engine", "", "mysql | mongodb | mssql | postgresql (required)")
-	rotate.Flags().StringVar(&accounts, "account", "", "comma-separated accounts (default: every account of the engine)")
-	rotate.Flags().StringVar(&confirm, "confirm", "", "repeat the hostname (prod)")
-	rotate.Flags().StringVar(&notBefore, "not-before", "", "do not start before (RFC3339 or +30m)")
-	rotate.Flags().BoolVar(&wait, "wait", false, "wait until the job finishes")
-	_ = rotate.MarkFlagRequired("engine")
-	c.AddCommand(status, rotate)
+	c.Flags().StringVar(&engine, "engine", "", engineHelp)
+	c.Flags().StringVar(&accounts, "account", "", "comma-separated accounts (default: every account of the engine)")
+	c.Flags().StringVar(&confirm, "confirm", "", "repeat the hostname")
+	c.Flags().StringVar(&notBefore, "not-before", "", "do not start before (RFC3339 or +30m)")
+	c.Flags().BoolVar(&wait, "wait", false, "wait until the job finishes")
+	_ = c.MarkFlagRequired("engine")
 	return c
 }

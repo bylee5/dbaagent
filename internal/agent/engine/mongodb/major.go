@@ -48,7 +48,8 @@ func fcv(ctx context.Context, cl *mongo.Client) (version, target string, err err
 	return r.FCV.Version, r.FCV.TargetVersion, err
 }
 
-// MajorCheck: the member is the primary of its replica set, the featureCompatibilityVersion
+// MajorCheck: the member is the primary or a secondary of its replica set (a rolling
+// upgrade does the secondaries first, docs/ha.md 7.6), the featureCompatibilityVersion
 // is the installed major's, the backup tool fits the target and mongod.conf parses.
 func (h Major) MajorCheck(ctx context.Context, t major.Target, add major.Add) {
 	if !h.Managed() {
@@ -80,10 +81,13 @@ func (h Major) MajorCheck(ctx context.Context, t major.Target, add major.Add) {
 	add(api.FindingOK, "running", "mongod "+version+" answers")
 
 	var hl hello
-	if err := run(cctx, cl, "admin", bsonCmd("hello"), &hl); err != nil || !hl.IsWritablePrimary {
-		add(api.FindingBlock, "replset", fmt.Sprintf("the member is not the writable primary (set %q, err %v)", hl.SetName, err))
-	} else {
-		add(api.FindingOK, "replset", "PRIMARY of "+hl.SetName)
+	switch err := run(cctx, cl, "admin", bsonCmd("hello"), &hl); {
+	case err != nil || !hl.IsWritablePrimary && !hl.Secondary:
+		add(api.FindingBlock, "replset", fmt.Sprintf("the member is neither PRIMARY nor SECONDARY (set %q, err %v)", hl.SetName, err))
+	case hl.IsWritablePrimary:
+		add(api.FindingOK, "replset", "PRIMARY of "+hl.SetName+" (it must be PRIMARY again after the restart)")
+	default:
+		add(api.FindingOK, "replset", "SECONDARY of "+hl.SetName+" (it must be SECONDARY again after the restart; mixed majors are fine while the featureCompatibilityVersion stays)")
 	}
 
 	cur, target, err := fcv(cctx, cl)
@@ -130,6 +134,10 @@ func (h Major) MajorUpgrade(ctx context.Context, t major.Target, prog jobrunner.
 			return false, err
 		}
 	}
+	primary, err := h.role(ctx)
+	if err != nil {
+		return false, err
+	}
 	if h.Pause != nil {
 		resume := h.Pause()
 		defer resume()
@@ -141,10 +149,10 @@ func (h Major) MajorUpgrade(ctx context.Context, t major.Target, prog jobrunner.
 	prog("replacing "+t.From.String()+" with "+t.To.String(), 0.35)
 	sw, err := major.Replace(ctx, h.Pkg, t, []string{h.Paths.Conf}, prog)
 	if err != nil {
-		return false, h.startOld(ctx, c, err)
+		return false, h.startOld(ctx, c, primary, err)
 	}
 	prog("starting mongod "+t.To.Version, 0.6)
-	err = h.startEnabled(ctx, c)
+	err = h.startEnabled(ctx, c, primary)
 	if err == nil {
 		err = h.checkVersion(ctx, t.To.Version)
 	}
@@ -155,7 +163,7 @@ func (h Major) MajorUpgrade(ctx context.Context, t major.Target, prog jobrunner.
 		if berr := sw.Back(ctx); berr != nil {
 			return false, fmt.Errorf("%w; going back to %s failed: %v", cause, t.From.EVR(), berr)
 		}
-		return false, h.startOld(ctx, c, cause)
+		return false, h.startOld(ctx, c, primary, cause)
 	}
 	sw.Done()
 	if active, _ := h.Sys.UnitStatus(ctx, ExporterUnit); active {
@@ -168,8 +176,9 @@ func (h Major) MajorUpgrade(ctx context.Context, t major.Target, prog jobrunner.
 	return false, nil
 }
 
-// startEnabled enables and starts mongod (removing the package disabled it) and waits for primary.
-func (e *Engine) startEnabled(ctx context.Context, c serverConf) error {
+// startEnabled enables and starts mongod (removing the package disabled it) and waits until
+// it is the primary again (primary) or a secondary.
+func (e *Engine) startEnabled(ctx context.Context, c serverConf, primary bool) error {
 	if err := e.Sys.EnableNow(ctx, Unit); err != nil {
 		return err
 	}
@@ -181,7 +190,7 @@ func (e *Engine) startEnabled(ctx context.Context, c serverConf) error {
 		return err
 	}
 	defer cl.Disconnect(context.WithoutCancel(ctx))
-	return waitPrimary(ctx, cl, 2*time.Minute)
+	return waitRole(ctx, cl, primary, 2*time.Minute)
 }
 
 func (e *Engine) checkVersion(ctx context.Context, want string) error {
@@ -200,8 +209,8 @@ func (e *Engine) checkVersion(ctx context.Context, want string) error {
 	return nil
 }
 
-func (h Major) startOld(ctx context.Context, c serverConf, cause error) error {
-	if err := h.startEnabled(ctx, c); err != nil {
+func (h Major) startOld(ctx context.Context, c serverConf, primary bool, cause error) error {
+	if err := h.startEnabled(ctx, c, primary); err != nil {
 		return fmt.Errorf("%w; the old server does not come up: %v", cause, err)
 	}
 	return fmt.Errorf("%w; the old server runs again", cause)

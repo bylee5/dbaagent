@@ -163,7 +163,7 @@ node_exporter 설치 1.9.1 — 2대
 
 | 항목 | 규칙 |
 |---|---|
-| 대상 | 패키지 1개 + 작업 1개 + 서버 n대(`--hosts` 또는 `--env`). 서버마다 change 1개(단계는 server-edit 4.1 규칙대로 1개 이상: 엔진 삭제처럼 자동 단계가 붙을 수 있다) |
+| 대상 | 패키지 1개 + 작업 1개 + 서버 n대(`--hosts` 또는 `--env`). 작업 `config`는 엔진 설정 적용([config-apply.md](config-apply.md) 11장, `--set`·`--restart`). 서버마다 change 1개(단계는 server-edit 4.1 규칙대로 1개 이상: 엔진 삭제처럼 자동 단계가 붙을 수 있다) |
 | 즉시 | `max_parallel`(기본 1)만큼 동시에. env 순서가 켜져 있으면(기본) dev가 모두 끝난 뒤 stg, 그다음 prod |
 | 유지관리 시간 | 서버마다 자기 시간에 시작한다. `max_parallel`은 같은 시각에 겹치는 서버 사이에만 의미가 있다 |
 | 실패 | 기본은 멈춤: change 하나가 실패·만료·거절되면 시작하지 않은 형제 change를 모두 취소한다(`rollout halted: <host> <state>`). `continue_on_failure`면 다른 서버는 그대로. 사람이 change 하나를 취소한 것은 실패로 보지 않는다 |

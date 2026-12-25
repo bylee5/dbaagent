@@ -48,6 +48,22 @@ const (
 	JobMSSQLAdopt = "mssql_adopt" // create the dba_agent login with an administrator login given once
 	// password rotation (docs/credential-rotate.md)
 	JobCredentialRotate = "credential_rotate"
+	// lost secrets (docs/credential-reset.md)
+	JobSecretRestore   = "secret_restore"   // write the local secret files back from the escrow
+	JobCredentialReset = "credential_reset" // new passwords without the old ones (restarts MySQL, MongoDB)
+	// settings (docs/config-apply.md)
+	JobConfigApply = "config_apply"
+	// replica setup (docs/ha.md 6); created by POST /v1/replicas
+	JobReplAccount  = "repl_account"  // the replication account on the source
+	JobReplicaStart = "replica_start" // point the restored replica at its source
+	JobRSJoin       = "rs_join"       // MongoDB: the new member takes the set's keyFile and passwords
+	JobRSMemberAdd  = "rs_member_add" // MongoDB: the primary adds the new member
+	// switchover (docs/ha.md 7.1); created by POST /v1/switchovers
+	JobSwitchoverDemote  = "switchover_demote"  // the source stops writing, waits for the replica
+	JobSwitchoverPromote = "switchover_promote" // the replica becomes the source
+	JobSwitchoverRevert  = "switchover_revert"  // the old source writes again after a failed promote
+	JobRSStepDown        = "rs_stepdown"        // MongoDB: the PRIMARY hands over to a SECONDARY (7.2)
+	JobRSMemberRemove    = "rs_member_remove"   // MongoDB: the PRIMARY removes a member (7.3)
 )
 
 var knownTypes = map[string]bool{
@@ -59,6 +75,10 @@ var knownTypes = map[string]bool{
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
 	JobDiagCapture: true, JobMSSQLAdopt: true, JobCredentialRotate: true,
+	JobSecretRestore: true, JobCredentialReset: true, JobConfigApply: true,
+	JobReplAccount: true, JobReplicaStart: true, JobRSJoin: true, JobRSMemberAdd: true,
+	JobSwitchoverDemote: true, JobSwitchoverPromote: true, JobSwitchoverRevert: true,
+	JobRSStepDown: true, JobRSMemberRemove: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -158,6 +178,15 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 		}
 		return r, nil
 
+	case JobReplAccount, JobReplicaStart, JobRSJoin, JobRSMemberAdd,
+		JobSwitchoverDemote, JobSwitchoverPromote, JobSwitchoverRevert, JobRSStepDown, JobRSMemberRemove:
+		// the replica's data is replaced first (restore), so its rules are the restore's
+		r := Requirement{MinRole: api.RoleOperator, Reason: "sets up replication"}
+		if prod {
+			r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+		}
+		return r, nil
+
 	case JobMSSQLAdopt:
 		// a sysadmin login on the instance: the env's admin, and the host name in prod
 		return Requirement{MinRole: api.RoleAdmin, NeedConfirm: prod, Reason: "creates the dba_agent sysadmin login"}, nil
@@ -165,26 +194,63 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 	case JobDiagCapture:
 		return Requirement{MinRole: api.RoleOperator, Reason: "collects diagnostics (changes nothing)"}, nil
 
-	case JobCredentialRotate:
-		// docs/credential-rotate.md 3.1: the agent's own login changes; prod needs its admin
+	case JobCredentialRotate, JobSecretRestore, JobCredentialReset:
 		var p api.CredentialRotateParams
 		if len(params) > 0 {
 			if err := json.Unmarshal(params, &p); err != nil {
-				return Requirement{}, fmt.Errorf("credential_rotate params: %w", err)
+				return Requirement{}, fmt.Errorf("%s params: %w", jobType, err)
 			}
 		}
 		all, ok := api.CredentialAccounts[p.Engine]
 		if !ok {
-			return Requirement{}, fmt.Errorf("credential_rotate: engine %q has no accounts to rotate", p.Engine)
+			return Requirement{}, fmt.Errorf("%s: engine %q has no agent accounts", jobType, p.Engine)
 		}
 		for _, a := range p.Accounts {
 			if !slices.Contains(all, a) {
-				return Requirement{}, fmt.Errorf("credential_rotate: %s has no account %q (%v)", p.Engine, a, all)
+				return Requirement{}, fmt.Errorf("%s: %s has no account %q (%v)", jobType, p.Engine, a, all)
 			}
 		}
+		switch jobType {
+		case JobCredentialReset:
+			// docs/credential-reset.md 3.1: restarts the server without authentication
+			if p.Engine == api.EngineMSSQL {
+				return Requirement{}, fmt.Errorf("%w: credential_reset does not support mssql (runbook: single-user mode)", ErrForbidden)
+			}
+			return Requirement{MinRole: api.RoleAdmin, NeedConfirm: true, Reason: "resets database passwords (restarts the server)"}, nil
+		case JobSecretRestore:
+			r := Requirement{MinRole: api.RoleOperator, Reason: "writes local secret files from the escrow"}
+			if prod {
+				r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+			}
+			return r, nil
+		}
+		// docs/credential-rotate.md 3.1: the agent's own login changes; prod needs its admin
 		r := Requirement{MinRole: api.RoleOperator, Reason: "changes database passwords"}
 		if prod {
 			r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+		}
+		return r, nil
+
+	case JobConfigApply:
+		// docs/config-apply.md 3: a restart only when the job allows it
+		var p api.ConfigApplyParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return Requirement{}, fmt.Errorf("config_apply params: %w", err)
+		}
+		switch p.Engine {
+		case api.EngineMySQL, api.EnginePostgreSQL, api.EngineMongoDB, api.EngineMSSQL:
+		default:
+			return Requirement{}, fmt.Errorf("config_apply: engine %q is not supported (mysql, postgresql, mongodb, mssql)", p.Engine)
+		}
+		if len(p.Set) == 0 {
+			return Requirement{}, errors.New("config_apply: nothing to set")
+		}
+		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "changes server settings"}
+		if prod {
+			r.MinRole = api.RoleAdmin
+		}
+		if p.Restart {
+			r.NeedConfirm, r.Reason = true, "changes server settings and may restart it"
 		}
 		return r, nil
 

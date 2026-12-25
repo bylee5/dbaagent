@@ -1,19 +1,20 @@
 # PostgreSQL 설계와 구현
 
-- 판: v1.0 (2026-12-25, 설계와 구현)
+- 판: v1.1 (2026-12-25, 서버진단·복제 상태·메이저 업그레이드 구현)
 - 관련: [DESIGN.md](DESIGN.md) 7장(엔진별 절차)·8장(DB백업)·11.2 7번, [credential-rotate.md](credential-rotate.md), [log-collection.md](log-collection.md), [backup-redesign.md](backup-redesign.md)
-- 2차 로드맵 7번: 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter.
+- 2차 로드맵 7번: 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter. 나머지(v0.5.78): 서버진단(13장), 복제 상태(14장), 메이저 업그레이드(15장).
 
 ## 1. 범위
 
 | 들어가는 것 | 빠지는 것(이 판) |
 | --- | --- |
-| rpmbuilder `postgresql19` 설치(서버 한 대에 하나), 마이너 업데이트 | 메이저 업그레이드(rpm `%pre`가 막음, `pg_upgrade`는 메이저 업그레이드 2차) |
+| rpmbuilder `postgresql19` 설치(서버 한 대에 하나), 마이너 업데이트, 메이저 업그레이드(15장, `pg_upgrade --link`) | 확장이 있는 서버의 메이저 업그레이드(확장 패키지가 없음) |
 | `postgres-exporter0` 설치·계정 연결, `postgresqltop0` 도구 | 기존 서버 채택(adopt). 지금은 빈 서버에 설치한 것만 관리 |
 | DB백업: 물리(`pg_basebackup`, PITR 기준), 논리(`pg_dumpall -g` + DB마다 `pg_dump -Fc`) | 증분 DB백업(PG17 `--incremental`) |
-| PITR: WAL 보관(`archive_command`) → agent가 S3로 올림 | 복제(streaming replication)·이중화 연동(2차 5번) |
-| DB복구: new-host·in-place(물리·논리, 시점 지정은 물리), partial(논리, DB 단위) | 진단 수집(서버진단 M8)의 PostgreSQL 수집 항목 |
+| PITR: WAL 보관(`archive_command`) → agent가 S3로 올림 | 복제 구성 작업(standby 만들기·전환). 상태 보기와 알림은 14장 |
+| DB복구: new-host·in-place(물리·논리, 시점 지정은 물리), partial(논리, DB 단위) | |
 | 비밀번호 교체(`dba_agent`·`dba_exporter`), 로그 수집(`postgresql-%a.log`) | |
+| 서버진단 수집(13장), 복제 상태·알림(14장) | |
 
 ## 2. 패키지와 경로 (rpmbuilder)
 
@@ -153,3 +154,86 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 - 패키지 기본 로그 파일 이름(`postgresql-%a.log`)을 agent 설정이 덮지 않게 했다.
 
 시험 방법: `GOOS=linux go test -c ./internal/agent/engine/postgresql/`로 만든 바이너리를 `postgres:17` 컨테이너(entrypoint `sleep`)에 복사해 root로 `DBA_TEST_PG_LAB=<bin 디렉터리> ./postgresql.test -test.run TestLab`. 가짜 systemd는 `pg_ctl`, 가짜 패키지 관리자는 설치된 판을 돌려준다.
+
+## 13. 서버진단 (v0.5.78)
+
+[diag.md](diag.md)의 수집을 PostgreSQL에도 쓴다. 트리거 루프·묶음·저장·화면은 MySQL·MongoDB와 같고, 엔진이 읽는 값과 수집 파일만 다르다.
+
+- 접속: `dba_agent`(PG1, `pg_monitor` 포함)로 `psql`을 쿼리마다 한 번 실행한다(agent에 PostgreSQL 드라이버가 없음). 필드·행 구분은 `\x1f`·`\x1e`, NULL은 `\x1dNULL\x1d`라 값 안의 탭·줄바꿈이 깨지지 않는다(`engine/postgresql/diagrows.go`). 쿼리마다 5초 제한.
+- 트리거 값(source `pg_stat`): 쿼리 한 번으로 아래 값을 모두 읽는다(`api.DiagPGStatVars`). 뒤 다섯은 누적값이라 `delta`(초당 변화)로 쓴다.
+
+| var | 뜻 |
+| --- | --- |
+| `connections` | client backend 수 |
+| `active` | 그중 `state = 'active'` |
+| `idle_in_xact` | `idle in transaction`(aborted 포함) |
+| `lock_waits` | `wait_event_type = 'Lock'` |
+| `longest_xact` | 가장 오래된 트랜잭션의 초 |
+| `xact_commit`·`xact_rollback`·`deadlocks`·`temp_bytes`·`tup_returned` | `pg_stat_database` 합계(누적) |
+
+- `replica_lag`: standby면 `now() - pg_last_xact_replay_timestamp()`(받은 WAL을 다 재생했으면 0), primary면 값이 없어 트리거가 서지 않는다. `cpu`는 다른 엔진과 같다.
+- 기본 트리거(꺼진 채): `replica_lag > 10`(10회), `active > 100`(5회), `lock_waits > 20`(5회), `cpu > 50`(5회). 추천 목록에 `connections`·`idle_in_xact`·`longest_xact`·`deadlocks`(초당)·`tps`(`xact_commit` 초당)를 더 둔다.
+- 수집 파일(pt-stalk 이름 규칙, 반복 파일은 `TS` 줄로 나눔):
+
+| 파일 | 언제 | 내용 |
+| --- | --- | --- |
+| `pgstat` | 1초마다 | 트리거 값 전부. 형식은 `mysqladmin`과 같은 표라 같은 파서가 읽어 `diag_status`에 넣는다 |
+| `pg-activity` | 1초마다 | `pg_stat_activity`(자기 연결 빼고, 2000행, 쿼리 64KiB) 세로 형식 → `diag_sessions` kind `pg_activity` |
+| `pg-lock-waits` | 1초마다 | `pg_blocking_pids`로 잇는 대기·막는 세션(1000행) → kind `pg_lock_wait`(`blocking_sid`) |
+| `pg-settings` | 시작 | `pg_settings`(name, setting, unit, source) |
+| `pg-stat-database1`·`2` | 시작·끝 | `pg_stat_database` |
+| `pg-replication1`·`2` | 시작·끝 | `pg_is_in_recovery()`와 `pg_stat_replication` |
+
+- 프로세스 이름은 `postgres`(ps·top·lsof·pmap의 pid). `diag_sessions`의 fingerprint는 MySQL과 같은 `logparse.Fingerprint`다.
+- 시험: 단위 `diag` `TestPostgresCollector`(값·파일·파서 왕복), `postgresql` `TestSplitRows`, `api` `TestDiagPGStat`. 실습 db-dev-01(2026-12-25): 수동 수집 8초 → 22개 파일 24KB, ClickHouse `diag_sessions` `pg_activity` 81행·`diag_status` 10개 값. 트리거 `connections>0x2`로 자동 수집 발동 확인 후 정책을 되돌리고 두 수집을 지움.
+- dbactl: `dbactl diag capture <host> --engine postgresql`, `dbactl diag policy set <host> --engine postgresql ...`. 화면의 정책 편집은 값 칸에 `pg_stat`·`replica_lag`·`cpu`를 보여 준다.
+
+## 14. 복제 상태 (v0.5.78)
+
+[ha.md](ha.md) 3장의 `replication`을 PostgreSQL도 채운다. 인벤토리를 만들 때 쿼리 한 번(`engine/postgresql/replication.go`).
+
+- `pg_is_in_recovery()`가 참이면 `replica`: `source`는 `pg_stat_wal_receiver`의 `sender_host:sender_port`, `io`는 WAL receiver가 `streaming`이면 `Yes`, `sql`은 재생 중이면 `Yes`, `pg_wal_replay_pause()` 상태면 `No (replay paused)`. `lag_seconds`는 13장 `replica_lag`와 같은 식.
+- 아니면 `pg_stat_replication`에 행이 있으면 `primary`(standby마다 `replicas`에 `client_addr`·`application_name`·`state`), 없으면 `standalone`.
+- 알림·화면은 MySQL과 같다: 문제(`io`·`sql`이 `Yes`가 아님, `error`)가 생기거나 없어질 때, 지연이 300초를 넘거나 내려올 때.
+- 실습 db-dev-01은 `standalone`으로 보고한다(2026-12-25). standby를 실제로 붙인 시험은 하지 않았다(이중화 2단계 구성 작업이 없음).
+
+## 15. 메이저 업그레이드 (v0.5.78)
+
+`major_upgrade`(engine `postgresql`)는 **같은 서버에서 `pg_upgrade --link`**로 올린다. 변경(서버 수정)의 `postgresql:major@postgresql<N>` 단계로 쓰고, 다른 엔진과 같은 작업·점검·감사·알림을 쓴다([major-upgrade.md](major-upgrade.md)). 경로는 같은 계열의 더 높은 메이저면 된다(pg_upgrade는 메이저를 건너뛸 수 있음, 서버 수정 화면은 바로 다음 메이저를 보여 줌).
+
+### 15.1 결정
+
+| 번호 | 결정 | 이유 |
+| --- | --- | --- |
+| PU1 | 같은 서버에서 `pg_upgrade`. 새 서버로 옮기는 방식은 MySQL처럼 절차로 둔다([major-upgrade.md](major-upgrade.md) 11.3) | 다른 엔진과 같은 `major_upgrade` 작업·변경 단계로 다룬다 |
+| PU2 | `--link`(하드링크). 새 데이터 디렉터리는 같은 파일시스템의 `<datadir>.new` | 3TB도 몇 분 안에 끝나고 디스크가 두 배로 들지 않는다 |
+| PU3 | 새 메이저 rpm을 `pkgmgr.Extract`로 `<datadir 부모>/.dba-major`에 풀어(설치하지 않음) 그 `initdb`·`pg_upgrade`를 쓴다. 패키지 교체는 `pg_upgrade`가 끝난 뒤 | `pg_upgrade`는 옛 바이너리와 새 바이너리가 함께 있어야 하는데, 두 메이저 패키지는 같은 `/opt/postgresql`이라 함께 설치할 수 없다 |
+| PU4 | 변경에 "변경 전 DB백업"(`--db-backup`)이 없으면 계획이 막는다 | `--link` 뒤 새 서버를 한 번 띄우면 옛 클러스터로 돌아갈 수 없다 |
+| PU5 | 새 클러스터는 새 시스템 식별자로 시작하므로 WAL은 새 S3 경로로 간다(옛 WAL을 덮어쓰지 않음). PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 된다 | WAL 경로가 시스템 식별자로 나뉜다(7.3) |
+| PU6 | 새 서버가 뜨지 못하면 되돌리지 않고 실패 + "DB복구 필요"(`restore: true`) | 새 서버가 공유 파일에 쓴 뒤에는 옛 클러스터가 안전하지 않다(PostgreSQL 문서) |
+
+### 15.2 절차 (`engine/postgresql/major.go`, `MajorUp`)
+
+| 단계 | 내용 | 실패하면 |
+| --- | --- | --- |
+| 0 | 점검(`MajorCheck`): 관리 중, 서버가 돔, 복제가 `standalone`(아니면 block: 이중화 3단계), 모든 DB에 `plpgsql` 말고 확장이 없음(rpmbuilder 패키지에 확장이 없음), `<datadir>.new`가 없음, 패키지 관리자가 풀 수 있음. DB백업 경고 | 변경 없음 |
+| 1 | 새 메이저 rpm 풀기(PU3), 옛 클러스터와 같은 encoding·collate·ctype·locale provider·checksums·WAL 세그먼트 크기로 `initdb <datadir>.new`(`template1`에서 읽음) | 지움, 변경 없음 |
+| 2 | WAL 전송 멈춤, `CHECKPOINT`, 서비스 중지 | 새 디렉터리 지우고 옛 서버 시작 |
+| 3 | `pg_upgrade --check`, 이어서 `pg_upgrade --link`(postgres 사용자, 포트 50432·50433, 소켓은 작업 디렉터리) | `global/pg_control.old`를 되돌리고 새 디렉터리 지운 뒤 옛 서버 시작 |
+| 4 | 패키지 교체(`major.Replace`): `postgresql.conf`·`pg_hba.conf`·`pg_ident.conf`·`conf.d/dba-agent.conf`·`conf.d/zz-config-apply.conf`(설정 적용, [config-apply.md](config-apply.md) 7장)를 옆에 두고 → 옛 패키지 제거 → 저장소 교체 → 새 패키지 설치 → 설정 복원 | 3과 같음(Replace가 옛 패키지를 다시 설치) |
+| 5 | `<datadir>` → `<datadir>.old-<UTC 시각>`, `<datadir>.new` → `<datadir>`, WAL 전송의 시스템 식별자 잊기, 서비스 시작, 버전 확인 | 이름 바꾸기 실패는 되돌림. 서버가 뜨지 않으면 PU6 |
+| 6 | `vacuumdb --all --analyze-in-stages`를 백그라운드로(통계는 `pg_upgrade`가 옮기지 않음), exporter 재시작·`pg_up` 확인, WAL 전송 재개 | 경고만 |
+
+- 옛 클러스터 `<datadir>.old-<시각>`은 하드링크라 공간을 거의 쓰지 않는다. agent는 지우지 않는다. 새 메이저가 잘 돌면 운영자가 지운다(`rm -rf`, 새 클러스터 파일은 하드링크의 다른 이름이라 영향 없음).
+- 결과 메시지가 "다음 physical DB백업부터 PITR"을 알린다. 백업정책이 physical이면 다음 자동 DB백업이 그 역할을 한다.
+
+### 15.3 시험
+
+| 시험 | 결과 |
+| --- | --- |
+| 단위 `TestInitArgs`(libc·builtin·icu, checksums, WAL 크기, 잘못된 값), `TestUnlink` | 통과 |
+| lab `TestLabMajor`(`postgres:17` 이미지에 16 바이너리를 넣고 실제 `pg_upgrade`, 2026-12-25) | 통과(약 150초). 16.16 설치 → `pg_trgm`이 있으면 block, 지우면 통과 → **패키지 설치를 일부러 실패**시켜 `pg_upgrade --link` 뒤 되돌림(옛 서버 16 그대로, 5000행, 시스템 식별자 같음, `.new` 없음) → 다시 실행해 17.12로(5000행 값 일치, 새 시스템 식별자, checksums on, `.old-*` 하나, 작업 디렉터리 지워짐) |
+| e2e `TestMajorUpgrade` "postgresql major needs the db backup" | 통과. `--db-backup` 없으면 계획 block, 있으면 DB백업 → major_upgrade 두 단계 |
+| 실습(rpmbuilder) | 하지 않음. rpmbuilder에 `postgresql19` 하나뿐이다. `postgresql20`이 생기면 db-dev-01에서 19 → 20 |
+
+시험 방법은 `major_lab_test.go` 머리 주석(16 바이너리·share를 `postgres:16` 이미지에서 복사).

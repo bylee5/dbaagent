@@ -464,16 +464,16 @@ func (m *MySQL) agentCondErr(ctx context.Context, res sql.Result, id, why string
 // ---------- jobs ----------
 
 const jobCols = `id, type, agent_id, hostname, env, params, state, message, result, created_by, created_at,
-	not_before, not_after, started_at, finished_at, schedule_id, run_id, change_id, step`
+	not_before, not_after, started_at, finished_at, schedule_id, run_id, change_id, step, after_job`
 
 func scanJob(s scanner) (api.Job, error) {
 	var j api.Job
 	var params, result []byte
 	var msg sql.NullString
 	var nb, na, st, fin sql.NullTime
-	var schedID, runID, changeID sql.NullString
+	var schedID, runID, changeID, after sql.NullString
 	err := s.Scan(&j.ID, &j.Type, &j.AgentID, &j.Hostname, &j.Env, &params, &j.State, &msg, &result,
-		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin, &schedID, &runID, &changeID, &j.Step)
+		&j.CreatedBy, &j.CreatedAt, &nb, &na, &st, &fin, &schedID, &runID, &changeID, &j.Step, &after)
 	if err != nil {
 		return j, mapErr(err)
 	}
@@ -483,7 +483,7 @@ func scanJob(s scanner) (api.Job, error) {
 	if len(result) > 0 {
 		j.Result = json.RawMessage(result)
 	}
-	j.Message, j.ScheduleID, j.RunID, j.ChangeID = msg.String, schedID.String, runID.String, changeID.String
+	j.Message, j.ScheduleID, j.RunID, j.ChangeID, j.After = msg.String, schedID.String, runID.String, changeID.String, after.String
 	j.NotBefore, j.NotAfter, j.StartedAt, j.FinishedAt = ptrTime(nb), ptrTime(na), ptrTime(st), ptrTime(fin)
 	return j, nil
 }
@@ -493,10 +493,10 @@ type execer interface {
 }
 
 func insertJob(ctx context.Context, db execer, j api.Job) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, j.Type, j.AgentID, j.Hostname, j.Env, nullJSON(j.Params), j.State, j.Message, nullJSON(j.Result),
 		j.CreatedBy, ut(j.CreatedAt), nullTime(j.NotBefore), nullTime(j.NotAfter), nullTime(j.StartedAt), nullTime(j.FinishedAt),
-		nullStr(j.ScheduleID), nullStr(j.RunID), nullStr(j.ChangeID), j.Step)
+		nullStr(j.ScheduleID), nullStr(j.RunID), nullStr(j.ChangeID), j.Step, nullStr(j.After))
 	return mapErr(err)
 }
 
@@ -571,6 +571,22 @@ func (m *MySQL) ClaimNextJob(ctx context.Context, agentID string, at time.Time) 
 			return err
 		}
 		for _, j := range cands {
+			if j.After != "" {
+				var st api.JobState
+				err := tx.QueryRowContext(ctx, `SELECT state FROM jobs WHERE id=?`, j.After).Scan(&st)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if wait, why := afterBlocks(st, err == nil, j.After); wait {
+					continue
+				} else if why != "" {
+					if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state=?, message=?, finished_at=? WHERE id=?`,
+						api.JobCanceled, why, at, j.ID); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			if j.RunID != "" {
 				// the run row serializes claims of the run's jobs across agents
 				var maxp int

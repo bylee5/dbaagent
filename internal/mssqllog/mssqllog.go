@@ -64,10 +64,12 @@ func Sort(bs []Backup) {
 }
 
 // Chain is the contiguous run of log backups that continues a full backup ending at lastLSN
-// and finished at after: the first covers lastLSN and each next starts where the previous
-// ended. Only log backups that ended at or after the full backup count, and of two that start
-// at the same LSN the earlier one is taken: a database dropped and made again under the same
-// name repeats LSNs, and its older logs must not join the chain.
+// and started at after: the first covers lastLSN and each next starts where the previous
+// ended. Only log backups that ended at or after the full backup started count, and of two
+// that start at the same LSN the earlier one is taken: a database dropped and made again under
+// the same name repeats LSNs, and its older logs must not join the chain. A log backup taken
+// while the full backup ran (SQL Server allows it) may hold lastLSN and end before the full
+// backup does: it is the chain's first.
 func Chain(bs []Backup, lastLSN string, after time.Time) []Backup {
 	after = after.Truncate(time.Second)
 	byFirst := map[string][]Backup{}

@@ -31,7 +31,7 @@ func (s *Server) prepareParams(ctx context.Context, jobType string, env api.Env,
 		return json.Marshal(p)
 	}
 	if jobType == policy.JobRestore {
-		return s.prepareRestore(ctx, params)
+		return s.prepareRestore(ctx, env, params)
 	}
 	if jobType == policy.JobDiagCapture {
 		return prepareDiagParams(params)
@@ -88,14 +88,17 @@ func (s *Server) prepareParams(ctx context.Context, jobType string, env api.Env,
 }
 
 // prepareRestore fills in the copy a restore reads from (the backup record's copies).
-func (s *Server) prepareRestore(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
+func (s *Server) prepareRestore(ctx context.Context, env api.Env, params json.RawMessage) (json.RawMessage, error) {
 	var p api.RestoreParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("restore params: %w", err)
 	}
+	if err := s.prepareMask(ctx, env, &p); err != nil {
+		return nil, err
+	}
 	b, err := s.store.GetBackup(ctx, p.BackupID)
 	if errors.Is(err, store.ErrNotFound) {
-		return params, nil // the agent reads the manifest from the bucket
+		return json.Marshal(p) // the agent reads the manifest from the bucket
 	}
 	if err != nil {
 		return nil, err

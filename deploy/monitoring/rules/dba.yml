@@ -89,7 +89,7 @@ groups:
           description: "자동 갱신이 동작하지 않고 있습니다. agent 로그를 확인하고, 만료되면 재등록(enroll)해야 합니다."
 
       - alert: DBAExporterDown
-        expr: up{job=~"node|mysqld|mongodb"} == 0
+        expr: up{job=~"node|mysqld|mongodb|postgres|windows|mssql"} == 0
         for: 5m
         labels:
           severity: '{{ if eq $labels.env "prod" }}critical{{ else }}warning{{ end }}'

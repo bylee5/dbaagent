@@ -1,8 +1,8 @@
 # dba-agent 개요
 
-> 상태: 초안 · 설계 문서 v0.5.69 (2026-12-24) 기준 · 실습 환경(컨테이너 3대)에서 동작 확인, 운영 배포 전
+> 상태: 초안 · 설계 문서 v0.5.78 (2026-12-25) 기준 · 실습 환경(컨테이너 3대)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.66) 이후 바뀐 것: '로그분석' 메뉴를 '로그수집'으로 바꾸고 범위를 수집·저장으로 좁힘(분석은 별도 시스템의 추후 과제), 서버진단도 수집 관점으로 바꿈(ClickHouse 저장, 해석 화면 정리, D6 구현함), 쿼리·메시지에 fingerprint·digest(Percona Toolkit 정의, C1~C3 구현함), 클라우드별 아키텍처(컨트롤 서버에 ClickHouse를 함께 둠, 분석 서버는 새로 만들 시스템)
+> 지난 판(v0.5.69) 이후 바뀐 것: Windows(MSSQL) 구현(v0.5.70), DB 계정 비밀번호 교체 구현(v0.5.71), PostgreSQL 엔진 구현(v0.5.72), 비밀 복원·재설정·vault 봉인 구현(v0.5.73), 설정 적용 `config_apply`(MySQL) 구현(v0.5.74), 메이저 업그레이드 2차(변경 전 DB백업, dba-agent 메이저 교체, v0.5.75), 이중화 1단계(복제 상태 보기·알림, v0.5.76), 다른 환경 DB복구 마스킹(v0.5.77), PostgreSQL 서버진단·복제 상태·메이저 업그레이드와 지표 장기 보관(Thanos) 설계·설정(v0.5.78). 실습 환경에서 비밀번호 교체(MySQL·MongoDB·PostgreSQL)와 PostgreSQL 설치·DB백업·시점 복구·partial 복구·로그 수집을 확인함
 >
 > 같은 내용을 Confluence에도 둡니다. 사용법은 [웹 UI 사용 가이드](webui-guide.md)와 [운영자 매뉴얼](operator-manual.md)에 있습니다.
 
@@ -107,7 +107,7 @@ RainGauge(pt-stalk)를 대신합니다. 서버·엔진마다 정책(기본 꺼�
 
 ### 4.5 모니터링과 얼럿
 
-- Prometheus(모니터링 EC2) + exporter(node, mysqld, mongodb). 알림은 Alertmanager → Slack, Grafana 대시보드는 **dba-fleet**입니다. Datadog도 같은 지표를 따로 수집합니다.
+- Prometheus(모니터링 EC2) + exporter(node, mysqld, mongodb, postgres, windows, sql). 알림은 Alertmanager → Slack, Grafana 대시보드는 **dba-fleet**입니다. 로컬 보존은 30일이고, 길게 둘 때는 Thanos로 객체 저장소에 원본 90일·5분 1년·1시간 3년을 둡니다(선택, [metrics-longterm.md](metrics-longterm.md)). Datadog도 같은 지표를 따로 수집합니다.
 - **얼럿로그**: controller가 Slack으로 보낸 알림마다 결과(보냄·실패·채널 없음 등)를 남깁니다. 웹 '얼럿로그', `dbactl alert list`, 90일 보관. Prometheus(Alertmanager) 알림은 여기에 남지 않습니다.
 - **얼럿 요약**: 서버가 지정된 warning·critical 알림마다, 그 서버의 알림 전 30분·뒤 2분 로그를 모델(기본 `claude-opus-5-5`)이 읽고 요약해 알림의 Slack 스레드에 답글로 붙입니다(같은 서버는 10분에 한 번). 기본 꺼짐입니다(`log.summary.enabled: true`와 모델 API 키가 있어야 켜짐). 앞으로는 분석 서버의 일로 옮길 예정입니다.
 
@@ -176,15 +176,20 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | 백업 재설계(자동·수동, 저장 위치, 물리·증분, 로컬 용량 상한) | 구현 완료. **XtraBackup rpm이 rpmbuilder 저장소에 아직 없어** 물리 DB백업은 선택 불가 |
 | 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
 | 메이저 업그레이드 1차 | 구현 완료 |
+| 메이저 업그레이드 2차 | 변경 전 수동 DB백업, dba-agent 메이저 교체 구현(v0.5.75). 새 서버 전환·복제 순차 업그레이드는 이중화 연동으로 |
+| 이중화 연동 | 1단계 복제 상태 보기·알림 구현(v0.5.76). replica 만들기·전환은 다음 단계, 자동 failover는 하지 않음 |
+| 다른 환경 DB복구 마스킹 | 구현(v0.5.77). prod → stg/dev 복구는 마스킹 규칙 묶음 또는 `no_mask` 필수 |
 | 얼럿로그 | 구현 완료 |
 | 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70) |
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
 | Windows(MSSQL) | 구현 완료(v0.5.70, [windows-mssql.md](windows-mssql.md)): Windows 서비스·설치 스크립트·자체 업데이트, `mssql_adopt`, 네이티브 DB백업·로그 백업(PITR)·DB복구(rename 포함), windows_exporter·sql_exporter, L6 로그. 이 PC의 SQL Server 컨테이너로 확인. **실제 Windows Server·MSI 설치는 운영 배포 때 확인** |
 | 비밀번호 교체 | 구현 완료(v0.5.71, [credential-rotate.md](credential-rotate.md)): MySQL·MongoDB·MSSQL·PostgreSQL, 수동(웹·dbactl)과 주기 교체(기본 꺼짐). 실습 환경 db-stg-01(MySQL)·db-dev-01(MongoDB)에서 확인(2026-12-25) |
-| PostgreSQL | 구현 완료(v0.5.72, [postgresql.md](postgresql.md)): 설치·업데이트, physical(`pg_basebackup`)·logical(`pg_dump`) DB백업, WAL 전송과 시점 복구, DB 단위 partial 복구, 비밀번호 교체, 서버 로그 수집, postgres_exporter. PostgreSQL 17 컨테이너와 실습 환경 db-dev-01(PostgreSQL 19.0 rpm)에서 확인(2026-12-25) |
+| 비밀 복원·재설정·vault 봉인 | 구현 완료(v0.5.73, [credential-reset.md](credential-reset.md)): `secret_restore`(vault 값으로 서버 비밀 파일 복원), `credential_reset`(vault도 틀렸을 때, MySQL·MongoDB는 인증 없는 임시 기동), vault `sealed` 모드(passphrase로 unseal). 실습 환경에서 확인(2026-12-25) |
+| PostgreSQL | 구현 완료(v0.5.72, [postgresql.md](postgresql.md)): 설치·업데이트, physical(`pg_basebackup`)·logical(`pg_dump`) DB백업, WAL 전송과 시점 복구, DB 단위 partial 복구, 비밀번호 교체, 서버 로그 수집, postgres_exporter, 서버진단·복제 상태·메이저 업그레이드(`pg_upgrade --link`, v0.5.78). PostgreSQL 17 컨테이너와 실습 환경 db-dev-01(PostgreSQL 19.0 rpm)에서 확인(2026-12-25) |
+| 설정 적용 | 구현 완료(v0.5.74, [config-apply.md](config-apply.md)): MySQL my.cnf 옵션을 쓰고 `SET GLOBAL`·재시작으로 반영, audit 켜기 프리셋. dbactl만(웹은 다음). 실습 환경 db-stg-01에서 확인(2026-12-25) |
 | 운영 배포 | 예정 |
 
-**2차 (순서)**: 비밀번호 교체(v0.5.71 구현, `credential_reset` 남음) → 설정 적용(첫 대상: MySQL audit 켜기) → 메이저 업그레이드 2차 → 이중화 연동 → 다른 환경 DB복구 마스킹 → 지표 장기 보관. Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. 로그분석·진단분석은 분석 서버로 따로 만듭니다.
+**2차 (순서)**: 비밀번호·vault(v0.5.71·v0.5.73 구현) → 설정 적용(v0.5.74, MySQL) → 메이저 업그레이드 2차(v0.5.75) → 이중화 연동(1단계 v0.5.76) → 다른 환경 DB복구 마스킹(v0.5.77) → 지표 장기 보관(v0.5.78 설계·설정, Thanos 패키지 대기). Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. 로그분석·진단분석은 분석 서버로 따로 만듭니다.
 
 ## 8. DBA 팀에 확인받고 싶은 것
 
@@ -205,6 +210,7 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 - [operations.md](operations.md): 운영 절차
 - [webui.md](webui.md): 화면 설계
 - [backup-redesign.md](backup-redesign.md), [conf-backup-redesign.md](conf-backup-redesign.md): DB백업·파일백업 설계
-- [major-upgrade.md](major-upgrade.md), [diag.md](diag.md), [log-collection.md](log-collection.md): 메이저 업그레이드, 서버진단, 로그 수집
+- [major-upgrade.md](major-upgrade.md), [diag.md](diag.md), [log-collection.md](log-collection.md), [ha.md](ha.md), [masking.md](masking.md): 메이저 업그레이드, 서버진단, 로그 수집, 이중화, 마스킹
+- [windows-mssql.md](windows-mssql.md), [credential-rotate.md](credential-rotate.md), [credential-reset.md](credential-reset.md), [config-apply.md](config-apply.md), [postgresql.md](postgresql.md): Windows(MSSQL), 비밀번호 교체, 비밀 복원·재설정·vault 봉인, 설정 적용, PostgreSQL
 - [server-edit.md](server-edit.md), [server-maintenance.md](server-maintenance.md), [package-view.md](package-view.md): 서버 수정·유지관리·패키지 화면
 - [mysql-ops.md](mysql-ops.md), [mongodb-ops.md](mongodb-ops.md), [deploy-controller.md](deploy-controller.md), [deploy-monitoring.md](deploy-monitoring.md): 엔진별 운영, 배포

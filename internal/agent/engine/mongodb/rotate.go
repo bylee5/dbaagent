@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"strings"
@@ -109,13 +110,21 @@ func (r Rotator) Store(ctx context.Context, acct, pw string) (func(context.Conte
 	switch acct {
 	case userAdmin, userBackup:
 		prev, err := os.ReadFile(r.Paths.Secrets)
-		if err != nil {
+		missing := errors.Is(err, fs.ErrNotExist) // the agent's own file: secret_restore makes it again
+		if err != nil && !missing {
 			return nil, err
 		}
-		undo := func(context.Context) error { return writePrivate(r.Paths.Secrets, string(prev)) }
-		s, err := loadSecrets(r.Paths.Secrets)
-		if err != nil {
-			return nil, err
+		undo := func(context.Context) error {
+			if missing {
+				return os.Remove(r.Paths.Secrets)
+			}
+			return writePrivate(r.Paths.Secrets, string(prev))
+		}
+		s := secrets{Admin: account{User: userAdmin}, Backup: account{User: userBackup}}
+		if !missing {
+			if s, err = loadSecrets(r.Paths.Secrets); err != nil {
+				return nil, err
+			}
 		}
 		if acct == userAdmin {
 			s.Admin.Password = pw

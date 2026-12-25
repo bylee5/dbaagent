@@ -12,6 +12,8 @@ tests:
         values: '1x10'
       - series: 'up{job="node",instance="db1",hostname="db1",env="stg"}'
         values: '0x10'
+      - series: 'up{job="postgres",instance="db4",hostname="db4",env="prod"}'
+        values: '0x10'
       - series: 'up{job="dba-controller",instance="dba-controller"}'
         values: '1 1 0 0 0 0 0 0'
     alert_rule_test:
@@ -36,6 +38,10 @@ tests:
             exp_annotations:
               summary: "db1: node exporter 수집 실패"
               description: "설치된 exporter가 5분 넘게 응답하지 않습니다. dbactl agent get db1 으로 서비스 상태를 확인하세요."
+          - exp_labels: {severity: critical, job: postgres, instance: db4, hostname: db4, env: prod}
+            exp_annotations:
+              summary: "db4: postgres exporter 수집 실패"
+              description: "설치된 exporter가 5분 넘게 응답하지 않습니다. dbactl agent get db4 으로 서비스 상태를 확인하세요."
       - eval_time: 6m
         alertname: DBAControllerDown
         exp_alerts:

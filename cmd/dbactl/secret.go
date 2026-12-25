@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/controller/vault"
 	"github.com/bylee5/dbaagent/internal/termpass"
 )
@@ -49,7 +50,14 @@ func secretCmd() *cobra.Command {
 		},
 	}
 	get.Flags().IntVar(&version, "version", 0, "version (default latest)")
-	c.AddCommand(list, get)
+	restore := credentialJobCmd("restore <host>", "secret_restore",
+		"Write the agent's local secret files back from the escrow; the database is not changed (prod: admin and --confirm)",
+		`  dbactl secret restore db-stg-01 --engine mysql`,
+		"mysql | mongodb | mssql | postgresql (required)")
+	restore.Long = `For a host whose /etc/dba-agent/secrets file or exporter credentials were lost or overwritten.
+Each account's latest escrow value must log in; then it is written back and checked
+(docs/credential-reset.md 2). If the escrow value does not log in, use "dbactl credential reset".`
+	c.AddCommand(list, get, restore)
 	return c
 }
 
@@ -103,6 +111,74 @@ Restore on a rebuilt controller with: dba-controller -restore-keys <file>`,
 		},
 	}
 	export.Flags().StringVar(&out, "out", "", "output file (must not exist)")
-	c.AddCommand(rekey, export)
+
+	printVault := func(st api.VaultStatus) {
+		state := "unsealed"
+		if st.Sealed {
+			state = "SEALED (run dbactl vault unseal)"
+		}
+		fmt.Printf("vault %s, mode %s", state, st.Mode)
+		if st.KeyID != "" {
+			fmt.Printf(", key %s", st.KeyID)
+		}
+		fmt.Println()
+	}
+	status := &cobra.Command{
+		Use:   "status",
+		Short: "Whether the vault is sealed, and its mode (file or sealed)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st, err := cl().VaultStatus(cmd.Context())
+			if err != nil || asJSON {
+				return orJSON(st, err)
+			}
+			printVault(st)
+			return nil
+		},
+	}
+	var disable bool
+	seal := &cobra.Command{
+		Use:   "seal [--disable]",
+		Short: "Keep the master key only passphrase-encrypted on disk; the controller starts sealed",
+		Long: `seal writes master.key.sealed (age, scrypt) with a passphrase you type twice and removes
+master.key. The running controller stays unsealed; after a restart it refuses secret reads and
+writes, web logins and alerts that need a secret until "dbactl vault unseal".
+--disable writes master.key again and removes master.key.sealed (docs/credential-reset.md 4).`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			pass := ""
+			if !disable {
+				var err error
+				if pass, err = termpass.Read(fmt.Sprintf("unseal passphrase (at least %d characters): ", vault.MinPassphrase), true); err != nil {
+					return err
+				}
+			}
+			st, err := cl().VaultSeal(cmd.Context(), pass, disable)
+			if err != nil || asJSON {
+				return orJSON(st, err)
+			}
+			printVault(st)
+			if !disable {
+				fmt.Println("keep the passphrase with two people; without it, restore the key backup (dbactl vault export)")
+			}
+			return nil
+		},
+	}
+	seal.Flags().BoolVar(&disable, "disable", false, "turn sealed mode off (master.key in a file again)")
+	unseal := &cobra.Command{
+		Use:   "unseal",
+		Short: "Open a sealed controller vault with the passphrase",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			pass, err := termpass.Read("unseal passphrase: ", false)
+			if err != nil {
+				return err
+			}
+			st, err := cl().VaultUnseal(cmd.Context(), pass)
+			if err != nil || asJSON {
+				return orJSON(st, err)
+			}
+			printVault(st)
+			return nil
+		},
+	}
+	c.AddCommand(rekey, export, status, seal, unseal)
 	return c
 }

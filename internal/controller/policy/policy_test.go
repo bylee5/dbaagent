@@ -39,6 +39,14 @@ func TestForJob(t *testing.T) {
 		{"dev mssql adopt is admin", JobMSSQLAdopt, api.EnvDev, ``, api.RoleAdmin, false, nil},
 		{"prod rotate is admin with confirm", JobCredentialRotate, api.EnvProd, `{"engine":"mysql"}`, api.RoleAdmin, true, nil},
 		{"stg rotate", JobCredentialRotate, api.EnvStg, `{"engine":"mongodb","accounts":["dba_backup"]}`, api.RoleOperator, false, nil},
+		{"dev restore secrets", JobSecretRestore, api.EnvDev, `{"engine":"mysql"}`, api.RoleOperator, false, nil},
+		{"prod restore secrets is admin with confirm", JobSecretRestore, api.EnvProd, `{"engine":"mysql"}`, api.RoleAdmin, true, nil},
+		{"dev reset is admin with confirm", JobCredentialReset, api.EnvDev, `{"engine":"postgresql"}`, api.RoleAdmin, true, nil},
+		{"mssql reset is refused", JobCredentialReset, api.EnvDev, `{"engine":"mssql"}`, "", false, ErrForbidden},
+		{"dev config apply", JobConfigApply, api.EnvDev, `{"engine":"mysql","set":{"long_query_time":"2"}}`, api.RoleOperator, false, nil},
+		{"dev config apply with restart needs confirm", JobConfigApply, api.EnvDev, `{"engine":"mysql","set":{"x":"1"},"restart":true}`, api.RoleOperator, true, nil},
+		{"prod config apply is admin with confirm", JobConfigApply, api.EnvProd, `{"engine":"mysql","set":{"x":"1"}}`, api.RoleAdmin, true, nil},
+		{"dev config apply postgresql", JobConfigApply, api.EnvDev, `{"engine":"postgresql","set":{"work_mem":"8MB"}}`, api.RoleOperator, false, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -320,7 +320,7 @@ func (t confTarget) name() string {
 func (s *Server) confTargetOf(ctx context.Context, a api.Agent, engine, path string) (confTarget, error) {
 	if engine != "" {
 		if configfile.Name(engine) == "" {
-			return confTarget{}, errors.New("engine must be mysql or mongodb")
+			return confTarget{}, errors.New("engine must be mysql, mongodb or mssql")
 		}
 		t := confTarget{Engine: engine, Package: engine, Prefix: configfile.Prefix(string(a.Env), a.Hostname, engine)}
 		if cs, err := s.store.ListConfCopies(ctx, store.ConfCopyFilter{Hostname: a.Hostname, Path: path, Limit: 1}); err == nil && len(cs) > 0 && cs[0].Engine == engine {

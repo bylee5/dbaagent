@@ -36,7 +36,8 @@ func MajorNumber(repo string) int {
 
 // RepoForVersion is the repository of an installed build: engines carry major and minor
 // (mysql 8.4.13 → mysql84, 26.10.0 → mysql2610, mongodb 8.3.16 → mongodb83), the rest the
-// major (mongosh 2.14.0 → mongosh2, mongodb-tools 100.12 → mongodb-tools100). "" when the
+// major (mongosh 2.14.0 → mongosh2, mongodb-tools 100.12 → mongodb-tools100; dba-agent 0.x and
+// 1.x → dba-agent1). "" when the
 // package has no numbered repository (mysql-shell is in mysqlsh).
 func RepoForVersion(pkg, version string) string {
 	fam := familyOf(pkg)
@@ -46,6 +47,9 @@ func RepoForVersion(pkg, version string) string {
 	p := strings.SplitN(version, ".", 3)
 	if _, err := strconv.Atoi(p[0]); err != nil {
 		return ""
+	}
+	if pkg == AgentPackage && p[0] == "0" {
+		return AgentRepo // dba-agent 0.x came from dba-agent1 too
 	}
 	if majorEngines[pkg] {
 		if len(p) < 2 {

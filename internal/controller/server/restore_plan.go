@@ -100,6 +100,22 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	if p.SourceHost == "" {
 		p.SourceHost = a.Hostname
 	}
+	if !req.Test {
+		// docs/masking.md 3: a job's params already carry the rules (prepareParams)
+		mp := p
+		var err error
+		if len(mp.Mask) == 0 {
+			err = s.prepareMask(ctx, a.Env, &mp)
+		}
+		switch {
+		case err != nil:
+			add("mask", checkError, "%s", strings.TrimPrefix(err.Error(), errMask.Error()+": "))
+		case len(mp.Mask) > 0:
+			add("mask", checkOK, "마스킹 규칙 %s(%d개)를 복구 뒤 적용", mp.MaskSet, len(mp.Mask))
+		case mp.NoMask && p.SourceEnv == api.EnvProd && a.Env != api.EnvProd:
+			add("mask", checkWarn, "prod DB백업을 마스킹 없이 %s 서버에 복구합니다(감사 기록)", a.Env)
+		}
+	}
 	if req.Test {
 		p.Mode = api.RestoreNewHost
 	}

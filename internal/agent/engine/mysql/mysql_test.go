@@ -63,6 +63,24 @@ func TestEditServer(t *testing.T) {
 	}
 }
 
+// TestEditServerTwoSections: a second [mysqld] section (the audit plugin block of the 9.7
+// package) is edited where mysqld reads the option last; new options go to the first.
+func TestEditServerTwoSections(t *testing.T) {
+	in := "[mysqld]\nport = 3306\nserver_id = 1\n\n[client]\nport = 3306\n\n[mysqld]\nplugin-load-add = server_audit.so\nserver_id = 5\nloose-server_audit_logging = OFF\n"
+	out, err := EditServer(in, map[string]string{"server_id": "7", "read_only": "ON", "loose_server_audit_logging": "ON"}, []string{"port"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ServerOptions(out)
+	if o["server_id"] != "7" || o["read_only"] != "ON" || o["loose_server_audit_logging"] != "ON" || o["port"] != "" {
+		t.Fatalf("options %v\n%s", o, out)
+	}
+	if !strings.Contains(out, "server_id = 1\n") || !strings.Contains(out, "read_only                               = ON\n\n[client]\nport = 3306") ||
+		!strings.Contains(out, "server_id                               = 7\n") || !strings.Contains(out, "[client]\nport = 3306") {
+		t.Fatalf("layout:\n%s", out)
+	}
+}
+
 func TestTemporaryPassword(t *testing.T) {
 	log := "2026-12-09T10:00:00.1+09:00 6 [Note] [MY-010454] [Server] A temporary password is generated for root@localhost: a#B;c\"d\n" +
 		"2026-12-09T10:00:01.1+09:00 6 [Note] [MY-010454] [Server] 루트 임시 비밀번호 root@localhost: second=pw\r\n"

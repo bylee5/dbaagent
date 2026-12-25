@@ -116,3 +116,11 @@ func TestUnified(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// TestNameMSSQL: the SQL Server settings are recorded as the virtual file mssql-config.txt
+// (docs/windows-mssql.md 5.4); without a name the controller refused them.
+func TestNameMSSQL(t *testing.T) {
+	if Name(MSSQL) != "mssql-config.txt" || Prefix("dev", "win-db-01", MSSQL) != "backups/dev/win-db-01/mssql/config/mssql-config.txt/" {
+		t.Fatal(Name(MSSQL), Prefix("dev", "win-db-01", MSSQL))
+	}
+}

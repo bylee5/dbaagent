@@ -251,7 +251,7 @@ func (h Restore) planLogs(ctx context.Context, pl *plan) error {
 		if err != nil {
 			return err
 		}
-		full := mssqllog.Chain(all, d.LastLSN, pl.m.FinishedAt)
+		full := mssqllog.Chain(all, d.LastLSN, pl.m.StartedAt)
 		if len(full) == 0 {
 			return fmt.Errorf("%s: no log backup continues the backup (its last LSN %s): the chain is broken", d.Name, d.LastLSN)
 		}
@@ -396,26 +396,25 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		}
 		res.OldDatabases = nil
 	}
+	// the databases this job restored are ONLINE; others on the server (a log shipping standby,
+	// another restore) may well be RESTORING and are none of its business
+	for _, name := range res.Databases {
+		var state string
+		if err := db.QueryRowContext(ctx, `SELECT state_desc FROM sys.databases WHERE name = @p1`, name).Scan(&state); err != nil {
+			return nil, fmt.Errorf("%s after the restore: %w", name, err)
+		}
+		if state != "ONLINE" {
+			return nil, fmt.Errorf("%s is %s after the restore", name, state)
+		}
+	}
 	res.Schemas = len(res.Databases)
 	prog(fmt.Sprintf("restored %d database(s), %d log backup(s) applied", len(res.Databases), res.Logs), 1)
 	return json.Marshal(res)
 }
 
-func (h Restore) Postcheck(ctx context.Context, _ api.Job, _ jobrunner.Progress) error {
-	db, err := h.Open(ctx, "")
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	var restoring int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.databases WHERE state_desc <> 'ONLINE'`).Scan(&restoring); err != nil {
-		return err
-	}
-	if restoring > 0 {
-		return fmt.Errorf("%d database(s) are not ONLINE after the restore", restoring)
-	}
-	return nil
-}
+// Postcheck: Run checked the databases it restored (the job's result is not passed here, and
+// other databases on the server are not the job's).
+func (h Restore) Postcheck(context.Context, api.Job, jobrunner.Progress) error { return nil }
 
 func sumParts(ps []api.ManifestPart) int64 {
 	var n int64

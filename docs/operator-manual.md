@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: dba-agent v0.5.70 (2026-12-24)
+> 대상: DBA 운영자 · 기준: dba-agent v0.5.78 (2026-12-25)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
@@ -145,6 +145,9 @@ dbactl auto-upgrade host db-prod-01 on|off|env
 dbactl upgrade check --host db-stg-01 --program mysql --repo mysql97       # 점검만. BLOCK이 없어야 진행
 dbactl change apply --host db-stg-01 --at maintenance --item mysql:major@mysql97 --confirm db-stg-01
 dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01                    # MongoDB: 며칠 지켜본 뒤 FCV 올리기
+dbactl change apply --host db-stg-01 --at maintenance --item mysql:major@mysql97 --db-backup --confirm db-stg-01   # 엔진 단계 앞에 수동 DB백업
+dbactl change apply --host db-dev-01 --at now --item dba-agent:major@dba-agent2 --confirm db-dev-01                # dba-agent 메이저 교체
+dbactl change apply --host db-dev-01 --at maintenance --item postgresql:major@postgresql20 --db-backup --confirm db-dev-01   # PostgreSQL(pg_upgrade --link)
 ```
 
 - 한 번에 한 단계만 올립니다(MySQL 8.4 → 9.7 → 26.10, MongoDB 8.3 → 9.0).
@@ -152,6 +155,20 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01                    # Mon
 - 결과에 `restore: true`(Slack Critical)가 나오면 직전 DB백업으로 DB복구합니다.
 - MongoDB는 FCV를 올리기 전까지만 이전 메이저로 돌아갈 수 있습니다.
 - 새 기본 설정은 `my.cnf.rpmnew`·`mongod.conf.rpmnew`로 남습니다. 필요한 것만 옮깁니다.
+- `--db-backup`(화면의 `변경 전 수동 DB백업`)은 엔진 단계 바로 앞에 그 엔진의 수동 DB백업을 받습니다. 백업 정책의 방식·저장 위치를 쓰고, 실패하면 뒤 단계는 취소됩니다. 데이터가 크면 유지보수 시간을 넘길 수 있으니 미리 따로 받는 편이 낫습니다.
+- PostgreSQL 메이저 업그레이드(v0.5.78)는 같은 서버에서 `pg_upgrade --link`로 하고, `--db-backup`이 없으면 계획이 막습니다. 확장(`plpgsql` 말고)이 있거나 복제 중이면 점검에서 막힙니다. 옛 클러스터는 `<datadir>.old-<시각>`에 남으니 새 메이저가 잘 돌면 지웁니다. PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 됩니다([postgresql.md](postgresql.md) 15장).
+- dba-agent 메이저 교체(`dba-agent:major@dba-agent2`)는 컨트롤 서버를 먼저 올린 뒤 합니다. 저장소를 바꾸고 설치한 뒤 새 agent가 이어서 끝냅니다. 설치가 실패하면 원래 저장소로 돌아갑니다.
+- 복제 상태(이중화 1단계, [ha.md](ha.md)): 서버 목록·상세에 역할·지연·멤버가 보이고, 복제가 멈추거나 지연이 300초를 넘으면 알림이 갑니다. `dbactl agent get <host> --json`의 `inventory.instances[].replication`으로도 봅니다. 자동 failover는 하지 않습니다.
+- MySQL replica 만들기(v0.5.80, [ha.md](ha.md) 6장): 새로 설치한 같은 env·같은 메이저의 서버를 원본의 replica로 만듭니다. 먼저 `dbactl replica setup --source db-stg-01 --replica db-stg-02 --plan`으로 점검하고, `--plan` 없이 실행하면 원본에 복제 계정 → replica에 원본 DB백업 DB복구 → 복제 시작의 Job 3개가 차례로 돕니다(`--wait`로 끝까지 기다림). prod는 admin과 `--confirm <replica>`가 필요합니다. 원본에는 DB백업 이후의 binlog가 남아 있어야 합니다. 복제 계정 비밀번호는 vault(원본의 `mysql.dba_repl`)에 있고 사람이 다룰 일은 없습니다.
+- MongoDB 멤버 추가(v0.5.80): `dbactl replica setup --engine mongodb --source <PRIMARY> --replica <새 서버> --plan`으로 점검하고 실행합니다. 새 서버는 데이터를 비우고(옛 디렉터리는 옆에 남음) initial sync로 채워집니다. 투표 멤버가 짝수가 되지 않도록 두 번째 멤버는 투표 없이 두고 세 번째를 더할 때 함께 올립니다.
+- MySQL 전환(v0.5.80): `dbactl replica switchover --primary <원본> --replica <replica> --plan`으로 점검하고 실행합니다(prod는 admin과 `--confirm <원본>`). 원본이 쓰기를 멈추고 replica가 따라잡으면 replica가 새 원본이 되고 옛 원본은 그 replica가 됩니다. replica가 60초 안에 따라잡지 못하면 원본이 스스로 쓰기를 다시 엽니다. 응용 접속(DNS·프록시)은 끝난 뒤 직접 바꿉니다.
+- MongoDB 전환(v0.5.81): `dbactl replica switchover --engine mongodb --primary <PRIMARY> --replica <SECONDARY> --plan`으로 점검하고 실행합니다. 대상의 priority를 가장 높게 올린 뒤 PRIMARY가 물러나, 몇 초 안에 대상이 PRIMARY가 됩니다. 투표권 없는 멤버(두 번째로 더한 멤버)는 PRIMARY가 될 수 없어 거절됩니다. replica set 연결 문자열을 쓰는 응용은 따로 바꿀 것이 없습니다.
+- MongoDB 멤버 제거(v0.5.81): `dbactl replica remove --primary <PRIMARY> --member <host:port> --plan`. PRIMARY는 뺄 수 없습니다(먼저 전환). 빠진 서버의 mongod는 REMOVED 상태로 남고, 다시 넣을 때는 멤버 추가와 같은 명령을 씁니다.
+- MySQL replica에서 DB백업(v0.5.81): replica 서버에 DB백업 정책을 두거나 `dbactl backup run --host <replica>`로 돌리면, 논리 DB백업은 replica의 SQL 스레드를 잠깐 멈추고 원본에 부담 없이 잠금 없는 덤프를 받은 뒤 다시 켭니다. 그동안과 따라잡는 동안 복제 알림은 오지 않습니다. 이 DB백업으로 PITR을 하려면 replica에도 binlog 수집을 켭니다.
+- MySQL 순차 메이저 업그레이드(v0.5.81): `dbactl replica upgrade --primary <원본> --replica <replica> --repo mysql2610 --plan`으로 점검하고(먼저 두 서버 모두 `dbactl upgrade check`), `--confirm <원본>`과 함께 실행합니다. replica를 먼저 올리고, 전환해 새 원본으로 만든 뒤, 옛 원본을 올려 새 원본의 replica로 붙입니다. 쓰기는 전환하는 몇 초만 멈춥니다. 응용 접속은 전환이 끝나면 새 원본으로 옮깁니다.
+- MongoDB replica set 순차 메이저 업그레이드(v0.5.82): `dbactl replica upgrade --engine mongodb --primary <PRIMARY> --replica <먼저 PRIMARY가 될 SECONDARY> --repo mongodb90 --plan`으로 점검하고 `--confirm <PRIMARY>`와 함께 실행합니다. SECONDARY를 모두 먼저 올리고, `--replica`로 PRIMARY를 넘긴 뒤, 옛 PRIMARY를 올립니다. 모든 멤버를 agent가 관리해야 하고 `--replica`에 투표권이 있어야 합니다. featureCompatibilityVersion은 그대로이니 다 잘 돌면 `mongodb_fcv`로 올립니다.
+- MSSQL 설정 적용의 재시작(v0.5.82): 재시작이 필요한 `sp_configure` 옵션(`user connections` 등)은 `dbactl conf apply … --engine mssql --restart --confirm <서버>`로 바꿉니다. SQL Server Agent가 돌고 있으면 함께 멈췄다가 다시 시작하므로 Agent 작업이 없는 시간에 합니다([config-apply.md](config-apply.md) 9.1).
+- 새 서버로 옮겨 올리는 방식은 기능이 없습니다. 새 서버 설치 → new-host DB복구 → 전환 순서로 손으로 합니다([major-upgrade.md](major-upgrade.md) 11.3).
 
 ## 4. DB백업
 
@@ -205,6 +222,19 @@ dbactl restore run --host db-stg-02 --backup <id> --mode new-host --until 2026-1
 - PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다. physical 복구가 기동 단계에서 실패하면 옛 데이터를 되돌려 기동하고, 복구하던 데이터는 `*.failed-restore-<시각>`에 남깁니다. 로그 수집은 정책에 소스 `postgresql`을 더해야 켜집니다(`dbactl log policy set <host> --add postgresql`).
 - 다른 서버로 DB복구할 때는 `dbactl conf show --host <원본> --engine mysql --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 먼저 확인합니다.
 
+#### 5.1.1 다른 환경으로 복구할 때 마스킹
+
+```bash
+dbactl mask set app-users --engine mysql --rule app.users.email=email --rule app.users.phone=keep_last4 \
+  --rule app.users.name=fixed:회원 --note "회원 개인정보"        # prod admin
+dbactl restore run --host db-stg-01 --backup <prod DB백업> --mode partial --include app --mask-set app-users --wait
+```
+
+- prod DB백업을 stg·dev 서버로 복구하면 `--mask-set` 또는 `--no-mask`가 꼭 있어야 합니다. `--no-mask`는 감사 로그에 남습니다.
+- 복구가 끝난 뒤 같은 Job에서 마스킹하고, 규칙마다 바뀐 행 수를 출력합니다. 복구되지 않은 표의 규칙은 건너뜁니다.
+- 규칙이 컬럼에 맞지 않으면(길이·종류·NOT NULL) Job이 실패하고 "NOT fully masked"라고 나옵니다. 복구된 데이터를 지우거나 손으로 마스킹합니다.
+- 복구 직후 마스킹 전까지 원래 값이 잠깐 있으니 대상 서버 접속을 막아 둡니다. 자세한 것은 [masking.md](masking.md).
+
 ### 5.2 restore_test (주 1회 DB복구 시험)
 
 - 원본과 같은 엔진·메이저 버전의 **전용 시험 서버**를 둡니다(디스크는 원본 데이터의 1.2배 이상). 다른 용도로 쓰지 않고, 시험 서버의 자체 DB백업은 끕니다.
@@ -245,11 +275,13 @@ dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01
 dbactl diag policy set db-prod-01 --engine mysql --enable              # 기본 트리거로 감시
 dbactl diag policy set db-prod-01 --engine mysql --trigger 'qps:status:Questions/s>20000x3'
 dbactl diag capture db-prod-01 --engine mysql --run-time 30 --note "느려짐 신고"   # 지금 수집
+dbactl diag policy set db-dev-01 --engine postgresql --trigger 'tps:pg_stat:xact_commit/s>20000x3'
 dbactl diag list --host db-prod-01 --since 24h
 dbactl diag search <capture-id> '<쿼리 일부>'
 dbactl diag download <capture-id>
 ```
 
+- PostgreSQL(v0.5.78)은 값 `pg_stat`(var `connections`·`active`·`idle_in_xact`·`lock_waits`·`longest_xact`, 누적이라 `/s`로 쓰는 `xact_commit`·`xact_rollback`·`deadlocks`·`temp_bytes`·`tup_returned`)과 `replica_lag`·`cpu`를 씁니다. 수집 파일은 `pgstat`·`pg-activity`·`pg-lock-waits`(1초마다), `pg-settings`·`pg-stat-database`·`pg-replication`입니다([postgresql.md](postgresql.md) 13장).
 - 정책이 꺼져 있어도 수동 수집은 됩니다. 보존은 정책의 `keep_days`(기본 30일, failed는 7일)이고 ClickHouse TTL이 지웁니다. 전체 상한은 `diag.max_total_gib`(기본 100GiB)이며 넘으면 오래된 수집부터 지우고 Slack에 경고합니다.
 - 옛 메타DB 수집(v1.1)은 옮기지 않습니다. 메타DB 마이그레이션 `0030`이 지우므로 필요한 것은 올리기 전에 `dbactl diag download`로 받아 둡니다.
 - prod 수집 내용은 operator 이상만 보고, 처음 열 때 감사 `diag.view`가 남습니다.
@@ -372,6 +404,63 @@ dbactl credential rotate db-prod-01 --engine mysql --confirm db-prod-01 --not-be
 - 같은 엔진의 DB백업·DB복구와 겹치지 않습니다(인스턴스 잠금).
 - 주기 교체: controller 설정 `credential.rotate_days`(기본 0 = 끔)를 정하면 controller가 하루 한 번 보고, 그보다 오래된 엔진에 **다음 유지관리 시간**으로 교체 Job을 만듭니다(만든 사람 `scheduler`). 실패하면 기존 Job 실패 알림이 갑니다.
 
+## 11.2 비밀 파일을 잃었을 때, vault도 틀렸을 때
+
+자세한 규칙은 [credential-reset.md](credential-reset.md).
+
+**1순위: vault 값으로 서버의 비밀 파일 복원** (재시작 없음)
+
+```bash
+dbactl secret restore db-stg-01 --engine mysql --wait
+dbactl secret restore db-prod-01 --engine mongodb --confirm db-prod-01 --wait   # prod는 admin
+```
+
+- `/etc/dba-agent/secrets/*`가 지워졌거나 exporter 설정의 비밀번호가 틀렸을 때 씁니다. 계정마다 vault 최신 값으로 접속되는지 먼저 보고, 되면 파일을 다시 쓰고 확인합니다. DB는 바꾸지 않습니다.
+- 결과의 `state`: `restored`(다시 씀), `same`(이미 같음), `skipped`(파일이 없는 계정, 설치 안 된 exporter), 실패.
+- "escrow 값으로 접속 안 됨"이 나오면 2순위로 갑니다. MSSQL `mssql.cnf`가 통째로 없으면 `mssql_adopt`를 다시 합니다.
+
+**2순위: 지금 비밀번호 없이 재설정** (MySQL·MongoDB는 서비스가 잠시 멈춤)
+
+```bash
+dbactl credential reset db-dev-01 --engine mysql --confirm db-dev-01 --wait   # 모든 env admin
+```
+
+- MySQL은 `--skip-grant-tables --skip-networking`, MongoDB는 standalone(127.0.0.1, 인증 없음)으로 임시로 띄워 비밀번호를 바꾸고 서버를 다시 정상으로 띄웁니다. PostgreSQL은 재시작하지 않습니다. MSSQL은 지원하지 않습니다(단일 사용자 모드 runbook).
+- 새 값을 vault에 먼저 넣으므로 DB 단계에서 실패하면 vault가 DB보다 앞섭니다. 원인을 고친 뒤 다시 실행합니다. 파일 단계에서 끊겼으면 `dbactl secret restore`로 마무리합니다.
+- 실습 환경 MySQL에서 멈춘 시간은 약 3분이었습니다(서버 종료·기동 시간에 따라 다름). 유지관리 시간에 합니다.
+
+**vault 봉인 모드** (선택, 모든 env admin)
+
+```bash
+dbactl vault status
+dbactl vault seal               # passphrase 두 번 입력: master.key.sealed만 남고 master.key는 지워짐
+dbactl vault unseal             # controller를 재시작한 뒤 passphrase로 엶
+dbactl vault seal --disable     # 원문 master.key로 돌아감(자동 unseal)
+```
+
+- 봉인된 controller는 비밀 읽기·쓰기, 웹 로그인(OTP), Slack 알림, 로그 중계를 503으로 거부합니다. agent의 DB백업은 계속됩니다. 재시작한 뒤 바로 `unseal`을 합니다.
+- 봉인 모드에서는 `vault rekey`가 거부됩니다(`seal --disable` → `rekey` → `seal`). `vault export`는 열린 상태에서만 됩니다.
+- unseal passphrase는 키 백업 passphrase와 따로 두 사람이 나눠 보관합니다. 잃으면 키 백업으로 복원합니다.
+
+## 11.3 설정 값 바꾸기 (MySQL, PostgreSQL, MongoDB, MSSQL)
+
+MySQL은 my.cnf `[mysqld]` 옵션을, PostgreSQL은 `conf.d/zz-config-apply.conf`의 설정을 바꾸고 실행 중인 서버에 반영합니다. 자세한 규칙은 [config-apply.md](config-apply.md).
+
+```bash
+dbactl conf apply db-stg-01 --preset mysql-audit --wait          # audit 켜기(접속, DDL·DCL)
+dbactl conf apply db-stg-01 --engine mysql --set long_query_time=2 --wait
+dbactl conf apply db-prod-01 --engine mysql --set table_open_cache_instances=8 --restart --confirm db-prod-01
+```
+
+- 동적 변수는 `SET GLOBAL`로 바로 반영합니다. 재시작이 필요한 변수는 `--restart`(와 `--confirm`)가 없으면 아무것도 바꾸지 않고 실패합니다.
+- 재시작한 서버가 뜨지 않으면 원래 my.cnf로 다시 띄웁니다. 끝에 실행 중인 값이 바란 값과 같은지 확인합니다.
+- `datadir`·`socket`·`port`·binlog·GTID 등 agent와 PITR이 기대는 옵션은 바꿀 수 없습니다.
+- PostgreSQL: `dbactl conf apply db-dev-01 --engine postgresql --set work_mem=8MB --wait`. reload 전에 서버가 새 값을 읽어 보고, 잘못된 값이거나 `shared_buffers`·`max_connections`처럼 재시작이 필요한데 `--restart`가 없으면 아무것도 바꾸지 않습니다. ALTER SYSTEM으로 같은 설정을 정해 둔 서버는 그쪽을 먼저 `ALTER SYSTEM RESET`합니다. 경로·WAL 보관·복구·로그 형식(`log_line_prefix` 등)은 바꿀 수 없습니다.
+- MongoDB: `dbactl conf apply db-dev-01 --engine mongodb --set operationProfiling.slowOpThresholdMs=250 --wait`. 키는 `mongod.conf` 점 표기입니다. `setParameter.*`·`systemLog.verbosity`·`slowOpThresholdMs`는 바로 반영되고, 나머지(`net.maxIncomingConnections` 등)는 `--restart`가 필요합니다. 경로·포트·복제·보안·로그 키는 바꿀 수 없습니다.
+- MSSQL: `dbactl conf apply db-win-01 --engine mssql --set "cost threshold for parallelism=30" --wait`. `sp_configure` 옵션 중 바로 반영되는 것만 바꿉니다. 재시작이 필요한 옵션과 `xp_cmdshell` 같은 옵션은 거부합니다.
+- 여러 서버에 같은 값: `dbactl rollout apply --program mysql --action config --set long_query_time=2 --env dev,stg,prod --at maintenance --confirm prod`. 롤아웃 규칙(한 대씩, dev → stg → prod, 실패 시 나머지 취소)을 따릅니다.
+- 파일백업 정책이 켜진 서버는 이력에 이 실행이 바꾼 것으로 남습니다. 통째로 되돌릴 때는 파일 복원(6장)을 씁니다.
+
 ## 12. 장애 시 동작
 
 | 상황 | 동작 | 확인 |
@@ -381,6 +470,10 @@ dbactl credential rotate db-prod-01 --engine mysql --confirm db-prod-01 --not-be
 | S3 장애 | DB백업은 실패로 기록되고 Slack 경고. binlog·oplog는 재시도하고 15분 넘게 밀리면 `DBAPITRLagHigh` | `dbactl backup list --status failed` |
 | Slack 장애 | 3회 재시도 후 버림. controller 동작에는 영향 없음 | 얼럿로그 `failed` |
 | master key·CA 분실 | controller가 기동을 거부합니다. 키 백업에서 복원합니다(13장) | `journalctl -u dba-controller` |
+| controller가 봉인 상태로 뜸 | 비밀·웹 로그인·Slack이 503. `dbactl vault unseal`(11.2) | `dbactl vault status` |
+| 서버의 비밀 파일 분실 | agent가 그 엔진을 "관리 안 함"으로 봅니다. `dbactl secret restore`(11.2) | `dbactl job list --host <host>` |
+
+dba-agent 메이저 교체 뒤 새 agent가 뜨지 않으면(서버가 `offline`) 자동으로 되돌리지 못합니다. 서버에서 `journalctl -u dba-agent`로 원인을 보고, 되돌리려면 `/etc/yum.repos.d/dba-agent2.repo`를 지우고 `dba-agent1.repo.major`를 `dba-agent1.repo`로 바꾼 뒤 `dnf downgrade dba-agent`(또는 이전 rpm 설치)를 합니다.
 
 메이저 업그레이드 도중 agent가 재시작되어 실패했다면 자동으로 이어 가지 않습니다. `rpm -q mysql`과 `/etc/yum.repos.d/`의 `.repo.major` 파일로 상태를 보고 손으로 정리한 뒤 `dbactl upgrade check`로 다시 점검합니다.
 

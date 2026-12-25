@@ -3,7 +3,9 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
@@ -43,9 +45,21 @@ func (r Rotator) Current(_ context.Context, acct string) (string, error) {
 	return c.Password, nil
 }
 
+// socket is the server socket: from the agent's file, or from my.cnf when that file is gone
+// (secret_restore writes it back).
 func (r Rotator) socket() (string, error) {
 	c, err := loadClient(r.Paths.Secrets)
-	return c.Socket, err
+	if err == nil && c.Socket != "" {
+		return c.Socket, nil
+	}
+	opts, oerr := r.serverOptions()
+	if oerr != nil {
+		if err != nil {
+			return "", err
+		}
+		return "", oerr
+	}
+	return opts["socket"], nil
 }
 
 func (r Rotator) Check(ctx context.Context, acct, pw string) error {
@@ -94,7 +108,8 @@ func (r Rotator) Store(ctx context.Context, acct, pw string) (func(context.Conte
 		return func(context.Context) error { return nil }, nil
 	}
 	prev, err := os.ReadFile(f)
-	if err != nil {
+	missing := errors.Is(err, fs.ErrNotExist) && acct == userAgent // the agent's own file: made again
+	if err != nil && !missing {
 		return nil, err
 	}
 	sock, err := r.socket()
@@ -108,6 +123,9 @@ func (r Rotator) Store(ctx context.Context, acct, pw string) (func(context.Conte
 		write = func(s string) error { return writeKeepingOwner(f, s) }
 	}
 	undo := func(ctx context.Context) error {
+		if missing {
+			return os.Remove(f)
+		}
 		if err := write(string(prev)); err != nil {
 			return err
 		}

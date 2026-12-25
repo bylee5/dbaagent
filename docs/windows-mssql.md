@@ -1,6 +1,6 @@
 # Windows dba-agent와 MSSQL 설계
 
-- 판: v1.2 (2026-12-25, 이 PC 관리자 시험 결과 15.1장. v1.1: W0~W6 구현, 구현하며 바뀐 것은 15장)
+- 판: v1.3 (2026-12-26, 전체 시험에서 찾아 고친 것 15.2장. v1.2: 이 PC 관리자 시험 결과 15.1장. v1.1: W0~W6 구현, 구현하며 바뀐 것은 15장)
 - 범위: DESIGN 11.2-8(Windows·MSSQL)과 [log-collection.md](log-collection.md) L6(Windows 로컬 로그)
 - 관련: DESIGN D12(MSSQL은 Windows 전용)·D21(MSSQL만 `BACKUP DATABASE`)·3.5(비밀)·6.2(WindowsProvider)·6.6(agent 업데이트)·7.9(MSSQL 메모)·8(백업 배치), [log-collection.md](log-collection.md) 3.3·LA14·LA27·LQ17, [backup-redesign.md](backup-redesign.md), [conf-backup-redesign.md](conf-backup-redesign.md)
 
@@ -294,3 +294,16 @@ WQ6·WQ11·WQ12는 답, 나머지는 추천대로 정했다.
 고친 것: 서비스 등록에 `sc.exe create binPath= "<exe>" -config "<yaml>"`를 쓰면 Windows PowerShell 5.1이 따옴표 든 인자를 잘못 나눠 `sc.exe`가 사용법만 찍고 실패했다. 새로 만들 때는 `New-Service`, 이미 있으면 `Win32_Service.Change`(서비스 API)로 경로·시작 방식·계정을 넣는다. 설명·복구 설정은 따옴표가 없어 그대로 `sc.exe`.
 
 못 한 것: 실제 Windows Server + MSSQL 2019·2022 확인(시험 서버 없음, 운영 배포 때), WindowsProvider의 MSI 실제 설치(이 PC에 exporter를 깔지 않음, 가짜 저장소 시험까지).
+
+### 15.2 전체 시험에서 찾아 고친 것 (2026-12-26, DESIGN v0.5.80)
+
+시험 컨테이너에 앞선 시험의 DB가 쌓여 전체 DB백업이 길어지자 e2e `TestMSSQLBackupPITR`이 실패했고, 원인을 따라가 세 가지를 고쳤다.
+
+| 문제 | 영향 | 고침 |
+| --- | --- | --- |
+| 로그 사슬(`mssqllog.Chain`)이 전체 DB백업이 **끝난** 뒤에 끝난 로그 백업만 셌다 | 전체 DB백업이 도는 동안 받은 로그 백업이 그 백업의 마지막 LSN을 담고 먼저 끝나면 사슬의 첫 고리가 빠져, PITR 범위가 없고 DB복구 사전 확인이 거절했다. 큰 DB(몇 시간짜리 전체 백업)에서는 늘 생긴다 | 전체 DB백업이 **시작한** 뒤에 끝난 로그 백업을 센다(같은 이름으로 다시 만든 DB의 옛 로그는 그 전에 끝나므로 여전히 빠짐). 컨트롤 서버 PITR 범위와 agent DB복구 둘 다. 단위 `TestKeyParseChain`에 경우 추가 |
+| DB복구 postcheck가 서버의 **모든** DB가 ONLINE인지 봤다 | 다른 DB가 RESTORING(로그 전달 대기 서버, 다른 복구)이면 성공한 DB복구가 실패로 남았다 | 이 Job이 복구한 DB만 Run 끝에서 확인 |
+| 가상 파일 `mssql-config.txt`의 기록을 컨트롤 서버가 `unknown engine`으로 거절했다 | MSSQL 설정 이력이 남지 않았고, 사본 키가 `config//`(이름 없음)였다 | `configfile.Name("mssql") = "mssql-config.txt"`. 복원 요청은 "파일이 아님(sp_configure)"으로 거절 |
+
+- e2e 시험도 로그 백업이 목표 시각까지 올라올 때까지(최대 2분) 사전 확인을 기다리게 했다(고정 8초 대기에 기대지 않음).
+

@@ -3,8 +3,10 @@
 <main class="main" data-rollout-review data-request="{{.Request}}">
   <div class="head-row">
     <h1><span class="mono">{{.Name}}</span> {{actionKo .Action}}{{if .Version}} {{ver .Version}}{{end}}</h1>
-    <a href="/packages/{{.Name}}?{{.Query}}" class="small">← 다시 고르기</a>
+    <a href="{{.Back}}" class="small">← 다시 고르기</a>
   </div>
+  {{if .Settings}}<section class="card pad-card"><h2>바꿀 값</h2><ul class="mono" data-settings>{{range .Settings}}<li>{{.}}</li>{{end}}</ul>
+    <p class="small muted">{{if .Restart}}재시작이 필요한 값이면 서버마다 재시작합니다(그동안 접속이 끊깁니다){{else}}재시작이 필요한 값이 있으면 그 서버는 아무것도 바꾸지 않고 실패합니다{{end}}</p></section>{{end}}
   {{range .Blocks}}<p class="err">{{.}}</p>{{end}}
   {{range .When}}
   <div class="table-card scroll" data-for-when="{{.Value}}">
@@ -39,7 +41,7 @@
         <input class="input mono" name="confirm" autocomplete="off" data-confirm="{{.ConfirmWith}}"></label>{{end}}
       <div class="cmd"><span class="muted small">같은 dbactl 명령</span>{{range .When}}<code class="mono" data-cmd-for="{{.Value}}">{{.Command}}{{if $.Data.ConfirmWith}} --confirm {{$.Data.ConfirmWith}}{{end}}</code>{{end}}</div>
       <p class="err" data-apply-err hidden></p>
-      <div class="dialog-actions"><a href="/packages/{{.Name}}?{{.Query}}" class="btn">← 다시 고르기</a><button class="btn primary" data-apply-btn{{if not .CanApply}} disabled{{end}}>적용</button></div>
+      <div class="dialog-actions"><a href="{{.Back}}" class="btn">← 다시 고르기</a><button class="btn primary" data-apply-btn{{if not .CanApply}} disabled{{end}}>적용</button></div>
     </form>
   </section>
 </main>

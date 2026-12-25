@@ -19,12 +19,16 @@ type InstallCommander interface {
 	InstallCommand(ctx context.Context, repo string, pkgs ...pkgmgr.NEVRA) ([]string, error)
 }
 
-// AgentUpdate updates dba-agent from repository dba-agent1 (DESIGN 5.1).
+// AgentUpdate updates dba-agent from the repository of its installed major (dba-agent1 for
+// 1.x; DESIGN 5.1), or moves it to a higher major's repository (params repo, dba-agent2;
+// docs/major-upgrade.md 11).
 //
 // The package's %postun restarts the service while dnf is still running, so dnf runs in a
 // transient systemd unit, not as a child of the agent. The job is checkpointed first; the old
 // agent hands it off when it is stopped, and the new one resumes it, checks that it runs the
-// target version and reports the job.
+// target version and reports the job. A major update switches the repository first
+// (pkgmgr.SwitchRepo); the old repository comes back when dnf fails or installs something
+// else, and is dropped once the new build is installed.
 type AgentUpdate struct {
 	Pkg     pkgmgr.Provider
 	Cmd     InstallCommander
@@ -40,6 +44,9 @@ type AgentUpdate struct {
 type AgentUpdateParams struct {
 	Version        string `json:"version,omitempty"` // 0.2.0, 0.2.0-1.DBA or 2:0.2.0-1.DBA; default latest
 	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
+	// Repo is a higher major's repository (dba-agent2) for a major update; empty: the
+	// installed major's.
+	Repo string `json:"repo,omitempty"`
 }
 
 // AgentUpdateResult is the result of an agent_update job.
@@ -47,6 +54,9 @@ type AgentUpdateResult struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
 	Changed bool   `json:"changed"`
+	// FromRepo and ToRepo are set by a major update.
+	FromRepo string `json:"from_repo,omitempty"`
+	ToRepo   string `json:"to_repo,omitempty"`
 }
 
 type updateState struct {
@@ -55,7 +65,17 @@ type updateState struct {
 	ToVersion string `json:"to_version"`
 	Unit      string `json:"unit"`
 	Restarts  int    `json:"restarts"`
+	FromRepo  string `json:"from_repo,omitempty"` // set while a major update switched repositories
+	ToRepo    string `json:"to_repo,omitempty"`
 }
+
+// agentPlan is what an agent_update does.
+type agentPlan struct {
+	target, installed pkgmgr.NEVRA
+	fromRepo, repo    string // fromRepo != repo: a major update
+}
+
+func (p agentPlan) major() bool { return p.fromRepo != p.repo }
 
 func (h AgentUpdate) poll() time.Duration {
 	if h.Poll > 0 {
@@ -71,84 +91,147 @@ func (h AgentUpdate) restartWait() time.Duration {
 	return 2 * time.Minute
 }
 
-// plan picks the target build and returns it with the installed one.
-func (h AgentUpdate) plan(ctx context.Context, j api.Job) (target, installed pkgmgr.NEVRA, err error) {
+// plan picks the target build and repository and returns them with the installed build.
+func (h AgentUpdate) plan(ctx context.Context, j api.Job) (agentPlan, error) {
+	var pl agentPlan
 	var p AgentUpdateParams
 	if len(j.Params) > 0 {
 		if err := json.Unmarshal(j.Params, &p); err != nil {
-			return target, installed, fmt.Errorf("params: %w", err)
+			return pl, fmt.Errorf("params: %w", err)
 		}
 	}
 	inst, err := h.Pkg.Installed(ctx, catalog.AgentPackage)
 	if err != nil {
-		return target, installed, err
+		return pl, err
 	}
 	if inst == nil {
-		return target, installed, errors.New("dba-agent is not installed from its rpm; update it by hand")
+		return pl, errors.New("dba-agent is not installed from its rpm; update it by hand")
 	}
-	vs, err := h.Pkg.Versions(ctx, catalog.AgentRepo, catalog.AgentPackage)
+	pl.installed = *inst
+	pl.fromRepo = catalog.RepoOfInstalled(catalog.AgentPackage, inst.Version, catalog.AgentRepo)
+	pl.repo = pl.fromRepo
+	if p.Repo != "" && p.Repo != pl.fromRepo {
+		if err := catalog.CheckMajorPath(catalog.AgentPackage, pl.fromRepo, p.Repo); err != nil {
+			return pl, err
+		}
+		if _, ok := h.Pkg.(pkgmgr.RepoSwitcher); !ok {
+			return pl, errors.New("this package manager cannot switch repositories")
+		}
+		if _, ok := h.Pkg.(pkgmgr.RepoSettler); !ok {
+			return pl, errors.New("this package manager cannot switch repositories")
+		}
+		pl.repo = p.Repo
+	}
+	vs, err := h.Pkg.Versions(ctx, pl.repo, catalog.AgentPackage)
 	if err != nil {
-		return target, installed, err
+		return pl, err
 	}
 	if len(vs) == 0 {
-		return target, installed, fmt.Errorf("no %s builds in %s", catalog.AgentPackage, catalog.AgentRepo)
+		return pl, fmt.Errorf("no %s builds in %s", catalog.AgentPackage, pl.repo)
 	}
 	if p.Version == "" {
-		target = vs[len(vs)-1]
+		pl.target = vs[len(vs)-1]
 	} else {
 		found := false
 		for _, v := range vs {
 			if v.MatchVersion(p.Version) {
-				target, found = v, true // the newest match wins (list is oldest first)
+				pl.target, found = v, true // the newest match wins (list is oldest first)
 			}
 		}
 		if !found {
-			return target, installed, fmt.Errorf("%s %s is not in %s", catalog.AgentPackage, p.Version, catalog.AgentRepo)
+			return pl, fmt.Errorf("%s %s is not in %s", catalog.AgentPackage, p.Version, pl.repo)
 		}
 	}
-	if pkgmgr.CompareEVR(target, *inst) < 0 && !p.AllowDowngrade {
-		return target, installed, fmt.Errorf("%s is older than the installed %s; set allow_downgrade", target.EVR(), inst.EVR())
+	if pl.major() {
+		if catalog.RepoForVersion(catalog.AgentPackage, pl.target.Version) != pl.repo {
+			return pl, fmt.Errorf("%s in %s is not a %s build", pl.target.EVR(), pl.repo, pl.repo)
+		}
+		return pl, nil
 	}
-	return target, *inst, nil
+	if pkgmgr.CompareEVR(pl.target, *inst) < 0 && !p.AllowDowngrade {
+		return pl, fmt.Errorf("%s is older than the installed %s; set allow_downgrade", pl.target.EVR(), inst.EVR())
+	}
+	return pl, nil
 }
 
 func (h AgentUpdate) Precheck(ctx context.Context, j api.Job, _ jobrunner.Progress) error {
 	if err := h.Sys.Available(); err != nil {
 		return err
 	}
-	_, _, err := h.plan(ctx, j)
+	_, err := h.plan(ctx, j)
 	return err
 }
 
 func (h AgentUpdate) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (json.RawMessage, error) {
-	target, inst, err := h.plan(ctx, j)
+	pl, err := h.plan(ctx, j)
 	if err != nil {
 		return nil, err
 	}
+	target, inst := pl.target, pl.installed
 	if inst.SameBuild(target) && h.Running == target.Version {
 		return json.Marshal(AgentUpdateResult{From: inst.EVR(), To: target.EVR()})
 	}
-	argv, err := h.Cmd.InstallCommand(ctx, catalog.AgentRepo, target)
-	if err != nil {
+	st := updateState{From: inst.EVR(), To: target.EVR(), ToVersion: target.Version, Unit: unitName(j.ID)}
+	undo := func() error { return nil }
+	if pl.major() {
+		st.FromRepo, st.ToRepo = pl.fromRepo, pl.repo
+		// checkpoint before the files change, so a crash here still puts the old repository back
+		if err := jobrunner.Checkpoint(ctx, st); err != nil {
+			return nil, err
+		}
+		sw, err := h.Pkg.(pkgmgr.RepoSwitcher).SwitchRepo(ctx, pl.fromRepo, pl.repo)
+		if err != nil {
+			return nil, err
+		}
+		undo = sw.Undo
+		prog(fmt.Sprintf("repository %s → %s", pl.fromRepo, pl.repo), -1)
+	}
+	fail := func(err error) (json.RawMessage, error) {
+		if uerr := undo(); uerr != nil {
+			return nil, fmt.Errorf("%w; putting %s back: %v", err, pl.fromRepo, uerr)
+		}
 		return nil, err
 	}
-	st := updateState{From: inst.EVR(), To: target.EVR(), ToVersion: target.Version, Unit: unitName(j.ID)}
+	argv, err := h.Cmd.InstallCommand(ctx, pl.repo, target)
+	if err != nil {
+		return fail(err)
+	}
 	if err := jobrunner.Checkpoint(ctx, st); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	if inst.SameBuild(target) {
 		// installed already (e.g. by hand) but this process is older: only restart
 		return nil, h.restart(ctx, prog, st)
 	}
 	if err := h.Sys.Launch(ctx, st.Unit, "dba-agent update to "+target.EVR()+" (job "+j.ID+")", argv); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	prog(fmt.Sprintf("installing %s in %s; the agent restarts when the package is replaced", target.EVR(), st.Unit), -1)
 	if err := h.waitUnit(ctx, st.Unit, 15*time.Minute); err != nil {
-		return nil, err // ErrHandoff when this process is being stopped
+		if errors.Is(err, jobrunner.ErrHandoff) {
+			return nil, err // the new process settles the repositories
+		}
+		return fail(err)
 	}
 	// dnf finished and this process is still running: the package did not restart the service
+	if err := h.settle(st, true); err != nil {
+		return nil, err
+	}
 	return nil, h.restart(ctx, prog, st)
+}
+
+// settle finishes a major update's repository switch (nothing for an ordinary update).
+func (h AgentUpdate) settle(st updateState, keep bool) error {
+	if st.FromRepo == "" {
+		return nil
+	}
+	if err := h.Pkg.(pkgmgr.RepoSettler).SettleSwitch(st.FromRepo, st.ToRepo, keep); err != nil {
+		if keep {
+			return fmt.Errorf("dropping %s: %w", st.FromRepo, err)
+		}
+		return fmt.Errorf("putting %s back: %w", st.FromRepo, err)
+	}
+	return nil
 }
 
 // Resume runs in the new agent process.
@@ -159,6 +242,11 @@ func (h AgentUpdate) Resume(ctx context.Context, _ api.Job, state json.RawMessag
 	}
 	// the agent may have restarted for another reason while dnf was still running
 	if err := h.waitUnit(ctx, st.Unit, 15*time.Minute); err != nil {
+		if !errors.Is(err, jobrunner.ErrHandoff) {
+			if serr := h.settle(st, false); serr != nil {
+				err = fmt.Errorf("%w; %v", err, serr)
+			}
+		}
 		return nil, err
 	}
 	inst, err := h.Pkg.Installed(ctx, catalog.AgentPackage)
@@ -170,7 +258,17 @@ func (h AgentUpdate) Resume(ctx context.Context, _ api.Job, state json.RawMessag
 		if inst != nil {
 			got = inst.EVR()
 		}
-		return nil, fmt.Errorf("dba-agent %s is installed, wanted %s", got, st.To)
+		err := fmt.Errorf("dba-agent %s is installed, wanted %s", got, st.To)
+		if inst != nil && inst.EVR() == st.From {
+			// dnf changed nothing (a crash before it ran, or it failed): the old repository is right
+			if serr := h.settle(st, false); serr != nil {
+				err = fmt.Errorf("%w; %v", err, serr)
+			}
+		}
+		return nil, err
+	}
+	if err := h.settle(st, true); err != nil {
+		return nil, err
 	}
 	if h.Running != st.ToVersion {
 		if st.Restarts >= 2 {
@@ -179,7 +277,7 @@ func (h AgentUpdate) Resume(ctx context.Context, _ api.Job, state json.RawMessag
 		return nil, h.restart(ctx, prog, st)
 	}
 	prog("running "+h.Running, 1)
-	return json.Marshal(AgentUpdateResult{From: st.From, To: st.To, Changed: st.From != st.To})
+	return json.Marshal(AgentUpdateResult{From: st.From, To: st.To, Changed: st.From != st.To, FromRepo: st.FromRepo, ToRepo: st.ToRepo})
 }
 
 func (AgentUpdate) Postcheck(context.Context, api.Job, jobrunner.Progress) error { return nil }

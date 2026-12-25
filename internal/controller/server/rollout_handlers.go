@@ -35,7 +35,7 @@ func rolloutForbidden(program, action string) string {
 
 func rolloutItem(req api.RolloutRequest) api.ChangeItem {
 	return api.ChangeItem{Program: req.Program, Action: req.Action, Version: req.Version, Repo: req.Repo,
-		AllowDowngrade: req.AllowDowngrade}
+		AllowDowngrade: req.AllowDowngrade, Settings: req.Settings, Restart: req.Restart}
 }
 
 // rolloutCommand is the rollout as a dbactl command.
@@ -50,6 +50,17 @@ func rolloutCommand(req api.RolloutRequest, hosts []string) string {
 	}
 	if req.AllowDowngrade {
 		b.WriteString(" --allow-downgrade")
+	}
+	keys := make([]string, 0, len(req.Settings))
+	for k := range req.Settings {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&b, " --set '%s=%s'", k, req.Settings[k])
+	}
+	if req.Restart {
+		b.WriteString(" --restart")
 	}
 	fmt.Fprintf(&b, " --at %s --hosts %s", req.When, strings.Join(hosts, ","))
 	if req.MaxParallel > 1 {

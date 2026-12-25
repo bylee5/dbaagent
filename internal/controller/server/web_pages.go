@@ -74,6 +74,8 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /jobs", s.handleJobsPage)
 	page("GET /jobs/new", s.handleNewJobRedirect)
 	page("GET /backups/new", s.handleNewBackupPage)
+	page("GET /config/apply", s.handleConfigApplyPage)
+	page("GET /masks", s.handleMasksPage)
 	page("GET /jobs/{id}", s.handleJobPage)
 	page("GET /backups", s.handleBackupsPage)
 	page("GET /restore", s.handleRestorePage)

@@ -44,9 +44,10 @@ func TestMajorUpgrade(t *testing.T) {
 			repos: map[string][]pkgmgr.NEVRA{
 				"mongodb83": {build("mongodb", "8.3.16")}, "mongodb90": {build("mongodb", "9.0.2")},
 				"mongosh2": {build("mongosh", "2.14.3")}, "mongosh3": {build("mongosh", "3.0.1")},
+				"postgresql19": {build("postgresql", "19.0")}, "postgresql20": {build("postgresql", "20.0")},
 			},
 			installed: map[string]pkgmgr.NEVRA{"dba-agent": build("dba-agent", "1.0.1"), "mongodb": build("mongodb", "8.3.16"),
-				"mongosh": build("mongosh", "2.14.3")},
+				"mongosh": build("mongosh", "2.14.3"), "postgresql": build("postgresql", "19.0")},
 		}
 		cfg := e.agentConfig(t, host, env)
 		ctx, cancel := context.WithCancel(e.ctx)
@@ -144,16 +145,67 @@ func TestMajorUpgrade(t *testing.T) {
 		}
 	})
 
-	t.Run("db backup option is refused", func(t *testing.T) {
+	t.Run("db backup before the engine step", func(t *testing.T) {
 		req := api.ChangeRequest{Hostname: "db-maj", When: api.ChangeNow, DBBackup: true,
 			Items: []api.ChangeItem{{Program: "mongodb", Action: api.ActionMajor}}}
 		p, err := e.op.PlanChange(e.ctx, req)
-		if err != nil || len(p.Blocks) != 1 || !strings.Contains(p.Blocks[0], "변경 전 수동 DB백업은 아직 지원하지 않습니다") ||
-			!strings.HasSuffix(p.Command, " --db-backup") {
+		if err != nil || len(p.Blocks) != 0 || len(p.Steps) != 2 || !strings.HasSuffix(p.Command, " --db-backup") {
 			t.Fatalf("plan %+v %v", p, err)
 		}
-		if _, err := e.op.CreateChange(e.ctx, req); !isStatus(err, 400) {
-			t.Fatalf("created: %v", err)
+		var bp api.BackupParams
+		_ = json.Unmarshal(p.Steps[0].Params, &bp)
+		if p.Steps[0].Type != "backup" || p.Steps[0].Action != api.ActionDBBackup || bp.Engine != "mongodb" ||
+			bp.Kind != "manual" || p.Steps[1].Type != "major_upgrade" || p.Steps[1].Step != 2 {
+			t.Fatalf("steps %+v params %+v", p.Steps, bp)
+		}
+		only := api.ChangeRequest{Hostname: "db-maj", When: api.ChangeNow, DBBackup: true,
+			Items: []api.ChangeItem{{Program: "mongosh", Action: api.ActionMajor, Repo: "mongosh3"}}}
+		if p, err := e.op.PlanChange(e.ctx, only); err != nil || !strings.Contains(strings.Join(p.Blocks, ";"), "엔진 업그레이드·메이저") {
+			t.Fatalf("db backup without an engine step: %+v %v", p, err)
+		}
+		req.Confirm = "db-maj"
+		c, err := e.op.CreateChange(e.ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = json.Unmarshal(c.Steps[0].Params, &bp)
+		if bp.Note != c.ID+": 변경 전 DB백업" {
+			t.Fatalf("note %q", bp.Note)
+		}
+		waitChange(t, e, c.ID)
+	})
+
+	t.Run("postgresql major needs the db backup", func(t *testing.T) {
+		req := api.ChangeRequest{Hostname: "db-maj", When: api.ChangeNow,
+			Items: []api.ChangeItem{{Program: "postgresql", Action: api.ActionMajor, Repo: "postgresql20"}}}
+		p, err := e.op.PlanChange(e.ctx, req)
+		if err != nil || !strings.Contains(strings.Join(p.Blocks, ";"), "PostgreSQL 메이저 업그레이드는 변경 전 DB백업이 필요합니다") {
+			t.Fatalf("without db backup: %+v %v", p, err)
+		}
+		req.DBBackup = true
+		p, err = e.op.PlanChange(e.ctx, req)
+		if err != nil || strings.Contains(strings.Join(p.Blocks, ";"), "PostgreSQL 메이저") || len(p.Steps) != 2 ||
+			p.Steps[0].Action != api.ActionDBBackup || p.Steps[1].Type != "major_upgrade" {
+			t.Fatalf("with db backup: %+v %v", p, err)
+		}
+	})
+
+	t.Run("dba-agent major is an agent_update with the new repository", func(t *testing.T) {
+		p, err := e.op.PlanChange(e.ctx, api.ChangeRequest{Hostname: "db-maj", When: api.ChangeNow,
+			Items: []api.ChangeItem{{Program: "dba-agent", Action: api.ActionMajor, Repo: "dba-agent2"}}})
+		if err != nil || len(p.Blocks) != 0 || len(p.Steps) != 1 || p.Steps[0].Type != "agent_update" ||
+			!strings.Contains(string(p.Steps[0].Params), `"repo":"dba-agent2"`) || p.Steps[0].To != "dba-agent2" {
+			t.Fatalf("plan %+v %v", p, err)
+		}
+		p, err = e.op.PlanChange(e.ctx, api.ChangeRequest{Hostname: "db-maj", When: api.ChangeNow,
+			Items: []api.ChangeItem{{Program: "dba-agent", Action: api.ActionMajor, Repo: "mysql97"}}})
+		if err != nil || len(p.Blocks) != 1 || !strings.Contains(p.Blocks[0], "not a repository of dba-agent") {
+			t.Fatalf("wrong repository: %+v %v", p, err)
+		}
+		params, _ := json.Marshal(map[string]string{"repo": "dba-agent2"})
+		_, err = e.op.CreateJob(e.ctx, api.CreateJobRequest{Hostname: "db-maj", Type: "agent_update", Params: params, Confirm: "db-maj"})
+		if !isStatus(err, 400) || !strings.Contains(err.Error(), "change step") {
+			t.Fatalf("direct job: %v", err)
 		}
 	})
 

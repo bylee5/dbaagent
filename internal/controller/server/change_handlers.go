@@ -76,9 +76,21 @@ func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequ
 		p.Steps = steps
 	}
 	p.Blocks = append(p.Blocks, s.datadogBlocks(ctx, req.Items)...)
+	if !req.DBBackup {
+		for _, st := range p.Steps {
+			if st.Type == policy.JobMajorUpgrade && st.Program == api.EnginePostgreSQL {
+				// pg_upgrade --link: once the new server starts only a backup brings the old major back
+				p.Blocks = append(p.Blocks, "PostgreSQL 메이저 업그레이드는 변경 전 DB백업이 필요합니다(--db-backup, 화면의 '변경 전 DB백업'). 새 서버가 뜬 뒤에는 옛 클러스터로 돌아갈 수 없습니다")
+				break
+			}
+		}
+	}
 	if req.DBBackup {
-		// docs/major-upgrade.md 6: the option is there, the backup step comes later
-		p.Blocks = append(p.Blocks, "변경 전 수동 DB백업은 아직 지원하지 않습니다(추후 구현)")
+		steps, block := s.dbBackupSteps(ctx, a, p.Steps)
+		p.Steps = steps
+		if block != "" {
+			p.Blocks = append(p.Blocks, block)
+		}
 	}
 	for _, st := range p.Steps {
 		if !p.NotAfter.Add(-time.Duration(st.MinLeftMinutes) * time.Minute).After(p.NotBefore) {
@@ -152,6 +164,65 @@ func (s *Server) handleCreateChange(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, c)
 }
 
+// dbBackupNote is the note of a change's DB backup; createChange puts the change ID in front.
+const dbBackupNote = "변경 전 DB백업"
+
+// dbBackupSteps puts a manual DB backup in front of each engine update or major upgrade, after
+// the file backup (docs/major-upgrade.md 6.2). The backup uses the engine's backup policy
+// (method, storage); a failed backup cancels the steps after it.
+func (s *Server) dbBackupSteps(ctx context.Context, a api.Agent, steps []api.PlanStep) ([]api.PlanStep, string) {
+	var out []api.PlanStep
+	seen := map[string]bool{}
+	for _, st := range steps {
+		eng := st.Program
+		if (st.Type == policy.JobUpdate || st.Type == policy.JobMajorUpgrade) && api.BackupEngine(eng) && !seen[eng] {
+			seen[eng] = true
+			raw, _ := json.Marshal(api.BackupParams{Engine: eng, Kind: "manual", Note: dbBackupNote})
+			params, err := s.prepareParams(ctx, policy.JobBackup, a.Env, s.withBackupPolicy(ctx, a, eng, raw))
+			if err == nil {
+				params, err = s.prepareStorageParams(ctx, policy.JobBackup, a, params)
+			}
+			if err != nil {
+				return steps, "변경 전 DB백업(" + eng + "): " + err.Error()
+			}
+			out = append(out, api.PlanStep{Program: "DB백업", Action: api.ActionDBBackup, Type: policy.JobBackup,
+				Params: params, Impact: eng + " 수동 DB백업(지울 때까지 보관). 실패하면 뒤 단계는 취소"})
+		}
+		out = append(out, st)
+	}
+	if len(seen) == 0 {
+		return steps, "변경 전 DB백업은 엔진 업그레이드·메이저 업그레이드가 있는 변경에만 씁니다"
+	}
+	for i := range out {
+		out[i].Step = i + 1
+	}
+	return out, ""
+}
+
+// withBackupPolicy takes the method and storage of the engine's backup policy, so the backup
+// before a change is like the automatic ones.
+func (s *Server) withBackupPolicy(ctx context.Context, a api.Agent, engine string, params json.RawMessage) json.RawMessage {
+	pol, err := s.store.GetBackupPolicy(ctx, a.Env, a.Hostname, engine)
+	if err != nil {
+		return params
+	}
+	var p api.BackupParams
+	if json.Unmarshal(params, &p) != nil {
+		return params
+	}
+	if pol.Method != "" && p.Method == "" {
+		p.Method = pol.Method
+	}
+	if p.Location == "" {
+		p.Location, p.Storage, p.LocalPath = pol.Location, pol.Storage, pol.LocalPath
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return params
+	}
+	return b
+}
+
 // createChange stores the planned change p of a with one job per step, for user.
 func (s *Server) createChange(ctx context.Context, a api.Agent, req api.ChangeRequest, p api.ChangePlan, user string, now time.Time) (api.Change, error) {
 	c := api.Change{ID: newID("c-", now), AgentID: a.ID, Hostname: a.Hostname, Env: a.Env, CreatedBy: user,
@@ -165,6 +236,14 @@ func (s *Server) createChange(ctx context.Context, a api.Agent, req api.ChangeRe
 		j := api.Job{ID: newID("j-", now), Type: st.Type, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
 			Params: st.Params, State: api.JobPending, CreatedBy: user, CreatedAt: now, NotBefore: &nb, NotAfter: &na,
 			ChangeID: c.ID, Step: st.Step}
+		if st.Type == policy.JobBackup {
+			var bp api.BackupParams
+			if json.Unmarshal(st.Params, &bp) == nil && bp.Note == dbBackupNote {
+				bp.Note = c.ID + ": " + dbBackupNote
+				j.Params, _ = json.Marshal(bp)
+				c.Steps[i].Params = j.Params
+			}
+		}
 		if st.Type == policy.JobConfBackup && set == nil {
 			// the step's manual file backup: "<change id>: what the change does"
 			set = &api.ConfSet{ID: newID("cb-", now), Env: a.Env, Hostname: a.Hostname, Note: c.ID + ": " + confNoteOf(p.Steps),

@@ -34,7 +34,7 @@
         <tr data-trigger>
           <td><input class="input sm-input mono" name="t_name" value="{{.Name}}" pattern="[a-z][a-z0-9_]{0,31}" aria-label="트리거 이름" autocomplete="off" list="diag-presets" placeholder="목록에서 고르기"></td>
           <td><select class="input sm-input" name="t_source" aria-label="값을 읽는 곳">{{$src := .Source}}{{range $.Data.Sources}}<option value="{{.}}"{{if eq . $src}} selected{{end}}>{{.}}</option>{{end}}</select></td>
-          <td><input class="input sm-input mono" name="t_var" value="{{.Var}}" aria-label="변수" list="diag-vars" placeholder="{{if eq $.Data.P.Engine "mongodb"}}server_status 경로{{else}}status 변수{{end}}" autocomplete="off"></td>
+          <td><input class="input sm-input mono" name="t_var" value="{{.Var}}" aria-label="변수" list="diag-vars" placeholder="{{if eq $.Data.P.Engine "mongodb"}}server_status 경로{{else if eq $.Data.P.Engine "postgresql"}}pg_stat 값{{else}}status 변수{{end}}" autocomplete="off"></td>
           <td><input type="checkbox" name="t_delta"{{if .Delta}} checked{{end}} aria-label="초당 변화로 비교"></td>
           <td><select class="input sm-input" name="t_op" aria-label="조건"><option{{if ne .Op "<"}} selected{{end}}>&gt;</option><option{{if eq .Op "<"}} selected{{end}}>&lt;</option></select></td>
           <td><input class="input sm-input" type="number" step="any" name="t_value" value="{{.Value}}" aria-label="기준 값"></td>

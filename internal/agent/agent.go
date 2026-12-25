@@ -32,6 +32,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/jobrunner"
 	"github.com/bylee5/dbaagent/internal/agent/logship"
 	"github.com/bylee5/dbaagent/internal/agent/major"
+	"github.com/bylee5/dbaagent/internal/agent/masking"
 	"github.com/bylee5/dbaagent/internal/agent/metrics"
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
@@ -243,6 +244,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
 	// the jobs that hold an instance, by engine: Linux engines and SQL Server fill them
 	backup, restore := engine.ByEngine{}, engine.ByEngine{}
+	maskers := map[string]masking.Masker{} // docs/masking.md 4
 	newScheduler := func(eng string, managed func() bool, do func(context.Context, api.BackupParams, string, jobrunner.Progress) (api.Manifest, error)) *backupScheduler {
 		// a server stopped on purpose has no backups until it is started again
 		running := func() bool { return managed() && !stopped.Has(eng) }
@@ -258,6 +260,13 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			}}
 		scheds = append(scheds, sc)
 		return sc
+	}
+	configApply := configByEngine{} // docs/config-apply.md: one handler per engine
+	runner.Register("config_apply", configApply)
+	// the job key opens what the controller seals for this agent (secrets in job params)
+	key, err := jobkey.Load(cfg.StateDir)
+	if err != nil {
+		return err
 	}
 	if pkg != nil && sys != nil {
 		paths := mysqleng.DefaultPaths
@@ -280,6 +289,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			Env: cfg.Env, Host: cfg.Hostname, Record: record, Config: configRef(watch, api.EngineMySQL), ConfSet: confSetRef(watch, api.EngineMySQL), ShellHome: filepath.Join(cfg.StateDir, "mysqlsh")}
 		backup[api.EngineMySQL] = myBackup
 		ship.Enabled = schedule(api.EngineMySQL, my.Managed, myBackup.Do).pitr
+		maskers[api.EngineMySQL] = my
 		restore[api.EngineMySQL] = mysqleng.Restore{Engine: my, Bucket: bucket.open, Stores: stores, Source: source.open,
 			Env: cfg.Env, Host: cfg.Hostname, ShellHome: filepath.Join(cfg.StateDir, "mysqlsh"), Ship: ship}
 		engines = append(engines, my.Detect)
@@ -298,10 +308,23 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			Config: configRef(watch, api.EngineMongoDB), ConfSet: confSetRef(watch, api.EngineMongoDB)}
 		backup[api.EngineMongoDB] = mgBackup
 		oplogShip.Enabled = schedule(api.EngineMongoDB, mg.Managed, mgBackup.Do).pitr
+		maskers[api.EngineMongoDB] = mg
 		restore[api.EngineMongoDB] = mongoeng.Restore{Engine: mg, Bucket: bucket.open, Stores: stores, Source: source.open, Env: cfg.Env, Host: cfg.Hostname, Ship: oplogShip}
 		engines = append(engines, mg.Detect)
 		rotators[api.EngineMySQL], rotLocks[api.EngineMySQL] = mysqleng.Rotator{Engine: my}, my.Lock
+		configApply[api.EngineMySQL], configApply[api.EngineMongoDB] = mysqleng.ConfigApply{Engine: my}, mongoeng.ConfigApply{Engine: mg}
 		rotators[api.EngineMongoDB], rotLocks[api.EngineMongoDB] = mongoeng.Rotator{Engine: mg}, mg.Lock
+		// MySQL replica setup (docs/ha.md 6)
+		runner.Register("repl_account", mysqleng.ReplAccount{Engine: my, Key: key})
+		runner.Register("replica_start", mysqleng.ReplicaStart{Engine: my, Key: key})
+		runner.Register("switchover_demote", mysqleng.SwitchoverDemote{Engine: my, Key: key})
+		runner.Register("switchover_promote", mysqleng.SwitchoverPromote{Engine: my, Key: key})
+		runner.Register("switchover_revert", mysqleng.SwitchoverRevert{Engine: my, Key: key})
+		// MongoDB member add (docs/ha.md 6.2)
+		runner.Register("rs_join", mongoeng.RSJoin{Engine: mg, Key: key})
+		runner.Register("rs_member_add", mongoeng.RSMemberAdd{Engine: mg})
+		runner.Register("rs_stepdown", mongoeng.RSStepDown{Engine: mg})
+		runner.Register("rs_member_remove", mongoeng.RSMemberRemove{Engine: mg})
 
 		// PostgreSQL (docs/postgresql.md): its conf files are backed up from the catalog list
 		ppaths := pgeng.DefaultPaths
@@ -316,10 +339,12 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			Env: cfg.Env, Host: cfg.Hostname, Record: record, ConfSet: confSetRef(watch, api.EnginePostgreSQL)}
 		backup[api.EnginePostgreSQL] = pgBackup
 		walShip.Enabled = schedule(api.EnginePostgreSQL, pg.Managed, pgBackup.Do).pitr
+		maskers[api.EnginePostgreSQL] = pg
 		restore[api.EnginePostgreSQL] = pgeng.Restore{Engine: pg, Bucket: bucket.open, Stores: stores, Source: source.open,
 			Env: cfg.Env, Host: cfg.Hostname, Ship: walShip}
 		engines = append(engines, pg.Detect)
 		rotators[api.EnginePostgreSQL], rotLocks[api.EnginePostgreSQL] = pgeng.Rotator{Engine: pg}, pg.Lock
+		configApply[api.EnginePostgreSQL] = pgeng.ConfigApply{Engine: pg}
 
 		if watch != nil {
 			watch.Files = []configwatch.File{{Engine: api.EngineMySQL, Path: paths.MyCnf, Managed: my.Managed},
@@ -347,7 +372,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe,
 			DB: map[string]pkgjobs.DBExporter{api.EngineMySQL: my, api.EngineMongoDB: mg, api.EnginePostgreSQL: pg}, Monitors: monitors})
 		runner.Register("service", pkgjobs.Service{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks, Probe: opt.Probe,
-			Monitors: monitors})
+			Monitors: monitors, Alive: map[string]func(context.Context) error{api.EngineMySQL: my.Ping, api.EngineMongoDB: mg.Ping}})
 		runner.Register("tool_remove", pkgjobs.Remove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
 		runner.Register("exporter_remove", pkgjobs.Remove{Exporter: true, Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
 		runner.Register("engine_remove", pkgjobs.EngineRemove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks,
@@ -359,8 +384,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		// major upgrades (docs/major-upgrade.md): upgrade_check only reads
 		mj := major.Handler{Pkg: pkg, Sys: sys, Compat: c, Locks: locks, Probe: opt.Probe, TmpDir: tmp,
 			FreeBytes: major.FreeBytes, Engines: map[string]major.Engine{
-				api.EngineMySQL:   mysqleng.Major{Engine: my, Pause: ship.Pause},
-				api.EngineMongoDB: mongoeng.Major{Engine: mg, Pause: oplogShip.Pause}}}
+				api.EngineMySQL:      mysqleng.Major{Engine: my, Pause: ship.Pause},
+				api.EngineMongoDB:    mongoeng.Major{Engine: mg, Pause: oplogShip.Pause},
+				api.EnginePostgreSQL: pgeng.MajorUp{Engine: pg, Pause: walShip.Pause, Forget: walShip.ForgetSystemID}}}
 		runner.Register("major_upgrade", mj)
 		mj.Check = true
 		runner.Register("upgrade_check", mj)
@@ -423,9 +449,11 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				Connect: diag.MySQL{Open: my.OpenDB}.Connect},
 			api.EngineMongoDB: {Name: api.EngineMongoDB, Process: "mongod", Ready: ready(api.EngineMongoDB, mg.Managed),
 				Connect: diag.Mongo{Open: mg.AdminClient}.Connect},
+			api.EnginePostgreSQL: {Name: api.EnginePostgreSQL, Process: "postgres", Ready: ready(api.EnginePostgreSQL, pg.Managed),
+				Connect: diag.Postgres{Rows: pg.DiagRows}.Connect},
 		}
 		diagPolicies := map[string]*diag.Policy{}
-		for _, eng := range []string{api.EngineMySQL, api.EngineMongoDB} {
+		for _, eng := range []string{api.EngineMySQL, api.EngineMongoDB, api.EnginePostgreSQL} {
 			pol := &diag.Policy{Default: api.DefaultDiagPolicy(cfg.Env, cfg.Hostname, eng), File: diag.PolicyFile(cfg.StateDir, eng),
 				Fetch: func(ctx context.Context) (api.DiagPolicy, error) { return c.DiagPolicy(ctx, eng) }, Log: log}
 			diagPolicies[eng] = pol
@@ -441,10 +469,6 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 
 	// SQL Server (docs/windows-mssql.md 5): Windows hosts, or a test server set in agent.yaml
-	key, err := jobkey.Load(cfg.StateDir)
-	if err != nil {
-		return err
-	}
 	if goos == "windows" || cfg.MSSQL.Server != "" {
 		secrets := config.SecretsDir
 		if opt.SecretsDir != "" {
@@ -473,6 +497,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			runner.Register("tool_install", tools)
 		}
 		engines = append(engines, ms.Detect)
+		configApply[api.EngineMSSQL] = mssqleng.ConfigApply{Engine: ms, Services: msServices(sys)}
+		maskers[api.EngineMSSQL] = ms
 		rotators[api.EngineMSSQL], rotLocks[api.EngineMSSQL] = mssqleng.Rotator{X: mssqleng.Exporter{Engine: ms, Sys: sys}}, ms.Lock
 		msShip = &mssqleng.LogShipper{Engine: ms, Bucket: bucket.open, Env: cfg.Env, Host: cfg.Hostname,
 			StateFile: filepath.Join(cfg.StateDir, "mssql-log-shipped.json"), Log: log}
@@ -527,13 +553,15 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	if len(backup) > 0 {
 		runner.Register("backup", backup)
-		runner.Register("restore", restore)
+		runner.Register("restore", masking.Handler{Restore: restore, Maskers: maskers})
 		runner.Register("restore_test", restoreTest{restore: restore, host: cfg.Hostname, stateDir: cfg.StateDir,
 			done: m.RestoreTested, log: log, now: time.Now})
 	}
 
 	if len(rotators) > 0 {
 		runner.Register("credential_rotate", credrotate.Handler{Engines: rotators, Escrow: c, Locks: rotLocks})
+		runner.Register("secret_restore", credrotate.Restore{Engines: rotators, Escrow: c, Locks: rotLocks})
+		runner.Register("credential_reset", credrotate.Reset{Engines: rotators, Escrow: c, Locks: rotLocks})
 	}
 
 	out.onState = m.Contact
@@ -986,10 +1014,21 @@ func heldPackages(j api.Job) []string {
 		add(p.Program)
 	case "agent_update":
 		add(catalog.AgentPackage)
+	case "config_apply", "replica_start", "rs_join", "switchover_demote", "switchover_promote", "switchover_revert": // docs/config-apply.md: the file it changes is the job's
+		add(p.Engine)
 	case "conf_restore": // the copy it writes is the job's (docs/conf-backup-redesign.md 13)
 		if p.Package != "" {
 			out = append(out, p.Package)
 		}
 	}
 	return out
+}
+
+// msServices is the service control config_apply restarts SQL Server with: only the Windows
+// service manager (a test server set in agent.yaml has none).
+func msServices(sys pkgjobs.System) mssqleng.ServiceControl {
+	if s, ok := sys.(winpkg.Services); ok {
+		return s
+	}
+	return nil
 }

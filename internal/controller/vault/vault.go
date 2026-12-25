@@ -23,12 +23,22 @@ const keyLen = 32
 // ErrWrongKey means the data was not encrypted with this master key, or was altered.
 var ErrWrongKey = errors.New("vault: decryption failed (wrong master key or tampered data)")
 
-// Vault holds the master key.
+// ErrSealed means the controller started in sealed mode and nobody has unsealed it yet
+// (docs/credential-reset.md 4).
+var ErrSealed = errors.New("vault sealed: run dbactl vault unseal")
+
+// SealedSuffix is appended to the master key path for the passphrase-encrypted key.
+const SealedSuffix = ".sealed"
+
+// Vault holds the master key. In sealed mode the key lives only in path.sealed, encrypted
+// with an operator passphrase, and key is nil until Unseal.
 type Vault struct {
-	path string
-	mu   sync.RWMutex
-	key  []byte
-	id   string
+	path   string
+	mu     sync.RWMutex
+	key    []byte
+	id     string
+	sealed bool     // the key file on disk is path.sealed (mode), not whether key is loaded
+	inUse  []string // key IDs of stored secrets when opened, checked by Unseal
 }
 
 // KeyID identifies a master key without revealing it; it is stored with every secret.
@@ -43,11 +53,19 @@ func KeyID(key []byte) string {
 //
 // A missing key file is created only when no secret exists yet: once secrets exist, a new
 // key would silently make them unreadable.
+//
+// With only path.sealed on disk the vault opens sealed: Seal and Open fail with ErrSealed
+// until Unseal.
 func Open(path string, inUse []string) (*Vault, error) {
 	if err := finishRekey(path, inUse); err != nil {
 		return nil, err
 	}
 	key, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, serr := os.Stat(path + SealedSuffix); serr == nil {
+			return &Vault{path: path, sealed: true, inUse: inUse}, nil
+		}
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist) && len(inUse) == 0:
 		if key, err = newKeyFile(path); err != nil {
@@ -67,7 +85,125 @@ func Open(path string, inUse []string) (*Vault, error) {
 			return nil, fmt.Errorf("vault: secrets sealed with key %s cannot be opened with %s (key %s)", u, path, id)
 		}
 	}
-	return &Vault{path: path, key: key, id: id}, nil
+	return &Vault{path: path, key: key, id: id, inUse: inUse}, nil
+}
+
+// Sealed reports whether the key is not loaded (sealed mode, before Unseal).
+func (v *Vault) Sealed() bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.key == nil
+}
+
+// SealedMode reports whether the key is kept only passphrase-encrypted on disk.
+func (v *Vault) SealedMode() bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.sealed
+}
+
+// Unseal loads the key from path.sealed with the passphrase. The key must open the secrets
+// stored when the vault was opened.
+func (v *Vault) Unseal(passphrase string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.key != nil {
+		return nil
+	}
+	b, err := os.ReadFile(v.path + SealedSuffix)
+	if err != nil {
+		return err
+	}
+	key, err := decryptKey(b, passphrase)
+	if err != nil {
+		return err
+	}
+	id := KeyID(key)
+	for _, u := range v.inUse {
+		if u != id {
+			return fmt.Errorf("vault: the sealed key (%s) cannot open secrets sealed with key %s", id, u)
+		}
+	}
+	v.key, v.id = key, id
+	return nil
+}
+
+// SealWith turns sealed mode on: the key is written to path.sealed encrypted with the
+// passphrase and path is removed. The running vault stays unsealed.
+func (v *Vault) SealWith(passphrase string, workFactor int) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.key == nil {
+		return ErrSealed
+	}
+	b, err := encryptKey(v.key, passphrase, workFactor)
+	if err != nil {
+		return err
+	}
+	if err := writeKey(v.path+SealedSuffix, b); err != nil {
+		return err
+	}
+	if err := os.Remove(v.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	v.sealed = true
+	return nil
+}
+
+// DisableSeal turns sealed mode off: the key is written to path again (the controller opens
+// it by itself on the next start) and path.sealed is removed.
+func (v *Vault) DisableSeal() error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.key == nil {
+		return ErrSealed
+	}
+	_ = os.Remove(v.path + ".tmp")
+	if err := writeKey(v.path+".tmp", v.key); err != nil {
+		return err
+	}
+	if err := replaceFile(v.path+".tmp", v.path); err != nil {
+		return err
+	}
+	if err := os.Remove(v.path + SealedSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	v.sealed = false
+	return nil
+}
+
+// Key returns a copy of the master key for a key backup.
+func (v *Vault) Key() ([]byte, error) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	if v.key == nil {
+		return nil, ErrSealed
+	}
+	return slices.Clone(v.key), nil
+}
+
+// writeKey writes a new 0400 file (its directory 0700) and syncs it.
+func writeKey(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(path, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o400)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o400)
 }
 
 // finishRekey resolves an interrupted rekey: path.new is the new key, written before the
@@ -132,6 +268,9 @@ func (v *Vault) Seal(aad, plaintext []byte) (keyID string, wrapped, ciphertext [
 	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
+	if v.key == nil {
+		return "", nil, nil, ErrSealed
+	}
 	if wrapped, err = gcmSeal(v.key, dek, aad); err != nil {
 		return "", nil, nil, err
 	}
@@ -143,6 +282,9 @@ func (v *Vault) Open(keyID string, aad, wrapped, ciphertext []byte) ([]byte, err
 	v.mu.RLock()
 	key, id := v.key, v.id
 	v.mu.RUnlock()
+	if key == nil {
+		return nil, ErrSealed
+	}
 	if keyID != id {
 		return nil, fmt.Errorf("%w: sealed with key %s, current key is %s", ErrWrongKey, keyID, id)
 	}
@@ -163,7 +305,18 @@ type Rekey struct {
 // BeginRekey writes a new master key to path.new. Rewrap every secret with Rewrap in one
 // transaction, then call Commit. If the process dies before Commit, Open decides from the
 // stored key IDs whether the new key was adopted.
+//
+// Sealed mode refuses it: the new key would be written to disk without the passphrase.
 func (v *Vault) BeginRekey() (*Rekey, error) {
+	v.mu.RLock()
+	sealed, loaded := v.sealed, v.key != nil
+	v.mu.RUnlock()
+	if !loaded {
+		return nil, ErrSealed
+	}
+	if sealed {
+		return nil, errors.New("vault: rekey is refused in sealed mode: run dbactl vault seal --disable, rekey, then seal again")
+	}
 	_ = os.Remove(v.path + ".new")
 	key, err := newKeyFile(v.path + ".new")
 	if err != nil {

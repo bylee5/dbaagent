@@ -56,3 +56,43 @@ func TestSwitchRepo(t *testing.T) {
 		t.Fatalf("no old file: %v", err)
 	}
 }
+
+func TestSettleSwitch(t *testing.T) {
+	dir := t.TempDir()
+	d := &Dnf{ReposDir: dir}
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("["+name+"]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	// put back: the new file goes, the old one comes back
+	write("dba-agent1.repo.major")
+	write("dba-agent2.repo")
+	if err := d.SettleSwitch("dba-agent1", "dba-agent2", false); err != nil {
+		t.Fatal(err)
+	}
+	if !exists("dba-agent1.repo") || exists("dba-agent2.repo") || exists("dba-agent1.repo.major") {
+		t.Fatal("put back left the wrong files")
+	}
+	if err := d.SettleSwitch("dba-agent1", "dba-agent2", false); err == nil {
+		t.Fatal("put back twice with no old file: no error")
+	}
+	// keep: the old file goes, twice is harmless
+	_ = os.Rename(filepath.Join(dir, "dba-agent1.repo"), filepath.Join(dir, "dba-agent1.repo.major"))
+	write("dba-agent2.repo")
+	for i := 0; i < 2; i++ {
+		if err := d.SettleSwitch("dba-agent1", "dba-agent2", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !exists("dba-agent2.repo") || exists("dba-agent1.repo.major") {
+		t.Fatal("keep left the wrong files")
+	}
+	if err := d.SettleSwitch("../x", "dba-agent2", true); err == nil {
+		t.Fatal("bad repository id accepted")
+	}
+}

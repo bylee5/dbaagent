@@ -28,7 +28,7 @@
 |---|---|---|
 | ① 서버 상세 | `/servers/{host}` | 서버 정보, 유지관리 카드와 보류 중인 유지관리 표([server-maintenance.md](server-maintenance.md) 3·4), **프로그램 표**(설치 버전, 저장소 최신, 실행 상태), 최근 변경 10개, DB백업·파일백업·진단 카드. operator 이상이면 `수정` 버튼, 끝나지 않은 변경이 있으면 그 변경으로 가는 버튼 |
 | ② 수정 | `/servers/{host}/edit` | 같은 프로그램 표에 행마다 **작업**과 **버전**을 고르는 칸. 바꾼 행은 강조. 아래에 `취소`·`완료 →` |
-| ③ 요약 | `/servers/{host}/review` | 실행 순서대로 정리한 단계, 단계마다 영향(재시작, 수집 일시 중지 등)과 필요한 남은 시간, **시작 시점 선택**(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, prod면 서버 이름 입력, `변경 전 파일백업`(기본 켬)·`변경 전 수동 DB백업`(기본 끔, 아직 지원하지 않아 켜면 적용 불가), 같은 동작의 dbactl 명령. `← 고치기`·`적용` |
+| ③ 요약 | `/servers/{host}/review` | 실행 순서대로 정리한 단계, 단계마다 영향(재시작, 수집 일시 중지 등)과 필요한 남은 시간, **시작 시점 선택**(즉시 / 다음 유지관리 시간), 막는 이유, 필요한 권한, prod면 서버 이름 입력, `변경 전 파일백업`(기본 켬)·`변경 전 수동 DB백업`(기본 끔, 켜면 엔진 단계 앞에 그 엔진의 수동 DB백업, [major-upgrade.md](major-upgrade.md) 11.1), 같은 동작의 dbactl 명령. `← 고치기`·`적용` |
 | ④ 진행 | `/changes/{id}` | 단계별 상태와 진행률(단계마다 실행 상세로 가는 링크). 시작 전이면 "12월 11일 03:00 시작(13시간 뒤)". 끝날 때까지 3초마다 갱신. 시작 전 단계는 `남은 단계 취소` |
 
 - 서버 목록의 서버 이름은 ①로 간다. ①에 `이 서버의 실행이력`(`/jobs?host=`) 버튼이 있다.
@@ -243,7 +243,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 | `tool_remove` | `{"program"}` | `dnf remove`. DB백업 도구는 엔진이 있으면 거부 |
 | `exporter_install` | `{"exporter","version","repo"}` | mysqld_exporter·mongodb_exporter는 exporter 계정 생성 또는 비밀번호 맞춤, 설정 파일 작성, 기동 |
 | `exporter_remove` | `{"program"}` | `disable --now` 후 `dnf remove` |
-| `service` | `{"program","action":"stop"\|"start"}` | 4.4 기록, 엔진 중지 때는 수집·백업정책을 멈추고 인스턴스 잠금을 잡는다 |
+| `service` | `{"program","action":"stop"\|"start"}` | 4.4 기록, 엔진 중지 때는 수집·백업정책을 멈추고 인스턴스 잠금을 잡는다. 엔진 시작은 unit이 active인 것에 더해 agent 계정으로 접속될 때까지 기다린다(MySQL·MongoDB, v0.5.81: mysqld는 복구 중에도 active) |
 | `engine_remove` | `{"program"}` | `service stop` 기록과 unit 멈춤 확인(인스턴스 잠금 안에서 다시) → 설정 파일을 `<파일>.removed`로 복사 → 서버 패키지와 **DB백업 도구를 한 번에** `dnf remove` → 결과에 지운 패키지와 남긴 경로(`/data/<엔진>`, keyfile, 비밀 파일, `.removed`) |
 | `pkg_versions` | `{"repo"}` 또는 `{"repos":[...]}` | 저장소 하나 또는 여러 개를 한 번에 조회(②의 버전 목록) |
 

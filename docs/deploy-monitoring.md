@@ -27,6 +27,8 @@ deploy/monitoring/
     └── dashboards/dba-fleet.json          → /etc/grafana/dashboards/dba/dba-fleet.json
 ```
 
+지표 장기 보관(Thanos, 선택)은 `deploy/monitoring/thanos/`와 12장, 설계는 [metrics-longterm.md](metrics-longterm.md).
+
 ## 1. EC2
 
 - AL2023 x86_64. 100대 기준 권장 사양은 m7i.large(메모리 8GiB), 루트 30GiB, 데이터용 EBS gp3 100GiB(`/data`).
@@ -234,7 +236,7 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 
 ## 10. 다시 만들 때
 
-- 지표는 30일 보존용이고 DB백업하지 않는다. 새 서버는 빈 상태에서 다시 수집한다.
+- 지표는 30일 보존용이고 DB백업하지 않는다. 새 서버는 빈 상태에서 다시 수집한다. Thanos를 쓰면 그 앞의 지표는 버킷에 남아 있다. 옛 서버의 `thanos@compact`를 먼저 멈춘 뒤 새 서버에서 12장을 다시 한다(compactor는 버킷에 하나만).
 - 보존할 것은 설정뿐이고 모두 이 저장소와 controller에 있다: `deploy/monitoring/`, controller의 `ca.crt`와 `prometheus.token`, Slack webhook URL.
 - Alertmanager의 silence 기록(`/data/alertmanager`)은 사라진다. 진행 중인 silence가 있으면 다시 만든다.
 - 이 서버의 dba-agent는 새로 등록한다. 옛 agent는 `dbactl agent list`에서 OFFLINE으로 남는다.
@@ -249,4 +251,44 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 | 주소가 엉뚱한 IP | `dbactl agent get <host>`의 `address`. NAT·프록시를 거쳐 controller에 접속하고 있으면 그 IP가 보인다. 같은 VPC에서 직접 연결하도록 한다 |
 | exporter가 목록에 없음 | 인벤토리 갱신 전이다(기본 5분, Job 직후에는 바로). `dbactl agent get <host>`에 보이는지 확인 |
 | Slack이 오지 않음 | `journalctl -u alertmanager | grep -i slack`. 모니터링 EC2의 아웃바운드 443, URL 파일 권한(0640 root:alertmanager) |
-| Grafana 패널이 비어 있음 | 데이터 소스 `Prometheus`(uid `dba-prometheus`)가 `http://127.0.0.1:9090`인지. CPU 패널은 수집 5분 뒤부터 보인다 |
+| Grafana 패널이 비어 있음 | 데이터 소스 `Prometheus`(uid `dba-prometheus`)가 `http://127.0.0.1:9090`인지(Thanos를 쓰면 `10904`). CPU 패널은 수집 몇 분 뒤부터 보인다 |
+
+## 12. 지표 장기 보관 (Thanos, 선택)
+
+설계와 결정은 [metrics-longterm.md](metrics-longterm.md). rpmbuilder 저장소 `thanos0`이 있어야 한다(아직 없음).
+
+```bash
+# 1) 패키지 (thanos 바이너리와 thanos@.service)
+curl -sfo /etc/yum.repos.d/thanos0.repo $BASE/repos/thanos0.repo
+dnf -y install thanos
+
+# 2) Prometheus: external_labels, 로컬 압축 끄기, 보존 15일
+sed -i 's/^  evaluation_interval: 30s$/  evaluation_interval: 30s\n  external_labels:\n    monitor: dba-aws/' /etc/prometheus/prometheus.yml   # 알리바바는 dba-alibaba
+sed -i 's/--storage.tsdb.retention.time=30d/--storage.tsdb.retention.time=15d --storage.tsdb.min-block-duration=2h --storage.tsdb.max-block-duration=2h/' /etc/prometheus/prometheus.env
+promtool check config /etc/prometheus/prometheus.yml && systemctl restart prometheus
+
+# 3) 저장소 설정과 서비스 (AWS는 objstore-s3.yml, 알리바바는 objstore-oss.yml에 키를 넣어서)
+install -d -o root -g prometheus -m 0750 /etc/thanos
+install -o root -g prometheus -m 0640 deploy/monitoring/thanos/objstore-s3.yml /etc/thanos/objstore.yml
+vi /etc/thanos/objstore.yml                       # bucket 이름
+install -m 0644 deploy/monitoring/thanos/thanos.env /etc/thanos/thanos.env
+install -d -o prometheus -g prometheus -m 0750 /data/thanos
+for c in sidecar store query compact; do systemctl enable --now thanos@$c; done
+
+# 4) 수집과 알림
+install -d -m 0755 /etc/prometheus/scrape.d
+install -m 0644 deploy/monitoring/thanos/scrape-thanos.yml /etc/prometheus/scrape.d/thanos.yml
+install -m 0644 deploy/monitoring/thanos/rules-thanos.yml /etc/prometheus/rules/thanos.yml
+systemctl reload prometheus
+
+# 5) Grafana가 Thanos Query를 보게 (대시보드는 그대로)
+install -m 0644 deploy/monitoring/grafana/provisioning/datasources/dba-thanos.yml /etc/grafana/provisioning/datasources/dba.yml
+systemctl restart grafana-server
+
+# 6) 확인 (첫 블록은 2시간 뒤)
+curl -s 127.0.0.1:10904/api/v1/stores | head        # sidecar와 store가 보임
+thanos tools bucket ls --objstore.config-file=/etc/thanos/objstore.yml
+```
+
+- 끄기: Grafana 데이터소스를 원래 `dba.yml`로 되돌리고, `scrape.d/thanos.yml`·`rules/thanos.yml`을 치운 뒤 `thanos@*`을 멈춘다. Prometheus 플래그는 그대로 둬도 된다(로컬 압축만 꺼진 상태).
+- 알림 네 개(`DBAThanos*`)는 [metrics-longterm.md](metrics-longterm.md) 7장.

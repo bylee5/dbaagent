@@ -312,6 +312,8 @@ func (s *Server) storeErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrTokenInval):
 		writeErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, vault.ErrSealed):
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		s.log.Error("store error", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal error")

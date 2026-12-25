@@ -287,6 +287,9 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 			s.confDeleted(ctx, j)
 		}
 		if j.State == api.JobFailed {
+			s.switchoverEnded(ctx, j)
+		}
+		if j.State == api.JobFailed {
 			sev := notify.Warning
 			if j.Type == policy.JobMajorUpgrade && needsRestore(j.Result) {
 				// docs/major-upgrade.md 7: the new major changed the data, only a restore goes back
@@ -336,11 +339,46 @@ func (s *Server) handleInventory(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &inv) {
 		return
 	}
-	if err := s.store.SetInventory(r.Context(), agentFrom(r).ID, inv, s.now()); err != nil {
+	a := agentFrom(r)
+	if err := s.store.SetInventory(r.Context(), a.ID, inv, s.now()); err != nil {
 		s.storeErr(w, err)
 		return
 	}
+	s.replicationAlerts(a, a.Inventory, &inv)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// replicationAlerts compares the replication of each engine with the last inventory and
+// alerts on a change (docs/ha.md 4): stopped or unhealthy, lag at or above api.ReplLagWarn,
+// and their recoveries. An engine whose replication could not be read is skipped.
+func (s *Server) replicationAlerts(a api.Agent, prev, cur *api.Inventory) {
+	if prev == nil || cur == nil {
+		return
+	}
+	old := map[string]*api.Replication{}
+	for _, in := range prev.Instances {
+		old[in.Engine] = in.Replication
+	}
+	for _, in := range cur.Instances {
+		was, now := old[in.Engine], in.Replication
+		if was == nil || now == nil {
+			continue
+		}
+		switch p, q := was.Problem(), now.Problem(); {
+		case q != "" && q != p:
+			s.alertHost(a.Env, a.Hostname, notify.Warning, "%s %s: %s", a.Hostname, in.Engine, q)
+		case q == "" && p != "":
+			s.alertHost(a.Env, a.Hostname, notify.Info, "%s %s: replication recovered (was: %s)", a.Hostname, in.Engine, p)
+		}
+		lagWas, wasLag := was.Lagging()
+		lag, isLag := now.Lagging()
+		switch {
+		case isLag && !wasLag:
+			s.alertHost(a.Env, a.Hostname, notify.Warning, "%s %s: replication lag %ds (warn at %ds)", a.Hostname, in.Engine, lag, api.ReplLagWarn)
+		case !isLag && wasLag:
+			s.alertHost(a.Env, a.Hostname, notify.Info, "%s %s: replication lag back under %ds (was %ds)", a.Hostname, in.Engine, api.ReplLagWarn, lagWas)
+		}
+	}
 }
 
 // needsRestore reports whether a major_upgrade result says only a restore brings the old

@@ -408,7 +408,7 @@ func mssqlRanges(info api.PITRInfo, objs []s3store.Object, bs []api.Backup, sinc
 				continue
 			}
 			full++
-			c := mssqllog.Chain(byDB[d.Name], d.LastLSN, m.FinishedAt)
+			c := mssqllog.Chain(byDB[d.Name], d.LastLSN, m.StartedAt)
 			if len(c) == 0 {
 				end = time.Time{}
 				break
