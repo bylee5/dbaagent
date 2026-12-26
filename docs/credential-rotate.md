@@ -1,6 +1,6 @@
 # 비밀번호 교체 (`credential_rotate`) 설계
 
-- 판: v1.0 (2026-12-25, 설계와 구현)
+- 판: v1.1 (2026-12-26, PostgreSQL standby 4.4.1)
 - 관련: [DESIGN.md](DESIGN.md) 3.5(비밀 관리), 5.x(Job), [windows-mssql.md](windows-mssql.md) 5.1, [postgresql.md](postgresql.md)
 - 2차 로드맵의 첫 항목. DESIGN 3.5.5 "교체" 줄과 4장 Job 목록의 `credential_rotate`를 구현한다.
 
@@ -84,6 +84,14 @@
 - `ALTER ROLE <u> WITH PASSWORD '<새 값>'`(scram-sha-256). 문장은 `psql`에 stdin으로, 접속 비밀번호는 0600 임시 `PGPASSFILE`로 준다. `log_statement`가 켜져 있어도 비밀번호가 로그에 남지 않게 문장을 `SET log_statement = 'none'` 뒤에 둔다.
 - `dba_exporter`: `/etc/postgres-exporter/postgres-exporter.env`의 `DATA_SOURCE_NAME`을 고치고 `postgres_exporter` 재시작.
 
+#### 4.4.1 standby (v0.5.83)
+
+standby([ha.md](ha.md) 6.4)는 원본의 물리 사본이라 role과 비밀번호가 원본 것이고, 읽기 전용이라 바꿀 수 없다.
+
+- standby에 `credential_rotate`·`credential_reset`(engine `postgresql`)을 요청하면 컨트롤 서버가 거절한다(HTTP 400, "Run … on <원본>"). 주기 교체(5장)도 standby의 PostgreSQL은 건너뛴다.
+- 원본에서 두 Job 중 하나가 끝나면(성공이든 실패든) 컨트롤 서버가 그 원본을 source로 하는 standby마다: 원본 escrow 최신 값이 standby escrow와 다른 계정만 standby vault에 넣고(만든 사람 `controller`, 감사 `secret.create`) → standby에 `secret_restore`(그 계정들)를 만든다. `secret_restore`는 새 값으로 접속되는지 보고(원본의 `ALTER ROLE`이 WAL로 이미 와 있음) 파일과 exporter를 고친다([credential-reset.md](credential-reset.md) 2).
+- 복사나 Job 만들기가 실패하면 standby에 Warning 알림. 그동안 standby의 agent·exporter는 접속하지 못한다.
+
 ## 5. 주기 교체 (선택)
 
 - controller 설정 `credential.rotate_days` (기본 `0` = 끔). 0보다 크면 controller가 하루 한 번, 관리 중인 엔진마다 교체 대상 계정의 escrow 최신 버전이 이 날수보다 오래됐는지 본다.
@@ -129,3 +137,5 @@
 | 실습 db-prod-01: `confirm` 없이 요청하면 HTTP 428 | 통과 |
 
 PostgreSQL 교체는 [postgresql.md](postgresql.md)에서 엔진과 함께 시험한다.
+
+- standby(v0.5.83): 단위 `server` `TestPGStandbyCredentials`(standby의 교체 거절·원본 교체와 standby `secret_restore`는 받음, 원본 교체가 끝나면 다른 값만 standby vault에 복사하고 `secret_restore` 하나, 다시 불러도 새 Job 없음, standalone 원본이면 아무것도 안 함) 통과. 실습: `dbactl credential rotate db-dev-02 --engine postgresql` → HTTP 400. `dbactl credential rotate db-dev-01 --engine postgresql --wait` 성공(v3) → 1초 뒤 db-dev-02에 `secret_restore`(만든 사람 controller) 성공, 두 계정 `restored`, db-dev-02 escrow v3, standby postgres_exporter `pg_up 1`.

@@ -289,6 +289,7 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 		if j.State == api.JobFailed {
 			s.switchoverEnded(ctx, j)
 		}
+		s.pgCredentialsEnded(ctx, j)
 		if j.State == api.JobFailed {
 			sev := notify.Warning
 			if j.Type == policy.JobMajorUpgrade && needsRestore(j.Result) {

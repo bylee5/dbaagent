@@ -204,7 +204,7 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 - 물리 스트리밍 복제, 비동기, 원본마다 slot 하나(`dba_<host>`, `max_slot_wal_keep_size` 20GB로 WAL이 끝없이 쌓이지 않게).
 - 복제 role `dba_repl`(`REPLICATION`, superuser 아님), 비밀번호는 vault `postgresql.dba_repl`을 두 서버에 같이 둔다. 접속 비밀번호는 `/etc/postgresql/dba-agent-repl.pgpass`(postgres 소유 0600)에 두고 `primary_conninfo`에는 `passfile`만 쓴다.
 - 설정은 `conf.d/dba-agent-replication.conf`(`listen_addresses`, `max_slot_wal_keep_size`, standby의 `primary_conninfo`·`primary_slot_name`). `pg_hba.conf`는 맨 위 표시 줄(`# BEGIN dba-agent replication …`·`# END dba-agent replication`) 사이만 agent가 다시 쓴다.
-- standby는 원본과 같은 role·비밀번호다(물리 복제). standby agent는 원본의 `dba_agent`·`dba_exporter` 비밀번호를 받아 쓴다. 원본에서 비밀번호를 교체하면 standby도 맞춰야 한다(알려진 빈틈).
+- standby는 원본과 같은 role·비밀번호다(물리 복제). standby agent는 원본의 `dba_agent`·`dba_exporter` 비밀번호를 받아 쓴다. 교체는 원본에서만 하고, 끝나면 컨트롤 서버가 standby에 `secret_restore`를 만든다([credential-rotate.md](credential-rotate.md) 4.4.1).
 - 전환은 깨끗한 멈춤(shutdown checkpoint) 뒤 standby가 그 checkpoint를 받았는지 확인하므로 `pg_rewind` 없이 옛 원본이 standby로 붙는다.
 
 ## 15. 메이저 업그레이드 (v0.5.78)

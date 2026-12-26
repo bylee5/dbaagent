@@ -300,6 +300,11 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	case policy.JobSwitchoverDemote, policy.JobSwitchoverPromote, policy.JobSwitchoverRevert, policy.JobRSStepDown:
 		writeErr(w, http.StatusBadRequest, "a switchover is made with POST /v1/switchovers (dbactl replica switchover)")
 		return
+	case policy.JobCredentialRotate, policy.JobCredentialReset:
+		if why := pgCredentialRefusal(req.Type, a, req.Params); why != "" {
+			writeErr(w, http.StatusBadRequest, why)
+			return
+		}
 	case policy.JobMajorUpgrade:
 		// docs/major-upgrade.md 3: one server at a time, in its window, with the file backup
 		writeErr(w, http.StatusBadRequest, "a major upgrade is a change step: dbactl change apply --host <host> --item <program>:major@<repo> (check it first with dbactl upgrade check)")

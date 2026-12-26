@@ -146,6 +146,9 @@ func (s *Server) credentialTick(ctx context.Context, now time.Time) {
 				due[st.Engine] = true
 			}
 		}
+		if pgStandbyOf(a) != "" {
+			delete(due, api.EnginePostgreSQL) // the source's rotation reaches it (credentials_pg.go)
+		}
 		if len(due) == 0 {
 			continue
 		}

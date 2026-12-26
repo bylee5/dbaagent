@@ -68,7 +68,7 @@ func (s *Server) pgReplicaPlan(ctx context.Context, o operator, req api.ReplicaR
 	}
 	add("hba", checkOK, "두 서버의 pg_hba.conf에 상대 서버 주소(이름을 풀어 얻은 IP)의 %s replication 접속을 넣습니다", api.ReplUser)
 	add("slot", checkOK, "원본에 replication slot %s 을(를) 만듭니다 (max_slot_wal_keep_size가 없으면 20GB로 정함)", pgSlotName(rep.Hostname))
-	add("rotate", checkWarn, "standby는 원본의 role을 그대로 씁니다: 원본에서 비밀번호를 교체하면 standby agent도 따라 바꿔야 합니다 (docs/ha.md 6.4)")
+	add("rotate", checkOK, "standby는 원본의 role을 그대로 씁니다: 비밀번호 교체는 원본에서만 하고, 끝나면 컨트롤 서버가 standby에 secret_restore를 만듭니다 (docs/ha.md 6.4)")
 	for _, j := range []struct {
 		typ string
 		a   api.Agent
