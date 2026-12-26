@@ -482,7 +482,8 @@ dbactl mssql patch win-db-01 --kb KB5xxxxxx --backup system --wait
 dbactl mssql patch win-db-01 --kb KB5xxxxxx --backup system --at maintenance --confirm win-db-01   # prod (admin)
 ```
 
-- 웹은 서버 상세의 "SQL Server 패치" 카드에서 지금 빌드, 맞는 패치, 재부팅 필요 여부를 봅니다. 적용은 dbactl로 합니다.
+- 웹: 서버 상세의 "SQL Server 패치" 카드에서 지금 빌드, 맞는 패치, 재부팅 필요 여부를 보고, 패치·옵션을 골라 `점검` → `적용`합니다. 패키지 화면 아래 "SQL Server 패치" 표에 모든 서버가 나옵니다.
+- 여러 대: `dbactl mssql patch win-db-01 win-db-02 --kb KB5xxxxxx --backup system`. 모두 점검한 뒤 한 대씩 끝까지 기다리고, 실패하면 나머지는 시작하지 않습니다. 같은 메이저(2019·2022) 서버끼리만 같은 KB를 씁니다.
 - **경로**: 빌드 세 번째 자리가 4000 미만이면 GDR 경로, 이상이면 CU 경로입니다. GDR 경로 서버에 CU를 올리면 GDR로 돌아갈 수 없으므로 `--allow-branch-change`(admin)가 필요합니다. 보통은 같은 경로의 패치를 고릅니다.
 - **재부팅**: Windows가 이미 재부팅을 기다리면 시작하지 않습니다. 먼저 재부팅합니다. 패치 뒤 재부팅이 필요하면 기본(`--reboot notify`)은 Job이 성공으로 끝나고 Slack에 알림이 갑니다. 다음 점검 시간에 재부팅하세요. `--reboot auto`(admin)는 agent가 60초 뒤 재부팅하고 다시 확인합니다.
 - **백업**: prod는 `--backup system`(master·model·msdb) 이상을 권합니다. `all`은 모든 DB를 COPY_ONLY로 받습니다. 로그 백업 체인은 끊기지 않습니다.

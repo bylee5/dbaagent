@@ -1,6 +1,6 @@
 # MSSQL 패치 적용 (CU·GDR) 설계
 
-- 상태: v0.3 (2026-12-26). P0(rpmbuilder 저장소·가져오기 스크립트)~P4(controller·dbactl·웹 서버 상세) 구현(10장). P5 실제 적용은 허락받은 뒤
+- 상태: v0.3 (2026-12-26). P0(rpmbuilder 저장소·가져오기 스크립트)~P4(controller·dbactl·웹) 구현(10장). P5 실제 적용은 허락받은 뒤
 - 범위: [windows-mssql.md](windows-mssql.md) WQ1에서 "다음 판"으로 미룬 **이미 설치된 MSSQL 인스턴스의 패치 적용**. 엔진 새로 설치는 여전히 하지 않음
 - 관련: [windows-mssql.md](windows-mssql.md) 3.3(자체 업데이트)·3.4(인벤토리)·4(WindowsProvider)·5.1(adopt)·5.2(DB백업), DESIGN 3.4(IAM)·6.2(WindowsProvider), [server-maintenance.md](server-maintenance.md)(유지보수 시간), rpmbuilder `publish-s3.sh windows`
 
@@ -122,17 +122,17 @@ rpmbuilder `packages/mssql/windows/fetch-mssql-patch.ps1` (구현, 2026-12-26):
 
 ### 5.3 화면
 
-- 서버 목록·상세: MSSQL 줄에 `16.0.4175.1 (2022 CU19)`와 **적용 가능한 패치**(예: "CU19+GDR 보안"), 재부팅 대기 배지. **구현: 서버 상세의 "SQL Server 패치" 카드**(빌드·경로·수준·KB, 재부팅 필요와 원인, 맞는 패치 전부, 보안 패치 강조·경로 변경 표시, 적용 명령). 서버 목록 열은 아직
-- 서버 수정: Windows 서버의 엔진 줄에 "패치 적용"(windows-mssql.md 8장의 "설치·업데이트는 이 화면에서 안 함"을 바꿈). 고르면 위 옵션과 단계(확인 화면에 경로 변경·백업 경고). **아직**: 적용은 dbactl로(서버 10대 미만이라 우선순위 낮음)
-- 패키지 화면: `mssql` 열에 서버별 빌드와 최신 CU·GDR. **아직**
-- 여러 대 적용: 기존 여러 대 배포(차례로, 실패하면 멈춤)를 그대로 씀. **아직**: 서버마다 `dbactl mssql patch`
+- 서버 목록·상세: MSSQL 줄에 `16.0.4175.1 (2022 CU19)`와 **적용 가능한 패치**(예: "CU19+GDR 보안"), 재부팅 대기 배지. **구현: 서버 상세의 "SQL Server 패치" 카드**(빌드·경로·수준·KB, 재부팅 필요와 원인, 맞는 패치 전부, 보안 패치 강조·경로 변경 표시). 서버 목록에는 열을 더하지 않고 패키지 화면의 표(아래)로 대신함
+- 서버 수정: Windows 서버의 엔진 줄에 "패치 적용"(windows-mssql.md 8장의 "설치·업데이트는 이 화면에서 안 함"을 바꿈). 고르면 위 옵션과 단계(확인 화면에 경로 변경·백업 경고). **구현은 서버 수정 대신 서버 상세 카드의 폼**: 패치·DB백업·재부팅·시작·경로 변경 허용을 고르고 `점검`(controller 점검 목록) → `적용`(prod는 호스트 이름 확인) → Job 화면. 서버 수정 화면은 패키지 변경(change) 흐름이라 섞지 않음
+- 패키지 화면: `mssql` 열에 서버별 빌드와 최신 CU·GDR. **구현: 패키지 목록 아래 "SQL Server 패치" 표**(서버·env·빌드·경로·수준·추천 패치·맞는 패치 수·재부팅 필요)
+- 여러 대 적용: 기존 여러 대 배포(차례로, 실패하면 멈춤)를 그대로 씀. **구현은 dbactl**: `dbactl mssql patch <host>...`가 모두 점검한 뒤 한 대씩 끝까지 기다리고, 실패하면 나머지를 시작하지 않음. 롤아웃(`/v1/rollouts`)에는 넣지 않음(패키지 change가 아니라서)
 
 ### 5.4 dbactl
 
 ```
 dbactl mssql patches [<host>]                       # 서버마다 빌드·경로·수준·추천 패치·재부팅 대기. host를 주면 맞는 패치 전부
-dbactl mssql patch <host> --kb KB5xxxxxx [--backup none|system|all] [--reboot notify|auto]
-                   [--allow-branch-change] [--at now|maintenance] [--confirm <host>] [--plan] [--wait]
+dbactl mssql patch <host>... --kb KB5xxxxxx [--backup none|system|all] [--reboot notify|auto]
+                   [--allow-branch-change] [--at now|maintenance] [--confirm <host>,...] [--plan] [--wait]
 ```
 
 - 구현(2026-12-26): `patches`는 `--major` 대신 인벤토리(서버마다 agent가 계산한 맞는 패치)를 보여 준다. 저장소 목록 자체는 서버 쪽 패치 목록에서 본다.
@@ -161,7 +161,7 @@ dbactl mssql patch <host> --kb KB5xxxxxx [--backup none|system|all] [--reboot no
 | P1 | 인벤토리(경로·패치 수준·재부팅 대기), 적용 가능 패치 계산 | **구현**(10.1) |
 | P2 | 받기와 확인(SHA256·Authenticode) | **구현**(10.2) |
 | P3 | `mssql_patch` Job(PRECHECK~REBOOT) | **구현**(10.3), 가짜 설치 프로그램으로 모든 결과 경로 |
-| P4 | 웹·dbactl·권한·감사·알림, 문서(운영자 매뉴얼에 되돌리기 절차) | **구현**(10.4). 서버 수정 화면의 적용·패키지 화면·여러 대 적용은 아직. 스크린샷은 실습에 Windows 서버가 없어 화면 시험으로 대신 |
+| P4 | 웹·dbactl·권한·감사·알림, 문서(운영자 매뉴얼에 되돌리기 절차) | **구현**(10.4). 화면 적용은 서버 상세 카드, 여러 대는 dbactl(5.3). 스크린샷은 실습에 Windows 서버가 없어 화면 시험으로 대신 |
 | P5 | 실제 적용 | 7장 실제 적용. **아직**(이 PC는 허락받을 때만, 아니면 시험용 EC2) |
 
 ## 9. 정한 것 (2026-12-26, 추천대로)
@@ -200,5 +200,5 @@ dbactl mssql patch <host> --kb KB5xxxxxx [--backup none|system|all] [--reboot no
 - `POST /v1/mssql/patches`(`?dry_run=1`은 점검만): 인벤토리로 KB·적용 범위·경로 변경(`allow_branch_change` 없으면 오류, 있으면 경고)·재부팅 대기·DB백업(없으면 마지막 성공 DB백업이 24시간보다 오래됐을 때 경고)·권한을 점검하고, `backup` → `mssql_patch`를 차례로 만든다(앞 Job이 성공해야 시작). `at=maintenance`는 서버의 유지관리 시간.
 - 권한(5.2): dev·stg operator, prod admin + 호스트 이름 확인(`confirm`), `reboot=auto`·`allow_branch_change`는 admin.
 - 감사: `mssql.patch`(요청), `mssql.patch.done`(결과). 알림: 재부팅 필요는 Warning, 자동 재부팅 뒤 성공은 Info, 실패는 기존 Job 실패 알림. 진행 중인 `mssql_patch`의 서버가 30분 넘게 연락이 없으면 Job을 실패로 바꾸고 Critical.
-- dbactl 5.4, 웹 서버 상세 카드 5.3.
-- 시험: `TestMSSQLPatch`(점검·권한·Job 체인·끝 처리·감시), `TestMSSQLPatchWeb`(서버 상세 카드).
+- dbactl 5.4(여러 대는 차례로), 웹 서버 상세 카드와 적용 폼·패키지 화면 표 5.3. 웹 API 허용 목록에 `POST /v1/mssql/patches`.
+- 시험: `TestMSSQLPatch`(점검·권한·Job 체인·끝 처리·감시), `TestMSSQLPatchWeb`(서버 상세 카드·폼, `/api` 경유 점검·생성, 패키지 화면 표), `TestMSSQLPatchSeveral`(dbactl 여러 대: 모두 점검 뒤 차례로, 점검 실패면 아무것도 안 함, 앞 서버 실패면 뒤 서버 안 함).
