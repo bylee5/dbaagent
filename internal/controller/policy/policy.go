@@ -46,6 +46,7 @@ const (
 	JobDiagCapture = "diag_capture" // collect DB and OS state now; changes nothing
 	// SQL Server (docs/windows-mssql.md 5.1)
 	JobMSSQLAdopt = "mssql_adopt" // create the dba_agent login with an administrator login given once
+	JobMSSQLPatch = "mssql_patch" // a CU or GDR; created by POST /v1/mssql/patches (docs/mssql-patch.md)
 	// password rotation (docs/credential-rotate.md)
 	JobCredentialRotate = "credential_rotate"
 	// lost secrets (docs/credential-reset.md)
@@ -74,7 +75,7 @@ var knownTypes = map[string]bool{
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
-	JobDiagCapture: true, JobMSSQLAdopt: true, JobCredentialRotate: true,
+	JobDiagCapture: true, JobMSSQLAdopt: true, JobMSSQLPatch: true, JobCredentialRotate: true,
 	JobSecretRestore: true, JobCredentialReset: true, JobConfigApply: true,
 	JobReplAccount: true, JobReplicaStart: true, JobRSJoin: true, JobRSMemberAdd: true,
 	JobSwitchoverDemote: true, JobSwitchoverPromote: true, JobSwitchoverRevert: true,
@@ -190,6 +191,21 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 	case JobMSSQLAdopt:
 		// a sysadmin login on the instance: the env's admin, and the host name in prod
 		return Requirement{MinRole: api.RoleAdmin, NeedConfirm: prod, Reason: "creates the dba_agent sysadmin login"}, nil
+
+	case JobMSSQLPatch:
+		// docs/mssql-patch.md 5.2: prod admin; a restart by the agent or a branch change admin
+		// everywhere
+		var p api.MSSQLPatchParams
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return Requirement{}, fmt.Errorf("%s params: %w", jobType, err)
+			}
+		}
+		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "patches SQL Server (it restarts)"}
+		if prod || p.Reboot == api.PatchRebootAuto || p.AllowBranchChange {
+			r.MinRole = api.RoleAdmin
+		}
+		return r, nil
 
 	case JobDiagCapture:
 		return Requirement{MinRole: api.RoleOperator, Reason: "collects diagnostics (changes nothing)"}, nil

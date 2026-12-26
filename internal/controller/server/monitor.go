@@ -87,4 +87,5 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 	s.settleActiveRollouts(ctx)
 	s.autoUpgradeTick(ctx, now)
 	s.credentialTick(ctx, now)
+	s.mssqlPatchTick(ctx, now)
 }
