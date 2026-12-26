@@ -327,6 +327,16 @@ func (c *Client) Switchover(ctx context.Context, req api.SwitchoverRequest, dry 
 	return out, c.do(ctx, http.MethodPost, path, req, &out)
 }
 
+// MSSQLPatch plans (dry) or creates a SQL Server patch (docs/mssql-patch.md 5).
+func (c *Client) MSSQLPatch(ctx context.Context, req api.MSSQLPatchRequest, dry bool) (api.MSSQLPatchPlan, error) {
+	var out api.MSSQLPatchPlan
+	path := "/v1/mssql/patches"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
 // ReplicaRemove plans (dry) or starts removing a MongoDB member (docs/ha.md 7.3).
 func (c *Client) ReplicaRemove(ctx context.Context, req api.ReplicaRemoveRequest, dry bool) (api.ReplicaPlan, error) {
 	var out api.ReplicaPlan

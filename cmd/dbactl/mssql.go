@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -75,7 +76,159 @@ or from the first line of standard input.`,
 	adopt.Flags().StringVar(&user, "user", "sa", "administrator login (a sysadmin)")
 	adopt.Flags().StringVar(&confirm, "confirm", "", "repeat the hostname (prod)")
 	adopt.Flags().BoolVar(&wait, "wait", false, "wait until the job finishes")
-	c.AddCommand(adopt)
+	c.AddCommand(adopt, mssqlPatchesCmd(), mssqlPatchCmd())
+	return c
+}
+
+// mssqlPatchesCmd lists the SQL Server servers with their build and the patches that fit.
+func mssqlPatchesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "patches [<host>]",
+		Short: "SQL Server builds, the patches that fit them and pending restarts (docs/mssql-patch.md)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			as, err := cl().ListAgents(cmd.Context())
+			if err != nil {
+				return err
+			}
+			type row struct {
+				Host    string           `json:"host"`
+				Env     api.Env          `json:"env"`
+				Build   string           `json:"build"`
+				Branch  string           `json:"branch"`
+				Level   string           `json:"update_level,omitempty"`
+				Suggest *api.MSSQLPatch  `json:"suggest,omitempty"`
+				Patches []api.MSSQLPatch `json:"patches,omitempty"`
+				Reboot  bool             `json:"reboot_pending,omitempty"`
+				Reasons []string         `json:"reboot_reasons,omitempty"`
+			}
+			var rows []row
+			for _, a := range as {
+				if len(args) == 1 && a.Hostname != args[0] || a.Inventory == nil {
+					continue
+				}
+				for _, in := range a.Inventory.Instances {
+					if in.Engine != api.EngineMSSQL {
+						continue
+					}
+					rows = append(rows, row{Host: a.Hostname, Env: a.Env, Build: in.Build, Branch: in.Branch, Level: in.UpdateLevel,
+						Suggest: api.BestMSSQLPatch(in.Patches, in.Build), Patches: in.Patches,
+						Reboot: a.Inventory.RebootPending, Reasons: a.Inventory.RebootReasons})
+				}
+			}
+			if asJSON {
+				return printJSON(rows)
+			}
+			fmt.Printf("%-16s %-5s %-14s %-6s %-8s %-28s %s\n", "HOST", "ENV", "BUILD", "BRANCH", "LEVEL", "SUGGESTED", "RESTART")
+			for _, r := range rows {
+				sug := "-"
+				if r.Suggest != nil {
+					sug = r.Suggest.KB + " " + r.Suggest.Level
+					if r.Suggest.Security() {
+						sug += " (security)"
+					}
+					if r.Suggest.ChangesBranch(r.Build) {
+						sug += " (branch)"
+					}
+				}
+				rb := "-"
+				if r.Reboot {
+					rb = "pending: " + strings.Join(r.Reasons, ", ")
+				}
+				fmt.Printf("%-16s %-5s %-14s %-6s %-8s %-28s %s\n", r.Host, r.Env, orDash(r.Build), orDash(r.Branch), orDash(r.Level), sug, rb)
+				if len(args) == 1 {
+					for _, p := range r.Patches {
+						fmt.Printf("  %-10s %-7s %-12s %-10s released %s\n", p.KB, p.Kind, p.Build, p.Level, p.Released)
+					}
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func mssqlPatchCmd() *cobra.Command {
+	var req api.MSSQLPatchRequest
+	var planOnly, wait bool
+	c := &cobra.Command{
+		Use:   "patch <host> --kb <KB> [--backup none|system|all] [--reboot notify|auto] [--allow-branch-change] [--at now|maintenance]",
+		Short: "Apply a SQL Server CU or GDR from the repository (docs/mssql-patch.md)",
+		Long: `Applies a patch of windows/mssql<year>-patch/ with Microsoft's installer: one mssql_patch job, after a
+COPY_ONLY backup job with --backup system (master, model, msdb) or all. The installer stops and
+starts SQL Server. A failed patch is not undone (remove it under Installed Updates, or restore).
+
+  --reboot notify (default)  the job succeeds with "restart needed" and an alert when Windows needs one
+  --reboot auto              the agent restarts Windows 60 seconds later and checks again (admin)
+  --allow-branch-change      a CU on a server of the GDR branch, which cannot go back (admin)
+
+Roles: operator in dev and stg, admin in prod with --confirm <host>. dbactl mssql patches lists the
+patches that fit each server.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			req.Hostname = args[0]
+			pl, err := cl().MSSQLPatch(ctx, req, true)
+			if err != nil {
+				return err
+			}
+			if planOnly && asJSON {
+				return printJSON(pl)
+			}
+			if planOnly || !pl.OK {
+				printReplicaPlan(api.ReplicaPlan{Checks: pl.Checks, Role: pl.Role, Confirm: pl.Confirm})
+				if !pl.OK {
+					return errors.New("the patch would fail: fix the errors above")
+				}
+				return nil
+			}
+			if pl, err = cl().MSSQLPatch(ctx, req, false); err != nil {
+				return err
+			}
+			for _, j := range pl.Jobs {
+				fmt.Printf("%s %-11s %s\n", j.ID, j.Type, j.Hostname)
+			}
+			if !wait {
+				return nil
+			}
+			for _, j := range pl.Jobs {
+				d, err := cl().WaitJob(ctx, j.ID, 5*time.Second)
+				if err != nil {
+					return err
+				}
+				if d.Job.State != api.JobSucceeded {
+					return fmt.Errorf("job %s (%s) ended %s: %s", d.Job.ID, d.Job.Type, d.Job.State, d.Job.Message)
+				}
+				fmt.Printf("%s %s: %s\n", d.Job.ID, d.Job.Type, d.Job.State)
+				if d.Job.Type == "mssql_patch" {
+					var r api.MSSQLPatchResult
+					if json.Unmarshal(d.Job.Result, &r) == nil {
+						fmt.Printf("%s: %s -> %s", req.Hostname, r.From, r.To)
+						switch {
+						case r.RebootRequired:
+							fmt.Printf(", restart needed (%s)", strings.Join(r.RebootReasons, ", "))
+						case r.Rebooted:
+							fmt.Print(", Windows restarted")
+						}
+						fmt.Println()
+						for _, w := range r.Warnings {
+							fmt.Println("warning:", w)
+						}
+					}
+				}
+			}
+			return nil
+		},
+	}
+	f := c.Flags()
+	f.StringVar(&req.KB, "kb", "", "the patch (KB number, from dbactl mssql patches)")
+	f.StringVar(&req.BackupBefore, "backup", "none", "backup first: none, system (master, model, msdb) or all")
+	f.StringVar(&req.Reboot, "reboot", "notify", "notify or auto")
+	f.BoolVar(&req.AllowBranchChange, "allow-branch-change", false, "allow a CU on a GDR-branch server")
+	f.StringVar(&req.At, "at", "now", "now or maintenance (the server's window)")
+	f.StringVar(&req.Confirm, "confirm", "", "the host name, required in prod")
+	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
+	f.BoolVar(&wait, "wait", false, "wait for the jobs")
+	_ = c.MarkFlagRequired("kb")
 	return c
 }
 
