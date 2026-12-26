@@ -10,7 +10,7 @@ Windows Server(10대 미만)의 MSSQL 2019·2022를 Linux 서버와 **같은 con
 
 | 들어가는 것 | 빠지는 것(이 판) |
 | --- | --- |
-| dba-agent를 Windows 서비스로 실행, 등록(mTLS), heartbeat, 인벤토리 | MSSQL 엔진 설치·CU 적용(WQ1) |
+| dba-agent를 Windows 서비스로 실행, 등록(mTLS), heartbeat, 인벤토리 | MSSQL 엔진 설치(WQ1). CU·GDR 적용은 [mssql-patch.md](mssql-patch.md)(v0.5.84 구현, 실제 적용 확인 전) |
 | MSSQL 연결 계정 `dba_agent` 만들기와 비밀 보관(escrow) | Always On·로그 전달 같은 이중화(11.2 이중화 연동) |
 | DB백업: `BACKUP DATABASE`·`BACKUP LOG`를 로컬에 받아 S3에 올림, PITR | MySQL·MongoDB on Windows |
 | DB복구: new-host·in-place·DB 하나·restore_test, 시점 복구 | 테이블 하나 복구(MSSQL은 DB 단위만) |
@@ -188,7 +188,7 @@ backups/<env>/<hostname>/mssql/log/<db>/<YYYYMMDD>/<first_lsn>-<last_lsn>.trn
 
 - 엔진 목록에 `mssql`을 더한다. OS 열에 `windows`가 보이고, 필터 `os:windows`.
 - Job 타입: `mssql_adopt`(5.1)를 새로 두고, `backup`·`restore`·`restore_test`·`pkg_*`·`agent_update`·`conf_*`·`log_*`는 엔진·OS를 보고 agent가 고른다.
-- 서버 수정 화면: Windows 서버는 엔진 줄에 "설치·업데이트는 이 화면에서 안 함"(WQ1)을 보이고 패키지(4.1)만 고른다.
+- 서버 수정 화면: Windows 서버는 엔진 줄에 "설치·업데이트는 이 화면에서 안 함"(WQ1)을 보이고 패키지(4.1)만 고른다. 패치 적용을 구현하면 "패치 적용"으로 바뀐다([mssql-patch.md](mssql-patch.md) 5.3).
 - DB백업 화면: MSSQL은 DB 단위로 펼쳐 보이고(전체 백업 하나에 DB 여럿), PITR 막대는 DB마다.
 - DB복구 화면: 방식에 "다른 이름으로"를 더하고 partial(테이블)은 숨긴다.
 - 백업정책: MSSQL 줄에 로그 백업 주기(기본 5분), 파일 나누기 수, 대상 DB(전부·고름).
@@ -238,7 +238,7 @@ WQ6·WQ11·WQ12는 답, 나머지는 추천대로 정했다.
 
 | 번호 | 질문 | 정한 것 |
 | --- | --- | --- |
-| WQ1 | MSSQL 엔진 설치·CU 적용을 agent가 맡나 | **맡지 않음.** 이미 설치된 인스턴스를 관리. 설치 미디어가 rpmbuilder에 없고 서버가 10대 미만. CU 적용은 다음 판 |
+| WQ1 | MSSQL 엔진 설치·CU 적용을 agent가 맡나 | **설치는 맡지 않음.** 이미 설치된 인스턴스를 관리. 설치 미디어가 rpmbuilder에 없고 서버가 10대 미만. CU 적용은 다음 판 → 2026-12-26 CU·GDR 적용을 맡기로 함([mssql-patch.md](mssql-patch.md)) |
 | WQ2 | dba-agent Windows 배포 형태 | **zip + `install-dba-agent.ps1`**, 저장소 `windows/dba-agent1/`. MSI는 만들지 않음 |
 | WQ3 | 처음 연결 방법 | **`mssql_adopt` Job**: 관리자 로그인을 한 번 넣으면 agent가 `dba_agent`를 만듦(저장 안 함) |
 | WQ4 | `dba_agent` 권한 | **sysadmin** |

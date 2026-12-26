@@ -470,6 +470,32 @@ dbactl conf apply db-prod-01 --engine mysql --set table_open_cache_instances=8 -
 - 여러 서버에 같은 값: `dbactl rollout apply --program mysql --action config --set long_query_time=2 --env dev,stg,prod --at maintenance --confirm prod`. 롤아웃 규칙(한 대씩, dev → stg → prod, 실패 시 나머지 취소)을 따릅니다.
 - 파일백업 정책이 켜진 서버는 이력에 이 실행이 바꾼 것으로 남습니다. 통째로 되돌릴 때는 파일 복원(6장)을 씁니다.
 
+## 11.4 SQL Server 패치 (CU·GDR)
+
+Windows 서버의 SQL Server에 Microsoft 누적 업데이트(CU)나 보안 업데이트(GDR)를 올립니다. 패치 파일은 rpmbuilder 저장소 `windows/mssql2019-patch/`·`windows/mssql2022-patch/`에 있어야 합니다. 자세한 규칙은 [mssql-patch.md](mssql-patch.md).
+
+```bash
+dbactl mssql patches                                   # 서버마다 빌드·경로·추천 패치·재부팅 대기
+dbactl mssql patches win-db-01                         # 그 서버에 맞는 패치 전부
+dbactl mssql patch win-db-01 --kb KB5xxxxxx --plan     # 점검만
+dbactl mssql patch win-db-01 --kb KB5xxxxxx --backup system --wait
+dbactl mssql patch win-db-01 --kb KB5xxxxxx --backup system --at maintenance --confirm win-db-01   # prod (admin)
+```
+
+- 웹은 서버 상세의 "SQL Server 패치" 카드에서 지금 빌드, 맞는 패치, 재부팅 필요 여부를 봅니다. 적용은 dbactl로 합니다.
+- **경로**: 빌드 세 번째 자리가 4000 미만이면 GDR 경로, 이상이면 CU 경로입니다. GDR 경로 서버에 CU를 올리면 GDR로 돌아갈 수 없으므로 `--allow-branch-change`(admin)가 필요합니다. 보통은 같은 경로의 패치를 고릅니다.
+- **재부팅**: Windows가 이미 재부팅을 기다리면 시작하지 않습니다. 먼저 재부팅합니다. 패치 뒤 재부팅이 필요하면 기본(`--reboot notify`)은 Job이 성공으로 끝나고 Slack에 알림이 갑니다. 다음 점검 시간에 재부팅하세요. `--reboot auto`(admin)는 agent가 60초 뒤 재부팅하고 다시 확인합니다.
+- **백업**: prod는 `--backup system`(master·model·msdb) 이상을 권합니다. `all`은 모든 DB를 COPY_ONLY로 받습니다. 로그 백업 체인은 끊기지 않습니다.
+- 설치 프로그램이 SQL Server를 멈췄다 다시 띄웁니다(보통 몇 분, 큰 CU는 더). 그동안 접속이 끊깁니다.
+
+되돌리기(자동으로 하지 않습니다):
+
+1. Job 결과의 종료 코드와 `Summary.txt` 요약을 봅니다. 서버의 `C:\Program Files\Microsoft SQL Server\<160 또는 150>\Setup Bootstrap\Log\` 아래 최신 폴더에 자세한 로그가 있습니다.
+2. 실패했지만 SQL Server가 이전 빌드로 떠 있으면(설치 프로그램이 거부한 경우) 그대로 둡니다. 원인을 고치고 다시 적용합니다.
+3. 적용된 패치를 빼야 하면 서버에서 제어판 > 프로그램 > **설치된 업데이트**의 "SQL Server 20xx의 업데이트(KB…)"를 제거하고, SQL Server를 다시 시작합니다. `dbactl mssql patches <host>`로 빌드가 돌아왔는지 봅니다(인벤토리는 5분마다).
+4. 제거해도 DB 내부 업그레이드는 남습니다. SQL Server가 뜨지 않거나 DB가 이상하면 적용 전 DB백업에서 복구합니다(5장, `--backup system`이면 master·msdb부터).
+5. 패치 중 서버가 30분 넘게 연락이 없으면 Job은 실패로 바뀌고 Critical 알림이 갑니다. 서버에 접속해 서비스 `dba-agent`와 SQL Server 서비스를 확인합니다.
+
 ## 12. 장애 시 동작
 
 | 상황 | 동작 | 확인 |

@@ -2,7 +2,7 @@
 
 > 상태: 초안 · 설계 문서 v0.5.83 (2026-12-26) 기준 · 실습 환경(컨테이너 6대)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.78) 이후 바뀐 것: 설정 적용을 PostgreSQL·MongoDB·MSSQL과 웹 화면·여러 서버 롤아웃으로 넓힘(v0.5.79·v0.5.81), MSSQL 마스킹과 마스킹 규칙 묶음 화면(v0.5.79), MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환(v0.5.80), MongoDB 전환·멤버 제거·replica에서 DB백업·MySQL 순차 메이저 업그레이드(v0.5.81), MongoDB replica set 순차 메이저 업그레이드·MSSQL 설정 재시작(v0.5.82), PostgreSQL standby 만들기·전환(v0.5.83). 2차 로드맵 1~9번이 모두 구현됨
+> 지난 판(v0.5.78) 이후 바뀐 것: 설정 적용을 PostgreSQL·MongoDB·MSSQL과 웹 화면·여러 서버 롤아웃으로 넓힘(v0.5.79·v0.5.81), MSSQL 마스킹과 마스킹 규칙 묶음 화면(v0.5.79), MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환(v0.5.80), MongoDB 전환·멤버 제거·replica에서 DB백업·MySQL 순차 메이저 업그레이드(v0.5.81), MongoDB replica set 순차 메이저 업그레이드·MSSQL 설정 재시작(v0.5.82), PostgreSQL standby 만들기·전환(v0.5.83), SQL Server 패치(CU·GDR) 적용(v0.5.84, [mssql-patch.md](mssql-patch.md)). 2차 로드맵 1~9번이 모두 구현됨
 >
 > 그 전 판(v0.5.69) 이후 바뀐 것: Windows(MSSQL) 구현(v0.5.70), DB 계정 비밀번호 교체 구현(v0.5.71), PostgreSQL 엔진 구현(v0.5.72), 비밀 복원·재설정·vault 봉인 구현(v0.5.73), 설정 적용 `config_apply`(MySQL) 구현(v0.5.74), 메이저 업그레이드 2차(변경 전 DB백업, dba-agent 메이저 교체, v0.5.75), 이중화 1단계(복제 상태 보기·알림, v0.5.76), 다른 환경 DB복구 마스킹(v0.5.77), PostgreSQL 서버진단·복제 상태·메이저 업그레이드와 지표 장기 보관(Thanos) 설계·설정(v0.5.78). 실습 환경에서 비밀번호 교체(MySQL·MongoDB·PostgreSQL)와 PostgreSQL 설치·DB백업·시점 복구·partial 복구·로그 수집을 확인함
 >
@@ -229,7 +229,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 | 얼럿로그 | 구현 완료 |
 | 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70) |
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
-| Windows(MSSQL) | 구현 완료(v0.5.70, [windows-mssql.md](windows-mssql.md)): Windows 서비스·설치 스크립트·자체 업데이트, `mssql_adopt`, 네이티브 DB백업·로그 백업(PITR)·DB복구(rename 포함), windows_exporter·sql_exporter, L6 로그. 이 PC의 SQL Server 컨테이너로 확인. **실제 Windows Server·MSI 설치는 운영 배포 때 확인** |
+| Windows(MSSQL) | 구현 완료(v0.5.70, [windows-mssql.md](windows-mssql.md)): Windows 서비스·설치 스크립트·자체 업데이트, `mssql_adopt`, 네이티브 DB백업·로그 백업(PITR)·DB복구(rename 포함), windows_exporter·sql_exporter, L6 로그. 이 PC의 SQL Server 컨테이너로 확인. **실제 Windows Server·MSI 설치는 운영 배포 때 확인**. CU·GDR 패치 적용 v0.5.84(실제 적용 확인 전) |
 | 비밀번호 교체 | 구현 완료(v0.5.71, [credential-rotate.md](credential-rotate.md)): MySQL·MongoDB·MSSQL·PostgreSQL, 수동(웹·dbactl)과 주기 교체(기본 꺼짐). 실습 환경 db-stg-01(MySQL)·db-dev-01(MongoDB)에서 확인(2026-12-25) |
 | 비밀 복원·재설정·vault 봉인 | 구현 완료(v0.5.73, [credential-reset.md](credential-reset.md)): `secret_restore`(vault 값으로 서버 비밀 파일 복원), `credential_reset`(vault도 틀렸을 때, MySQL·MongoDB는 인증 없는 임시 기동), vault `sealed` 모드(passphrase로 unseal). 실습 환경에서 확인(2026-12-25) |
 | PostgreSQL | 구현 완료(v0.5.72, [postgresql.md](postgresql.md)): 설치·업데이트, physical(`pg_basebackup`)·logical(`pg_dump`) DB백업, WAL 전송과 시점 복구, DB 단위 partial 복구, 비밀번호 교체, 서버 로그 수집, postgres_exporter, 서버진단·복제 상태·메이저 업그레이드(`pg_upgrade --link`, v0.5.78). PostgreSQL 17 컨테이너와 실습 환경 db-dev-01(PostgreSQL 19.0 rpm)에서 확인(2026-12-25) |
