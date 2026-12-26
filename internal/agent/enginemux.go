@@ -10,7 +10,7 @@ import (
 )
 
 // byEngine is one job type whose handler depends on the params' engine (replication jobs:
-// MySQL and PostgreSQL, docs/ha.md 6.3). No engine means MySQL, as before PostgreSQL had them.
+// MySQL and PostgreSQL, docs/ha.md 6.4). No engine means MySQL, as before PostgreSQL had them.
 type byEngine map[string]jobrunner.Handler
 
 func (b byEngine) pick(j api.Job) (jobrunner.Handler, error) {

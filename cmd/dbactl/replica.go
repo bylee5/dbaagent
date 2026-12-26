@@ -43,7 +43,7 @@ In prod it needs admin and --confirm <replica>.
   2. rs_member_add  on the primary: adds it with priority 0 and votes 0, waits for the initial
                     sync (up to 24h), then gives votes while the voting members stay odd.
 
---engine postgresql makes --replica a streaming standby of --source (docs/ha.md 6.3), with two
+--engine postgresql makes --replica a streaming standby of --source (docs/ha.md 6.4), with two
 jobs:
 
   1. repl_account   on the source: the role dba_repl (REPLICATION, password from the vault secret
@@ -145,7 +145,7 @@ priority of --replica (a voting SECONDARY with at most 60s of lag) above every o
 steps down and waits up to 2 minutes for --replica to be the PRIMARY. Drivers using the replica
 set connection string follow by themselves.
 
-PostgreSQL (--engine postgresql, docs/ha.md 7.4): three jobs, as for MySQL.
+PostgreSQL (--engine postgresql, docs/ha.md 7.7): three jobs, as for MySQL.
 
   1. switchover_demote   on the primary: with less than 16MB of lag, CHECKPOINT and a clean
                          stop, then waits up to 60s for the standby to have received the last

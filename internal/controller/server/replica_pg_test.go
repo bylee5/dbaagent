@@ -82,7 +82,7 @@ func planErrors(pl api.ReplicaPlan) string {
 
 // TestCreatePGReplica: a PostgreSQL standby is repl_account on the source then replica_start
 // on the standby, with the replication password in both vaults and the source's agent
-// passwords sealed to the standby (docs/ha.md 6.3).
+// passwords sealed to the standby (docs/ha.md 6.4).
 func TestCreatePGReplica(t *testing.T) {
 	f := newPGFixture(t)
 	f.agent("a1", "db-stg-01", "19.0-3.DBA", &api.Replication{Role: api.RoleStandalone})
@@ -156,7 +156,7 @@ func TestCreatePGReplica(t *testing.T) {
 }
 
 // TestPGSwitchover: demote, promote and a rejoin replica_start, each after the one before
-// (docs/ha.md 7.4); a failed promote reverts with engine postgresql.
+// (docs/ha.md 7.7); a failed promote reverts with engine postgresql.
 func TestPGSwitchover(t *testing.T) {
 	f := newPGFixture(t)
 	f.agent("a1", "db-stg-01", "19.0-3.DBA", &api.Replication{Role: api.RolePrimary, Replicas: []string{"10.0.0.2 db-stg-02 streaming"}, LagSeconds: -1})

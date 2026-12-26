@@ -1,12 +1,12 @@
 # 이중화 연동 설계
 
-- 상태: v1.4 (2026-12-26, DESIGN v0.5.82: MongoDB replica set 순차 메이저 업그레이드 7.6). 1단계(복제 상태 보기·알림) 구현. 2단계는 MySQL replica 만들기·MongoDB 멤버 추가·제거 구현. 3단계는 MySQL·MongoDB 전환, MySQL·MongoDB 순차 메이저 업그레이드 구현. v1.3(v0.5.81): MongoDB 전환·멤버 제거, replica에서 DB백업, MySQL 순차 메이저 업그레이드. v1.2(v0.5.80): MySQL replica·MongoDB 멤버 추가·MySQL 전환
+- 상태: v1.5 (2026-12-26, DESIGN v0.5.83: PostgreSQL standby 만들기 6.4·전환 7.7). 1단계(복제 상태 보기·알림) 구현. 2단계는 MySQL replica 만들기·MongoDB 멤버 추가·제거·PostgreSQL standby 구현. 3단계는 MySQL·MongoDB·PostgreSQL 전환, MySQL·MongoDB 순차 메이저 업그레이드 구현. v1.4(v0.5.82): MongoDB 순차 메이저 업그레이드. v1.3(v0.5.81): MongoDB 전환·멤버 제거, replica에서 DB백업, MySQL 순차 메이저 업그레이드. v1.2(v0.5.80): MySQL replica·MongoDB 멤버 추가·MySQL 전환
 - 관련: DESIGN 8.1(큰 DB의 RTO, Q10)·11.2 5번, [major-upgrade.md](major-upgrade.md) 11.3(새 서버 전환·순차 업그레이드를 여기로 넘김), DESIGN 3.5.4(비밀은 서버마다)
 
 ## 1. 목표와 범위
 
 - 큰 DB(1TB 넘음)는 DB백업으로 복구하면 몇 시간이 걸린다(8.1). replica를 승격하면 분 단위로 줄어든다. 이 문서는 dba-agent가 **이미 운영 중인 복제를 보고 알리는 것**부터 시작해, 복제를 **만들고**, 계획된 **전환**을 돕는 순서로 넓힌다.
-- 대상: MySQL 비동기 복제(GTID, 채널 하나), MongoDB replica set(다중 멤버), PostgreSQL 스트리밍 복제(1단계 상태 보기·알림만, [postgresql.md](postgresql.md) 14장). MSSQL Always On은 범위 밖이다.
+- 대상: MySQL 비동기 복제(GTID, 채널 하나), MongoDB replica set(다중 멤버), PostgreSQL 스트리밍 복제(상태·알림, standby 만들기 6.4, 전환 7.7, [postgresql.md](postgresql.md) 14장). MSSQL Always On은 범위 밖이다.
 
 ## 2. 결정 사항
 
@@ -110,6 +110,21 @@ agent가 설치한 MongoDB는 서버마다 멤버 하나짜리 replica set `rs0`
 - `api.Job.after`(jobs `after_job`, migration 0032): 이 Job ID가 끝나야 가져간다. 그 Job이 실패·취소·만료되었거나 없으면 이 Job은 `canceled`(사유에 앞 Job ID와 상태)가 된다.
 - 권한: operator, prod는 admin + 확인. 같은 env의 서버끼리만. 복제 연결은 TLS(`SOURCE_SSL=1`)와 보안그룹이 전제다.
 
+### 6.4 PostgreSQL standby 만들기 (구현, v0.5.83)
+
+같은 요청에 `engine: postgresql`: `POST /v1/replicas {engine: postgresql, source, replica, restart?}`, `dbactl replica setup --engine postgresql --source <원본> --replica <host> [--restart]`. DB백업을 쓰지 않고 `pg_basebackup`으로 원본을 바로 복사한다.
+
+| 순서 | Job | 서버 | 하는 일 |
+|---|---|---|---|
+| 1 | `repl_account` | 원본 | `wal_level=replica`·`max_wal_senders` 2 이상 확인. role `dba_repl`(`REPLICATION LOGIN NOSUPERUSER`, 비밀번호는 SCRAM verifier로)을 만들거나 맞춤. `pg_hba.conf` 맨 위 표시 줄 사이에 replica 이름을 풀어 얻은 IP/32의 `replication dba_repl scram-sha-256`. 물리 slot `dba_<replica 이름>`. `conf.d/dba-agent-replication.conf`에 `max_slot_wal_keep_size = 20GB`(없을 때만). reload |
+| 2 | `replica_start` | replica | 원본의 `dba_agent`·`dba_exporter` 비밀번호를 받아(이 agent의 job key로 봉인) 확인 → PostgreSQL 멈춤 → 데이터 디렉터리를 `<datadir>.before-replica-<시각>`으로 옮김 → `pg_basebackup -X stream -S <slot> -c fast` → `primary_conninfo`(passfile `/etc/postgresql/dba-agent-repl.pgpass`, `application_name`=자기 이름)·`primary_slot_name`, `standby.signal` → 시작 → WAL receiver가 `streaming`이 될 때까지(2분) → 받은 비밀번호를 자기 이름으로 escrow, 비밀 파일과 postgres_exporter 접속 정보를 바꿈. 애플리케이션 DB가 있으면 거절(precheck) |
+
+- **listen_addresses**: 패키지 기본값은 `localhost`라 replica가 붙을 수 없다. 1번이 이를 보면 `--restart` 없이는 아무것도 바꾸지 않고 실패한다. `--restart`이면 `conf.d/dba-agent-replication.conf`에 `listen_addresses = '*'`를 쓰고 원본을 한 번 재시작한다(5432 접근은 보안그룹으로 막는다). 점검이 경고로 알린다.
+- **비밀번호**: vault `postgresql.dba_repl`(원본 것, 없으면 만듦)을 두 서버에 같이 둔다(전환을 위해). replica의 pg_hba에도 원본 주소를 넣어 둔다(전환 뒤 옛 원본이 붙음).
+- **standby는 원본의 role을 그대로 쓴다**: 물리 복제라 `dba_agent`·`dba_exporter`의 비밀번호도 원본과 같다. 그래서 2번이 원본 비밀번호를 받아 쓴다. 원본에서 `dbactl credential rotate`를 하면 standby agent의 비밀 파일은 옛 값으로 남아 접속에 실패한다(알려진 빈틈, 점검 `rotate` 경고). 그때는 standby에서도 같은 값을 넣어야 한다.
+- **실패하면**: 2번이 `pg_basebackup`이나 시작에서 실패하면 복사본을 치우고 옛 데이터 디렉터리를 되돌려 시작한다(메시지에 경로). slot은 원본에 남는다(다시 요청하면 그대로 씀). slot이 남은 채 replica를 버리면 원본 WAL이 최대 20GB까지 쌓이니 `SELECT pg_drop_replication_slot('dba_…')`로 지운다.
+- 점검: 같은 env, 두 서버 모두 agent가 관리·실행 중, 원본은 standby가 아님(이어진 복제 미지원), replica는 standalone, 같은 PostgreSQL 메이저, job key, 원본 vault에 `postgresql.dba_agent`·`postgresql.dba_exporter`. 권한은 6.1과 같다.
+
 ## 7. 계획된 전환과 순차 업그레이드 (3단계)
 
 ### 7.1 MySQL 전환 (switchover, 구현 v0.5.80)
@@ -199,6 +214,20 @@ Job을 앞 Job이 끝나면 차례로(6.3 `after`):
 - 끝나면 `--replica`가 PRIMARY로 남는다(priority가 가장 높음). 되돌리려면 7.2 전환.
 - 변경 시간대(window)를 보지 않고 바로 시작한다. 전환 동안 몇 초 쓰기가 실패할 수 있다.
 
+### 7.7 PostgreSQL 전환 (구현 v0.5.83)
+
+`dbactl replica switchover --engine postgresql --primary <원본> --replica <standby>` (`POST /v1/switchovers`, `engine: postgresql`). MySQL(7.1)처럼 Job 3개.
+
+| 순서 | Job | 서버 | 하는 일 |
+|---|---|---|---|
+| 1 | `switchover_demote` | 옛 원본 | `pg_stat_replication`에서 standby의 지연이 16MB 아래가 될 때까지 기다림(60초, 넘으면 아무것도 바꾸지 않고 실패) → `CHECKPOINT` → 서비스를 멈춤 → `pg_controldata`가 `shut down`이고 마지막 checkpoint LSN을 읽음 → standby에 `dba_repl`로 replication 접속해 `IDENTIFY_SYSTEM`의 xlogpos가 그 LSN을 넘을 때까지 기다림(60초). 넘지 못하면 **다시 시작하고** 실패 |
+| 2 | `switchover_promote` | standby | WAL receiver가 끊기고(옛 원본이 멈춤) 재생이 받은 데까지 갈 때까지 기다림 → (여기부터 되돌리지 않음) `pg_promote(true, 60)` → `primary_conninfo`·`primary_slot_name` 지움 → 옛 원본 주소의 pg_hba 줄과 slot `dba_<옛 원본>` → reload |
+| 3 | `replica_start` (rejoin) | 옛 원본 | 데이터를 복사하지 않고 standby 설정(`primary_conninfo`·slot·`standby.signal`)만 써서 시작 → streaming까지 기다림 → 원본 시절의 slot 지움. 깨끗이 멈춘 원본은 새 원본의 timeline 분기점보다 앞서 있지 않아 `pg_rewind` 없이 붙는다 |
+
+- **되돌리기**: 2번이 승격 전에 실패하면 컨트롤 서버가 옛 원본에 `switchover_revert`를 만든다(7.1과 같음, Critical 알림). PostgreSQL에서는 옛 원본에 `standby.signal`이 없을 때만 다시 시작한다. 2번이 승격한 뒤 3번이 실패하면 옛 원본은 **멈춘 채로 둔다**(새 원본 옆에서 쓰기를 받지 않게). 그때는 `replica setup --engine postgresql`로 다시 복사한다.
+- 점검: 같은 env, 옛 원본은 `primary`이고 standby가 이 서버 하나(`application_name`이 standby 이름), standby는 옛 원본을 source로 streaming·재생 중·지연 60초 이하, job key, vault `postgresql.dba_repl`. 권한은 7.1과 같다.
+- 응용 접속은 운영자가 바꾼다. 쓰기는 demote의 멈춤부터 promote까지 멈춘다(실습 약 10초).
+
 ## 8. 시험
 
 | 수준 | 내용 | 결과 |
@@ -227,7 +256,8 @@ Job을 앞 Job이 끝나면 차례로(6.3 `after`):
   - 두 번째: 다섯 Job 성공(replica 업그레이드 11분 23초 → 전환 9초 → 옛 원본 업그레이드 10분 49초 → 복제 시작 9초). 둘 다 26.10.0, db-stg-03 원본(쓰기 받음), db-stg-02는 db-stg-03의 replica(IO·SQL Yes, 지연 0, super_read_only 1), 업그레이드 전 행과 뒤에 새 원본에 넣은 행이 옛 원본에 있음.
   - 함께 찾아 고친 것: 9.7 패키지 `my.cnf`에 `[mysqld]` 섹션이 둘(감사 플러그인 블록)이라 9.7 새 설치가 "more than one [mysqld] section"으로 실패 → my.cnf 편집이 여러 `[mysqld]`를 다룸(옵션은 mysqld가 마지막으로 읽는 줄에서 바꾸고, 새 옵션은 첫 섹션에). 엔진 `service start`가 mysqld가 접속을 받기 전(복구 37초)에 성공으로 끝나 바로 뒤 Job이 소켓 없음으로 실패 → 시작은 agent 계정으로 접속될 때까지 기다림.
 - MongoDB 순차 메이저 업그레이드(v0.5.82): 단위 `server` `TestMongoRollingUpgrade`(repo 없음·한 메이저 건너뜀·PRIMARY 아님·관리하지 않는 멤버 거절, 확인, Job 4개 순서 `--replica` → 다른 SECONDARY → `rs_stepdown` → 옛 PRIMARY, params), `mongodb` 패키지 통과. 실습: db-stg-02(db4)·db-stg-03(db6)에 MongoDB 8.3.17 설치(MySQL과 함께) → `replica setup --engine mongodb`로 db-stg-03을 멤버로(두 Job 성공) → 실습에서 손으로 db-stg-03에 투표권 → 문서 1개 → `replica upgrade --engine mongodb --primary db-stg-02 --replica db-stg-03 --repo mongodb90 --wait`: 세 Job 성공, 4분(db-stg-03 업그레이드 2분, 전환 9초, db-stg-02 업그레이드 1분 35초). 둘 다 9.0.8(`mongodb-9.0.8-3.DBA`), db-stg-03 PRIMARY(priority 2)·db-stg-02 SECONDARY, FCV 8.3 그대로, 문서 남음.
-- 시험하지 않은 것: 승격 Job이 실패해 `switchover_revert`가 실제로 도는 경로(단위만), 세 번째 멤버를 더해 두 멤버가 함께 투표권을 받는 경로(단위 `TestVotersAfter`만), MySQL 저장소에서 앞 Job이 실패했을 때의 취소(mem 저장소만), 물리 DB백업에서 만들기(실습 stg에 XtraBackup 없음, `server_uuid` 다시 만들기 경로 포함), prod 실행, 원본 binlog가 지워진 경우. MongoDB 다중 멤버는 6.2와 함께 시험한다.
+- PostgreSQL standby·전환(v0.5.83): 단위 `postgresql` `TestSlotName`·`TestHBAWith`·`TestLocalOnly`·`TestParseLSN`·`TestControlData`·`TestReplicaStartParse`·`TestPGSwitchoverParse`, `server` `TestCreatePGReplica`(다른 메이저·standby 원본·이미 복제·vault 비밀 없음 거절, Job 2개 순서·`after`·params, 두 agent 키로 같은 비밀번호, 원본 비밀번호 묶음은 replica 키로만, 두 vault에 `postgresql.dba_repl`), `TestPGSwitchover`(비밀번호 없음·다른 standby 거절, Job 3개 순서, rejoin params, 새 원본 vault 복사, 승격 전 실패 → `switchover_revert` engine postgresql·포트 5432) 통과. 실습: db-dev-02(db5)에 PostgreSQL 19.0 설치 → `--restart` 없이 setup → 1번이 "listen_addresses is localhost … run again with --restart"로 precheck에서 실패(conf.d·pg_hba 그대로) → `--restart`로 두 Job 성공. `pg_stat_replication` db-dev-02 streaming, slot `dba_db_dev_02` active, 원본에 넣은 행이 standby에 보임, standby inventory `replica`(source db-dev-01:5432, 지연 0), standby의 postgres_exporter `pg_up 1`(넘겨받은 비밀번호). 전환 db-dev-01 → db-dev-02 세 Job 성공(약 10초), 새 원본에 쓴 행이 옛 원본에 들어오고 옛 원본의 slot이 지워짐 → 반대로 다시 전환해 원래 배치.
+- 시험하지 않은 것: PostgreSQL `switchover_revert`가 실제로 도는 경로와 demote가 따라잡지 못해 다시 시작하는 경로(단위만), PostgreSQL standby 둘 이상, 원본에서 비밀번호 교체 뒤의 standby. 승격 Job이 실패해 `switchover_revert`가 실제로 도는 경로(단위만), 세 번째 멤버를 더해 두 멤버가 함께 투표권을 받는 경로(단위 `TestVotersAfter`만), MySQL 저장소에서 앞 Job이 실패했을 때의 취소(mem 저장소만), 물리 DB백업에서 만들기(실습 stg에 XtraBackup 없음, `server_uuid` 다시 만들기 경로 포함), prod 실행, 원본 binlog가 지워진 경우. MongoDB 다중 멤버는 6.2와 함께 시험한다.
 
 ## 9. 코드 위치
 
@@ -244,4 +274,5 @@ Job을 앞 Job이 끝나면 차례로(6.3 `after`):
 | 순차 메이저 업그레이드 | `internal/controller/server/rolling_handlers.go`(`POST /v1/rolling-upgrades`, `rollingPlan`), `internal/controller/server/rolling_mongo.go`(`mongoRollingPlan`), `internal/agent/engine/mongodb/major.go`·`update.go`(`isPrimary`, `waitRole`은 `mongodb.go`), `internal/controller/server/switchover_handlers.go`(`switchoverJobs`, `createChain`), `internal/agent/engine/mysql/major.go`(`pluginLibs`) |
 | replica에서 DB백업 | `internal/agent/engine/mysql/replica_backup.go`(`pauseReplica`, `pausedFor`), `internal/agent/engine/mysql/backup.go`(`do`), `internal/api/replication.go`(`Paused`) |
 | MongoDB 전환·멤버 제거 | `internal/controller/server/rs_handlers.go`(`stepDownPlan`, `POST /v1/replicas/remove`), `internal/agent/engine/mongodb/stepdown.go`(`RSStepDown`, `raisePriority`, `RSMemberRemove`, `removeMember`) |
+| PostgreSQL standby·전환 | `internal/controller/server/replica_pg.go`(`pgReplicaPlan`, `createPGReplica`, `pgSwitchoverChecks`, `pgSwitchoverJobs`), `internal/agent/engine/postgresql/replica.go`(`ReplAccount`, `ReplicaStart`, `SwitchoverDemote`, `SwitchoverPromote`, `SwitchoverRevert`), `internal/agent/enginemux.go`(엔진별 Job 나눔) |
 | Job 순서 | `internal/controller/store/memstore.go`(`afterBlocks`), `internal/controller/store/mysql.go`(`ClaimNextJob`), migration `0032_job_after.sql` |

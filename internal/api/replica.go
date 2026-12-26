@@ -8,7 +8,7 @@ const ReplUser = "dba_repl"
 // ReplSecret is the vault name of the replication account's password, kept under the source.
 const ReplSecret = "mysql." + ReplUser
 
-// PGReplSecret is the vault name of the PostgreSQL replication role's password (docs/ha.md 6.3),
+// PGReplSecret is the vault name of the PostgreSQL replication role's password (docs/ha.md 6.4),
 // kept under both servers.
 const PGReplSecret = "postgresql." + ReplUser
 
@@ -70,7 +70,7 @@ type ReplicaStartParams struct {
 	// makes a new one before it connects.
 	SourceUUID string `json:"source_uuid,omitempty"`
 	Password   string `json:"password"` // sealed to the replica agent's job key
-	// PostgreSQL (docs/ha.md 6.3): Secrets is an RSJoinSecrets as JSON sealed to the replica
+	// PostgreSQL (docs/ha.md 6.4): Secrets is an RSJoinSecrets as JSON sealed to the replica
 	// agent's job key, with the source's dba_agent and dba_exporter passwords (a standby has
 	// the source's roles). Rejoin: the old source of a switchover follows the new one
 	// without a new copy of the data (no Secrets).

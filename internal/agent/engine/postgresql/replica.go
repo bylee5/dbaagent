@@ -19,7 +19,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 )
 
-// Streaming replication (docs/ha.md 6.3 and 7.4): repl_account on the source, replica_start on
+// Streaming replication (docs/ha.md 6.4 and 7.7): repl_account on the source, replica_start on
 // the standby (a pg_basebackup copy of the source), and the switchover jobs. The controller
 // orders the jobs and seals the passwords to each agent's job key.
 
@@ -266,7 +266,7 @@ func (e *Engine) setReplConf(set map[string]string, jobID string) error {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	fmt.Fprintf(&b, "# written by dba-agent (%s): streaming replication, docs/ha.md 6.3\n", jobID)
+	fmt.Fprintf(&b, "# written by dba-agent (%s): streaming replication, docs/ha.md 6.4\n", jobID)
 	for _, k := range keys {
 		fmt.Fprintf(&b, "%s = %s\n", k, quote(cur[k]))
 	}
@@ -815,7 +815,7 @@ func (h ReplicaStart) Postcheck(ctx context.Context, j api.Job, prog jobrunner.P
 	return nil
 }
 
-// Switchover (docs/ha.md 7.4).
+// Switchover (docs/ha.md 7.7).
 
 func parsePGSwitchover(j api.Job, k Opener, what string, needPW bool) (api.SwitchoverParams, string, string, string, error) {
 	var p api.SwitchoverParams

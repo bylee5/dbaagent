@@ -1,8 +1,8 @@
 # dba-agent 개요
 
-> 상태: 초안 · 설계 문서 v0.5.82 (2026-12-26) 기준 · 실습 환경(컨테이너 6대)에서 동작 확인, 운영 배포 전
+> 상태: 초안 · 설계 문서 v0.5.83 (2026-12-26) 기준 · 실습 환경(컨테이너 6대)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.78) 이후 바뀐 것: 설정 적용을 PostgreSQL·MongoDB·MSSQL과 웹 화면·여러 서버 롤아웃으로 넓힘(v0.5.79·v0.5.81), MSSQL 마스킹과 마스킹 규칙 묶음 화면(v0.5.79), MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환(v0.5.80), MongoDB 전환·멤버 제거·replica에서 DB백업·MySQL 순차 메이저 업그레이드(v0.5.81), MongoDB replica set 순차 메이저 업그레이드·MSSQL 설정 재시작(v0.5.82). 2차 로드맵 1~9번이 모두 구현됨
+> 지난 판(v0.5.78) 이후 바뀐 것: 설정 적용을 PostgreSQL·MongoDB·MSSQL과 웹 화면·여러 서버 롤아웃으로 넓힘(v0.5.79·v0.5.81), MSSQL 마스킹과 마스킹 규칙 묶음 화면(v0.5.79), MySQL replica 만들기·MongoDB 멤버 추가·MySQL 전환(v0.5.80), MongoDB 전환·멤버 제거·replica에서 DB백업·MySQL 순차 메이저 업그레이드(v0.5.81), MongoDB replica set 순차 메이저 업그레이드·MSSQL 설정 재시작(v0.5.82), PostgreSQL standby 만들기·전환(v0.5.83). 2차 로드맵 1~9번이 모두 구현됨
 >
 > 그 전 판(v0.5.69) 이후 바뀐 것: Windows(MSSQL) 구현(v0.5.70), DB 계정 비밀번호 교체 구현(v0.5.71), PostgreSQL 엔진 구현(v0.5.72), 비밀 복원·재설정·vault 봉인 구현(v0.5.73), 설정 적용 `config_apply`(MySQL) 구현(v0.5.74), 메이저 업그레이드 2차(변경 전 DB백업, dba-agent 메이저 교체, v0.5.75), 이중화 1단계(복제 상태 보기·알림, v0.5.76), 다른 환경 DB복구 마스킹(v0.5.77), PostgreSQL 서버진단·복제 상태·메이저 업그레이드와 지표 장기 보관(Thanos) 설계·설정(v0.5.78). 실습 환경에서 비밀번호 교체(MySQL·MongoDB·PostgreSQL)와 PostgreSQL 설치·DB백업·시점 복구·partial 복구·로그 수집을 확인함
 >
@@ -168,15 +168,15 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 
 | 기능 | MySQL | MongoDB | PostgreSQL |
 | --- | --- | --- | --- |
-| 복제 상태 보기·알림(서버 목록 칩, 서버 상세 카드, 멈춤·지연 Slack) | 됨 | 됨 | 보기만 |
-| replica 만들기·멤버 추가(`replica setup`) | DB백업 → DB복구 → 복제 시작 | 새 멤버를 initial sync | 예정 |
-| 계획된 전환(`replica switchover`) | 쓰기 멈춤 → 따라잡기 → 승격, 실패하면 되돌림 | 대상 priority를 올리고 stepDown | 예정 |
+| 복제 상태 보기·알림(서버 목록 칩, 서버 상세 카드, 멈춤·지연 Slack) | 됨 | 됨 | 됨 |
+| replica 만들기·멤버 추가(`replica setup`) | DB백업 → DB복구 → 복제 시작 | 새 멤버를 initial sync | `pg_basebackup` → streaming standby |
+| 계획된 전환(`replica switchover`) | 쓰기 멈춤 → 따라잡기 → 승격, 실패하면 되돌림 | 대상 priority를 올리고 stepDown | 깨끗이 멈춤 → WAL 확인 → 승격, 옛 원본은 복사 없이 standby로 |
 | 멤버 제거(`replica remove`) | — | PRIMARY·과반 잃는 제거는 거절 | — |
-| 순차 메이저 업그레이드(`replica upgrade`) | replica → 전환 → 옛 원본 → 복제 다시 | SECONDARY 모두 → 전환 → 옛 PRIMARY | 예정 |
+| 순차 메이저 업그레이드(`replica upgrade`) | replica → 전환 → 옛 원본 → 복제 다시 | SECONDARY 모두 → 전환 → 옛 PRIMARY | 없음(같은 서버 `pg_upgrade`) |
 
 - 여러 서버에 걸친 작업은 실행(Job)을 앞 실행이 끝나야 시작하도록 묶어서 만들고, 하나가 실패하면 뒤는 취소됩니다.
 - 복제 계정 비밀번호는 controller vault에 두고, 실행마다 그 서버의 키로 암호화해 넘깁니다.
-- 전환 동안 쓰기는 몇 초 멈춥니다. 시험한 전환은 8~9초였습니다.
+- 전환 동안 쓰기는 몇 초 멈춥니다. 시험한 전환은 8~10초였습니다.
 
 ### 4.9 DB 계정 비밀번호 (명령: `dbactl credential`, 웹: 서버 상세)
 
@@ -224,7 +224,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 | 파일백업 1~4단계 + 로컬 용량 상한 | 구현 완료. 파일 복원의 쓰기·재시작 경로는 실제 서버 확인 남음 |
 | 메이저 업그레이드 1차 | 구현 완료 |
 | 메이저 업그레이드 2차 | 변경 전 수동 DB백업, dba-agent 메이저 교체 구현(v0.5.75). 복제 순차 업그레이드는 이중화에서 구현(MySQL v0.5.81, MongoDB v0.5.82). 새 서버로 옮겨 올리는 방식은 손 절차 |
-| 이중화 연동 | 구현(v0.5.76~v0.5.82): 복제 상태·알림, MySQL replica 만들기·전환, MongoDB 멤버 추가·제거·전환, replica에서 DB백업, MySQL·MongoDB 순차 메이저 업그레이드. 실습 환경에서 모두 확인. PostgreSQL 복제 구성·전환은 다음, 자동 failover는 하지 않음 |
+| 이중화 연동 | 구현(v0.5.76~v0.5.83): 복제 상태·알림, MySQL replica 만들기·전환, MongoDB 멤버 추가·제거·전환, PostgreSQL standby 만들기·전환, replica에서 DB백업, MySQL·MongoDB 순차 메이저 업그레이드. 실습 환경에서 모두 확인. 자동 failover는 하지 않음 |
 | 다른 환경 DB복구 마스킹 | 구현(v0.5.77, MSSQL·규칙 묶음 화면 v0.5.79). prod → stg/dev 복구는 마스킹 규칙 묶음 또는 `no_mask` 필수 |
 | 얼럿로그 | 구현 완료 |
 | 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70) |
@@ -237,7 +237,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 | 지표 장기 보관 | 구현(v0.5.78, [metrics-longterm.md](metrics-longterm.md)): Thanos 설정·알림, 실습 S3에서 동작 확인. **운영 설치용 `thanos0` rpm은 rpmbuilder에 아직 없음** |
 | 운영 배포 | 예정 |
 
-**2차 (순서)**: 비밀번호·vault(v0.5.71·v0.5.73) → 설정 적용(v0.5.74~v0.5.82) → 메이저 업그레이드 2차(v0.5.75) → 이중화 연동(v0.5.76~v0.5.82) → 다른 환경 DB복구 마스킹(v0.5.77·v0.5.79) → 지표 장기 보관(v0.5.78, Thanos 패키지 대기). Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. **모두 구현됨.** 남은 것: PostgreSQL 복제 구성·전환, rpmbuilder 패키지(thanos0, PostgreSQL 다음 메이저). 로그분석·진단분석은 분석 서버로 따로 만듭니다.
+**2차 (순서)**: 비밀번호·vault(v0.5.71·v0.5.73) → 설정 적용(v0.5.74~v0.5.82) → 메이저 업그레이드 2차(v0.5.75) → 이중화 연동(v0.5.76~v0.5.83) → 다른 환경 DB복구 마스킹(v0.5.77·v0.5.79) → 지표 장기 보관(v0.5.78, Thanos 패키지 대기). Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. **모두 구현됨.** 남은 것: rpmbuilder 패키지(thanos0, PostgreSQL 다음 메이저). 로그분석·진단분석은 분석 서버로 따로 만듭니다.
 
 ## 8. DBA 팀에 확인받고 싶은 것
 

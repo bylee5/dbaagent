@@ -1,8 +1,8 @@
 # PostgreSQL 설계와 구현
 
-- 판: v1.1 (2026-12-25, 서버진단·복제 상태·메이저 업그레이드 구현)
+- 판: v1.2 (2026-12-26, standby 만들기·전환 구현, 14.1)
 - 관련: [DESIGN.md](DESIGN.md) 7장(엔진별 절차)·8장(DB백업)·11.2 7번, [credential-rotate.md](credential-rotate.md), [log-collection.md](log-collection.md), [backup-redesign.md](backup-redesign.md)
-- 2차 로드맵 7번: 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter. 나머지(v0.5.78): 서버진단(13장), 복제 상태(14장), 메이저 업그레이드(15장).
+- 2차 로드맵 7번: 설치·업데이트·논리 DB백업·PITR(WAL)·DB복구, postgres_exporter. 나머지(v0.5.78): 서버진단(13장), 복제 상태(14장), 메이저 업그레이드(15장). v0.5.83: standby 만들기·전환(14.1).
 
 ## 1. 범위
 
@@ -195,7 +195,17 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 - `pg_is_in_recovery()`가 참이면 `replica`: `source`는 `pg_stat_wal_receiver`의 `sender_host:sender_port`, `io`는 WAL receiver가 `streaming`이면 `Yes`, `sql`은 재생 중이면 `Yes`, `pg_wal_replay_pause()` 상태면 `No (replay paused)`. `lag_seconds`는 13장 `replica_lag`와 같은 식.
 - 아니면 `pg_stat_replication`에 행이 있으면 `primary`(standby마다 `replicas`에 `client_addr`·`application_name`·`state`), 없으면 `standalone`.
 - 알림·화면은 MySQL과 같다: 문제(`io`·`sql`이 `Yes`가 아님, `error`)가 생기거나 없어질 때, 지연이 300초를 넘거나 내려올 때.
-- 실습 db-dev-01은 `standalone`으로 보고한다(2026-12-25). standby를 실제로 붙인 시험은 하지 않았다(이중화 2단계 구성 작업이 없음).
+- 실습 db-dev-01은 `standalone`으로 보고했고(2026-12-25), 14.1로 db-dev-02를 붙인 뒤 `primary`, db-dev-02는 `replica`(source db-dev-01:5432, 지연 0)로 보고한다.
+
+### 14.1 standby 만들기와 전환 (v0.5.83)
+
+[ha.md](ha.md) 6.4·7.7. `dbactl replica setup --engine postgresql --source <원본> --replica <host> [--restart]`, `dbactl replica switchover --engine postgresql --primary <원본> --replica <standby>`.
+
+- 물리 스트리밍 복제, 비동기, 원본마다 slot 하나(`dba_<host>`, `max_slot_wal_keep_size` 20GB로 WAL이 끝없이 쌓이지 않게).
+- 복제 role `dba_repl`(`REPLICATION`, superuser 아님), 비밀번호는 vault `postgresql.dba_repl`을 두 서버에 같이 둔다. 접속 비밀번호는 `/etc/postgresql/dba-agent-repl.pgpass`(postgres 소유 0600)에 두고 `primary_conninfo`에는 `passfile`만 쓴다.
+- 설정은 `conf.d/dba-agent-replication.conf`(`listen_addresses`, `max_slot_wal_keep_size`, standby의 `primary_conninfo`·`primary_slot_name`). `pg_hba.conf`는 맨 위 표시 줄(`# BEGIN dba-agent replication …`·`# END dba-agent replication`) 사이만 agent가 다시 쓴다.
+- standby는 원본과 같은 role·비밀번호다(물리 복제). standby agent는 원본의 `dba_agent`·`dba_exporter` 비밀번호를 받아 쓴다. 원본에서 비밀번호를 교체하면 standby도 맞춰야 한다(알려진 빈틈).
+- 전환은 깨끗한 멈춤(shutdown checkpoint) 뒤 standby가 그 checkpoint를 받았는지 확인하므로 `pg_rewind` 없이 옛 원본이 standby로 붙는다.
 
 ## 15. 메이저 업그레이드 (v0.5.78)
 
