@@ -171,3 +171,44 @@ func TestMSSQLPatch(t *testing.T) {
 		t.Fatalf("POST /v1/jobs: %d %s", hw.Code, hw.Body.String())
 	}
 }
+
+// TestMSSQLPatchWeb: the server page shows the build, the patches that fit and a pending restart.
+func TestMSSQLPatchWeb(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMem()
+	clock := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	s := &Server{cfg: cfg, store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		now: func() time.Time { return clock }, notify: newNotifier(), alerts: notify.Nop{}}
+	ps, _ := api.ParseMSSQLPatches("SQLServer2022-KB5000001-x64.exe\tKB5000001\tCU\t16.0.4175.1\tCU19\t16.0.1000.6\t16.0.4174.9\t2026-05-15\n" +
+		"SQLServer2022-KB5000002-x64.exe\tKB5000002\tGDR\t16.0.1140.6\tGDR\t16.0.1000.6\t16.0.1139.9\t2026-07-08\n")
+	_ = st.UpsertAgent(ctx, api.Agent{ID: "w1", Hostname: "win-stg-01", Env: api.EnvStg, EnrolledAt: clock, LastSeen: clock})
+	in := api.Instance{Engine: api.EngineMSSQL, Name: "MSSQLSERVER", Active: true, Managed: true, Build: "16.0.1000.6", Branch: api.BranchGDR,
+		UpdateLevel: "RTM", Patches: api.ApplicableMSSQLPatches(ps, "16.0.1000.6"), PatchesAt: clock}
+	_ = st.SetInventory(ctx, "w1", api.Inventory{Instances: []api.Instance{in}, RebootPending: true,
+		RebootReasons: []string{"PendingFileRenameOperations"}}, clock)
+	_ = st.SetUserRole(ctx, api.UserRole{User: "op", Env: api.EnvStg, Role: api.RoleOperator})
+	if err := st.CreateWebUser(ctx, store.WebUser{User: "op", PasswordHash: "x", CreatedAt: clock, UpdatedAt: clock}); err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.WebHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.testSessionFor(t, "op", "full")
+	w := call(h, "GET", "/servers/win-stg-01", c, nil)
+	body := w.Body.String()
+	if w.Code != 200 {
+		t.Fatalf("%d %.500s", w.Code, body)
+	}
+	for _, want := range []string{`id="mspatch-h"`, "16.0.1000.6", "GDR 경로", "재부팅 필요", "PendingFileRenameOperations",
+		"KB5000002", "KB5000001</span> CU19 16.0.4175.1 (경로 변경)", "dbactl mssql patch win-stg-01"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("no %q", want)
+		}
+	}
+	if strings.Contains(body, `<p class="err">`) {
+		t.Fatal("error shown")
+	}
+}
