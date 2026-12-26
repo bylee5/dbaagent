@@ -284,8 +284,8 @@ func open(ctx context.Context, dsn string) (*sql.DB, error) {
 // ServerInfo is what SERVERPROPERTY tells.
 type ServerInfo struct {
 	Version, Level, Update, UpdateRef, Edition, Instance, ErrorLog string
-	Major                                               int
-	IntegratedOnly                                      bool
+	Major                                                          int
+	IntegratedOnly                                                 bool
 }
 
 // Info reads the instance's properties.

@@ -85,14 +85,14 @@ type MSSQLPatchRequest struct {
 
 // MSSQLPatchPlan is the answer: checks, the patch, and the jobs once created.
 type MSSQLPatchPlan struct {
-	OK      bool        `json:"ok"`
+	OK      bool           `json:"ok"`
 	Checks  []RestoreCheck `json:"checks"`
-	Role    Role        `json:"role,omitempty"`
-	Confirm bool        `json:"confirm,omitempty"`
-	Patch   *MSSQLPatch `json:"patch,omitempty"`
-	From    string      `json:"from,omitempty"`
-	Start   *time.Time  `json:"start,omitempty"`
-	Jobs    []Job       `json:"jobs,omitempty"`
+	Role    Role           `json:"role,omitempty"`
+	Confirm bool           `json:"confirm,omitempty"`
+	Patch   *MSSQLPatch    `json:"patch,omitempty"`
+	From    string         `json:"from,omitempty"`
+	Start   *time.Time     `json:"start,omitempty"`
+	Jobs    []Job          `json:"jobs,omitempty"`
 }
 
 // MSSQLPatchRepo is the repository ID of a SQL Server major (15 = 2019, 16 = 2022), "" for

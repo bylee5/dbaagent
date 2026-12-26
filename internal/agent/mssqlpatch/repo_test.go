@@ -79,3 +79,10 @@ func TestRebootPendingRuns(t *testing.T) {
 		t.Fatal("pending without a reason")
 	}
 }
+
+func TestFreeBytes(t *testing.T) {
+	n, err := FreeBytes(t.TempDir())
+	if err != nil || n == 0 {
+		t.Fatalf("%d %v", n, err)
+	}
+}
