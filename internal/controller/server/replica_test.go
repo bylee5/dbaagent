@@ -103,7 +103,7 @@ func TestCreateReplica(t *testing.T) {
 		{"other env", api.ReplicaRequest{Source: "db-stg-01", Replica: "db-dev-01"}, "env"},
 		{"other major", api.ReplicaRequest{Source: "db-stg-01", Replica: "db-stg-03"}, "메이저"},
 		{"already replica", api.ReplicaRequest{Source: "db-stg-01", Replica: "db-stg-04"}, "이미 복제"},
-		{"postgresql", api.ReplicaRequest{Engine: api.EnginePostgreSQL, Source: "db-stg-01", Replica: "db-stg-02"}, "MySQL과 MongoDB"},
+		{"postgresql", api.ReplicaRequest{Engine: api.EnginePostgreSQL, Source: "db-stg-01", Replica: "db-stg-02"}, "PostgreSQL을 agent가 관리하지 않습니다"},
 		{"mongodb not there", api.ReplicaRequest{Engine: api.EngineMongoDB, Source: "db-stg-01", Replica: "db-stg-02"}, "MongoDB를 agent가 관리하지 않습니다"},
 		{"no backup", api.ReplicaRequest{Source: "db-stg-02", Replica: "db-stg-01"}, "쓸 수 있는 DB백업이 없습니다"},
 		{"other host's backup", api.ReplicaRequest{Source: "db-stg-02", Replica: "db-stg-01", BackupID: "b1"}, "의 것입니다"},
@@ -177,7 +177,7 @@ func TestCreateReplica(t *testing.T) {
 	if j, err := st.ClaimNextJob(ctx, "a2", clock); err != nil || j != nil {
 		t.Fatalf("the replica claimed %+v before repl_account ended (%v)", j, err)
 	}
-	if _, err := s.replPassword(ctx, api.Agent{ID: "a1", Hostname: "db-stg-01"}, "op"); err != nil {
+	if _, err := s.replPassword(ctx, api.Agent{ID: "a1", Hostname: "db-stg-01"}, "op", api.ReplSecret); err != nil {
 		t.Fatal(err)
 	}
 	if sv2, _ := s.openSecret(ctx, "a1", api.ReplSecret, 0); sv2.Version != sv.Version {

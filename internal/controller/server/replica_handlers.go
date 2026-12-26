@@ -48,9 +48,13 @@ func (s *Server) handleCreateReplica(w http.ResponseWriter, r *http.Request) {
 		s.createMember(w, r, o, pl, src, rep)
 		return
 	}
+	if req.Engine == api.EnginePostgreSQL {
+		s.createPGReplica(w, r, o, req, pl, src, rep)
+		return
+	}
 
 	// the password: the source's vault secret, made once and reused by every replica
-	pw, err := s.replPassword(ctx, src, o.User)
+	pw, err := s.replPassword(ctx, src, o.User, api.ReplSecret)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "replication password: "+err.Error())
 		return
@@ -135,8 +139,8 @@ func (s *Server) replicaPlan(ctx context.Context, o operator, req api.ReplicaReq
 	if req.Engine == "" {
 		req.Engine = api.EngineMySQL
 	}
-	if req.Engine != api.EngineMySQL && req.Engine != api.EngineMongoDB {
-		add("engine", checkError, "replica 만들기는 MySQL과 MongoDB(멤버 추가)만 됩니다")
+	if req.Engine != api.EngineMySQL && req.Engine != api.EngineMongoDB && req.Engine != api.EnginePostgreSQL {
+		add("engine", checkError, "replica 만들기는 MySQL, MongoDB(멤버 추가), PostgreSQL(standby)만 됩니다")
 		return
 	}
 	if req.Source == "" || req.Replica == "" || req.Source == req.Replica {
@@ -170,6 +174,10 @@ func (s *Server) replicaPlan(ctx context.Context, o operator, req api.ReplicaReq
 	}
 	if req.Engine == api.EngineMongoDB {
 		s.memberPlan(ctx, o, src, rep, add, okSoFar, &pl)
+		return
+	}
+	if req.Engine == api.EnginePostgreSQL {
+		s.pgReplicaPlan(ctx, o, req, src, rep, add, okSoFar, &pl)
 		return
 	}
 	si, ri := instanceOf(src, api.EngineMySQL), instanceOf(rep, api.EngineMySQL)
@@ -283,9 +291,9 @@ func (s *Server) replicaPlan(ctx context.Context, o operator, req api.ReplicaReq
 	return
 }
 
-// replPassword is the source's replication password: its vault secret, or a new one.
-func (s *Server) replPassword(ctx context.Context, src api.Agent, by string) (string, error) {
-	sv, err := s.openSecret(ctx, src.ID, api.ReplSecret, 0)
+// replPassword is the source's replication password: its vault secret name, or a new one.
+func (s *Server) replPassword(ctx context.Context, src api.Agent, by, name string) (string, error) {
+	sv, err := s.openSecret(ctx, src.ID, name, 0)
 	if err == nil {
 		return sv.Value, nil
 	}
@@ -302,11 +310,11 @@ func (s *Server) replPassword(ctx context.Context, src api.Agent, by string) (st
 		b[i] = letters[n.Int64()]
 	}
 	pw := string(b)
-	v, err := s.putSecret(ctx, src.ID, api.ReplSecret, by, pw)
+	v, err := s.putSecret(ctx, src.ID, name, by, pw)
 	if err != nil {
 		return "", err
 	}
-	s.audit(ctx, by, "secret.create", src.Hostname+"/"+api.ReplSecret, src.Env, map[string]int{"version": v})
+	s.audit(ctx, by, "secret.create", src.Hostname+"/"+name, src.Env, map[string]int{"version": v})
 	return pw, nil
 }
 

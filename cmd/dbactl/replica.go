@@ -41,7 +41,22 @@ In prod it needs admin and --confirm <replica>.
                     directory aside, starts mongod empty. It refuses a server with application
                     databases.
   2. rs_member_add  on the primary: adds it with priority 0 and votes 0, waits for the initial
-                    sync (up to 24h), then gives votes while the voting members stay odd.`,
+                    sync (up to 24h), then gives votes while the voting members stay odd.
+
+--engine postgresql makes --replica a streaming standby of --source (docs/ha.md 6.3), with two
+jobs:
+
+  1. repl_account   on the source: the role dba_repl (REPLICATION, password from the vault secret
+                    postgresql.dba_repl, kept on both servers), a pg_hba.conf line for the
+                    replica's address, the physical slot dba_<replica> and
+                    max_slot_wal_keep_size = 20GB when unset. When listen_addresses is localhost
+                    only, it is set to '*' and the source is restarted, only with --restart.
+  2. replica_start  on the replica: moves the data directory aside, pg_basebackup from the slot,
+                    primary_conninfo and standby.signal, starts and waits for streaming. The
+                    standby takes the source's dba_agent and dba_exporter passwords. It refuses
+                    a server with application databases.
+
+Both servers are in the same env and run the same PostgreSQL major. No backup is used.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			pl, err := cl().Replica(ctx, req, true)
@@ -83,6 +98,8 @@ In prod it needs admin and --confirm <replica>.
 			}
 			if req.Engine == api.EngineMongoDB {
 				fmt.Printf("%s is a member of %s's replica set\n", req.Replica, req.Source)
+			} else if req.Engine == api.EnginePostgreSQL {
+				fmt.Printf("%s is a standby of %s\n", req.Replica, req.Source)
 			} else {
 				fmt.Printf("%s replicates from %s\n", req.Replica, req.Source)
 			}
@@ -90,10 +107,11 @@ In prod it needs admin and --confirm <replica>.
 		},
 	}
 	f := setup.Flags()
-	f.StringVar(&req.Engine, "engine", api.EngineMySQL, "mysql, or mongodb to add a member to the source's replica set")
+	f.StringVar(&req.Engine, "engine", api.EngineMySQL, "mysql, mongodb to add a member to the source's replica set, or postgresql for a standby")
 	f.StringVar(&req.Source, "source", "", "the source server (MongoDB: the primary)")
 	f.StringVar(&req.Replica, "replica", "", "the server that becomes its replica (its data is replaced)")
 	f.StringVar(&req.BackupID, "backup", "", "the source's backup to start from (default: the newest that fits)")
+	f.BoolVar(&req.Restart, "restart", false, "PostgreSQL: restart the source when listen_addresses must change")
 	f.StringVar(&req.Confirm, "confirm", "", "the replica's hostname, required in prod")
 	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
 	f.BoolVar(&wait, "wait", false, "wait for the three jobs")
@@ -107,7 +125,7 @@ func switchoverCmd() *cobra.Command {
 	var req api.SwitchoverRequest
 	var planOnly, wait bool
 	c := &cobra.Command{
-		Use:   "switchover [--engine mongodb] --primary <host> --replica <host> [--confirm <primary>]",
+		Use:   "switchover [--engine mongodb|postgresql] --primary <host> --replica <host> [--confirm <primary>]",
 		Short: "Make the replica the source and the source its replica",
 		Long: `MySQL: a planned switchover with three jobs, each waiting for the one before (docs/ha.md 7.1):
 
@@ -125,7 +143,21 @@ this one replica, running with at most 60s of lag. In prod it needs admin and --
 MongoDB (--engine mongodb, docs/ha.md 7.2): one job, rs_stepdown on the PRIMARY. It raises the
 priority of --replica (a voting SECONDARY with at most 60s of lag) above every other member's,
 steps down and waits up to 2 minutes for --replica to be the PRIMARY. Drivers using the replica
-set connection string follow by themselves.`,
+set connection string follow by themselves.
+
+PostgreSQL (--engine postgresql, docs/ha.md 7.4): three jobs, as for MySQL.
+
+  1. switchover_demote   on the primary: with less than 16MB of lag, CHECKPOINT and a clean
+                         stop, then waits up to 60s for the standby to have received the last
+                         checkpoint; when it does not, the primary starts again.
+  2. switchover_promote  on the standby: replays what it received, pg_promote(), adds the
+                         pg_hba.conf line and slot for the old primary.
+  3. replica_start       on the old primary: standby.signal and primary_conninfo to the new
+                         primary, starts and waits for streaming. When it fails it stays stopped.
+
+When the promote fails before promoting, switchover_revert starts the old primary again. The
+primary must have this one standby (made by dbactl replica setup), streaming with at most 60s
+of lag.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			pl, err := cl().Switchover(ctx, req, true)
@@ -170,7 +202,7 @@ set connection string follow by themselves.`,
 		},
 	}
 	f := c.Flags()
-	f.StringVar(&req.Engine, "engine", api.EngineMySQL, "mysql or mongodb")
+	f.StringVar(&req.Engine, "engine", api.EngineMySQL, "mysql, mongodb or postgresql")
 	f.StringVar(&req.Primary, "primary", "", "the source (PRIMARY) now")
 	f.StringVar(&req.Replica, "replica", "", "its replica (a SECONDARY), the new source")
 	f.StringVar(&req.Confirm, "confirm", "", "the source's hostname, required in prod")

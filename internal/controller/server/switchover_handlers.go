@@ -41,12 +41,20 @@ func (s *Server) handleSwitchover(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("a switchover of %s (%s) requires --confirm %s", pri.Hostname, pri.Env, pri.Hostname))
 		return
 	}
-	pw, err := s.sharedReplPassword(ctx, o.User, pri, rep)
+	if req.Engine == "" {
+		req.Engine = api.EngineMySQL
+	}
+	pw, err := s.sharedReplPassword(ctx, o.User, req.Engine, pri, rep)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "replication password: "+err.Error())
 		return
 	}
-	jobs, err := s.switchoverJobs(pri, rep, pw)
+	var jobs []api.Job
+	if req.Engine == api.EnginePostgreSQL {
+		jobs, err = s.pgSwitchoverJobs(pri, rep, pw)
+	} else {
+		jobs, err = s.switchoverJobs(pri, rep, pw)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -54,7 +62,7 @@ func (s *Server) handleSwitchover(w http.ResponseWriter, r *http.Request) {
 	if !s.createChain(ctx, w, o.User, jobs) {
 		return
 	}
-	s.audit(ctx, o.User, "replica.switchover", pri.Hostname, pri.Env, map[string]any{"new_source": rep.Hostname,
+	s.audit(ctx, o.User, "replica.switchover", pri.Hostname, pri.Env, map[string]any{"new_source": rep.Hostname, "engine": req.Engine,
 		"jobs": []string{jobs[0].ID, jobs[1].ID, jobs[2].ID}})
 	s.alert(pri.Env, notify.Warning, "%s started a switchover: %s becomes the source, %s its replica (jobs %s)", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
 	pl.Jobs = jobs
@@ -114,11 +122,12 @@ func addrOf(a api.Agent, engine string, def int) string {
 
 // sharedReplPassword is the replication password from whichever agent's vault has it, put
 // under the other too so that the next switchover finds it on either side.
-func (s *Server) sharedReplPassword(ctx context.Context, by string, agents ...api.Agent) (string, error) {
+func (s *Server) sharedReplPassword(ctx context.Context, by, engine string, agents ...api.Agent) (string, error) {
+	name := api.ReplSecretFor(engine)
 	var pw string
 	var missing []api.Agent
 	for _, a := range agents {
-		sv, err := s.openSecret(ctx, a.ID, api.ReplSecret, 0)
+		sv, err := s.openSecret(ctx, a.ID, name, 0)
 		switch {
 		case err == nil && pw == "":
 			pw = sv.Value
@@ -130,14 +139,14 @@ func (s *Server) sharedReplPassword(ctx context.Context, by string, agents ...ap
 		}
 	}
 	if pw == "" {
-		return "", fmt.Errorf("no %s in the vault of %s or %s (was the replica set up with dbactl replica setup?)", api.ReplSecret, agents[0].Hostname, agents[1].Hostname)
+		return "", fmt.Errorf("no %s in the vault of %s or %s (was the replica set up with dbactl replica setup?)", name, agents[0].Hostname, agents[1].Hostname)
 	}
 	for _, a := range missing {
-		v, err := s.putSecret(ctx, a.ID, api.ReplSecret, by, pw)
+		v, err := s.putSecret(ctx, a.ID, name, by, pw)
 		if err != nil {
 			return "", err
 		}
-		s.audit(ctx, by, "secret.create", a.Hostname+"/"+api.ReplSecret, a.Env, map[string]int{"version": v})
+		s.audit(ctx, by, "secret.create", a.Hostname+"/"+name, a.Env, map[string]int{"version": v})
 	}
 	return pw, nil
 }
@@ -159,8 +168,8 @@ func (s *Server) switchoverPlan(ctx context.Context, o operator, req api.Switcho
 	if req.Engine == "" {
 		req.Engine = api.EngineMySQL
 	}
-	if req.Engine != api.EngineMySQL {
-		add("engine", checkError, "전환은 MySQL과 MongoDB만 됩니다")
+	if req.Engine != api.EngineMySQL && req.Engine != api.EnginePostgreSQL {
+		add("engine", checkError, "전환은 MySQL, MongoDB, PostgreSQL만 됩니다")
 		return
 	}
 	if req.Primary == "" || req.Replica == "" || req.Primary == req.Replica {
@@ -194,6 +203,8 @@ func (s *Server) switchoverPlan(ctx context.Context, o operator, req api.Switcho
 	}
 	pi, ri := instanceOf(pri, api.EngineMySQL), instanceOf(rep, api.EngineMySQL)
 	switch {
+	case req.Engine == api.EnginePostgreSQL:
+		pgSwitchoverChecks(pri, rep, add)
 	case pi == nil || !pi.Managed || !pi.Active:
 		add("primary", checkError, "%s 의 MySQL을 agent가 관리하지 않거나 멈춰 있습니다", pri.Hostname)
 	case pi.Replication == nil || pi.Replication.Role != api.RolePrimary:
@@ -204,6 +215,7 @@ func (s *Server) switchoverPlan(ctx context.Context, o operator, req api.Switcho
 		add("primary", checkOK, "%s: 쓰기를 멈추고 replica가 따라잡으면 새 원본의 replica가 됩니다", pri.Hostname)
 	}
 	switch {
+	case req.Engine == api.EnginePostgreSQL:
 	case ri == nil || !ri.Managed || !ri.Active:
 		add("replica", checkError, "%s 의 MySQL을 agent가 관리하지 않거나 멈춰 있습니다", rep.Hostname)
 	case ri.Replication == nil || ri.Replication.Role != api.RoleReplica:
@@ -224,12 +236,12 @@ func (s *Server) switchoverPlan(ctx context.Context, o operator, req api.Switcho
 	}
 	found := false
 	for _, a := range []api.Agent{pri, rep} {
-		if _, err := s.store.GetSecret(ctx, a.ID, api.ReplSecret, 0); err == nil {
+		if _, err := s.store.GetSecret(ctx, a.ID, api.ReplSecretFor(req.Engine), 0); err == nil {
 			found = true
 		}
 	}
 	if !found {
-		add("secret", checkError, "두 서버의 vault에 %s 이(가) 없습니다 (dbactl replica setup으로 만든 복제만 전환합니다)", api.ReplSecret)
+		add("secret", checkError, "두 서버의 vault에 %s 이(가) 없습니다 (dbactl replica setup으로 만든 복제만 전환합니다)", api.ReplSecretFor(req.Engine))
 	}
 	add("app", checkWarn, "전환하는 동안 쓰기가 멈춥니다. 응용 접속(DNS·프록시)은 끝난 뒤 %s 로 직접 바꾸세요", rep.Hostname)
 	for _, j := range []struct {
@@ -264,6 +276,12 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 	}
 	var res api.SwitchoverResult
 	_ = json.Unmarshal(j.Result, &res)
+	var jp api.SwitchoverParams
+	_ = json.Unmarshal(j.Params, &jp)
+	engine := jp.Engine
+	if engine == "" {
+		engine = api.EngineMySQL
+	}
 	if res.Promoted {
 		s.alertHost(j.Env, j.Hostname, notify.Critical, "switchover: %s was promoted but job %s ended %s: %s. Check both servers before writing", j.Hostname, j.ID, j.State, j.Message)
 		return
@@ -274,7 +292,11 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 	}
 	fail := func(why string) {
 		s.log.Error("switchover revert", "job", j.ID, "err", why)
-		s.alertHost(demote.Env, demote.Hostname, notify.Critical, "switchover: %s is read only after job %s ended %s, and the revert could not be made (%s): set read_only=OFF by hand once %s is known not to take writes", demote.Hostname, j.ID, j.State, why, j.Hostname)
+		hand := "set read_only=OFF by hand"
+		if engine == api.EnginePostgreSQL {
+			hand = "start PostgreSQL there by hand"
+		}
+		s.alertHost(demote.Env, demote.Hostname, notify.Critical, "switchover: %s stopped taking writes after job %s ended %s, and the revert could not be made (%s): %s once %s is known not to take writes", demote.Hostname, j.ID, j.State, why, hand, j.Hostname)
 	}
 	pri, err1 := s.store.GetAgent(ctx, demote.AgentID)
 	rep, err2 := s.store.GetAgent(ctx, j.AgentID)
@@ -282,7 +304,7 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		fail(err.Error())
 		return
 	}
-	pw, err := s.sharedReplPassword(ctx, "controller", pri, rep)
+	pw, err := s.sharedReplPassword(ctx, "controller", engine, pri, rep)
 	if err != nil {
 		fail(err.Error())
 		return
@@ -296,7 +318,8 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		fail(err.Error())
 		return
 	}
-	params, _ := json.Marshal(api.SwitchoverParams{Engine: api.EngineMySQL, Peer: addrOf(rep, api.EngineMySQL, 3306), Password: sealed})
+	defPort := map[string]int{api.EngineMySQL: 3306, api.EnginePostgreSQL: 5432}[engine]
+	params, _ := json.Marshal(api.SwitchoverParams{Engine: engine, Peer: addrOf(rep, engine, defPort), Password: sealed})
 	now := s.now()
 	rj := api.Job{ID: newID("j-", now), Type: policy.JobSwitchoverRevert, AgentID: pri.ID, Hostname: pri.Hostname, Env: pri.Env,
 		Params: params, State: api.JobPending, CreatedBy: "controller", CreatedAt: now}

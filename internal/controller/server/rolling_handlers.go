@@ -40,7 +40,7 @@ func (s *Server) handleRollingUpgrade(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusPreconditionRequired, fmt.Sprintf("a rolling upgrade of %s (%s) requires --confirm %s", pri.Hostname, pri.Env, pri.Hostname))
 		return
 	}
-	pw, err := s.sharedReplPassword(ctx, o.User, pri, rep)
+	pw, err := s.sharedReplPassword(ctx, o.User, api.EngineMySQL, pri, rep)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "replication password: "+err.Error())
 		return
