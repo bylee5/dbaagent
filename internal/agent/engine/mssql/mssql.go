@@ -71,6 +71,9 @@ type Engine struct {
 	// LocalDir is the same directory as the agent sees it; empty: BackupDir. They differ only
 	// when SQL Server runs elsewhere (a test container with a bind mount).
 	LocalDir string
+	// Patches lists the repository's patches of a major and when it said so
+	// (docs/mssql-patch.md 4.1); nil: not reported.
+	Patches func(ctx context.Context, major int) ([]api.MSSQLPatch, time.Time)
 }
 
 // Staging returns the backup staging directory as SQL Server and as the agent see it.
@@ -280,7 +283,7 @@ func open(ctx context.Context, dsn string) (*sql.DB, error) {
 
 // ServerInfo is what SERVERPROPERTY tells.
 type ServerInfo struct {
-	Version, Level, Update, Edition, Instance, ErrorLog string
+	Version, Level, Update, UpdateRef, Edition, Instance, ErrorLog string
 	Major                                               int
 	IntegratedOnly                                      bool
 }
@@ -288,17 +291,17 @@ type ServerInfo struct {
 // Info reads the instance's properties.
 func Info(ctx context.Context, db *sql.DB) (ServerInfo, error) {
 	var i ServerInfo
-	var update, inst, elog sql.NullString
+	var update, ref, inst, elog sql.NullString
 	var integ int
 	err := db.QueryRowContext(ctx, `SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(64)),
 		CAST(SERVERPROPERTY('ProductLevel') AS nvarchar(64)), CAST(SERVERPROPERTY('ProductUpdateLevel') AS nvarchar(64)),
-		CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), CAST(SERVERPROPERTY('InstanceName') AS nvarchar(128)),
+		CAST(SERVERPROPERTY('ProductUpdateReference') AS nvarchar(64)), CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), CAST(SERVERPROPERTY('InstanceName') AS nvarchar(128)),
 		CAST(SERVERPROPERTY('ErrorLogFileName') AS nvarchar(512)), CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int)`).
-		Scan(&i.Version, &i.Level, &update, &i.Edition, &inst, &elog, &integ)
+		Scan(&i.Version, &i.Level, &update, &ref, &i.Edition, &inst, &elog, &integ)
 	if err != nil {
 		return i, err
 	}
-	i.Update, i.Instance, i.ErrorLog, i.IntegratedOnly = update.String, inst.String, elog.String, integ == 1
+	i.Update, i.UpdateRef, i.Instance, i.ErrorLog, i.IntegratedOnly = update.String, ref.String, inst.String, elog.String, integ == 1
 	if i.Instance == "" {
 		i.Instance = DefaultInstance
 	}
@@ -350,6 +353,10 @@ func (e *Engine) Detect(ctx context.Context) *api.Instance {
 	}
 	in := &api.Instance{Engine: api.EngineMSSQL, Name: f.Name, Version: f.Version, Edition: f.Edition, Port: f.Port,
 		Datadir: f.DataRoot, Active: f.Running, Managed: e.Managed()}
+	if api.ValidBuild(f.Version) { // the registry's PatchLevel until the instance answers
+		in.Build, in.Branch = f.Version, api.MSSQLBranch(f.Version)
+	}
+	defer e.patches(ctx, in)
 	if !in.Managed {
 		return in
 	}
@@ -363,9 +370,19 @@ func (e *Engine) Detect(ctx context.Context) *api.Instance {
 	in.Active = true
 	if i, err := Info(cctx, db); err == nil {
 		in.Version, in.Edition, in.Name = i.Label(), i.Edition, i.Instance
+		in.Build, in.Branch, in.UpdateLevel, in.UpdateRef = i.Version, api.MSSQLBranch(i.Version), i.Update, i.UpdateRef
 	}
 	in.Databases, _ = Databases(cctx, db)
 	return in
+}
+
+// patches fills in the repository's patches that fit the instance's build.
+func (e *Engine) patches(ctx context.Context, in *api.Instance) {
+	if e.Patches == nil || in.Build == "" {
+		return
+	}
+	all, at := e.Patches(ctx, api.BuildMajor(in.Build))
+	in.Patches, in.PatchesAt = api.ApplicableMSSQLPatches(all, in.Build), at
 }
 
 // password returns a random 32-character password of letters and digits: safe in T-SQL string

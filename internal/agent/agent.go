@@ -34,6 +34,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/major"
 	"github.com/bylee5/dbaagent/internal/agent/masking"
 	"github.com/bylee5/dbaagent/internal/agent/metrics"
+	"github.com/bylee5/dbaagent/internal/agent/mssqlpatch"
 	"github.com/bylee5/dbaagent/internal/agent/pkgjobs"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/agent/sourceproxy"
@@ -490,6 +491,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		}
 		ms := &mssqleng.Engine{Instance: cfg.MSSQL.Instance, Server: cfg.MSSQL.Server, Secrets: filepath.Join(secrets, "mssql.cnf"),
 			Escrow: c, Lock: &sync.Mutex{}, Find: find, BackupDir: cfg.MSSQL.BackupDir, LocalDir: cfg.MSSQL.BackupDirLocal}
+		if cfg.RepoBaseURL != "" { // the patches that fit the instance (docs/mssql-patch.md 4.1)
+			ms.Patches = (&mssqlpatch.Cache{Repo: mssqlpatch.Repo{BaseURL: cfg.RepoBaseURL}}).Patches
+		}
 		msEngine = ms
 		runner.Register("mssql_adopt", mssqleng.Adopt{Engine: ms, Key: key})
 		if pkg != nil && sys != nil { // the Windows packages (docs/windows-mssql.md 4)
@@ -603,6 +607,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	}
 	col := inventory.Collector{GOOS: goos, Pkg: pkg, MetricsPort: metricsPort, Engines: engines, Stopped: stopped.Has, OldDirs: findOld,
 		JobKey: key.Recipient()}
+	if goos == "windows" {
+		col.Reboot = mssqlpatch.RebootPending
+	}
 	if watch != nil {
 		col.ConfFiles = watch.Candidates
 	}

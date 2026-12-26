@@ -581,6 +581,10 @@ type Inventory struct {
 	// JobKey is the agent's age recipient for secrets handed to one job (mssql_adopt's admin
 	// login, docs/windows-mssql.md 5.1).
 	JobKey string `json:"job_key,omitempty"`
+	// RebootPending is set when Windows waits for a restart to finish an update, with the
+	// registry keys that say so (docs/mssql-patch.md 4.1).
+	RebootPending bool     `json:"reboot_pending,omitempty"`
+	RebootReasons []string `json:"reboot_reasons,omitempty"`
 }
 
 // ConfTarget is a file an agent can file-back up.
@@ -673,6 +677,16 @@ type Instance struct {
 	Databases []InstanceDB `json:"databases,omitempty"`
 	// Replication is read while the agent can connect (MySQL, MongoDB; docs/ha.md 3).
 	Replication *Replication `json:"replication,omitempty"`
+	// SQL Server's patch level (docs/mssql-patch.md 4.1): Build is ProductVersion
+	// (16.0.4175.1), UpdateLevel ProductUpdateLevel (CU19), UpdateRef ProductUpdateReference
+	// (KB number), Branch GDR or CU. Patches are the patches in the repository that fit Build,
+	// newest first, as of PatchesAt.
+	Build       string       `json:"build,omitempty"`
+	UpdateLevel string       `json:"update_level,omitempty"`
+	UpdateRef   string       `json:"update_ref,omitempty"`
+	Branch      string       `json:"branch,omitempty"`
+	Patches     []MSSQLPatch `json:"patches,omitempty"`
+	PatchesAt   time.Time    `json:"patches_at,omitzero"`
 }
 
 // InstanceDB is one database of an instance (SQL Server).

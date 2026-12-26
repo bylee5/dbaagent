@@ -35,6 +35,8 @@ type Collector struct {
 	JobKey string
 	// GOOS picks the exporters and tools of that OS (runtime.GOOS when empty).
 	GOOS string
+	// Reboot reports a pending Windows restart (nil: not reported).
+	Reboot func() (bool, []string)
 }
 
 func (c Collector) goos() string {
@@ -47,6 +49,9 @@ func (c Collector) goos() string {
 // Collect returns the current inventory. Lookups that fail are left out.
 func (c Collector) Collect(ctx context.Context) api.Inventory {
 	inv := api.Inventory{OSRelease: osRelease(), Kernel: kernel(), MetricsPort: c.MetricsPort, JobKey: c.JobKey}
+	if c.Reboot != nil {
+		inv.RebootPending, inv.RebootReasons = c.Reboot()
+	}
 	if c.Pkg == nil { // Windows: no dnf; the engines are still reported
 		c.instances(ctx, &inv)
 		if c.OldDirs != nil {
