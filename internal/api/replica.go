@@ -8,15 +8,30 @@ const ReplUser = "dba_repl"
 // ReplSecret is the vault name of the replication account's password, kept under the source.
 const ReplSecret = "mysql." + ReplUser
 
+// PGReplSecret is the vault name of the PostgreSQL replication role's password (docs/ha.md 6.3),
+// kept under both servers.
+const PGReplSecret = "postgresql." + ReplUser
+
+// ReplSecretFor is the vault name of engine's replication password.
+func ReplSecretFor(engine string) string {
+	if engine == EnginePostgreSQL {
+		return PGReplSecret
+	}
+	return ReplSecret
+}
+
 // ReplicaRequest asks for a replica (POST /v1/replicas, ?dry_run=1 only plans it).
 type ReplicaRequest struct {
-	Engine  string `json:"engine"`  // mysql
+	Engine  string `json:"engine"`  // mysql | mongodb | postgresql
 	Source  string `json:"source"`  // the source server
 	Replica string `json:"replica"` // the server that becomes its replica (its data is replaced)
 	// BackupID is the source's backup to start from; empty: the newest one that can be
 	// restored on the replica.
 	BackupID string `json:"backup_id,omitempty"`
 	Confirm  string `json:"confirm,omitempty"` // the replica's hostname, when the plan asks for it
+	// Restart lets a PostgreSQL source restart once when it listens on localhost only
+	// (listen_addresses needs a restart).
+	Restart bool `json:"restart,omitempty"`
 }
 
 // ReplicaPlan is what POST /v1/replicas would do.
@@ -33,8 +48,17 @@ type ReplicaPlan struct {
 // password, sealed to the source agent's job key.
 type ReplAccountParams struct {
 	Engine   string `json:"engine"`
-	Replica  string `json:"replica"`  // for the job's record
+	Replica  string `json:"replica"`  // for the job's record; PostgreSQL: the host pg_hba lets in
 	Password string `json:"password"` // sealed
+	// Restart (PostgreSQL) lets the source restart when listen_addresses must change.
+	Restart bool `json:"restart,omitempty"`
+}
+
+// ReplAccountResult is repl_account's result (PostgreSQL; MySQL returns none).
+type ReplAccountResult struct {
+	Slot      string   `json:"slot,omitempty"`      // the physical replication slot for the replica
+	Addresses []string `json:"addresses,omitempty"` // the replica's addresses in pg_hba.conf
+	Restarted bool     `json:"restarted,omitempty"` // listen_addresses changed
 }
 
 // ReplicaStartParams are the params of replica_start on the replica, after the restore.
@@ -46,6 +70,12 @@ type ReplicaStartParams struct {
 	// makes a new one before it connects.
 	SourceUUID string `json:"source_uuid,omitempty"`
 	Password   string `json:"password"` // sealed to the replica agent's job key
+	// PostgreSQL (docs/ha.md 6.3): Secrets is an RSJoinSecrets as JSON sealed to the replica
+	// agent's job key, with the source's dba_agent and dba_exporter passwords (a standby has
+	// the source's roles). Rejoin: the old source of a switchover follows the new one
+	// without a new copy of the data (no Secrets).
+	Secrets string `json:"secrets,omitempty"`
+	Rejoin  bool   `json:"rejoin,omitempty"`
 }
 
 // ReplicaStartResult is replica_start's result.
@@ -56,6 +86,9 @@ type ReplicaStartResult struct {
 	IO         string `json:"io"`
 	SQL        string `json:"sql"`
 	LagSeconds *int64 `json:"lag_seconds,omitempty"`
+	// PostgreSQL
+	Slot       string `json:"slot,omitempty"`        // the slot on the source
+	OldDatadir string `json:"old_datadir,omitempty"` // the data directory moved aside
 }
 
 // MongoDB member add (docs/ha.md 6.2): rs_join on the new server, then rs_member_add on the
@@ -126,6 +159,7 @@ type SwitchoverResult struct {
 	GTID     string `json:"gtid,omitempty"`     // the old source's gtid_executed when it stopped writing
 	Promoted bool   `json:"promoted,omitempty"` // promote: the replica left replication (no way back)
 	Reverted bool   `json:"reverted,omitempty"` // demote or revert: the old source writes again
+	LSN      string `json:"lsn,omitempty"`      // PostgreSQL demote: the old source's shutdown checkpoint
 }
 
 // RSStepDownParams are the params of rs_stepdown (MongoDB switchover, docs/ha.md 7.2) on the

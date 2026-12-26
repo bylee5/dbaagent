@@ -314,12 +314,14 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		rotators[api.EngineMySQL], rotLocks[api.EngineMySQL] = mysqleng.Rotator{Engine: my}, my.Lock
 		configApply[api.EngineMySQL], configApply[api.EngineMongoDB] = mysqleng.ConfigApply{Engine: my}, mongoeng.ConfigApply{Engine: mg}
 		rotators[api.EngineMongoDB], rotLocks[api.EngineMongoDB] = mongoeng.Rotator{Engine: mg}, mg.Lock
-		// MySQL replica setup (docs/ha.md 6)
-		runner.Register("repl_account", mysqleng.ReplAccount{Engine: my, Key: key})
-		runner.Register("replica_start", mysqleng.ReplicaStart{Engine: my, Key: key})
-		runner.Register("switchover_demote", mysqleng.SwitchoverDemote{Engine: my, Key: key})
-		runner.Register("switchover_promote", mysqleng.SwitchoverPromote{Engine: my, Key: key})
-		runner.Register("switchover_revert", mysqleng.SwitchoverRevert{Engine: my, Key: key})
+		// replica setup and switchover (docs/ha.md 6, 7): MySQL here, PostgreSQL below
+		replJobs := map[string]byEngine{
+			"repl_account":       {api.EngineMySQL: mysqleng.ReplAccount{Engine: my, Key: key}},
+			"replica_start":      {api.EngineMySQL: mysqleng.ReplicaStart{Engine: my, Key: key}},
+			"switchover_demote":  {api.EngineMySQL: mysqleng.SwitchoverDemote{Engine: my, Key: key}},
+			"switchover_promote": {api.EngineMySQL: mysqleng.SwitchoverPromote{Engine: my, Key: key}},
+			"switchover_revert":  {api.EngineMySQL: mysqleng.SwitchoverRevert{Engine: my, Key: key}},
+		}
 		// MongoDB member add (docs/ha.md 6.2)
 		runner.Register("rs_join", mongoeng.RSJoin{Engine: mg, Key: key})
 		runner.Register("rs_member_add", mongoeng.RSMemberAdd{Engine: mg})
@@ -343,6 +345,14 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		restore[api.EnginePostgreSQL] = pgeng.Restore{Engine: pg, Bucket: bucket.open, Stores: stores, Source: source.open,
 			Env: cfg.Env, Host: cfg.Hostname, Ship: walShip}
 		engines = append(engines, pg.Detect)
+		replJobs["repl_account"][api.EnginePostgreSQL] = pgeng.ReplAccount{Engine: pg, Key: key}
+		replJobs["replica_start"][api.EnginePostgreSQL] = pgeng.ReplicaStart{Engine: pg, Key: key}
+		replJobs["switchover_demote"][api.EnginePostgreSQL] = pgeng.SwitchoverDemote{Engine: pg, Key: key}
+		replJobs["switchover_promote"][api.EnginePostgreSQL] = pgeng.SwitchoverPromote{Engine: pg, Key: key}
+		replJobs["switchover_revert"][api.EnginePostgreSQL] = pgeng.SwitchoverRevert{Engine: pg, Key: key}
+		for typ, h := range replJobs {
+			runner.Register(typ, h)
+		}
 		rotators[api.EnginePostgreSQL], rotLocks[api.EnginePostgreSQL] = pgeng.Rotator{Engine: pg}, pg.Lock
 		configApply[api.EnginePostgreSQL] = pgeng.ConfigApply{Engine: pg}
 
