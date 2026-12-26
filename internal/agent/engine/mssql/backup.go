@@ -176,6 +176,9 @@ func (h Backup) do(ctx context.Context, p api.BackupParams, m *api.Manifest, pro
 	if err != nil {
 		return nil, err
 	}
+	if dbs, err = only(dbs, p.Databases); err != nil {
+		return nil, err
+	}
 	if len(dbs) == 0 {
 		return nil, errors.New("no online database to back up")
 	}
@@ -253,6 +256,27 @@ func backupTargets(ctx context.Context, db *sql.DB) ([]api.InstanceDB, error) {
 		if d.State == "ONLINE" {
 			out = append(out, d)
 		}
+	}
+	return out, nil
+}
+
+// only keeps the named databases (all when names is empty); a name that is not online is an
+// error, so a backup before a patch does not quietly leave one out.
+func only(dbs []api.InstanceDB, names []string) ([]api.InstanceDB, error) {
+	if len(names) == 0 {
+		return dbs, nil
+	}
+	byName := map[string]api.InstanceDB{}
+	for _, d := range dbs {
+		byName[strings.ToLower(d.Name)] = d
+	}
+	var out []api.InstanceDB
+	for _, n := range names {
+		d, ok := byName[strings.ToLower(n)]
+		if !ok {
+			return nil, fmt.Errorf("database %s is not an online database of this instance", n)
+		}
+		out = append(out, d)
 	}
 	return out, nil
 }

@@ -1264,6 +1264,9 @@ type BackupParams struct {
 	LocalMaxGB int      `json:"local_max_gb,omitempty"`
 	// IncrMax ends a chain: after this many incrementals the next backup is full (default 13).
 	IncrMax int `json:"incr_max,omitempty"`
+	// Databases limits a manual SQL Server backup to these databases (mssql_patch
+	// backup_before=system, docs/mssql-patch.md 4.3); empty: every online one.
+	Databases []string `json:"databases,omitempty"`
 }
 
 // ValidLocalPath accepts an absolute directory other than the root: /backup on Linux, or a
