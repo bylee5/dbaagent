@@ -83,6 +83,7 @@ var webAPI = []string{
 	"GET /v1/jobs",
 	"GET /v1/jobs/{id}",
 	"POST /v1/jobs",
+	"POST /v1/mssql/patches", // the handler checks the role (docs/mssql-patch.md 5.2)
 	"POST /v1/jobs/{id}/cancel",
 	"POST /v1/changes",
 	"GET /v1/changes",

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -196,7 +197,7 @@ func TestMSSQLPatchWeb(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, _ := s.testSessionFor(t, "op", "full")
+	c, sess := s.testSessionFor(t, "op", "full")
 	w := call(h, "GET", "/servers/win-stg-01", c, nil)
 	body := w.Body.String()
 	if w.Code != 200 {
@@ -210,5 +211,43 @@ func TestMSSQLPatchWeb(t *testing.T) {
 	}
 	if strings.Contains(body, `<p class="err">`) {
 		t.Fatal("error shown")
+	}
+	if !strings.Contains(body, `data-mspatch="win-stg-01"`) || !strings.Contains(body, `<option value="KB5000002">`) {
+		t.Fatal("no patch form")
+	}
+	// the packages page lists the SQL Server builds
+	w = call(h, "GET", "/packages", c, nil)
+	for _, want := range []string{`id="mssql-h"`, `href="/servers/win-stg-01#mspatch-h"`, "KB5000002</span> GDR 16.0.1140.6", " 보안", "재부팅 필요"} {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("packages: %d no %q", w.Code, want)
+		}
+	}
+
+	// the form posts through /api: the plan, then the jobs
+	post := func(path string, req api.MSSQLPatchRequest) (int, api.MSSQLPatchPlan) {
+		t.Helper()
+		b, _ := json.Marshal(req)
+		r := httptest.NewRequest("POST", path, bytes.NewReader(b))
+		r.AddCookie(c)
+		r.Header.Set("Origin", "https://example.com")
+		r.Header.Set("X-CSRF-Token", sess.CSRF)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var pl api.MSSQLPatchPlan
+		_ = json.Unmarshal(w.Body.Bytes(), &pl)
+		return w.Code, pl
+	}
+	req := api.MSSQLPatchRequest{Hostname: "win-stg-01", MSSQLPatchParams: api.MSSQLPatchParams{KB: "KB5000002"}}
+	if code, pl := post("/api/v1/mssql/patches?dry_run=1", req); code != 200 || pl.OK || !strings.Contains(fmt.Sprint(pl.Checks), "재부팅") {
+		t.Fatalf("plan with a pending restart: %d %+v", code, pl)
+	}
+	inv, _ := st.GetAgent(ctx, "w1")
+	inv.Inventory.RebootPending, inv.Inventory.RebootReasons = false, nil
+	_ = st.SetInventory(ctx, "w1", *inv.Inventory, clock)
+	if code, pl := post("/api/v1/mssql/patches?dry_run=1", req); code != 200 || !pl.OK {
+		t.Fatalf("plan: %d %+v", code, pl)
+	}
+	if code, pl := post("/api/v1/mssql/patches", req); code != 201 || len(pl.Jobs) != 1 || pl.Jobs[0].Type != "mssql_patch" {
+		t.Fatalf("create: %d %+v", code, pl)
 	}
 }

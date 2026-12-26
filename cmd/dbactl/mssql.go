@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,9 +151,10 @@ func mssqlPatchesCmd() *cobra.Command {
 
 func mssqlPatchCmd() *cobra.Command {
 	var req api.MSSQLPatchRequest
+	var confirm []string
 	var planOnly, wait bool
 	c := &cobra.Command{
-		Use:   "patch <host> --kb <KB> [--backup none|system|all] [--reboot notify|auto] [--allow-branch-change] [--at now|maintenance]",
+		Use:   "patch <host>... --kb <KB> [--backup none|system|all] [--reboot notify|auto] [--allow-branch-change] [--at now|maintenance]",
 		Short: "Apply a SQL Server CU or GDR from the repository (docs/mssql-patch.md)",
 		Long: `Applies a patch of windows/mssql<year>-patch/ with Microsoft's installer: one mssql_patch job, after a
 COPY_ONLY backup job with --backup system (master, model, msdb) or all. The installer stops and
@@ -161,59 +164,57 @@ starts SQL Server. A failed patch is not undone (remove it under Installed Updat
   --reboot auto              the agent restarts Windows 60 seconds later and checks again (admin)
   --allow-branch-change      a CU on a server of the GDR branch, which cannot go back (admin)
 
-Roles: operator in dev and stg, admin in prod with --confirm <host>. dbactl mssql patches lists the
-patches that fit each server.`,
-		Args: cobra.ExactArgs(1),
+Several hosts: every host is checked first and nothing starts if one fails; then the hosts go one
+after the other in the order given, each waited for, and the rest are not started after a failure.
+
+Roles: operator in dev and stg, admin in prod with --confirm <host> (a list for several). dbactl
+mssql patches lists the patches that fit each server.`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			req.Hostname = args[0]
-			pl, err := cl().MSSQLPatch(ctx, req, true)
-			if err != nil {
-				return err
-			}
-			if planOnly && asJSON {
-				return printJSON(pl)
-			}
-			if planOnly || !pl.OK {
-				printReplicaPlan(api.ReplicaPlan{Checks: pl.Checks, Role: pl.Role, Confirm: pl.Confirm})
-				if !pl.OK {
-					return errors.New("the patch would fail: fix the errors above")
+			reqs := make([]api.MSSQLPatchRequest, len(args))
+			failed := false
+			for i, host := range args {
+				reqs[i] = req
+				reqs[i].Hostname = host
+				reqs[i].Confirm = ""
+				if slices.Contains(confirm, host) {
+					reqs[i].Confirm = host
 				}
-				return nil
-			}
-			if pl, err = cl().MSSQLPatch(ctx, req, false); err != nil {
-				return err
-			}
-			for _, j := range pl.Jobs {
-				fmt.Printf("%s %-11s %s\n", j.ID, j.Type, j.Hostname)
-			}
-			if !wait {
-				return nil
-			}
-			for _, j := range pl.Jobs {
-				d, err := cl().WaitJob(ctx, j.ID, 5*time.Second)
+				pl, err := cl().MSSQLPatch(ctx, reqs[i], true)
 				if err != nil {
-					return err
+					return fmt.Errorf("%s: %w", host, err)
 				}
-				if d.Job.State != api.JobSucceeded {
-					return fmt.Errorf("job %s (%s) ended %s: %s", d.Job.ID, d.Job.Type, d.Job.State, d.Job.Message)
+				if planOnly && asJSON && len(args) == 1 {
+					return printJSON(pl)
 				}
-				fmt.Printf("%s %s: %s\n", d.Job.ID, d.Job.Type, d.Job.State)
-				if d.Job.Type == "mssql_patch" {
-					var r api.MSSQLPatchResult
-					if json.Unmarshal(d.Job.Result, &r) == nil {
-						fmt.Printf("%s: %s -> %s", req.Hostname, r.From, r.To)
-						switch {
-						case r.RebootRequired:
-							fmt.Printf(", restart needed (%s)", strings.Join(r.RebootReasons, ", "))
-						case r.Rebooted:
-							fmt.Print(", Windows restarted")
-						}
-						fmt.Println()
-						for _, w := range r.Warnings {
-							fmt.Println("warning:", w)
-						}
+				if planOnly || !pl.OK {
+					if len(args) > 1 {
+						fmt.Printf("== %s\n", host)
 					}
+					printReplicaPlan(api.ReplicaPlan{Checks: pl.Checks, Role: pl.Role, Confirm: pl.Confirm})
+				}
+				failed = failed || !pl.OK
+			}
+			if failed {
+				return errors.New("the patch would fail: fix the errors above")
+			}
+			if planOnly {
+				return nil
+			}
+			for _, r := range reqs {
+				pl, err := cl().MSSQLPatch(ctx, r, false)
+				if err != nil {
+					return fmt.Errorf("%s: %w", r.Hostname, err)
+				}
+				for _, j := range pl.Jobs {
+					fmt.Printf("%s %-11s %s\n", j.ID, j.Type, j.Hostname)
+				}
+				if !wait && len(reqs) == 1 {
+					return nil
+				}
+				if err := waitMSSQLPatch(ctx, r.Hostname, pl.Jobs); err != nil {
+					return err
 				}
 			}
 			return nil
@@ -225,11 +226,44 @@ patches that fit each server.`,
 	f.StringVar(&req.Reboot, "reboot", "notify", "notify or auto")
 	f.BoolVar(&req.AllowBranchChange, "allow-branch-change", false, "allow a CU on a GDR-branch server")
 	f.StringVar(&req.At, "at", "now", "now or maintenance (the server's window)")
-	f.StringVar(&req.Confirm, "confirm", "", "the host name, required in prod")
+	f.StringSliceVar(&confirm, "confirm", nil, "the host names, required in prod")
 	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
-	f.BoolVar(&wait, "wait", false, "wait for the jobs")
+	f.BoolVar(&wait, "wait", false, "wait for the jobs (always with several hosts)")
 	_ = c.MarkFlagRequired("kb")
 	return c
+}
+
+// waitMSSQLPatch waits for a host's backup and patch jobs and prints the build change.
+func waitMSSQLPatch(ctx context.Context, host string, jobs []api.Job) error {
+	for _, j := range jobs {
+		d, err := cl().WaitJob(ctx, j.ID, 5*time.Second)
+		if err != nil {
+			return err
+		}
+		if d.Job.State != api.JobSucceeded {
+			return fmt.Errorf("job %s (%s) on %s ended %s: %s", d.Job.ID, d.Job.Type, host, d.Job.State, d.Job.Message)
+		}
+		fmt.Printf("%s %s: %s\n", d.Job.ID, d.Job.Type, d.Job.State)
+		if d.Job.Type != "mssql_patch" {
+			continue
+		}
+		var r api.MSSQLPatchResult
+		if json.Unmarshal(d.Job.Result, &r) != nil {
+			continue
+		}
+		fmt.Printf("%s: %s -> %s", host, r.From, r.To)
+		switch {
+		case r.RebootRequired:
+			fmt.Printf(", restart needed (%s)", strings.Join(r.RebootReasons, ", "))
+		case r.Rebooted:
+			fmt.Print(", Windows restarted")
+		}
+		fmt.Println()
+		for _, w := range r.Warnings {
+			fmt.Println("warning:", w)
+		}
+	}
+	return nil
 }
 
 // readPassword reads a secret from the terminal without echo, or the first line of a pipe.

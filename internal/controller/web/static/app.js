@@ -1594,3 +1594,44 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+// ---------- SQL Server patch (docs/mssql-patch.md 5.3) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  $$('form[data-mspatch]').forEach(function (f) {
+    var host = f.dataset.mspatch, list = f.querySelector('[data-mspatch-checks]'),
+      go = f.querySelector('[data-mspatch-go]'), planned = null;
+    function req() {
+      return { hostname: host, kb: f.kb.value, backup_before: f.backup.value, reboot: f.reboot.value,
+        at: f.at.value, allow_branch_change: f.branch.checked };
+    }
+    function show(pl) {
+      list.textContent = '';
+      (pl.checks || []).forEach(function (c) {
+        var li = document.createElement('li');
+        li.className = c.level === 'error' ? 't-bad' : (c.level === 'warn' ? 't-warn' : '');
+        li.textContent = (c.level === 'error' ? '오류 ' : c.level === 'warn' ? '주의 ' : '') + c.name + ': ' + c.message;
+        list.appendChild(li);
+      });
+    }
+    f.addEventListener('change', function () { go.disabled = true; planned = null; });
+    f.querySelector('[data-mspatch-plan]').addEventListener('click', function () {
+      api('POST', '/v1/mssql/patches?dry_run=1', req()).then(function (pl) {
+        show(pl); planned = pl; go.disabled = !pl.ok;
+      }).catch(function (x) { alert(x.message); });
+    });
+    go.addEventListener('click', function () {
+      if (!planned || !planned.ok) return;
+      var r = req();
+      if (!confirm(host + '에 ' + r.kb + '를 적용할까요?\nSQL Server가 멈췄다 다시 뜨고, 실패해도 자동으로 되돌리지 않습니다.')) return;
+      if (planned.confirm || f.dataset.confirm) {
+        r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
+        if (!r.confirm) return;
+      }
+      go.disabled = true;
+      api('POST', '/v1/mssql/patches', r).then(function (pl) {
+        var jobs = pl.jobs || [];
+        location.href = jobs.length ? '/jobs/' + encodeURIComponent(jobs[jobs.length - 1].id) : '/jobs?host=' + encodeURIComponent(host);
+      }).catch(function (x) { alert(x.message); go.disabled = false; });
+    });
+  });
+});

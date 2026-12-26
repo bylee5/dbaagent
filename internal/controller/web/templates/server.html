@@ -36,7 +36,19 @@
       <dt>재부팅</dt><dd>{{if $inv.RebootPending}}<span class="chip warn">재부팅 필요</span> <span class="small">{{range $i, $r := $inv.RebootReasons}}{{if $i}}, {{end}}{{$r}}{{end}}</span>{{else}}필요 없음{{end}}</dd>
       <dt>맞는 패치</dt><dd>{{if $in.Patches}}{{range $in.Patches}}<span class="chip{{if .Security}} warn{{end}}" title="{{.Kind}} · {{.Released}} · {{.File}}"><span class="mono">{{.KB}}</span> {{.Level}} {{.Build}}{{if .ChangesBranch $in.Build}} (경로 변경){{end}}</span> {{end}}{{else}}<span class="muted">없음{{if not $in.PatchesAt.IsZero}} · {{when $in.PatchesAt}} 확인{{end}}</span>{{end}}</dd>
     </dl>
-    <p class="muted small">저장소 windows/mssql&lt;연도&gt;-patch/의 PATCHES.tsv 기준입니다. 같은 경로(GDR·CU)의 것을 고르고, GDR 서버에 CU를 올리면 GDR로 돌아갈 수 없습니다. 적용은 <code>dbactl mssql patch {{$.Data.Agent.Hostname}} --kb &lt;KB&gt;</code>로 합니다(docs/mssql-patch.md).</p>
+    {{if and $.Data.CanOperate $in.Patches}}
+    <form class="stack" data-mspatch="{{$.Data.Agent.Hostname}}"{{if eq $.Data.Agent.Env "prod"}} data-confirm="1"{{end}}>
+      <div class="inline">
+        <label>패치 <select class="input" name="kb">{{range $in.Patches}}<option value="{{.KB}}">{{.KB}} {{.Level}} {{.Build}}{{if .Security}} 보안{{end}}{{if .ChangesBranch $in.Build}} (경로 변경){{end}}</option>{{end}}</select></label>
+        <label>적용 전 DB백업 <select class="input" name="backup"><option value="none">안 함</option><option value="system"{{if eq $.Data.Agent.Env "prod"}} selected{{end}}>master·model·msdb</option><option value="all">모든 DB</option></select></label>
+        <label>재부팅 <select class="input" name="reboot"><option value="notify">알림만</option><option value="auto">자동 (admin)</option></select></label>
+        <label>시작 <select class="input" name="at"><option value="now">지금</option><option value="maintenance">유지관리 시간</option></select></label>
+        <label><input type="checkbox" name="branch"> 경로 변경 허용 (admin)</label>
+      </div>
+      <div class="inline"><button type="button" class="btn" data-mspatch-plan>점검</button> <button type="button" class="btn primary" data-mspatch-go disabled>적용</button></div>
+      <ul class="small" data-mspatch-checks></ul>
+    </form>{{end}}
+    <p class="muted small">저장소 windows/mssql&lt;연도&gt;-patch/의 PATCHES.tsv 기준입니다. 같은 경로(GDR·CU)의 것을 고르고, GDR 서버에 CU를 올리면 GDR로 돌아갈 수 없습니다. 설치 프로그램이 SQL Server를 멈췄다 다시 띄우고, 실패해도 자동으로 되돌리지 않습니다. dbactl은 <code>dbactl mssql patch {{$.Data.Agent.Hostname}} --kb &lt;KB&gt;</code>(docs/mssql-patch.md).</p>
   </section>{{end}}{{end}}{{end}}
   {{with .Maint}}
   <section class="card pad-card stack" aria-labelledby="maint-h">

@@ -109,7 +109,39 @@ func installedChip(host string, c pkgCell) installedHost {
 
 type packagesView struct {
 	Packages []pkgSummary
+	MSSQL    []mssqlPatchRow // SQL Server builds and patches (docs/mssql-patch.md 5.3)
 	Errors   []string
+}
+
+type mssqlPatchRow struct {
+	Host, Env, Build, Branch, Level string
+	Suggest                         *api.MSSQLPatch
+	Security, BranchChange          bool
+	Count                           int // patches that fit
+	Reboot                          bool
+	Reasons                         string
+}
+
+// mssqlPatchRows: one row per SQL Server instance the operator sees.
+func mssqlPatchRows(as []api.Agent) []mssqlPatchRow {
+	var out []mssqlPatchRow
+	for _, a := range as {
+		if a.Inventory == nil {
+			continue
+		}
+		for _, in := range a.Inventory.Instances {
+			if in.Engine != api.EngineMSSQL {
+				continue
+			}
+			r := mssqlPatchRow{Host: a.Hostname, Env: string(a.Env), Build: in.Build, Branch: in.Branch, Level: in.UpdateLevel,
+				Count: len(in.Patches), Reboot: a.Inventory.RebootPending, Reasons: strings.Join(a.Inventory.RebootReasons, ", ")}
+			if p := api.BestMSSQLPatch(in.Patches, in.Build); p != nil {
+				r.Suggest, r.Security, r.BranchChange = p, p.Security(), p.ChangesBranch(in.Build)
+			}
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (s *Server) handlePackagesPage(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +178,7 @@ func (s *Server) handlePackagesPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Packages = append(v.Packages, sm)
 	}
+	v.MSSQL = mssqlPatchRows(as)
 	s.render(w, http.StatusOK, "layout", "packages", s.appPage(r, "/packages", v))
 }
 
