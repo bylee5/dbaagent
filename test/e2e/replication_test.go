@@ -69,7 +69,7 @@ func TestReplicationWatch(t *testing.T) {
 	w.c.Jar.SetCookies(u, []*http.Cookie{{Name: "dba_session", Value: webSessionFor(t, e, "alice"), Path: "/"}})
 	w.get("/servers")
 	w.expect(200, "/servers", "db-rep")
-	for _, s := range []string{"replica ← db-src:3306", "mysql 복제 지연 900초"} {
+	for _, s := range []string{"replica ← db-src:3306", "<span class=\"chip warn\">복제 지연 900초</span>"} { // the lag sits in the mysql line of the engine cell
 		if !strings.Contains(w.body, s) {
 			t.Errorf("server list lacks %q", s)
 		}
