@@ -26,7 +26,7 @@
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row">
-      <div class="head-left"><h1>DB 서버 한눈에 보기</h1>
+      <div class="head-left"><h1>서버</h1>
       <nav class="vswitch" aria-label="보기" data-server-view="{{if .Packages}}packages{{else}}status{{end}}"><a href="{{.StatusURL}}"{{if not .Packages}} class="on" aria-current="page"{{end}}>상태</a><a href="{{.PackagesURL}}"{{if .Packages}} class="on" aria-current="page"{{end}}>패키지</a></nav></div>
       <span class="muted small">서버 {{.Shown}} / {{.Total}}대 · <span title="{{utc .Now}}">{{when .Now}}</span> 기준</span>
     </div>

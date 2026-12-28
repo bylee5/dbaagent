@@ -88,7 +88,7 @@ func TestWebBrowserLogin(t *testing.T) {
 	step("/servers",
 		chromedp.SendKeys(chromedp.CSS(`input[name=code]`), totpNow(secret, 0)),
 		chromedp.Submit(chromedp.CSS(`input[name=code]`)))
-	if !strings.Contains(body(), "DB 서버 한눈에 보기") {
+	if !strings.Contains(body(), "+ 현재 필터 저장") {
 		t.Fatalf("servers page: %.300s", body())
 	}
 	// a post from the logged-in page: logout
