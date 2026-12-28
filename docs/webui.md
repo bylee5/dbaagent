@@ -14,7 +14,7 @@ dbactl로 하던 조회와 Job 생성을 브라우저에서도 할 수 있게 �
 |---|---|
 | agent·인벤토리, 실행(Job), DB백업·PITR 범위, 파일백업 이력·diff, 백업정책·예약, 스토리지, 진단, 감사 로그 조회 | 비밀 조회(`secret get`), vault `rekey`·`export` |
 | 서버 수정(change)·패키지 롤아웃, 권장 버전, 서버의 유지관리 시간·자동 마이너 업그레이드 | 역할 부여(`role set`), 웹 계정 관리(`web user`) |
-| 수동 DB백업, DB복구·DB복구 시험, DB백업 삭제·S3 복사, 수동 파일백업·파일 복원, 진단 수집, 실행 취소 | agent 등록 토큰 발급, 호환표(`pkg compat`) 수정, 보존 주기 수동 실행(`retention run`) |
+| 수동 DB백업, DB복구·DB복구 시험, DB백업 삭제·S3 복사, 수동 파일백업·파일 복원, 진단 수집, 실행 취소 | agent 등록 토큰 발급, 호환표(`dbactl compat`) 수정, 보존 주기 수동 실행(`retention run`) |
 | 백업정책·파일백업 정책·진단 정책 바꾸기, 예약 만들기·켜기·끄기, S3 저장소 추가·수정·삭제 | Datadog API 키(`datadog key set`), env의 자동 업그레이드 기본값(`auto-upgrade env`) |
 | 로그인(ID·비밀번호 + TOTP), 내 비밀번호 변경, OTP 등록 | |
 
