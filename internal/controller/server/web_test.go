@@ -187,6 +187,29 @@ func TestWebClientIP(t *testing.T) {
 // TestWebJSRoutesAllowed: every operator API call in app.js is on the web allowlist, so no
 // button fails with 404 (the file restore once did). A call whose path is built (a literal
 // prefix + a value) must match a route whose next segment is a parameter.
+// TestWebJSJobTypes: every job type app.js creates passes the web job type filter, so no page
+// offers an action that ends in "not available on the web".
+func TestWebJSJobTypes(t *testing.T) {
+	raw, err := os.ReadFile("../web/static/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dom := map[string]bool{"button": true, "checkbox": true, "submit": true, "text": true, "number": true, "hidden": true, "radio": true}
+	seen := 0
+	for _, m := range regexp.MustCompile(`type:\s*'([a-z_]+)'`).FindAllStringSubmatch(string(raw), -1) {
+		if dom[m[1]] {
+			continue
+		}
+		seen++
+		if !webJobTypes[m[1]] {
+			t.Errorf("app.js creates %q jobs: not in webJobTypes, the web refuses them", m[1])
+		}
+	}
+	if seen < 5 {
+		t.Fatalf("found only %d job types: the pattern no longer matches app.js", seen)
+	}
+}
+
 func TestWebJSRoutesAllowed(t *testing.T) {
 	raw, err := os.ReadFile("../web/static/app.js")
 	if err != nil {

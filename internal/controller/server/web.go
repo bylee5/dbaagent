@@ -46,6 +46,9 @@ var webJobTypes = map[string]bool{
 	policy.JobStorageCheck: true, policy.JobRestoreCleanup: true,
 	// docs/major-upgrade.md 6.3: the check changes nothing; the FCV is confirmed like a restore
 	policy.JobUpgradeCheck: true, policy.JobMongoFCV: true,
+	// the config apply page (docs/config-apply.md 10) and the server page's password rotation
+	// (docs/credential-rotate.md); both confirmed in a dialog, the API checks role and confirm
+	policy.JobConfigApply: true, policy.JobCredentialRotate: true,
 }
 
 // packageJobTypes are the jobs the new job page used to make; asked for, it points to the
