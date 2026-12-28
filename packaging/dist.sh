@@ -4,8 +4,9 @@
 #
 # 사용법:
 #   VERSION=1.2.1 sh packaging/dist.sh
+#   DIST_DIR=/tmp/x VERSION=1.0.0 sh packaging/dist.sh   dist/ 대신 다른 폴더에 (실습 lab.sh)
 #
-# 결과 (dist/):
+# 결과 (dist/, DIST_DIR가 있으면 그 폴더):
 #   dba-agent-<버전>.linux-amd64.tar.gz       dba-agent, dba-agent.service, agent.yaml.example
 #   dba-controller-<버전>.linux-amd64.tar.gz  dba-controller, dbactl, dba-controller.service,
 #                                              controller.yaml.example
@@ -27,7 +28,7 @@ set -euo pipefail
 VERSION="${VERSION:?VERSION=x.y.z 를 지정하세요}"
 ARCH="${ARCH:-amd64}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/dist"
+OUT="${DIST_DIR:-$ROOT/dist}"
 LDFLAGS="-s -w -X github.com/bylee5/dbaagent/internal/buildinfo.Version=$VERSION"
 
 work="$(mktemp -d)"

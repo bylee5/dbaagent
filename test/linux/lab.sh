@@ -8,6 +8,7 @@
 #   sh test/linux/lab.sh stop     멈춤 (데이터 유지)    sh test/linux/lab.sh start   다시 켬
 #   sh test/linux/lab.sh reset-login   alice 의 임시 비밀번호를 새로 받고 OTP 등록을 지움
 #   sh test/linux/lab.sh deploy   지금 소스로 controller·dbactl·agent 바이너리만 바꾸고 재시작 (rpm 버전은 그대로)
+#                                 바이너리 버전은 VERSION, 없으면 마지막 릴리즈 태그. 묶음은 .lab-dist/에 (dist/는 그대로)
 #   sh test/linux/lab.sh datadog  rpmbuilder 의 datadog-agent7 rpm 을 저장소에 넣고 Datadog API 키(시험용)를 둠
 #                                 (DD_RPMS, 기본 ../rpmbuilder/dist/al2023/datadog-agent7; DD_API_KEY)
 #   sh test/linux/lab.sh majors   rpmbuilder 의 다음 메이저 rpm(mysql97, mysql2610, mongodb90 의 가장 새 빌드)을
@@ -140,11 +141,12 @@ up() {
   fetch https://fastdl.mongodb.org/tools/db/mongodb-database-tools-amazon2023-x86_64-100.20.1.tgz
   for v in 2.14.0 2.14.3; do fetch "https://downloads.mongodb.com/compass/mongosh-$v-linux-x64-openssl3.tgz"; done
   fetch https://github.com/percona/mongodb_exporter/releases/download/v0.55.0/mongodb_exporter-0.55.0.linux-amd64.tar.gz
+  local out; out=$(labdist)
   for v in 1.0.0 1.0.1; do
-    (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=$v bash packaging/dist.sh >/dev/null)
-    put "$CTL" "$ROOT/dist/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"
+    (cd "$ROOT" && env -u MSYS_NO_PATHCONV DIST_DIR="$out" VERSION=$v bash packaging/dist.sh >/dev/null)
+    put "$CTL" "$out/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"
   done
-  put "$CTL" "$ROOT/dist/dba-controller-1.0.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-1.0.0.linux-amd64.tar.gz
+  put "$CTL" "$out/dba-controller-1.0.0.linux-amd64.tar.gz" /root/rpmbuild/SOURCES/dba-controller-1.0.0.linux-amd64.tar.gz
   put "$CTL" "$ROOT/packaging/rpm/dba-agent1/dba-agent1.spec" /root/specs/dba-agent1.spec
   put "$CTL" "$ROOT/packaging/rpm/dba-controller1/dba-controller1.spec" /root/specs/dba-controller1.spec
   for f in repo.sh lib.sh labctl.sh; do put "$CTL" "$ROOT/test/linux/$f" "/usr/local/bin/$f"; done
@@ -198,19 +200,25 @@ finish() {
   info
 }
 
+# labdist: a folder for the lab's tarballs, so the release files in dist/ stay as they are
+labdist() { local d="$ROOT/.lab-dist"; mkdir -p "$d"; echo "$d"; }
+
 deploy() { # the working tree's binaries in place of the installed ones (same rpm version)
-  (cd "$ROOT" && env -u MSYS_NO_PATHCONV VERSION=1.0.0 bash packaging/dist.sh >/dev/null)
+  local out v; out=$(labdist)
+  # the version the binaries report: VERSION, else the latest release tag
+  v="${VERSION:-$(cd "$ROOT" && git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"; v="${v:-1.0.0}"
+  (cd "$ROOT" && env -u MSYS_NO_PATHCONV DIST_DIR="$out" VERSION="$v" bash packaging/dist.sh >/dev/null)
   # copied next to the running binary and renamed over it: a running file cannot be written
   docker exec -i "$CTL" bash -c 'set -e; d=$(mktemp -d); tar xzf - -C "$d" --strip-components=1
     for b in dba-controller dbactl; do install -m 0755 "$d/$b" /opt/dba-controller/$b.new; mv -f /opt/dba-controller/$b.new /opt/dba-controller/$b; done
-    systemctl restart dba-controller' < "$ROOT/dist/dba-controller-1.0.0.linux-amd64.tar.gz"
+    systemctl restart dba-controller' < "$out/dba-controller-$v.linux-amd64.tar.gz"
   echo "controller: restarted"
-  for d in $DBS; do
-    IFS=: read -r c h _ <<<"$d"
-    docker exec -i "$P-$c" bash -c 'set -e; d=$(mktemp -d); tar xzf - -C "$d" --strip-components=1
+  # every running DB container, also the ones added after up (db4 and on)
+  for c in $(docker ps --format '{{.Names}}' --filter "name=^$P-db[0-9]+$"); do
+    docker exec -i "$c" bash -c 'set -e; d=$(mktemp -d); tar xzf - -C "$d" --strip-components=1
       install -m 0755 "$d/dba-agent" /opt/dba-agent/dba-agent.new; mv -f /opt/dba-agent/dba-agent.new /opt/dba-agent/dba-agent
-      systemctl restart dba-agent' < "$ROOT/dist/dba-agent-1.0.0.linux-amd64.tar.gz"
-    echo "$h: agent restarted"
+      systemctl restart dba-agent' < "$out/dba-agent-$v.linux-amd64.tar.gz"
+    echo "$c: agent restarted"
   done
   for _ in $(seq 60); do alice "dbactl agent list" >/dev/null 2>&1 && break; sleep 1; done
   sleep 3; alice "dbactl agent list"
