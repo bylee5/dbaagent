@@ -17,9 +17,9 @@ func TestServersTableAll(t *testing.T) {
 	ctx, st, s := e.ctx, e.st, e.s
 	_ = st.UpsertAgent(ctx, api.Agent{ID: "a1", Hostname: "db-stg-01", Env: api.EnvStg, EnrolledAt: clock})
 	_, _ = st.TouchAgent(ctx, "a1", api.HeartbeatRequest{AgentVersion: "1.3.0", OS: "linux", Arch: "amd64", Address: "10.0.0.5"}, clock.Add(-3*time.Minute))
-	my := api.Instance{Engine: api.EngineMySQL, Version: "8.4.3", Active: true, Managed: true,
+	my := api.Instance{Engine: api.EngineMySQL, Version: "8.4.3", Active: true, Managed: true, Binlog: true,
 		Replication: &api.Replication{Role: api.RoleReplica, Source: "db-stg-02:3306", IO: "No", SQL: "Yes", LagSeconds: -1}}
-	mg := api.Instance{Engine: api.EngineMongoDB, Version: "7.0.12", Active: true, Managed: true}
+	mg := api.Instance{Engine: api.EngineMongoDB, Version: "7.0.12", Active: true, Managed: true, Binlog: true}
 	_ = st.SetInventory(ctx, "a1", api.Inventory{Instances: []api.Instance{my, mg},
 		Available: []api.AvailablePackage{{Name: "node_exporter", Repo: "node-exporter1", Latest: "1.9.1-1.amzn2023"}}}, clock)
 	m := api.Manifest{BackupID: "b1", Engine: api.EngineMySQL, Hostname: "db-stg-01", Env: api.EnvStg, Consistent: true,
@@ -37,6 +37,10 @@ func TestServersTableAll(t *testing.T) {
 	c, _ := s.testSessionFor(t, "op", "full")
 	w := call(h, "GET", "/servers", c, nil)
 	body := w.Body.String()
+	// each engine names its PITR log: binlog for mysql, oplog for mongodb
+	if strings.Count(body, `<span class="chip ">binlog</span>`) != 1 || strings.Count(body, `<span class="chip ">oplog</span>`) != 1 {
+		t.Errorf("PITR log chips: binlog %d, oplog %d", strings.Count(body, `<span class="chip ">binlog</span>`), strings.Count(body, `<span class="chip ">oplog</span>`))
+	}
 	if w.Code != 200 {
 		t.Fatalf("%d %.500s", w.Code, body)
 	}

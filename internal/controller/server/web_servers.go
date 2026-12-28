@@ -245,8 +245,8 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				case !in.Active:
 					line.Chips = append(line.Chips, chip{Text: "멈춤", Class: "warn", Title: "서비스가 멈춰 있음"})
 				}
-				if in.Binlog {
-					line.Chips = append(line.Chips, chip{Text: "binlog"})
+				if in.Binlog { // the engine's PITR log is on: binlog, oplog (a replica set), WAL archiving
+					line.Chips = append(line.Chips, chip{Text: pitrLogName(in.Engine)})
 				}
 				// replication (docs/ha.md 5)
 				if r := in.Replication; r != nil {

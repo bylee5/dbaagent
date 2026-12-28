@@ -83,6 +83,20 @@ func versionLabel(o api.VersionOption) string {
 	return strings.Join(parts, " · ")
 }
 
+// pitrLogName is what an engine's PITR log is called on the screens: binlog, oplog, WAL, or the
+// transaction log backups of sqlserver.
+func pitrLogName(engine string) string {
+	switch engine {
+	case api.EngineMongoDB:
+		return "oplog"
+	case api.EnginePostgreSQL:
+		return "WAL"
+	case api.EngineMSSQL:
+		return "로그 백업"
+	}
+	return "binlog"
+}
+
 // usedLabel is "prod 3대, stg 2대 사용 중".
 func usedLabel(m map[api.Env]int) string {
 	var out []string
@@ -215,15 +229,7 @@ func (s *Server) backupCardOf(r *http.Request, a api.Agent, engine string, mi ap
 	ret := fmt.Sprintf("보존 %d일·%d주·%d개월", p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly)
 	c.Policy = backupKo(p.Method) + " · cron " + p.Cron + " (" + p.TZ + ") · " + ret
 	if p.PITR {
-		c.PITR = fmt.Sprintf("binlog %d일", p.BinlogDays)
-		switch engine {
-		case api.EngineMongoDB:
-			c.PITR = fmt.Sprintf("oplog %d일", p.BinlogDays)
-		case api.EnginePostgreSQL:
-			c.PITR = fmt.Sprintf("WAL %d일", p.BinlogDays)
-		case api.EngineMSSQL:
-			c.PITR = fmt.Sprintf("로그 백업 %d일", p.BinlogDays)
-		}
+		c.PITR = fmt.Sprintf("%s %d일", pitrLogName(engine), p.BinlogDays)
 	}
 	now := s.now()
 	if p.Enabled {
