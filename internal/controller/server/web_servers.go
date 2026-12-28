@@ -202,7 +202,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 						row.Features = append(row.Features, chip{Text: t})
 					}
 					if p := r.Problem(); p != "" {
-						add(probRepl, chip{Text: in.Engine + " 복제 이상", Class: "bad", Title: p})
+						add(probRepl, chip{Text: in.Engine + " 복제 이상: " + p, Class: "bad", Title: p})
 					} else if lag, ok := r.Lagging(); ok {
 						add(probRepl, chip{Text: fmt.Sprintf("%s 복제 지연 %d초", in.Engine, lag), Class: "warn"})
 					}
@@ -248,7 +248,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 						name = x.Name
 					}
 				}
-				row.Available = append(row.Available, chip{Text: name, Class: "avail",
+				row.Available = append(row.Available, chip{Text: name + " " + shortEVR(av.Latest), Class: "avail",
 					Title: name + " " + shortEVR(av.Latest) + " 설치 가능 (" + av.Repo + " 저장소 " + av.Latest + ")"})
 			}
 		}

@@ -601,6 +601,7 @@ func (l *ipLimiter) sweep(now time.Time) {
 var templateFuncs = template.FuncMap{
 	"since":      func(t time.Time) string { return humanSince(time.Since(t)) },
 	"when":       whenKST,
+	"at":         atKST,
 	"join":       func(xs []string, sep string) string { return strings.Join(xs, sep) },
 	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"kst":        func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },
@@ -640,6 +641,14 @@ var templateFuncs = template.FuncMap{
 }
 
 // whenKST is a short KST time: 오늘 03:00, 어제 03:00, 12-08 03:00, 2025-12-08.
+// atKST is whenKST with how long ago: "오늘 10:24 (3분 전)", "—" when unset.
+func atKST(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return whenKST(t) + " (" + humanSince(time.Since(t)) + ")"
+}
+
 func whenKST(t time.Time) string {
 	if t.IsZero() {
 		return "—"
