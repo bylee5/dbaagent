@@ -167,7 +167,7 @@
 | 메타DB | 같은 EC2의 MySQL 8.4(`mysql84`). **이 서버에도 dba-agent를 설치**해서 install, update, DB백업을 똑같이 적용한다. 규모가 커지면 별도 EC2로 분리 |
 | 접속 주소 | Route 53 private zone 레코드(예: `dba-controller.<내부도메인>`). mTLS는 controller가 직접 처리한다 |
 | 보안 그룹 | 8443: agent 서브넷 대역. 9443(`/sd`): Prometheus EC2만. 웹 UI(예 8444, `web.listen`): 운영자 대역. 22(SSH): 운영자 대역. **운영자 API 포트는 열지 않는다**(3.3) |
-| 고가용성 | 1차에는 단일 인스턴스. controller가 멈춰도 **agent의 반복 DB백업은 계속 돈다**(D5). 1회성 Job과 보존 주기 삭제만 지연된다 |
+| 고가용성 | 1차에는 단일 인스턴스. controller가 멈춰도 **agent의 반복 DB백업은 계속 돈다**(D5). 1회성 Job과 보존 주기 삭제만 지연된다. 여러 대 동시 운영(클러스터)은 추후 작업(11.3) |
 | controller 자체 DB백업 | ① 메타DB: 일반 서버와 같은 mysqlsh 백업정책. ② **CA 개인키, vault master key, 메타DB 접속 파일은 메타DB백업과 따로** 보관한다(3.5.5) |
 | 구축 절차 | `docs/deploy-controller.md` (설치, 메타DB 계정, 운영자 계정, 첫 기동, 키 DB백업, 재구축) |
 
@@ -1103,6 +1103,14 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 | 7 | PostgreSQL | **구현(v0.5.72·v0.5.78, [postgresql.md](postgresql.md))**. 설치·업데이트·physical/logical DB백업·PITR(WAL)·DB복구·비밀번호 교체·로그 수집, postgres_exporter, 서버진단, 복제 상태·알림. 메이저 업그레이드(`pg_upgrade --link`). standby 만들기·전환(v0.5.83, [ha.md](ha.md) 6.4·7.7). 남은 것: 실습 환경 메이저 업그레이드(rpmbuilder 다음 메이저가 생기면) | D6 |
 | 8 | Windows(MSSQL) | **구현(v0.5.70, [windows-mssql.md](windows-mssql.md))**. 로그 수집(1) C3 뒤에 시작한다([log-collection.md](log-collection.md) LQ17). dba-agent의 Windows 서비스·배포, WindowsProvider(6.2), `BACKUP DATABASE`로 받아 agent가 S3에 올림(D21, 7.9), windows_exporter·sql_exporter. 1차 agent는 Linux(systemd·dnf) 전용이다 | D21 |
 | 9 | 지표 장기 보관 | **구현(v0.5.78, [metrics-longterm.md](metrics-longterm.md))**: Thanos sidecar, 알림 4개, 실습 S3 실제 구동 시험 통과. 남은 것: rpmbuilder `thanos0` 패키지(운영 설치용) | 9.1 |
+
+### 11.3 추후 작업
+
+정해진 일정 없이 필요해질 때 하는 것.
+
+| 항목 | 내용 | 바꿀 것 |
+|---|---|---|
+| controller 클러스터(active-active) | controller 여러 대를 L4 로드밸런서 뒤에 두고 동시에 운영한다. 지금은 한 대 전제다(2.x 고가용성). 정기 DB백업은 controller와 무관하게 돌므로(D5), 1회성 Job·일정·알림·웹이 몇 분도 멈추면 안 될 때 한다 | ① 백그라운드 작업 7개(scheduler·monitor·retention·log watch·log export·auth fail·log summary)는 리더 한 대만: 메타DB `GET_LOCK`으로 리더 선출(마이그레이션과 같은 방식), 리더가 죽으면 다른 서버가 이어받음. ② agent의 Job 대기 깨우기(지금 서버 메모리 notifier): 다른 서버에서 만든 Job도 바로 받게 메타DB 조회나 서버 사이 전달. ③ Slack 큐는 서버 메모리 그대로, 리더만 알림을 만든다. ④ CA 개인키·vault master key·메타DB 접속 파일을 모든 서버에 같게 두고, `sealed` 모드면 서버마다 unseal. ⑤ agent(8443)는 mTLS라 TLS를 끝내지 않는 L4(AWS NLB, 알리바바 NLB·CLB TCP), 웹·`/sd`도 TCP 통과. ⑥ 웹 세션은 이미 메타DB, 진단 캐시는 서버별이라 그대로. ⑦ 메타DB는 RDS Multi-AZ·ApsaraDB 고가용성판. 클라우드(AWS·알리바바)마다 따로 구성한다 |
 
 ---
 
