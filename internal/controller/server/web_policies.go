@@ -282,7 +282,15 @@ func (s *Server) handlePoliciesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sel := q.Get("schedule")
 	for _, sc := range scheds {
-		row := scheduleRow{Schedule: sc, CanToggle: o.can(sc.Target.Env, api.RoleOperator), On: sc.ID == sel || sc.Name == sel}
+		want := api.RoleOperator
+		if !sc.Enabled {
+			if need, err := policy.ForJob(sc.JobType, sc.Target.Env, sc.Params); err == nil {
+				want = need.MinRole
+			} else {
+				want = api.RoleAdmin // the API refuses it anyway
+			}
+		}
+		row := scheduleRow{Schedule: sc, CanToggle: o.can(sc.Target.Env, want), On: sc.ID == sel || sc.Name == sel}
 		var d api.ScheduleDetail
 		if err := s.apiGet(r, "/v1/schedules/"+url.PathEscape(sc.ID), &d); err == nil {
 			if len(d.Runs) > 0 {

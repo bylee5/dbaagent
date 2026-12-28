@@ -71,7 +71,7 @@
     <section class="card pad-card stack" aria-labelledby="det-h">
       <div class="head-row"><h2 id="det-h" class="mono">{{.Schedule.Name}}</h2><a href="/policies?tab=schedules" class="small">닫기</a></div>
       <dl class="kv">
-        <dt>Job</dt><dd>{{.Schedule.JobType}} · <span class="chip env-{{.Schedule.Target.Env}}">{{.Schedule.Target.Env}}</span> {{if .Schedule.Target.Hosts}}<span class="mono small">{{range $i, $h := .Schedule.Target.Hosts}}{{if $i}}, {{end}}{{$h}}{{end}}</span>{{else}}<span class="muted">env 전체 (실행 시점)</span>{{end}}</dd>
+        <dt>실행 종류</dt><dd>{{.Schedule.JobType}} · <span class="chip env-{{.Schedule.Target.Env}}">{{.Schedule.Target.Env}}</span> {{if .Schedule.Target.Hosts}}<span class="mono small">{{range $i, $h := .Schedule.Target.Hosts}}{{if $i}}, {{end}}{{$h}}{{end}}</span>{{else}}<span class="muted">env 전체 (실행 시점)</span>{{end}}</dd>
         <dt>실행</dt><dd>{{if .Schedule.Cron}}<span class="mono">{{.Schedule.Cron}}</span> {{.Schedule.TZ}}{{else}}한 번 {{kst (ptime .Schedule.RunAt)}}{{end}} · 놓치면 {{if eq .Schedule.Misfire "run_once"}}한 번 실행{{else}}건너뜀{{end}}</dd>
         <dt>동시·실패</dt><dd>{{.Schedule.MaxParallel}}대씩 · 실패하면 {{if .Schedule.HaltOnFailure}}중단{{else}}계속{{end}}</dd>
         <dt>만든 사람</dt><dd>{{.Schedule.CreatedBy}} · {{at .Schedule.CreatedAt}}</dd>

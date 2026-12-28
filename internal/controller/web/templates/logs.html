@@ -81,7 +81,7 @@
 </section>
 {{if not .Off}}
 <section class="card pad-card" aria-labelledby="rsrc-h">
-  <h2 id="rsrc-h" class="card-h">원격 출처 <span class="muted small">S3·CloudWatch·RDS · 바꾸기는 dbactl log-source</span></h2>
+  <h2 id="rsrc-h" class="card-h">원격 출처 <span class="muted small">S3·CloudWatch·RDS · 바꾸기는 dbactl log source</span></h2>
   <div class="table-card scroll">
     <table class="t">
       <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">종류</th><th scope="col">위치</th><th scope="col">담당</th><th scope="col">상태</th><th scope="col">메모</th></tr></thead>
@@ -100,7 +100,7 @@
   <h3 class="small">호스트 대응 <span class="muted">로그의 이름 → env·엔진</span></h3>
   <ul class="small mono">{{range .}}<li>{{.Hostname}} → {{.Env}} · {{.Engine}}{{if .PGPrefix}} · prefix {{.PGPrefix}}{{end}}{{if .Encoding}} · {{.Encoding}}{{end}}</li>{{end}}</ul>
   {{end}}
-  <p class="small muted">담당 수집기: {{range $i, $c := .Collectors}}{{if $i}}, {{end}}<span class="mono">{{$c.Hostname}}</span>{{else}}없음{{end}}. 원격 출처는 키·권한을 함께 다루므로 웹에서는 보기만 합니다: <span class="mono">dbactl log-source put|enable|disable</span>, <span class="mono">dbactl log-host-map</span>, <span class="mono">dbactl log-collector</span>.</p>
+  <p class="small muted">담당 수집기: {{range $i, $c := .Collectors}}{{if $i}}, {{end}}<span class="mono">{{$c.Hostname}}</span>{{else}}없음{{end}}. 원격 출처는 키·권한을 함께 다루므로 웹에서는 보기만 합니다: <span class="mono">dbactl log source add|set|delete|check</span>, <span class="mono">dbactl log ec2 map|unmap</span>, <span class="mono">dbactl log collector set|unset</span>.</p>
 </section>
 {{end}}
 

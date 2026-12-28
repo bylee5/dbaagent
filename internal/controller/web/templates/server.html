@@ -176,7 +176,7 @@
     <h2 id="diag-h" class="card-h">진단</h2>
     <dl class="kv">
       {{range .Engines}}<dt>{{.Engine}} 트리거</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> <span class="small">{{.Triggers}}</span>{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>{{end}}
-      <dt>최근 수집</dt><dd>{{range .Recent}}<div><a href="/diag/{{.ID}}" class="mono small">{{.ID}}</a> <span class="small">{{if eq .Trigger "manual"}}수동{{else}}{{.TriggerText}}{{end}}</span>{{if ne .Status "ok"}} <span class="chip bad">{{.Status}}</span>{{end}}</div>{{else}}<span class="muted">없음</span>{{end}} <a href="/diag?host={{.Host}}" class="small">모두 보기</a>{{if .CanRun}} · <a href="/diag?host={{.Host}}#cap-h" class="small">지금 수집…</a>{{end}}</dd>
+      <dt>최근 수집</dt><dd>{{range .Recent}}<div><a href="/diag/{{.ID}}" class="mono small">{{.ID}}</a> <span class="small">{{if eq .Trigger "manual"}}수동{{else}}{{.TriggerText}}{{end}}</span>{{if eq .Status "deleted"}} <span class="chip off">지움</span>{{else if ne .Status "ok"}} <span class="chip bad">실패</span>{{end}}</div>{{else}}<span class="muted">없음</span>{{end}} <a href="/diag?host={{.Host}}" class="small">모두 보기</a>{{if .CanRun}} · <a href="/diag?host={{.Host}}#cap-h" class="small">지금 수집…</a>{{end}}</dd>
     </dl>
   </section>
   {{end}}
@@ -200,7 +200,7 @@
     {{if $any}}<label>메이저 업그레이드 <select class="input mono" name="target" aria-label="점검할 프로그램과 저장소">
       {{range .Programs}}{{$p := .Name}}{{$from := .VersionRepo}}{{range .MajorRepos}}<option value="{{$p}}@{{.}}">{{$p}} {{$from}} → {{.}}</option>{{end}}{{end}}</select></label>
     <button type="submit" class="btn sm">점검…</button> <span class="muted">바꾸지 않고 점검만 합니다. 업그레이드는 수정에서 고릅니다.</span>{{end}}
-    {{range .Programs}}{{if and (eq .Name "mongodb") .Installed}} <button type="button" class="btn sm" data-fcv>FCV 올리기…</button>{{end}}{{end}}
+    {{if .CanFCV}}{{range .Programs}}{{if and (eq .Name "mongodb") .Installed}} <button type="button" class="btn sm" data-fcv>FCV 올리기…</button>{{end}}{{end}}{{end}}
     <span class="t-bad" data-major-err hidden></span>
   </form>{{end}}
   <h2>최근 배포</h2>

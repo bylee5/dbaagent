@@ -12,6 +12,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/controller/change"
+	"github.com/bylee5/dbaagent/internal/controller/policy"
 )
 
 // The server pages (docs/server-edit.md 2): ① detail, ② edit, ③ review, ④ change progress.
@@ -149,6 +150,7 @@ type serverPageView struct {
 	Active     *api.Change
 	Changes    []changeRow
 	CanOperate bool
+	CanFCV     bool // mongodb_fcv: operator, admin in prod (policy.ForJob)
 	Errors     []string
 	Maint      maintView
 	Logs       *serverLogsCard // 최근 오류 로그 (docs/log-collection.md 9)
@@ -206,6 +208,9 @@ func (s *Server) serverView(w http.ResponseWriter, r *http.Request) (serverPageV
 	v := serverPageView{Agent: a, OS: shortOS(a), Window: s.maintWindow(a).Ko(), WindowSet: a.MaintWindow != "",
 		Programs: programRows(a, r.URL.Query()), CanOperate: o.can(a.Env, api.RoleOperator)}
 	v.MSSQLInstall = v.CanOperate && a.OS == "windows" && instanceOf(a, api.EngineMSSQL) == nil
+	if need, err := policy.ForJob(policy.JobMongoFCV, a.Env, nil); err == nil {
+		v.CanFCV = o.can(a.Env, need.MinRole)
+	}
 	var cs []api.Change
 	if err := s.apiGet(r, "/v1/changes?limit=10&host="+url.QueryEscape(a.Hostname), &cs); err != nil {
 		v.Errors = append(v.Errors, err.Error())
