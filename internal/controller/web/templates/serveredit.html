@@ -32,7 +32,7 @@
       </table>
     </div>
     <label class="small"><input type="checkbox" name="down" value="1"{{if .Down}} checked{{end}} data-down> 낮은 버전도 보기 (다운그레이드 허용)</label>
-    <p class="muted small"><span data-versions-msg></span> <button type="button" class="btn sm" data-versions-reload>지금 다시 조회</button></p>
+    <p class="muted small"><span data-versions-msg></span> <button type="button" class="btn sm" data-versions-reload>지금 다시 조회</button>{{if .BackedUp}} · 버전에 "DB백업 도구 없음"이 붙으면 {{range $i, $e := .BackedUp}}{{if $i}}, {{end}}<a href="/packages/{{$e}}#compat-h">{{eng $e}} 호환표</a>{{end}}를 보세요{{end}}</p>
     <div class="dialog-actions"><a href="/servers/{{.Agent.Hostname}}" class="btn">취소</a><button class="btn primary"{{if .Active}} disabled{{end}}>완료 →</button></div>
   </form>
 </main>

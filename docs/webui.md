@@ -211,7 +211,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/alerts/{id}/summaries` | ✅ | 알림 요약(6.13). 웹은 응답만 보이고 입력(로그 원문)은 내지 않음 |
 | `GET /v1/logs/search`, `/slow`, `/queries`, `/changes`, `/volume`, `/storage` | ✅ | 로그수집 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
 | `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. 원격 출처·EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
-| `GET /v1/compat` | ✅ | 조회만. 지금 이 경로를 부르는 화면은 없다 |
+| `GET /v1/compat` | ✅ | 조회만. 패키지 상세(mysql·mongodb)의 DB백업 도구 호환표(6.9) |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
 | `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |
@@ -419,7 +419,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | 서버 목록 패키지 보기 | `/servers?view=packages` | 서버 한 줄 × 관리하는 패키지 열(엔진, agent, 도구, exporter, 모니터링). 칸은 버전·`↑`(새 빌드)·중지됨·멈춤·`○`(설치 가능)·해당 없음. 패키지·상태로 거르기, CSV |
 | 패키지 목록 | `/packages` | 패키지마다 설치(서버 수와, 설치된 서버마다 칩 `db-dev-01 0.1.0 → 0.1.1`: 업데이트 있음은 노랑, 멈춤은 빨강, 중지됨은 회색)·최신·업데이트 있음·중지·멈춤·설치 가능 서버 수 |
-| 패키지 상세 | `/packages/{name}` | 버전 분포, 권장 버전(저장소마다, 모든 env admin이 바꾼다), 서버별 상태. 서버를 골라 작업(설치·업그레이드·중지·시작·삭제)과 버전(서버들 인벤토리의 목록을 합친 것, 기본은 권장 버전. 없으면 env가 가장 낮은 서버의 `pkg_versions`)을 정한다. 고른 서버에서 그 작업이 안 되는 수를 "가능 n대 / 제외 m대"로 보여 준다 |
+| 패키지 상세 | `/packages/{name}` | 버전 분포, 권장 버전(저장소마다, 모든 env admin이 바꾼다), 서버별 상태. 서버를 골라 작업(설치·업그레이드·중지·시작·삭제)과 버전(서버들 인벤토리의 목록을 합친 것, 기본은 권장 버전. 없으면 env가 가장 낮은 서버의 `pkg_versions`)을 정한다. 고른 서버에서 그 작업이 안 되는 수를 "가능 n대 / 제외 m대"로 보여 준다. mysql·mongodb는 **DB백업 도구 호환표**(`#compat-h`, DESIGN D15·6.3): 엔진 버전(`*`는 "전체")·도구와 저장소·최소 버전(비면 "서버와 같은 버전 이상")·메모·바꾼 사람. 조회만 하고 바꾸기는 `dbactl compat list|set|rm`. 규칙이 없으면 그 엔진은 업데이트·메이저 업그레이드가 막힌다고 적는다. 서버 수정 화면은 설치된 mysql·mongodb의 호환표로 링크한다 |
 | sqlserver 패치 | `/packages#mssql-h` | 패키지 목록 아래. sqlserver 서버마다 빌드·경로·수준·추천 패치·맞는 패치 수·재부팅 필요. sqlserver 서버가 없어도 제목과 안내(연결·설치 방법)가 나온다. 패키지 목록에는 엔진 `mssql`과 도구 `mssqltop` 줄도 있다(설치·업데이트는 서버 상세의 sqlserver 패치·설치 카드, 롤아웃 대상은 아님) |
 | 롤아웃 확인 | `/packages/{name}/review` | 서버마다 순서·버전·단계·시작·필요한 권한, 빠지는 서버와 이유. 시작 시점(즉시 / 각 서버의 유지관리 시간), 동시 대수, 실패 시 멈춤·계속, env 순서. prod가 있으면 `prod` 입력 |
 | 롤아웃 진행 | `/rollouts/{id}` | 서버별 변경 상태·진행률. 끝날 때까지 3초마다 갱신. `남은 서버 취소` |

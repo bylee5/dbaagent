@@ -210,6 +210,35 @@ type packageView struct {
 	Recs    []recRow
 	CanRec  bool
 	VerJSON string // the version lists by repository
+	// the backup tool compatibility rules of an engine whose DB backups need a tool (DESIGN D15, 6.3):
+	// read only here, changed with dbactl compat
+	BackedUp bool
+	Compat   []compatRow
+}
+
+type compatRow struct {
+	api.CompatRule
+	Series string // "8.4", or "전체" for CompatAny
+	Min    string // the oldest usable tool version, or "서버와 같은 버전 이상"
+}
+
+// compatRows are the rules of one server package, for the package page.
+func compatRows(rules []api.CompatRule, pkg string) []compatRow {
+	var out []compatRow
+	for _, c := range rules {
+		if c.ServerPackage != pkg {
+			continue
+		}
+		r := compatRow{CompatRule: c, Series: c.Series, Min: c.MinToolVersion}
+		if c.Series == api.CompatAny {
+			r.Series = "전체"
+		}
+		if r.Min == "" {
+			r.Min = "서버와 같은 버전 이상"
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 type recRow struct {
@@ -319,6 +348,13 @@ func (s *Server) handlePackagePage(w http.ResponseWriter, r *http.Request) {
 			row.Options = append(row.Options, versionChoice{Value: o.EVR, Label: versionLabel(o), Selected: o.EVR == rc.Version})
 		}
 		v.Recs = append(v.Recs, row)
+	}
+	if v.BackedUp = catalog.BackedUp[name]; v.BackedUp {
+		var rules []api.CompatRule
+		if err := s.apiGet(r, "/v1/compat", &rules); err != nil {
+			v.Errors = append(v.Errors, err.Error())
+		}
+		v.Compat = compatRows(rules, name)
 	}
 	if v.Missing > 0 {
 		v.Versions = append(v.Versions, verCount{Version: "미설치", Count: v.Missing})

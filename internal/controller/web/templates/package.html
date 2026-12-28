@@ -25,6 +25,24 @@
     {{if not .CanRec}}<p class="muted small">바꾸려면 모든 env의 admin이어야 합니다(dbactl recommend set).</p>{{end}}
   </section>
   {{end}}
+  {{if .BackedUp}}
+  <section class="card pad-card stack" aria-labelledby="compat-h">
+    <h2 id="compat-h" class="card-h">DB백업 도구 호환표 <span class="muted small">이 엔진 버전으로 업데이트·메이저 업그레이드하려면 저장소에 맞는 DB백업 도구가 있어야 합니다</span></h2>
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">엔진 버전</th><th scope="col">DB백업 도구</th><th scope="col">최소 버전</th><th scope="col">메모</th><th scope="col">바꾼 사람·시각</th></tr></thead>
+        <tbody>
+        {{range .Compat}}
+          <tr><td class="mono nw">{{.Series}}</td><td><span class="mono">{{.ToolPackage}}</span> <span class="muted small">저장소 {{.ToolRepo}}</span></td><td class="mono nw">{{.Min}}</td><td>{{if .Note}}{{.Note}}{{else}}<span class="muted">—</span>{{end}}</td><td class="nw">{{.UpdatedBy}}{{if not .UpdatedAt.IsZero}} · {{at .UpdatedAt}}{{end}}</td></tr>
+        {{else}}
+          <tr><td colspan="5" class="empty">규칙이 없습니다. 이 엔진은 어느 버전으로도 업데이트·메이저 업그레이드할 수 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small">엔진 버전은 앞부분이 가장 길게 맞는 규칙을 씁니다. 버전 목록의 "DB백업 도구 없음"은 맞는 규칙이 없거나 저장소에 그 도구 빌드가 없다는 뜻입니다. 규칙은 <code>dbactl compat list|set|rm</code>으로 바꿉니다.</p>
+  </section>
+  {{end}}
   <form method="get" action="/packages/{{.Name}}" class="search" data-autosubmit>
     <label class="search-g"><span class="muted small">env</span><select name="env" data-autosubmit-select>{{$env := .Env}}
       <option value="">전체</option><option{{if eq $env "prod"}} selected{{end}}>prod</option><option{{if eq $env "stg"}} selected{{end}}>stg</option><option{{if eq $env "dev"}} selected{{end}}>dev</option></select></label>

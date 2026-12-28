@@ -160,8 +160,9 @@ type serverPageView struct {
 	// edit
 	Query    string
 	Down     bool
-	PkgRepos string // JSON list of the repositories whose versions the edit page shows
-	Versions string // JSON: the version lists the agent reported, by repository
+	PkgRepos string   // JSON list of the repositories whose versions the edit page shows
+	Versions string   // JSON: the version lists the agent reported, by repository
+	BackedUp []string // the engines here whose DB backups need a tool: links to their compat rules
 }
 
 type changeRow struct {
@@ -290,6 +291,9 @@ func (s *Server) handleServerEditPage(w http.ResponseWriter, r *http.Request) {
 		extra := p.Repos
 		if p.Kind == change.KindEngine {
 			extra = append(extra, p.MajorRepos...)
+			if catalog.BackedUp[p.Name] && p.Installed != "" && !contains(v.BackedUp, p.Name) {
+				v.BackedUp = append(v.BackedUp, p.Name)
+			}
 		}
 		for _, rp := range append([]string{p.VersionRepo}, extra...) {
 			if rp != "" && !seen[rp] && catalog.Package(rp) != "" {
