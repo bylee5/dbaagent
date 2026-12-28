@@ -24,6 +24,7 @@ var webNav = []navItem{
 	{Href: "/diag", Label: "서버진단"},
 	{Href: "/logs", Label: "로그수집"},
 	{Href: "/alerts", Label: "얼럿로그"},
+	{Href: "/system", Label: "시스템", Right: true},
 	{Href: "/audit", Label: "감사로그", Right: true},
 }
 
@@ -32,6 +33,7 @@ type appPage struct {
 	Asset, CSRF, User, RoleSummary string
 	Nav                            []navItem
 	Running                        int
+	SysProblems                    int // failed system checks (system.go), a minute old at most
 	Roles                          []api.UserRole
 	Data                           any
 }
@@ -53,6 +55,7 @@ func (s *Server) appPage(r *http.Request, active string, data any) appPage {
 			}
 		}
 	}
+	p.SysProblems = s.systemProblemCount()
 	return p
 }
 
@@ -92,5 +95,6 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /logs/search", s.handleLogsSearchPage)
 	page("GET /logs/storage", s.handleLogsStoragePage)
 	page("GET /audit", s.handleAuditPage)
+	page("GET /system", s.handleSystemPage)
 	page("GET /audit.csv", s.handleAuditCSV)
 }

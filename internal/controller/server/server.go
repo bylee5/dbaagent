@@ -57,6 +57,7 @@ type Server struct {
 	reader       readerState    // the log search client (log_query.go)
 	authFail     authFailState  // login-failure surge alerts (log_authfail.go)
 	summary      summaryState   // alert summaries (log_summary.go)
+	system       systemState    // the system status (system.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -122,6 +123,7 @@ func (s *Server) alertResult(r notify.Result) {
 func New(ctx context.Context, cfg config.Config, st store.Store, ca *pki.CA, v *vault.Vault, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, store: st, ca: ca, vault: v, log: log, now: time.Now, notify: newNotifier(), alerts: notify.Nop{},
 		logWatch: newLogWatch(), summary: newSummaryState()}
+	s.system.started = s.now()
 	if log != nil {
 		s.log = slog.New(controllerLogHandler{Handler: log.Handler(), s: s})
 	}
@@ -142,6 +144,7 @@ func (s *Server) AgentTLSConfig() (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.system.agentCert.Store(certNotAfter(cert))
 	return &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		ClientCAs:    s.ca.Pool(),

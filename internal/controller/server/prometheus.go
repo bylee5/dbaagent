@@ -89,6 +89,7 @@ func (s *Server) PrometheusTLSConfig() (*tls.Config, error) {
 }
 
 func (s *Server) handleSDTargets(w http.ResponseWriter, r *http.Request) {
+	s.system.lastSD.Store(s.now().UnixNano())
 	typ := r.URL.Query().Get("type")
 	ok := false
 	for _, t := range SDTypes() {

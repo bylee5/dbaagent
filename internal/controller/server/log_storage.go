@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -122,7 +123,7 @@ func (s *Server) handleLogStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := opFrom(r)
-	all, err := s.logStorageAll(r)
+	all, err := s.logStorageAll(r.Context())
 	if err != nil {
 		s.readerErr(w, err)
 		return
@@ -138,7 +139,7 @@ func (s *Server) handleLogStorage(w http.ResponseWriter, r *http.Request) {
 
 var reTTL = regexp.MustCompile(`\bTTL (.*?)(?: SETTINGS |$)`)
 
-func (s *Server) logStorageAll(r *http.Request) ([]api.LogStorageTable, error) {
+func (s *Server) logStorageAll(ctx context.Context) ([]api.LogStorageTable, error) {
 	rs := &s.reader
 	rs.mu.Lock()
 	if rs.sto != nil && s.now().Sub(rs.stoAt) < logCacheFor {
@@ -147,7 +148,7 @@ func (s *Server) logStorageAll(r *http.Request) ([]api.LogStorageTable, error) {
 		return v, nil
 	}
 	rs.mu.Unlock()
-	c, err := s.readerClient(r.Context())
+	c, err := s.readerClient(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +168,7 @@ func (s *Server) logStorageAll(r *http.Request) ([]api.LogStorageTable, error) {
 		return t
 	}
 	read := func(sql string, each func(line []byte) error) error {
-		body, err := c.Query(r.Context(), sql+" SETTINGS output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow", p)
+		body, err := c.Query(ctx, sql+" SETTINGS output_format_json_quote_64bit_integers = 0 FORMAT JSONEachRow", p)
 		if err != nil {
 			return err
 		}

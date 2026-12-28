@@ -727,6 +727,9 @@ func (m *Mem) RewrapSecrets(_ context.Context, rewrap func(SecretRecord) (string
 	return len(next) + len(gnext) + len(users), nil
 }
 
+// Health of the in-memory store always passes.
+func (m *Mem) Health(context.Context) (string, error) { return "memory", nil }
+
 func (m *Mem) ListCompat(_ context.Context) ([]api.CompatRule, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

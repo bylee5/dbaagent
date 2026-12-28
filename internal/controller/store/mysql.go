@@ -53,6 +53,15 @@ func OpenMySQL(ctx context.Context, dsn string) (*MySQL, error) {
 // Close closes the connection pool.
 func (m *MySQL) Close() error { return m.db.Close() }
 
+// Health pings the server and reads the last applied migration.
+func (m *MySQL) Health(ctx context.Context) (string, error) {
+	var v sql.NullInt64
+	if err := m.db.QueryRowContext(ctx, "SELECT MAX(version) FROM schema_migrations").Scan(&v); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%04d", v.Int64), nil
+}
+
 // migrate applies migrations/NNNN_*.sql in order, once each, under a named lock so that
 // two controllers starting together do not race.
 func (m *MySQL) migrate(ctx context.Context) error {

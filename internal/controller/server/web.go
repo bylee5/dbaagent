@@ -156,6 +156,7 @@ var webAPI = []string{
 	"GET /v1/log-host-map",
 	"GET /v1/log-collector",
 	"GET /v1/compat",
+	"GET /v1/system",
 }
 
 // webState is the web UI's runtime state.
@@ -184,6 +185,7 @@ func (s *Server) WebTLSConfig() (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("web certificate: %w", err)
 	}
+	s.system.webCert.Store(certNotAfter(cert))
 	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
 }
 
@@ -615,6 +617,7 @@ var templateFuncs = template.FuncMap{
 	"when":       whenKST,
 	"at":         atKST,
 	"eng":        engineName,
+	"diskpct":    diskPct,
 	"join":       func(xs []string, sep string) string { return strings.Join(xs, sep) },
 	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"kst":        func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },

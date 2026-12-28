@@ -1,0 +1,74 @@
+{{define "title"}}시스템{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+  {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+  <div class="head-row">
+    <h1>시스템 <span class="muted small">이 시스템 자체(controller·메타DB·ClickHouse·알림·모니터링)의 상태 · {{at .At}} 확인 · DB 서버는 <a href="/servers">서버</a> 화면</span></h1>
+  </div>
+  {{if not .Error}}
+  <section class="card pad-card stack" aria-labelledby="sys-prob-h">
+    <h2 id="sys-prob-h" class="card-h">문제</h2>
+    {{range .Problems}}<p class="{{if eq .Severity "critical"}}err{{else}}warn-note small{{end}}">{{.Text}}</p>{{else}}<p><span class="chip ok">정상</span> <span class="muted small">모든 확인을 통과했습니다</span></p>{{end}}
+    <p class="muted small">controller가 멈추면 이 화면도 볼 수 없습니다. 그때는 모니터링 서버의 알림(DBAControllerDown)이 알립니다.</p>
+  </section>
+
+  {{with .Controller}}
+  <section class="card pad-card" aria-labelledby="sys-ctl-h">
+    <h2 id="sys-ctl-h" class="card-h">controller</h2>
+    <dl class="kv">
+      <dt>버전</dt><dd class="mono">{{.Version}}</dd>
+      <dt>시작</dt><dd>{{at .StartedAt}}</dd>
+      <dt>내부 CA</dt><dd>{{kst .CAExpires}} 만료 <span class="muted small">({{$.Data.DaysLeft .CAExpires}}일 남음, agent 인증서 발급·갱신)</span></dd>
+      <dt>서버 인증서</dt><dd>{{if not .AgentCertExpires.IsZero}}agent용 {{kst .AgentCertExpires}}{{else}}<span class="muted">agent용 없음</span>{{end}} · {{if not .WebCertExpires.IsZero}}웹 {{kst .WebCertExpires}}{{else}}<span class="muted">웹 없음</span>{{end}} <span class="muted small">만료</span></dd>
+      <dt>vault</dt><dd>{{if .VaultSealed}}<span class="chip bad">봉인됨</span> <span class="muted small">dbactl vault unseal</span>{{else}}<span class="chip ok">열림</span>{{end}} <span class="muted small">{{if .VaultSealedMode}}봉인 모드(passphrase){{else}}키 파일 모드{{end}}</span></dd>
+      <dt>상태 폴더</dt><dd><span class="mono">{{.StateDir}}</span>{{if .DiskTotal}} · 여유 {{ubytes .DiskFree}} / {{ubytes .DiskTotal}} ({{diskpct .DiskFree .DiskTotal}}% 사용){{end}}</dd>
+    </dl>
+  </section>
+  {{end}}
+
+  {{with .MetaDB}}
+  <section class="card pad-card" aria-labelledby="sys-meta-h">
+    <h2 id="sys-meta-h" class="card-h">메타DB</h2>
+    <dl class="kv">
+      <dt>연결</dt><dd>{{if .OK}}<span class="chip ok">정상</span>{{else}}<span class="chip bad">실패</span> {{.Error}}{{end}}</dd>
+      {{if .Schema}}<dt>스키마</dt><dd class="mono">{{.Schema}}</dd>{{end}}
+    </dl>
+    <p class="muted small">메타DB 백업은 다른 DB 서버와 같은 백업정책으로 합니다. CA 개인키·vault master key·메타DB 접속 파일은 따로 보관합니다(docs/deploy-controller.md).</p>
+  </section>
+  {{end}}
+
+  <section class="card pad-card stack" aria-labelledby="sys-ch-h">
+    <h2 id="sys-ch-h" class="card-h">ClickHouse <span class="muted small">로그 저장</span></h2>
+    {{with .ClickHouse}}
+    <dl class="kv">
+      <dt>주소</dt><dd class="mono">{{.URL}}</dd>
+      <dt>연결</dt><dd>{{if .OK}}<span class="chip ok">정상</span> <span class="mono">{{.Version}}</span>{{else}}<span class="chip bad">실패</span>{{end}}{{if .Error}} <span class="t-bad">{{.Error}}</span>{{end}}</dd>
+      {{range .Disks}}<dt>디스크 <span class="mono">{{.Name}}</span></dt><dd>여유 {{ubytes .Free}} / {{ubytes .Total}} ({{diskpct .Free .Total}}% 사용)</dd>{{end}}
+    </dl>
+    {{if .Envs}}
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">env</th><th scope="col">크기</th><th scope="col">행</th><th scope="col">오늘 적재</th><th scope="col">가장 오래된 날</th><th scope="col">보존(TTL)</th></tr></thead>
+        <tbody>
+        {{range .Envs}}<tr><td class="nw">{{if eq .Env "global"}}global{{else}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{end}}</td><td class="nw">{{ubytes .Bytes}}</td><td class="nw">{{.Rows}}</td><td class="nw">{{.TodayRows}}</td><td class="mono nw">{{if .Oldest}}{{.Oldest}}{{else}}—{{end}}</td><td class="mono small">{{if .TTL}}{{.TTL}}{{else}}—{{end}}</td></tr>{{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small">표별 크기·하루 적재량은 <a href="/logs/storage">로그수집 › 저장</a> 화면에 있습니다.</p>
+    {{end}}
+    {{else}}
+    <p class="muted">로그 수집이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>
+    {{end}}
+  </section>
+
+  <section class="card pad-card" aria-labelledby="sys-out-h">
+    <h2 id="sys-out-h" class="card-h">알림·모니터링</h2>
+    <dl class="kv">
+      <dt>Slack</dt><dd>{{with .Slack}}{{if .Configured}}{{if .LastAt}}마지막 알림 {{at .LastAt}} · <span class="mono">{{.LastStatus}}</span>{{else}}<span class="muted">보낸 알림 없음</span>{{end}} · 최근 24시간 실패 {{.Failed24h}}건 · <a href="/alerts">얼럿로그</a>{{else}}<span class="chip off">설정 안 함</span> <span class="muted small">알림은 얼럿로그에만 남습니다</span>{{end}}{{end}}</dd>
+      <dt>모니터링 서버</dt><dd>{{with .Prometheus}}{{if .Configured}}{{if .LastSDAt}}/sd 마지막 조회 {{at .LastSDAt}}{{else}}<span class="muted">controller 시작 뒤 /sd 조회 없음</span>{{end}}{{else}}<span class="chip off">설정 안 함</span> <span class="muted small">prometheus.listen</span>{{end}}{{end}}</dd>
+      <dt>S3 저장소</dt><dd><a href="/storage">스토리지</a> 화면</dd>
+    </dl>
+  </section>
+  {{end}}
+</main>
+{{end}}{{end}}

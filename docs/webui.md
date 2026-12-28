@@ -212,6 +212,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/logs/search`, `/slow`, `/queries`, `/changes`, `/volume`, `/storage` | ✅ | 로그수집 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
 | `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. 원격 출처·EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
 | `GET /v1/compat` | ✅ | 조회만. 패키지 상세(mysql·mongodb)의 DB백업 도구 호환표(6.9) |
+| `GET /v1/system` | ✅ | 시스템 상태(6.15). 모든 운영자가 본다 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
 | `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |
@@ -464,6 +465,21 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 - prod의 쿼리 원문(slow·general·audit `query`, 변경 `statement`)은 prod operator 이상만 본다. viewer에게는 "(원문 숨김)"과 안내가 보인다. 원문을 본 것은 감사 로그 `log.view`(사람·서버마다 하루 한 번).
 - 그래프는 서버에서 만든 SVG이고 색은 진단 그래프와 같은 클래스(`ln0`~`ln7`)를 쓴다(CSP가 인라인 style을 막음).
 - 서버 상세의 "최근 오류 로그" 카드: 24시간 warning 이상 20줄과 로그 조회 링크. 로그 수집이 꺼져 있으면(`log.clickhouse_url` 없음) 카드가 없다.
+
+### 6.15 시스템 (`/system`)
+
+이 시스템 자체의 상태. DB 서버는 서버 화면이고, controller·ClickHouse 서버는 agent가 없어 서버 목록에 넣지 않는다. 상단 바 오른쪽, 감사로그 옆. 읽기 전용이고 모든 운영자가 본다(`GET /v1/system`).
+
+| 카드 | 내용 |
+|---|---|
+| 문제 | 실패한 확인. critical(빨강)이 먼저: 메타DB 접속 실패, vault 봉인, 내부 CA 만료 180일 이내, ClickHouse 접속 실패. warning: controller 서버 인증서(agent용·웹) 만료 30일 이내, 상태 폴더·ClickHouse 디스크 여유 10% 미만, 최근 24시간 Slack 실패·버림, 모니터링 서버의 `/sd` 조회가 10분 넘게 없음(controller 시작 10분 뒤부터) |
+| controller | 버전, 시작 시각, 내부 CA 만료(남은 날), 서버 인증서 만료(기동 때 만듦, 웹은 `web.cert_file`일 수 있음), vault 열림·봉인과 모드, 상태 폴더와 디스크 여유(Linux) |
+| 메타DB | 연결, 스키마(마지막 마이그레이션). 메타DB 백업과 키 보관은 deploy-controller.md |
+| ClickHouse | 주소, 연결·버전, 디스크마다 여유, env별(prod·stg·dev·global) 크기·행·오늘 적재·가장 오래된 날·보존(TTL). 표별은 로그수집 › 저장. 로그 수집이 꺼져 있으면 그렇게 적는다 |
+| 알림·모니터링 | Slack 설정 여부·마지막 알림과 결과·24시간 실패 수, 모니터링 서버의 마지막 `/sd` 조회, S3 저장소는 스토리지 화면 링크 |
+
+- 문제가 있으면 모든 화면의 상단 바에 `시스템 이상 N` 칩. 1분 지난 결과를 쓰고 다시 확인은 뒤에서 한다(화면이 ClickHouse를 기다리지 않음). 이 화면을 열면 그 자리에서 다시 확인한다(최대 10초).
+- controller가 멈추면 이 화면도 없다. 그때는 모니터링 서버의 `DBAControllerDown`.
 
 ## 7. 새로 필요한 API
 

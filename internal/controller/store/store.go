@@ -86,6 +86,10 @@ type AuditEntry struct {
 
 // Store is everything the controller persists.
 type Store interface {
+	// Health checks the connection and returns the schema version (the last applied migration;
+	// "memory" for the in-memory store).
+	Health(ctx context.Context) (string, error)
+
 	CreateEnrollToken(ctx context.Context, t EnrollToken) error
 	// ConsumeEnrollToken marks the token used and returns it; it fails with ErrTokenInval
 	// if the token is unknown, expired or already used.
