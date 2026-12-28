@@ -14,8 +14,8 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
-// TestServersTableAll: the server list keeps one fact per column and shows what used to be only
-// in a tooltip or cut off (docs/webui.md 6.0, table standard).
+// TestServersTableAll: the server list wraps rows and shows what used to be only in a tooltip
+// or cut off (docs/webui.md 6.0, table standard).
 func TestServersTableAll(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMem()
@@ -47,12 +47,11 @@ func TestServersTableAll(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<table class="t all" data-cols="servers">`,
-		`<th scope="col" data-col="addr">주소</th>`, `<th scope="col" data-col="problem">문제</th>`,
-		`<td data-col="addr" class="mono nw">10.0.0.5</td>`,
-		"(3분 전)",                          // last contact: time and how long ago
-		"replication from db-stg-02:3306", // the replication problem itself, not only a tooltip
-		"node_exporter 1.9.1",             // what can be installed, with its version
-		`<td><span class="chip env-stg">stg</span></td>`,
+		`<th scope="col" data-col="host">연락 · 주소 · OS</th>`, `<th scope="col" data-col="status">상태·기능</th>`,
+		`(3분 전) · <span class="mono">10.0.0.5</span> · `, // last contact with how long ago, address, OS
+		"replication from db-stg-02:3306",                // the replication problem itself, not only a tooltip
+		"node_exporter 1.9.1",                            // what can be installed, with its version
+		`db-stg-01</a> <span class="chip env-stg">stg</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("no %q", want)

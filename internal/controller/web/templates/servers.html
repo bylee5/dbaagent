@@ -57,14 +57,11 @@
         <span class="bar-right"><a href="{{.CSVURL}}">CSV 내려받기</a>{{if not .Packages}}<button type="button" class="linkbtn" data-columns>열 고르기</button>{{end}}</span>
       </div>
       <div class="col-picker" hidden data-col-picker>
-        <label><input type="checkbox" value="addr" checked> 주소</label>
-        <label><input type="checkbox" value="os" checked> OS</label>
-        <label><input type="checkbox" value="seen" checked> 마지막 연락</label>
+        <label><input type="checkbox" value="host" checked> 연락·주소·OS</label>
         <label><input type="checkbox" value="agent" checked> agent</label>
-        <label><input type="checkbox" value="problem" checked> 문제</label>
-        <label><input type="checkbox" value="feature" checked> 기능</label>
+        <label><input type="checkbox" value="status" checked> 상태·기능</label>
         <label><input type="checkbox" value="avail" checked> 설치 가능</label>
-        <label><input type="checkbox" value="backup" checked> DB백업</label>
+        <label><input type="checkbox" value="backup" checked> 마지막 DB백업</label>
         <label><input type="checkbox" value="job" checked> 실행</label>
       </div>
       <div class="scroll" id="server-table" data-live="10">
@@ -73,51 +70,33 @@
         <thead><tr>
           <th scope="col" class="w-check"><input type="checkbox" aria-label="모두 선택" data-select-all></th>
           <th scope="col">서버</th>
-          <th scope="col">env</th>
-          <th scope="col" data-col="addr">주소</th>
-          <th scope="col" data-col="os">OS</th>
-          <th scope="col" data-col="seen">마지막 연락</th>
+          <th scope="col" data-col="host">연락 · 주소 · OS</th>
           <th scope="col">엔진</th>
           <th scope="col" data-col="agent">agent</th>
-          <th scope="col" data-col="problem">문제</th>
-          <th scope="col" data-col="feature">기능</th>
+          <th scope="col" data-col="status">상태·기능</th>
           <th scope="col" data-col="avail">설치 가능</th>
           <th scope="col" data-col="backup">마지막 DB백업</th>
-          <th scope="col" data-col="backup" class="num">걸린 시간</th>
-          <th scope="col" data-col="backup" class="num">크기</th>
-          <th scope="col" data-col="backup">DB복구 시험</th>
           <th scope="col" data-col="job">실행</th>
         </tr></thead>
         {{range .Groups}}
         <tbody>
-          {{if .Label}}<tr class="group-row"><th colspan="16" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+          {{if .Label}}<tr class="group-row"><th colspan="9" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
           {{range .Rows}}
           <tr>
             <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
-            <th scope="row" class="nw"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a></th>
-            <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
-            <td data-col="addr" class="mono nw">{{or .Address "—"}}</td>
-            <td data-col="os">{{or .OS "—"}}</td>
-            <td data-col="seen">{{at .LastSeen}}</td>
+            <th scope="row" class="nw"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+            <td data-col="host">{{at .LastSeen}}{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}}{{if .OS}} · {{.OS}}{{end}}</td>
             <td>{{if .EngineLabel}}{{.Engine}} {{ver .EngineVer}}{{else}}<span class="muted">—</span>{{end}}</td>
             <td data-col="agent">{{if .AgentVersion}}<span class="chip ver {{if .AgentLatest}}ok{{else}}warn{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="problem">{{range .Problems}}<span class="chip {{.Class}}">{{.Text}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="feature">{{range .Features}}<span class="chip {{.Class}}">{{.Text}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="status">{{range .Problems}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{range .Features}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{if not (or .Problems .Features)}}<span class="muted">—</span>{{end}}</td>
             <td data-col="avail">{{range .Available}}<span class="chip {{.Class}}">{{.Text}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-            {{with .LastBackup}}
-            <td data-col="backup">{{at .Manifest.StartedAt}}{{if eq .Status "failed"}}<br><span class="t-bad">실패{{if .Message}}: {{.Message}}{{end}}</span>{{end}}</td>
-            <td data-col="backup" class="num nw">{{if eq .Status "failed"}}<span class="muted">—</span>{{else}}{{dur .Manifest.StartedAt .Manifest.FinishedAt}}{{end}}</td>
-            <td data-col="backup" class="num nw">{{if eq .Status "failed"}}<span class="muted">—</span>{{else}}{{bytes .Manifest.StoredBytes}}{{end}}</td>
-            <td data-col="backup">{{if .VerifiedAt}}<span class="t-ok">통과</span> {{at (ptime .VerifiedAt)}}{{else}}<span class="muted">—</span>{{end}}</td>
-            {{else}}
-            <td data-col="backup"><span class="muted">—</span></td><td data-col="backup" class="num"><span class="muted">—</span></td><td data-col="backup" class="num"><span class="muted">—</span></td><td data-col="backup"><span class="muted">—</span></td>
-            {{end}}
+            <td data-col="backup">{{with .LastBackup}}{{at .Manifest.StartedAt}}{{if eq .Status "failed"}} · <span class="t-bad">실패{{if .Message}}: {{.Message}}{{end}}</span>{{else}} · {{dur .Manifest.StartedAt .Manifest.FinishedAt}} · {{bytes .Manifest.StoredBytes}}{{if .VerifiedAt}} · <span class="t-ok">DB복구 시험 통과</span>{{end}}{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
             <td data-col="job">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a>{{if lt .ActiveProgress 0}} <span class="muted">{{jobKo .ActiveJob.State}}</span>{{end}}{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
           </tr>
           {{end}}
         </tbody>
         {{else}}
-        <tbody><tr><td colspan="16" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
+        <tbody><tr><td colspan="9" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
         {{end}}
       </table>
       {{end}}
