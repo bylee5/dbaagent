@@ -63,8 +63,8 @@ prod 위험 작업(in-place DB복구, 메이저 업그레이드, 파일 복원 �
 - 프로그램(엔진, agent, 도구, exporter)마다 설치 버전, 저장소 최신, 상태, 최근 변경.
 - **유지관리 카드**: 유지관리 시간 바꾸기, 자동 마이너 업그레이드, 보류 중인 유지관리(`지금 적용`, `다음 유지관리 시간에 적용`, `이번 건 건너뛰기`).
 - **DB백업·파일백업·서버진단·최근 오류 로그 카드**: 각 화면으로 바로 갑니다.
-- **복제 카드**(복제 중인 엔진): 역할(primary·replica·PRIMARY·SECONDARY), source와 IO·SQL 스레드, 지연(300초 넘으면 노란색), replica 목록이나 replica set 멤버. 복제가 멈추면 `이상`에 이유가 나오고 Slack 알림이 갑니다. 서버 목록의 상태 칸에도 칩으로 보입니다. 만들기·전환은 dbactl로 합니다(14장).
-- **DB 계정 카드**(엔진마다): agent가 만든 계정의 vault 버전, 마지막으로 바뀐 때와 실행자, 다음 교체 예정(주기 교체를 켠 경우, 지난 것은 빨간색). operator는 `비밀번호 교체…`로 그 엔진의 계정 전부를 지금 바꿉니다(prod는 admin과 서버 이름 입력). 진행은 실행 이력 화면에서 봅니다. 값은 웹에 나오지 않습니다.
+- **복제 카드**(복제 중인 엔진): 역할(primary·replica·PRIMARY·SECONDARY), source와 IO·SQL 스레드, 지연(300초 넘으면 노란색), replica 목록이나 replica set 멤버. 복제가 멈추면 `이상`에 이유가 나오고 Slack 알림이 갑니다. 서버 목록의 엔진 칸에도 칩으로 보입니다. 만들기·전환은 dbactl로 합니다(14장).
+- **DB 계정 카드**(엔진마다): agent가 만든 계정의 vault 버전, 마지막으로 바뀐 때와 실행자, 다음 교체 예정(주기 교체를 켠 경우, 지난 것은 빨간색). operator는 `비밀번호 교체…`로 그 엔진의 계정 전부를 지금 바꿉니다(prod는 admin과 서버 이름 입력). 진행은 실행이력 화면에서 봅니다. 값은 웹에 나오지 않습니다.
 
 **서버 수정 순서** (operator)
 
@@ -248,7 +248,7 @@ controller가 Slack으로 보낸 알림입니다(90일 보관, 읽기 전용).
 
 Windows 서버(엔진 `mssql`)도 같은 메뉴를 씁니다([windows-mssql.md](windows-mssql.md)). 다른 점만 적습니다.
 
-- **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 `mssql` 줄은 보기만 합니다(SQL Server 설치·CU는 서버에서 직접). 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
+- **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 `mssql` 줄은 보기만 합니다. SQL Server 패치(CU·GDR)는 서버 상세의 **SQL Server 패치** 카드에서, SQL Server가 없는 Windows 서버의 설치는 **SQL Server 설치** 카드에서 합니다(`점검 → 적용`, operator 이상, prod는 admin과 서버 이름 입력). 패키지 화면의 "SQL Server 패치" 표에 서버마다 빌드와 추천 패치가 있습니다. 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
 - **DB백업**: 도구는 "네이티브 · BACKUP DATABASE" 하나입니다. 수동 DB백업은 로그 백업 사슬을 끊지 않습니다(COPY_ONLY. 전체 백업이 한 번도 없던 DB는 일반 전체로 받아 사슬을 시작). 목록의 "DB n개"를 펼치면 DB마다 복구 모델·크기가 보입니다.
 - **PITR 막대**: 서버 막대 아래에 FULL 복구 모델 DB마다 막대가 있습니다. "로그 사슬 없음"은 그 DB의 전체 DB백업 뒤 로그 백업이 아직 없다는 뜻입니다.
 - **DB복구**: 방식에 **rename**(원래 DB 옆에 `<DB>_restored_<시각>`으로, 서비스 중단 없음)이 더 있고 partial은 없습니다. "대상 DB"에 쉼표로 적으면 그 DB만, 비우면 전부 복구합니다. in-place가 옆으로 옮긴 옛 DB(`<DB>_before_restore_<시각>`)는 스토리지 화면의 정리 목록에 나옵니다.
@@ -280,3 +280,8 @@ Windows 서버(엔진 `mssql`)도 같은 메뉴를 씁니다([windows-mssql.md](
 | DB복구 예약 | `dbactl job create --type restore --not-before …` |
 | replica 만들기·멤버 추가, 전환, MongoDB 멤버 제거, 순차 메이저 업그레이드 | `dbactl replica setup`·`switchover`·`remove`·`upgrade` ([운영자 매뉴얼](operator-manual.md) 3.6) |
 | 비밀 파일 복원·비밀번호 재설정, vault 봉인 | `dbactl secret restore`, `dbactl credential reset`, `dbactl vault seal`·`unseal` ([운영자 매뉴얼](operator-manual.md) 11.2) |
+| 기존 SQL Server 인스턴스에 처음 연결 | `dbactl mssql adopt` ([windows-mssql.md](windows-mssql.md)) |
+| Datadog API 키 | `dbactl datadog key set` |
+| env 기본 자동 마이너 업그레이드 | `dbactl auto-upgrade env` |
+| 로그인 실패 알림 예외 | `dbactl log auth-exception` |
+| 원격 로그 출처, EC2 대응, 수집기 지정 | `dbactl log source`·`log ec2`·`log collector` |

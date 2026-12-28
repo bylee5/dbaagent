@@ -189,8 +189,9 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | `GET /v1/whoami`, `GET /v1/agents` | ✅ | agent 목록에 인벤토리가 들어 있다 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>`(7) |
-| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup·upgrade_check·mongodb_fcv와 조회 전용 `pkg_versions`(버전 목록)만 허용(`webJobTypes`). 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장). 진단 수집·파일백업은 아래 각자의 API로만 만든다 |
+| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup·upgrade_check·mongodb_fcv·config_apply(설정 적용)·credential_rotate(비밀번호 교체)와 조회 전용 `pkg_versions`(버전 목록)만 허용(`webJobTypes`). app.js가 만드는 타입은 모두 이 목록에 있어야 한다(`TestWebJSJobTypes`). 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장). 진단 수집·파일백업은 아래 각자의 API로만 만든다 |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
+| `POST /v1/mssql/patches`, `POST /v1/mssql/installs` | ✅ | 서버 상세의 SQL Server 패치·설치 카드(6.8). 권한은 처리기가 확인([mssql-patch.md](mssql-patch.md) 5.2, [mssql-install.md](mssql-install.md) 5) |
 | `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
 | `GET/POST /v1/rollouts`, `GET /v1/rollouts/{id}`, `POST /v1/rollouts/{id}/cancel` | ✅ | 롤아웃([package-view.md](package-view.md) 6장). `dry_run` 계획은 viewer도 된다 |
 | `GET/PUT /v1/agents/{host}/maintenance`, `GET /v1/agents/{host}/versions`, `PUT /v1/agents/{host}/auto-upgrade`, `GET /v1/auto-upgrade` | ✅ | 서버 유지관리([server-maintenance.md](server-maintenance.md)) |
@@ -204,12 +205,13 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/config/history`, `/show`, `/diff` | ✅ | 파일백업 이력·비교 |
 | `GET/PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET /v1/conf/files`, `GET/POST /v1/conf/backups`, `GET/DELETE /v1/conf/backups/{id}` | ✅ | 파일백업 정책·수동 파일백업([conf-backup-redesign.md](conf-backup-redesign.md)) |
 | `POST /v1/conf/restores` | ✅ | 파일 복원(6.5 `사본으로 복원…`). 권한(operator 이상, prod admin)과 prod 서버 이름 확인은 핸들러가 한다. app.js가 부르는 API는 모두 이 목록에 있어야 한다(`TestWebJSRoutesAllowed`) |
-| `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../view/{kind}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
+| `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
 | `GET /v1/audit` | ✅ | (7) |
 | `GET /v1/alerts` | ✅ | 알림 이력(6.13). 행마다 env의 viewer 이상, 전역 행은 역할이 하나라도 있으면 |
 | `GET /v1/alerts/{id}/summaries` | ✅ | 알림 요약(6.13). 웹은 응답만 보이고 입력(로그 원문)은 내지 않음 |
-| `GET /v1/logs/search`, `/slow`, `/queries`, `/changes` | ✅ | 로그 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
-| `GET /v1/compat` | ✅ | 조회만 |
+| `GET /v1/logs/search`, `/slow`, `/queries`, `/changes`, `/volume`, `/storage` | ✅ | 로그수집 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
+| `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. 원격 출처·EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
+| `GET /v1/compat` | ✅ | 조회만. 지금 이 경로를 부르는 화면은 없다 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
 | `GET /v1/secrets`, `GET /v1/secrets/{host}/{name}` | ❌ | 비밀 조회는 dbactl만(3.3) |
 | `GET /v1/datadog`, `PUT /v1/datadog/key` | ❌ | Datadog API 키는 dbactl만 |
@@ -408,6 +410,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | ④ 진행 | `/changes/{id}` | 단계별 Job 상태와 진행률. 끝날 때까지 3초마다 갱신. `남은 단계 취소` |
 
 - 상세의 프로그램 표 아래 `메이저 업그레이드 [프로그램 저장소 → 갈 저장소] 점검…`은 `upgrade_check`를 만들고 실행이력으로 간다. 실행이력은 점검 결과를 막음·경고·통과 표로 보여 준다. MongoDB가 있으면 `FCV 올리기…`(서버 이름 입력, `mongodb_fcv`).
+- Windows 서버의 상세에는 **SQL Server 패치** 카드(빌드·GDR/CU 경로·맞는 패치·재부팅 필요, `점검 → 적용`, [mssql-patch.md](mssql-patch.md))가 있다. SQL Server가 아직 없으면 **SQL Server 설치** 카드(판·버전·인스턴스·경로·포트, `점검 → 설치`, [mssql-install.md](mssql-install.md))가 대신 나온다. 둘 다 operator 이상, prod는 admin과 서버 이름 입력.
 - 의도한 중지는 서버 목록에서 회색 `중지됨` 칩이고 문제 필터(`exporter 멈춤`, DB백업 늦음)에 잡히지 않는다.
 
 ### 6.9 패키지·롤아웃·변경 ([package-view.md](package-view.md))
@@ -437,9 +440,8 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 6.12 서버진단 (`/diag`, [diag.md](diag.md) 9)
 
-> 아래는 지금(v1.1) 화면이다. D6에서 서버별 막대, 상세의 요약·processlist·그래프·InnoDB·lock 대기·mutex·OS 탭과 이전/다음을 지우고 `파일`·`검색` 탭만 남긴다([diag.md](diag.md) Q8).
-
-- 수집 목록(필터, 서버별 14일 막대, `지금 수집`), 상세(`/diag/{id}`: 요약·processlist·그래프·InnoDB·lock 대기·mutex·OS·파일·검색), 정책 목록·수정(`/diag/policy`: 트리거 이름·변수 칸은 추천 목록이 펼쳐지는 입력, 고르면 줄이 채워짐), 서버 상세 "진단" 카드. prod 수집 내용은 operator 이상만 본다.
+- 수집 목록(필터, `지금 수집`), 상세(`/diag/{id}`: 트리거 값, 파일 목록, `파일`·`검색` 두 탭, 내려받기, 삭제), 정책 목록·수정(`/diag/policy`: 트리거 이름·변수 칸은 추천 목록이 펼쳐지는 입력, 고르면 줄이 채워짐), 서버 상세 "진단" 카드(트리거와 최근 수집, 상태는 완료·실패·지움). 표·그래프 해석은 하지 않는다(D6, [diag.md](diag.md) Q8).
+- prod 수집의 파일·검색·내려받기는 operator 이상만 본다.
 
 ### 6.13 얼럿로그 (`/alerts`, [DESIGN.md](DESIGN.md) 9.6)
 
@@ -452,13 +454,15 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 ### 6.14 로그수집 (`/logs`, [log-collection.md](log-collection.md) 9)
 
-> 아래는 지금(L4) 화면이다. C2·C3에서 탭을 수집 현황(기본)·수집 정책·로그 조회·저장소로 바꾸고 집계(slow p95·변경 그래프·묶음)를 뺀다([log-collection.md](log-collection.md) 9장, LA47·LA48).
-
-- ClickHouse에 모은 로그를 운영자 API(`/v1/logs/*`)로 읽어 보여 준다. 탭 네 개: **검색**(서버·출처·등급·포함 검색어, 최신순 100건), **slow query**(지문별 건수·합계·p95·처음·마지막, 지문을 누르면 그 건들), **쿼리 기록**(general·audit·로그인 실패. 종류·작업·사용자·접속 주소로 거르고 접속 주소·사용자별로 묶어 봄. `로그인 실패만 보기` 링크), **변경**(테이블별 분당 쓰기 행 수 그래프, 상위 7개와 나머지, 아래에 DDL·큰 트랜잭션·보안 사건 목록).
+- ClickHouse에 모은 로그를 운영자 API로 읽어 보여 준다. 탭 네 개(C2·C3, [log-collection.md](log-collection.md) 9장):
+  - **수집 현황**(기본, `/v1/log-status`): env별 요약과 서버·출처마다 상태(문제가 위로), 마지막 보냄, 빠진 구간, 24시간 시간별 막대. 원격 출처 담당 수집기와 매핑되지 않은 EC2 그룹.
+  - **수집 정책**(`/v1/log-policies`): 서버마다 모을 로그 종류를 켜고 끔(operator 이상). 원격 출처는 보기만 하고 바꾸기는 `dbactl log source`·`log ec2`·`log collector`.
+  - **로그 조회**(`/v1/logs/search`·`/slow`·`/queries`·`/changes`): 표를 골라 서버·출처·등급·사용자·DB·digest·검색어로 거름. 최대 7일, 최신순 100건. 줄을 펼치면 fingerprint·digest.
+  - **저장소**(`/v1/logs/storage`·`/volume`): 표마다 크기·행 수·보존(TTL)·가장 오래된 행, 최근 30일 일별 크기.
 - 공통 필터: env(볼 수 있는 전체·prod·stg·dev), 서버, 기간(15분~31일) 또는 시작·끝(KST). 100건이 넘으면 `이전 기록 →`.
 - prod의 쿼리 원문(slow·general·audit `query`, 변경 `statement`)은 prod operator 이상만 본다. viewer에게는 "(원문 숨김)"과 안내가 보인다. 원문을 본 것은 감사 로그 `log.view`(사람·서버마다 하루 한 번).
 - 그래프는 서버에서 만든 SVG이고 색은 진단 그래프와 같은 클래스(`ln0`~`ln7`)를 쓴다(CSP가 인라인 style을 막음).
-- 서버 상세의 "최근 오류 로그" 카드: 24시간 error 이상 10줄과 로그·변경·slow 화면 링크. 로그 수집이 꺼져 있으면(`log.clickhouse_url` 없음) 카드가 없다.
+- 서버 상세의 "최근 오류 로그" 카드: 24시간 warning 이상 20줄과 로그 조회 링크. 로그 수집이 꺼져 있으면(`log.clickhouse_url` 없음) 카드가 없다.
 
 ## 7. 새로 필요한 API
 
