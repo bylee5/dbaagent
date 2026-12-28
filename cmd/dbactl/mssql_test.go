@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -98,5 +99,57 @@ func TestMSSQLPatchSeveral(t *testing.T) {
 	failed["win-1"] = false
 	if err := run("win-1", "--kb", "KB5000002"); err != nil || got() != "plan win-1 ; create win-1 " {
 		t.Fatalf("one host: %v; %s", err, got())
+	}
+}
+
+// TestMSSQLInstallCmd: plan first, then create; a failing plan creates nothing.
+func TestMSSQLInstallCmd(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "api.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("no unix sockets here: %v", err)
+	}
+	var mu sync.Mutex
+	var calls []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/mssql/installs", func(w http.ResponseWriter, r *http.Request) {
+		var req api.MSSQLInstallRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		defer mu.Unlock()
+		dry := r.URL.Query().Get("dry_run") != ""
+		calls = append(calls, fmt.Sprintf("%v %s %s %s %d %s %s", dry, req.Hostname, req.Edition, req.Instance, req.Port, req.Patch, req.Confirm))
+		pl := api.MSSQLInstallPlan{OK: req.Edition == "standard", Checks: []api.RestoreCheck{{Name: "media", Level: "ok", Message: "x"}}}
+		if !dry {
+			pl.Job = &api.Job{ID: "j-1", Type: "mssql_install", Hostname: req.Hostname}
+		}
+		_ = json.NewEncoder(w).Encode(pl)
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	old := socketPath
+	socketPath = sock
+	t.Cleanup(func() { socketPath = old })
+	run := func(args ...string) error {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+		c := mssqlInstallCmd()
+		c.SetArgs(args)
+		c.SilenceUsage, c.SilenceErrors = true, true
+		return c.Execute()
+	}
+	if err := run("win-1", "--edition", "standard", "--instance", "PROD01", "--port", "14330", "--patch", "gdr", "--confirm", "win-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(calls, "; "); got != "true win-1 standard PROD01 14330 gdr win-1; false win-1 standard PROD01 14330 gdr win-1" {
+		t.Fatal(got)
+	}
+	if err := run("win-1", "--edition", "developer"); err == nil || len(calls) != 1 {
+		t.Fatalf("a failing plan: %v %v", err, calls)
+	}
+	if err := run("win-1"); err == nil {
+		t.Fatal("no --edition")
 	}
 }

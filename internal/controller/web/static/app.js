@@ -1635,3 +1635,44 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+// ---------- SQL Server install (docs/mssql-install.md 5) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  $$('form[data-msinstall]').forEach(function (f) {
+    var host = f.dataset.msinstall, list = f.querySelector('[data-msinstall-checks]'),
+      go = f.querySelector('[data-msinstall-go]'), planned = null;
+    function req() {
+      return { hostname: host, major: parseInt(f.major.value, 10), edition: f.edition.value, patch: f.patch.value,
+        instance: f.instance.value.trim(), root: f.root.value.trim(), port: parseInt(f.port.value, 10) || 0, firewall: f.firewall.checked };
+    }
+    function show(pl) {
+      list.textContent = '';
+      (pl.checks || []).forEach(function (c) {
+        var li = document.createElement('li');
+        li.className = c.level === 'error' ? 't-bad' : (c.level === 'warn' ? 't-warn' : '');
+        li.textContent = (c.level === 'error' ? '오류 ' : c.level === 'warn' ? '주의 ' : '') + c.name + ': ' + c.message;
+        list.appendChild(li);
+      });
+    }
+    f.addEventListener('input', function () { go.disabled = true; planned = null; });
+    f.addEventListener('change', function () { go.disabled = true; planned = null; });
+    f.querySelector('[data-msinstall-plan]').addEventListener('click', function () {
+      api('POST', '/v1/mssql/installs?dry_run=1', req()).then(function (pl) {
+        show(pl); planned = pl; go.disabled = !pl.ok;
+      }).catch(function (x) { alert(x.message); });
+    });
+    go.addEventListener('click', function () {
+      if (!planned || !planned.ok) return;
+      var r = req();
+      if (!confirm(host + '에 SQL Server ' + r.major + ' ' + r.edition + '를 설치할까요?\n실패해도 자동으로 되돌리지 않습니다.')) return;
+      if (planned.confirm || f.dataset.confirm) {
+        r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
+        if (!r.confirm) return;
+      }
+      go.disabled = true;
+      api('POST', '/v1/mssql/installs', r).then(function (pl) {
+        location.href = pl.job ? '/jobs/' + encodeURIComponent(pl.job.id) : '/jobs?host=' + encodeURIComponent(host);
+      }).catch(function (x) { alert(x.message); go.disabled = false; });
+    });
+  });
+});

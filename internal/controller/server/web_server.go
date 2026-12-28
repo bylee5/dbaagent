@@ -153,6 +153,8 @@ type serverPageView struct {
 	Maint      maintView
 	Logs       *serverLogsCard // 최근 오류 로그 (docs/log-collection.md 9)
 	Creds      []credCard      // DB 계정 (docs/credential-rotate.md 6)
+	// MSSQLInstall: a Windows server without SQL Server the operator may install on (docs/mssql-install.md 5)
+	MSSQLInstall bool
 	// edit
 	Query    string
 	Down     bool
@@ -203,6 +205,7 @@ func (s *Server) serverView(w http.ResponseWriter, r *http.Request) (serverPageV
 	o := opFrom(r)
 	v := serverPageView{Agent: a, OS: shortOS(a), Window: s.maintWindow(a).Ko(), WindowSet: a.MaintWindow != "",
 		Programs: programRows(a, r.URL.Query()), CanOperate: o.can(a.Env, api.RoleOperator)}
+	v.MSSQLInstall = v.CanOperate && a.OS == "windows" && instanceOf(a, api.EngineMSSQL) == nil
 	var cs []api.Change
 	if err := s.apiGet(r, "/v1/changes?limit=10&host="+url.QueryEscape(a.Hostname), &cs); err != nil {
 		v.Errors = append(v.Errors, err.Error())

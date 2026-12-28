@@ -337,6 +337,16 @@ func (c *Client) MSSQLPatch(ctx context.Context, req api.MSSQLPatchRequest, dry 
 	return out, c.do(ctx, http.MethodPost, path, req, &out)
 }
 
+// MSSQLInstall plans (dry) or creates a SQL Server installation (docs/mssql-install.md 5).
+func (c *Client) MSSQLInstall(ctx context.Context, req api.MSSQLInstallRequest, dry bool) (api.MSSQLInstallPlan, error) {
+	var out api.MSSQLInstallPlan
+	path := "/v1/mssql/installs"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
 // ReplicaRemove plans (dry) or starts removing a MongoDB member (docs/ha.md 7.3).
 func (c *Client) ReplicaRemove(ctx context.Context, req api.ReplicaRemoveRequest, dry bool) (api.ReplicaPlan, error) {
 	var out api.ReplicaPlan

@@ -142,3 +142,66 @@ func TestMSSQLInstall(t *testing.T) {
 		t.Fatalf("POST /v1/jobs: %d %s", hw.Code, hw.Body.String())
 	}
 }
+
+// TestMSSQLInstallWeb: the server page of a Windows server without SQL Server has the install
+// card, and its form plans and creates through /api.
+func TestMSSQLInstallWeb(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMem()
+	clock := time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	s := &Server{cfg: cfg, store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		now: func() time.Time { return clock }, notify: newNotifier(), alerts: notify.Nop{}}
+	_ = st.UpsertAgent(ctx, api.Agent{ID: "w1", Hostname: "win-dev-01", Env: api.EnvDev, OS: "windows", EnrolledAt: clock, LastSeen: clock})
+	_ = st.SetInventory(ctx, "w1", api.Inventory{}, clock)
+	_ = st.UpsertAgent(ctx, api.Agent{ID: "w2", Hostname: "win-dev-02", Env: api.EnvDev, OS: "windows", EnrolledAt: clock, LastSeen: clock})
+	_ = st.SetInventory(ctx, "w2", api.Inventory{Instances: []api.Instance{{Engine: api.EngineMSSQL, Name: "MSSQLSERVER"}}}, clock)
+	_ = st.UpsertAgent(ctx, api.Agent{ID: "l1", Hostname: "db-dev-01", Env: api.EnvDev, OS: "linux", EnrolledAt: clock, LastSeen: clock})
+	for _, u := range []string{"op", "viewer"} {
+		_ = st.SetUserRole(ctx, api.UserRole{User: u, Env: api.EnvDev, Role: map[string]api.Role{"op": api.RoleOperator, "viewer": api.RoleViewer}[u]})
+		if err := st.CreateWebUser(ctx, store.WebUser{User: u, PasswordHash: "x", CreatedAt: clock, UpdatedAt: clock}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := s.WebHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, sess := s.testSessionFor(t, "op", "full")
+	vc, _ := s.testSessionFor(t, "viewer", "full")
+	page := func(c *http.Cookie, host string) string {
+		w := call(h, "GET", "/servers/"+host, c, nil)
+		if w.Code != 200 || strings.Contains(w.Body.String(), `<p class="err">`) {
+			t.Fatalf("%s: %d %.300s", host, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	if b := page(c, "win-dev-01"); !strings.Contains(b, `id="msinst-h"`) || !strings.Contains(b, `data-msinstall="win-dev-01"`) || !strings.Contains(b, `value="D:\MSSQL"`) {
+		t.Fatal("no install card")
+	}
+	for name, b := range map[string]string{"installed": page(c, "win-dev-02"), "linux": page(c, "db-dev-01"), "viewer": page(vc, "win-dev-01")} {
+		if strings.Contains(b, `id="msinst-h"`) {
+			t.Errorf("%s: install card shown", name)
+		}
+	}
+	post := func(path string, req api.MSSQLInstallRequest) (int, api.MSSQLInstallPlan) {
+		b, _ := json.Marshal(req)
+		r := httptest.NewRequest("POST", path, bytes.NewReader(b))
+		r.AddCookie(c)
+		r.Header.Set("Origin", "https://example.com")
+		r.Header.Set("X-CSRF-Token", sess.CSRF)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var pl api.MSSQLInstallPlan
+		_ = json.Unmarshal(w.Body.Bytes(), &pl)
+		return w.Code, pl
+	}
+	req := api.MSSQLInstallRequest{Hostname: "win-dev-01", MSSQLInstallParams: api.MSSQLInstallParams{Major: 2022, Edition: "standard", Patch: "cu", Instance: "MSSQLSERVER", Root: `D:\MSSQL`, Port: 1433}}
+	if code, pl := post("/api/v1/mssql/installs?dry_run=1", req); code != 200 || !pl.OK {
+		t.Fatalf("plan: %d %+v", code, pl)
+	}
+	if code, pl := post("/api/v1/mssql/installs", req); code != 201 || pl.Job == nil || pl.Job.Type != "mssql_install" {
+		t.Fatalf("create: %d %+v", code, pl)
+	}
+}

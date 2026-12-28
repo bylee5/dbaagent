@@ -78,7 +78,7 @@ or from the first line of standard input.`,
 	adopt.Flags().StringVar(&user, "user", "sa", "administrator login (a sysadmin)")
 	adopt.Flags().StringVar(&confirm, "confirm", "", "repeat the hostname (prod)")
 	adopt.Flags().BoolVar(&wait, "wait", false, "wait until the job finishes")
-	c.AddCommand(adopt, mssqlPatchesCmd(), mssqlPatchCmd())
+	c.AddCommand(adopt, mssqlPatchesCmd(), mssqlPatchCmd(), mssqlInstallCmd())
 	return c
 }
 
@@ -264,6 +264,83 @@ func waitMSSQLPatch(ctx context.Context, host string, jobs []api.Job) error {
 		}
 	}
 	return nil
+}
+
+func mssqlInstallCmd() *cobra.Command {
+	var req api.MSSQLInstallRequest
+	var planOnly, wait bool
+	c := &cobra.Command{
+		Use:   "install <host> --edition standard|developer [--major 2022] [--build] [--instance] [--root] [--port] [--patch cu|gdr|none]",
+		Short: "Install SQL Server 2019 or 2022 from the repository's media (docs/mssql-install.md)",
+		Long: `Installs SQL Server on a Windows server that has none: the ISO of windows/mssql<year>/ (LATEST by
+default) with the newest patch of the branch slipstreamed (--patch cu, gdr or none), set up to the
+company standard: data under --root (D:\MSSQL), mixed mode, a fixed TCP port, Korean_Wansung_CI_AS.
+The agent then makes dba_agent (escrowed, no adopt needed) and disables sa; the sa password is kept
+nowhere. A failed install is not undone.
+
+Roles: operator in dev and stg, admin in prod with --confirm <host>.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			req.Hostname = args[0]
+			pl, err := cl().MSSQLInstall(ctx, req, true)
+			if err != nil {
+				return err
+			}
+			if planOnly && asJSON {
+				return printJSON(pl)
+			}
+			if planOnly || !pl.OK {
+				printReplicaPlan(api.ReplicaPlan{Checks: pl.Checks, Role: pl.Role, Confirm: pl.Confirm})
+				if !pl.OK {
+					return errors.New("the install would fail: fix the errors above")
+				}
+				return nil
+			}
+			if pl, err = cl().MSSQLInstall(ctx, req, false); err != nil {
+				return err
+			}
+			fmt.Printf("%s %s %s\n", pl.Job.ID, pl.Job.Type, pl.Job.Hostname)
+			if !wait {
+				return nil
+			}
+			d, err := cl().WaitJob(ctx, pl.Job.ID, 10*time.Second)
+			if err != nil {
+				return err
+			}
+			var r api.MSSQLInstallResult
+			_ = json.Unmarshal(d.Job.Result, &r)
+			if d.Job.State != api.JobSucceeded {
+				return fmt.Errorf("job %s ended %s: %s", d.Job.ID, d.Job.State, d.Job.Message)
+			}
+			fmt.Printf("%s: SQL Server %s %s (%s, TCP %d), %s escrowed, sa disabled %v", req.Hostname, r.Edition, r.Version, r.Instance, r.Port, r.Login, r.SADisabled)
+			if r.RebootRequired {
+				fmt.Printf(", restart needed (%s)", strings.Join(r.RebootReasons, ", "))
+			}
+			fmt.Println()
+			for _, w := range r.Warnings {
+				fmt.Println("warning:", w)
+			}
+			return nil
+		},
+	}
+	f := c.Flags()
+	f.StringVar(&req.Edition, "edition", "", "standard or developer")
+	f.IntVar(&req.Major, "major", 2022, "2019 or 2022")
+	f.StringVar(&req.Build, "build", "", "the media build (default: the repository's LATEST)")
+	f.StringVar(&req.Instance, "instance", "MSSQLSERVER", "MSSQLSERVER or a name")
+	f.StringVar(&req.Root, "root", api.DefaultMSSQLRoot, "the data folder")
+	f.IntVar(&req.Port, "port", api.DefaultMSSQLPort, "the fixed TCP port")
+	f.StringVar(&req.Collation, "collation", api.DefaultMSSQLCollation, "the server collation")
+	f.IntVar(&req.MaxMemoryMB, "max-memory-mb", 0, "max server memory (default: all but max(4 GB, 10%))")
+	f.StringVar(&req.Patch, "patch", api.InstallPatchCU, "slipstream the newest patch of the cu or gdr branch, or none")
+	f.StringVar(&req.PatchKB, "kb", "", "a particular patch to slipstream")
+	f.BoolVar(&req.Firewall, "firewall", false, "add an inbound firewall rule for the port")
+	f.StringVar(&req.Confirm, "confirm", "", "the host name, required in prod")
+	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
+	f.BoolVar(&wait, "wait", false, "wait for the job")
+	_ = c.MarkFlagRequired("edition")
+	return c
 }
 
 // readPassword reads a secret from the terminal without echo, or the first line of a pipe.
