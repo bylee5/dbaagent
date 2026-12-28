@@ -183,6 +183,12 @@ func agentNewest(a api.Agent, fleet string) string {
 
 // agentCellUpdate marks the agent cell as updatable the way the status view does.
 func agentCellUpdate(c pkgCell, version, newest string) pkgCell {
+	if c.is(cellInstalled) && version != "" && c.Installed != "" && version != c.Installed {
+		// the binary was replaced without the rpm: the cell shows the rpm, says what runs
+		c.Class = "warn"
+		c.Text += " (실행 " + version + ")"
+		c.Title += " · 실행 중인 agent " + version + ": rpm 없이 바이너리를 바꿈"
+	}
 	if c.State == cellInstalled && newest != "" && version != "" && pkgmgr.Vercmp(version, newest) < 0 {
 		c.State, c.Class, c.Next = cellUpdate, "warn", newest
 		c.Text += " ↑"

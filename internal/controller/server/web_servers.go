@@ -223,6 +223,10 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			add(probUpdate, chip{Text: "agent " + a.AgentVersion + " → " + agentLatest, Class: "warn", Title: title}, nil)
 			row.AgentChips = append(row.AgentChips, chip{Text: "→ " + agentLatest, Class: "warn", Title: title})
 		}
+		if rpm := agentRPMVersion(a); rpm != "" && a.AgentVersion != "" && rpm != a.AgentVersion {
+			row.AgentChips = append(row.AgentChips, chip{Text: "rpm " + rpm, Class: "warn",
+				Title: "실행 중인 agent는 " + a.AgentVersion + ", 설치된 rpm은 " + rpm + ": 바이너리를 rpm 없이 바꿨습니다. agent 업데이트로 맞춥니다"})
+		}
 		stopped := map[string]bool{} // engines stopped on purpose: no backups expected
 		inv := a.Inventory
 		if inv != nil {
@@ -380,6 +384,20 @@ func envRank(e api.Env) int {
 		return 1
 	}
 	return 2
+}
+
+// agentRPMVersion is the version of the dba-agent rpm the inventory reports ("" when none, as on
+// Windows): it differs from the running agent's when the binary was replaced without the rpm.
+func agentRPMVersion(a api.Agent) string {
+	if a.Inventory == nil {
+		return ""
+	}
+	for _, p := range a.Inventory.Packages {
+		if p.Name == catalog.AgentPackage {
+			return shortEVR(p.EVR)
+		}
+	}
+	return ""
 }
 
 // latestAgentVersion is the newest of the controller's release and the agents' versions.

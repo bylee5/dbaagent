@@ -21,7 +21,8 @@ func TestServersTableAll(t *testing.T) {
 		Replication: &api.Replication{Role: api.RoleReplica, Source: "db-stg-02:3306", IO: "No", SQL: "Yes", LagSeconds: -1}}
 	mg := api.Instance{Engine: api.EngineMongoDB, Version: "7.0.12", Active: true, Managed: true, Binlog: true}
 	_ = st.SetInventory(ctx, "a1", api.Inventory{Instances: []api.Instance{my, mg},
-		Available: []api.AvailablePackage{{Name: "node_exporter", Repo: "node-exporter1", Latest: "1.9.1-1.amzn2023"}}}, clock)
+		Available: []api.AvailablePackage{{Name: "node_exporter", Repo: "node-exporter1", Latest: "1.9.1-1.amzn2023"}},
+		Packages:  []api.InstalledPackage{{Name: "dba-agent", EVR: "1.2.1-1.DBA"}}}, clock)
 	m := api.Manifest{BackupID: "b1", Engine: api.EngineMySQL, Hostname: "db-stg-01", Env: api.EnvStg, Consistent: true,
 		StartedAt: clock.Add(-time.Hour), FinishedAt: clock.Add(-48 * time.Minute), StoredBytes: 3 << 30}
 	if err := st.PutBackup(ctx, api.Backup{ID: "b1", AgentID: "a1", Manifest: m, Status: api.BackupOK}); err != nil {
@@ -37,6 +38,13 @@ func TestServersTableAll(t *testing.T) {
 	c, _ := s.testSessionFor(t, "op", "full")
 	w := call(h, "GET", "/servers", c, nil)
 	body := w.Body.String()
+	// the binary (1.3.0, from the heartbeat) was replaced without the rpm (1.2.1)
+	if !strings.Contains(body, `>rpm 1.2.1</span>`) {
+		t.Errorf("no rpm mismatch chip in the agent cell")
+	}
+	if w := call(h, "GET", "/packages/dba-agent", c, nil); !strings.Contains(w.Body.String(), "1.2.1 (실행 1.3.0)") {
+		t.Errorf("package page: no running version next to the rpm: %.300s", w.Body.String())
+	}
 	// each engine names its PITR log: binlog for mysql, oplog for mongodb
 	if strings.Count(body, `<span class="chip ">binlog</span>`) != 1 || strings.Count(body, `<span class="chip ">oplog</span>`) != 1 {
 		t.Errorf("PITR log chips: binlog %d, oplog %d", strings.Count(body, `<span class="chip ">binlog</span>`), strings.Count(body, `<span class="chip ">oplog</span>`))
@@ -75,5 +83,16 @@ func TestServersTableAll(t *testing.T) {
 	w = call(h, "GET", "/servers.csv", c, nil)
 	if !strings.Contains(w.Body.String(), "mysql 8.4.3; mongodb 7.0.12") || !strings.Contains(w.Body.String(), "mongodb DB백업 없음") {
 		t.Fatalf("csv: %s", w.Body.String())
+	}
+}
+
+// TestAgentRPMVersion: the dba-agent rpm's version, "" without one (Windows).
+func TestAgentRPMVersion(t *testing.T) {
+	inv := &api.Inventory{Packages: []api.InstalledPackage{{Name: "mysql", EVR: "8.4.3-1.el9"}, {Name: "dba-agent", EVR: "1.3.1-1.DBA"}}}
+	if v := agentRPMVersion(api.Agent{Inventory: inv}); v != "1.3.1" {
+		t.Fatalf("%q", v)
+	}
+	if v := agentRPMVersion(api.Agent{Inventory: &api.Inventory{}}); v != "" {
+		t.Fatalf("windows: %q", v)
 	}
 }
