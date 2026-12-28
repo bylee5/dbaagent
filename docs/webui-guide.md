@@ -244,16 +244,16 @@ controller가 Slack으로 보낸 알림입니다(90일 보관, 읽기 전용).
 - 로그인 실패는 빨간색, 비밀 조회(`secret.read`)와 prod 대상 실행 생성은 굵게 보입니다.
 - viewer는 자기 역할이 있는 env의 행과 env 없는 행만 봅니다. 남의 로그인 기록(IP)은 admin만 봅니다.
 
-## 13.1 Windows·MSSQL 서버
+## 13.1 Windows·mssql 서버
 
 Windows 서버(엔진 `mssql`)도 같은 메뉴를 씁니다([windows-mssql.md](windows-mssql.md)). 다른 점만 적습니다.
 
-- **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 `mssql` 줄은 보기만 합니다. SQL Server 패치(CU·GDR)는 서버 상세의 **SQL Server 패치** 카드에서, SQL Server가 없는 Windows 서버의 설치는 **SQL Server 설치** 카드에서 합니다(`점검 → 적용`, operator 이상, prod는 admin과 서버 이름 입력). 패키지 화면의 "SQL Server 패치" 표에 서버마다 빌드와 추천 패치가 있습니다. 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
+- **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 `mssql` 줄은 보기만 합니다. mssql 패치(CU·GDR)는 서버 상세의 **mssql 패치** 카드에서, mssql이 없는 Windows 서버의 설치는 **mssql 설치** 카드에서 합니다(`점검 → 적용`, operator 이상, prod는 admin과 서버 이름 입력). 패키지 화면의 "mssql 패치" 표에 서버마다 빌드와 추천 패치가 있고, 패키지 목록에 엔진 `mssql`과 도구 `mssqltop` 줄이 있습니다. 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
 - **DB백업**: 도구는 "네이티브 · BACKUP DATABASE" 하나입니다. 수동 DB백업은 로그 백업 사슬을 끊지 않습니다(COPY_ONLY. 전체 백업이 한 번도 없던 DB는 일반 전체로 받아 사슬을 시작). 목록의 "DB n개"를 펼치면 DB마다 복구 모델·크기가 보입니다.
 - **PITR 막대**: 서버 막대 아래에 FULL 복구 모델 DB마다 막대가 있습니다. "로그 사슬 없음"은 그 DB의 전체 DB백업 뒤 로그 백업이 아직 없다는 뜻입니다.
 - **DB복구**: 방식에 **rename**(원래 DB 옆에 `<DB>_restored_<시각>`으로, 서비스 중단 없음)이 더 있고 partial은 없습니다. "대상 DB"에 쉼표로 적으면 그 DB만, 비우면 전부 복구합니다. in-place가 옆으로 옮긴 옛 DB(`<DB>_before_restore_<시각>`)는 스토리지 화면의 정리 목록에 나옵니다.
 - **백업정책**: PITR을 켜면 FULL 복구 모델 DB의 로그를 5분마다 받습니다(주기는 agent.yaml `mssql.log_every`). 다른 도구가 로그 백업을 받으면 그 DB는 "사슬 끊김" 알림이 가고 로그 백업을 멈춥니다.
-- **파일백업**: SQL Server 설정(`sp_configure`, DB 옵션, 트레이스 플래그)이 가상 파일 `mssql-config.txt`로 이력에 쌓입니다. 옵션별 비교는 되고 복원은 없습니다(화면에서 보고 서버에서 직접 바꿈).
+- **파일백업**: mssql 설정(`sp_configure`, DB 옵션, 트레이스 플래그)이 가상 파일 `mssql-config.txt`로 이력에 쌓입니다. 옵션별 비교는 되고 복원은 없습니다(화면에서 보고 서버에서 직접 바꿈).
 - **로그수집**: 출처 `mssql_error`(ERRORLOG), `mssql_agent`(SQLAGENT.OUT), `mssql_slow`(XE 세션 `dba_agent_slow`, 1초 이상), `mssql_audit`(서버에 Audit이 있을 때만), `eventlog`(System·Application 경고 이상, Security 로그온 실패 4625).
 - **서버진단**: Windows 서버는 지원하지 않습니다.
 
@@ -280,7 +280,7 @@ Windows 서버(엔진 `mssql`)도 같은 메뉴를 씁니다([windows-mssql.md](
 | DB복구 예약 | `dbactl job create --type restore --not-before …` |
 | replica 만들기·멤버 추가, 전환, MongoDB 멤버 제거, 순차 메이저 업그레이드 | `dbactl replica setup`·`switchover`·`remove`·`upgrade` ([운영자 매뉴얼](operator-manual.md) 3.6) |
 | 비밀 파일 복원·비밀번호 재설정, vault 봉인 | `dbactl secret restore`, `dbactl credential reset`, `dbactl vault seal`·`unseal` ([운영자 매뉴얼](operator-manual.md) 11.2) |
-| 기존 SQL Server 인스턴스에 처음 연결 | `dbactl mssql adopt` ([windows-mssql.md](windows-mssql.md)) |
+| 기존 mssql 인스턴스에 처음 연결 | `dbactl mssql adopt` ([windows-mssql.md](windows-mssql.md)) |
 | Datadog API 키 | `dbactl datadog key set` |
 | env 기본 자동 마이너 업그레이드 | `dbactl auto-upgrade env` |
 | 로그인 실패 알림 예외 | `dbactl log auth-exception` |

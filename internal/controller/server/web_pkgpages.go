@@ -27,7 +27,7 @@ func packageNames() []string {
 
 func packageKind(name string) string {
 	switch {
-	case contains(change.Engines, name):
+	case contains(pageEngines, name):
 		return kindLabels[change.KindEngine]
 	case name == catalog.AgentPackage:
 		return kindLabels[change.KindAgent]

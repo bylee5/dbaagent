@@ -714,7 +714,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (phys.disabled && e.method.value === 'physical') e.method.value = 'logical';
     }
     var ms = h && h.engine === 'mssql', nat = $('[data-mssql-only]', e.method), logi = $('option[value=logical]', e.method);
-    if (nat && logi) { // SQL Server takes only its own BACKUP DATABASE (docs/windows-mssql.md 5.2)
+    if (nat && logi) { // mssql takes only its own BACKUP DATABASE (docs/windows-mssql.md 5.2)
       nat.disabled = !ms;
       logi.disabled = !!ms;
       if (ms) e.method.value = 'native';
@@ -1401,7 +1401,7 @@ document.addEventListener('DOMContentLoaded', function () {
   function sync() {
     var test = e.test.checked, eng = key().split('|')[1] || '';
     $$('[data-not-test]', f).forEach(function (x) { x.hidden = test; });
-    var ms = eng === 'mssql'; // SQL Server: databases, not tables (docs/windows-mssql.md 5.3)
+    var ms = eng === 'mssql'; // mssql: databases, not tables (docs/windows-mssql.md 5.3)
     $$('[data-mssql]', f).forEach(function (x) { x.hidden = !ms; });
     $$('[data-not-mssql]', f).forEach(function (x) { x.hidden = ms; });
     var cm = $('input[name=mode]:checked', f);
@@ -1598,7 +1598,7 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 
-// ---------- SQL Server patch (docs/mssql-patch.md 5.3) ----------
+// ---------- mssql patch (docs/mssql-patch.md 5.3) ----------
 document.addEventListener('DOMContentLoaded', function () {
   $$('form[data-mspatch]').forEach(function (f) {
     var host = f.dataset.mspatch, list = f.querySelector('[data-mspatch-checks]'),
@@ -1625,7 +1625,7 @@ document.addEventListener('DOMContentLoaded', function () {
     go.addEventListener('click', function () {
       if (!planned || !planned.ok) return;
       var r = req();
-      if (!confirm(host + '에 ' + r.kb + '를 적용할까요?\nSQL Server가 멈췄다 다시 뜨고, 실패해도 자동으로 되돌리지 않습니다.')) return;
+      if (!confirm(host + '에 ' + r.kb + '를 적용할까요?\nmssql이 멈췄다 다시 뜨고, 실패해도 자동으로 되돌리지 않습니다.')) return;
       if (planned.confirm || f.dataset.confirm) {
         r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
         if (!r.confirm) return;
@@ -1639,7 +1639,7 @@ document.addEventListener('DOMContentLoaded', function () {
   });
 });
 
-// ---------- SQL Server install (docs/mssql-install.md 5) ----------
+// ---------- mssql install (docs/mssql-install.md 5) ----------
 document.addEventListener('DOMContentLoaded', function () {
   $$('form[data-msinstall]').forEach(function (f) {
     var host = f.dataset.msinstall, list = f.querySelector('[data-msinstall-checks]'),
@@ -1667,7 +1667,7 @@ document.addEventListener('DOMContentLoaded', function () {
     go.addEventListener('click', function () {
       if (!planned || !planned.ok) return;
       var r = req();
-      if (!confirm(host + '에 SQL Server ' + r.major + ' ' + r.edition + '를 설치할까요?\n실패해도 자동으로 되돌리지 않습니다.')) return;
+      if (!confirm(host + '에 mssql ' + r.major + ' ' + r.edition + '를 설치할까요?\n실패해도 자동으로 되돌리지 않습니다.')) return;
       if (planned.confirm || f.dataset.confirm) {
         r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
         if (!r.confirm) return;

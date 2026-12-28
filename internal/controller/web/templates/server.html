@@ -30,7 +30,7 @@
   </section>{{end}}{{end}}{{end}}{{end}}
   {{with .Agent.Inventory}}{{$inv := .}}{{range $in := .Instances}}{{if eq $in.Engine "mssql"}}
   <section class="card pad-card" aria-labelledby="mspatch-h">
-    <h2 id="mspatch-h" class="card-h">SQL Server 패치</h2>
+    <h2 id="mspatch-h" class="card-h">mssql 패치</h2>
     <dl class="kv">
       <dt>빌드</dt><dd><span class="mono">{{or $in.Build "-"}}</span>{{with $in.Branch}} · {{.}} 경로{{end}}{{with $in.UpdateLevel}} · {{.}}{{end}}{{with $in.UpdateRef}} · {{.}}{{end}}</dd>
       <dt>재부팅</dt><dd>{{if $inv.RebootPending}}<span class="chip warn">재부팅 필요</span> <span class="small">{{range $i, $r := $inv.RebootReasons}}{{if $i}}, {{end}}{{$r}}{{end}}</span>{{else}}필요 없음{{end}}</dd>
@@ -48,12 +48,12 @@
       <div class="inline"><button type="button" class="btn" data-mspatch-plan>점검</button> <button type="button" class="btn primary" data-mspatch-go disabled>적용</button></div>
       <ul class="small" data-mspatch-checks></ul>
     </form>{{end}}
-    <p class="muted small">저장소 windows/mssql&lt;연도&gt;-patch/의 PATCHES.tsv 기준입니다. 같은 경로(GDR·CU)의 것을 고르고, GDR 서버에 CU를 올리면 GDR로 돌아갈 수 없습니다. 설치 프로그램이 SQL Server를 멈췄다 다시 띄우고, 실패해도 자동으로 되돌리지 않습니다. dbactl은 <code>dbactl mssql patch {{$.Data.Agent.Hostname}} --kb &lt;KB&gt;</code>(docs/mssql-patch.md).</p>
+    <p class="muted small">저장소 windows/mssql&lt;연도&gt;-patch/의 PATCHES.tsv 기준입니다. 같은 경로(GDR·CU)의 것을 고르고, GDR 서버에 CU를 올리면 GDR로 돌아갈 수 없습니다. 설치 프로그램이 mssql을 멈췄다 다시 띄우고, 실패해도 자동으로 되돌리지 않습니다. dbactl은 <code>dbactl mssql patch {{$.Data.Agent.Hostname}} --kb &lt;KB&gt;</code>(docs/mssql-patch.md).</p>
   </section>{{end}}{{end}}{{end}}
   {{if .MSSQLInstall}}
   <section class="card pad-card" aria-labelledby="msinst-h">
-    <h2 id="msinst-h" class="card-h">SQL Server 설치</h2>
-    <p class="small">이 Windows 서버에는 SQL Server가 없습니다. 저장소 windows/mssql&lt;연도&gt;/의 설치 미디어로 사내 표준(혼합 인증, 고정 포트, Korean_Wansung_CI_AS)대로 설치하고, dba_agent를 만든 뒤 sa를 끕니다.</p>
+    <h2 id="msinst-h" class="card-h">mssql 설치</h2>
+    <p class="small">이 Windows 서버에는 mssql이 없습니다. 저장소 windows/mssql&lt;연도&gt;/의 설치 미디어로 사내 표준(혼합 인증, 고정 포트, Korean_Wansung_CI_AS)대로 설치하고, dba_agent를 만든 뒤 sa를 끕니다.</p>
     <form class="stack" data-msinstall="{{.Agent.Hostname}}"{{if eq .Agent.Env "prod"}} data-confirm="1"{{end}}>
       <div class="inline">
         <label>버전 <select class="input" name="major"><option value="2022">2022</option><option value="2019">2019</option></select></label>

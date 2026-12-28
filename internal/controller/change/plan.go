@@ -170,7 +170,7 @@ func Programs(a api.Agent) []Program {
 		engines = nil
 		if in, ok := st.instances[api.EngineMSSQL]; ok {
 			out = append(out, Program{Name: api.EngineMSSQL, Kind: KindEngine, Installed: in.Version, Active: in.Active,
-				Note: "SQL Server는 서버에서 직접 설치·업데이트합니다"})
+				Note: "mssql 패치·설치는 서버 상세의 mssql 패치·설치 카드에서 합니다"})
 			if in.Managed && in.Active {
 				out[len(out)-1].Actions = []string{api.ActionConfig}
 			}
