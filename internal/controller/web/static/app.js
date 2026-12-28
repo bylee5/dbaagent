@@ -1682,3 +1682,14 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+// ---------- links that reload the same list keep where it was scrolled (job history panel) ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var key = 'scroll:' + location.pathname.split('/')[1];
+  var y = sessionStorage.getItem(key);
+  if (y !== null) { sessionStorage.removeItem(key); window.scrollTo(0, parseInt(y, 10) || 0); }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[data-keep-scroll]');
+    if (a && !e.ctrlKey && !e.metaKey && !e.shiftKey) sessionStorage.setItem(key, String(window.scrollY));
+  });
+});

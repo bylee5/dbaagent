@@ -1,5 +1,5 @@
 {{define "title"}}실행이력{{end}}
-{{define "content"}}{{with .Data}}
+{{define "content"}}{{with .Data}}{{$list := .ListURL}}
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/jobs" data-autosubmit id="filters">
@@ -28,19 +28,21 @@
       <h1>패키지</h1>{{template "pkg-tabs" "jobs"}}{{if .Host}}<span class="mono">{{.Host}}</span>{{end}}{{if .Run}}<span>예약 run <span class="mono">{{.Run}}</span></span>{{end}}
       <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span></span>
     </div>
+    <div class="jobs-panes{{if .Detail}} with-detail{{end}}">
+    <div class="jobs-list">
     <div class="table-card scroll" id="job-table" data-live="10">
       <table class="t">
-        <thead><tr><th scope="col" class="w-jid">실행 ID</th><th scope="col">종류</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col" class="w-prog">진행</th><th scope="col">요청자</th><th scope="col">만든 시각</th></tr></thead>
+        <thead><tr><th scope="col" class="w-jid">실행 ID</th><th scope="col">종류</th><th scope="col">서버</th><th scope="col">상태</th><th scope="col" class="w-prog">진행</th><th scope="col" data-col="by">요청자</th><th scope="col" data-col="at">만든 시각</th></tr></thead>
         <tbody>
         {{range .Rows}}
           <tr{{if .Selected}} class="sel"{{end}}>
-            <th scope="row" class="nw"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
+            <th scope="row" class="nw"><a href="{{.Href}}" class="mono" data-keep-scroll>{{.ID}}</a></th>
             <td class="nw">{{.Type}}</td>
             <td class="nw"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <td><span class="chip {{.StateClass}}">{{jobKo .State}}</span></td>
             <td>{{if ge .Progress 0}}<div class="progress"><progress value="{{.Progress}}" max="100" aria-label="진행률"></progress>{{.Progress}}%</div>{{else}}<span class="{{.SumClass}}">{{.Summary}}</span>{{end}}</td>
-            <td class="nw">{{if .ScheduleID}}<a href="/policies?tab=schedules&schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
-            <td><span title="{{utc .CreatedAt}}">{{at .CreatedAt}}</span></td>
+            <td class="nw" data-col="by">{{if .ScheduleID}}<a href="/policies?tab=schedules&schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
+            <td data-col="at"><span title="{{utc .CreatedAt}}">{{at .CreatedAt}}</span></td>
           </tr>
         {{else}}
           <tr><td colspan="7" class="empty">조건에 맞는 실행이 없습니다.</td></tr>
@@ -53,11 +55,13 @@
       <span class="muted">{{.Page}} / {{.Pages}}</span>
       {{if .NextURL}}<a href="{{.NextURL}}">다음 →</a>{{end}}
     </div>
+    </div>
     {{with .Detail}}
-    <section class="card detail" aria-label="선택한 실행" id="job-detail" data-job="{{.Job.ID}}" data-events="{{.Events}}"{{if .Live}} data-job-live{{end}}>
+    <aside class="card detail job-panel" aria-label="선택한 실행" id="job-detail" data-job="{{.Job.ID}}" data-events="{{.Events}}"{{if .Live}} data-job-live{{end}}>
       <div class="head-row">
         <h2><span class="mono">{{.Job.ID}}</span> · {{.Job.Type}} · <span class="mono">{{.Job.Hostname}}</span> <span class="chip env-{{.Job.Env}}">{{.Job.Env}}</span></h2>
         <span class="head-actions">
+          <a class="btn" href="{{$list}}" data-keep-scroll title="패널 닫기" aria-label="패널 닫기">닫기</a>
           {{if .CanCancel}}<button type="button" class="btn" data-cancel-job="{{.Job.ID}}">취소</button>
           {{else if .Live}}<button type="button" class="btn" disabled title="대기·수락됨 상태일 때만 취소할 수 있습니다">취소 ({{jobKo .Job.State}} 상태라 불가)</button>{{end}}
         </span>
@@ -76,8 +80,9 @@
       </tbody></table></div>{{end}}
       {{if .Params}}<details><summary class="small">params</summary><pre class="log">{{.Params}}</pre></details>{{end}}
       {{if .Result}}<details><summary class="small">result</summary><pre class="log">{{.Result}}</pre></details>{{end}}
-    </section>
+    </aside>
     {{end}}
+    </div>
   </main>
 </div>
 {{end}}{{end}}

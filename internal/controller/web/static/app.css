@@ -324,3 +324,13 @@ tr:target>*{background:var(--chip-bg)}
 .alert-sum { margin-top: 6px; }
 .alert-sum > summary { cursor: pointer; }
 .alert-sum .pre-wrap { margin-top: 4px; padding: 6px 8px; border-left: 2px solid var(--line, #ccc); }
+
+/* job history: the selected job in a panel to the right of the list (docs/webui.md 6.2) */
+.jobs-panes{display:flex;flex-direction:column;gap:8px;min-width:0}
+.jobs-list{display:flex;flex-direction:column;gap:8px;min-width:0}
+@media (min-width:1100px){
+  .jobs-panes.with-detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(440px,46%);gap:10px;align-items:start}
+  .jobs-panes.with-detail [data-col]{display:none}
+  .job-panel{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
+  .job-panel .log{max-height:60vh}
+}

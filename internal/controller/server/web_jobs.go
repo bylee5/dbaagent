@@ -55,6 +55,7 @@ func stateClass(s api.JobState) string {
 }
 
 type jobRow struct {
+	Href string // the job's panel, the list kept
 	api.Job
 	StateClass string
 	Requester  string
@@ -98,6 +99,7 @@ type jobsView struct {
 	Period           string
 	Detail           *jobDetailView
 	Host, Run        string
+	ListURL          string // the list with its filters and page: the panel's close link
 	Errors           []string
 }
 
@@ -202,6 +204,10 @@ func (s *Server) renderJobs(w http.ResponseWriter, r *http.Request, selected str
 	v.Pages = max(1, (len(shown)+jobsPerPage-1)/jobsPerPage)
 	v.Page, _ = strconv.Atoi(q.Get("page"))
 	v.Page = min(max(v.Page, 1), v.Pages)
+	keep := cloneValues(q) // the row links and the close link keep the filters and page
+	keep.Del("job")
+	keep.Set("page", strconv.Itoa(v.Page))
+	v.ListURL = "/jobs?" + keep.Encode()
 	pageURL := func(p int) string {
 		qq := cloneValues(q)
 		qq.Set("page", strconv.Itoa(p))
@@ -214,7 +220,7 @@ func (s *Server) renderJobs(w http.ResponseWriter, r *http.Request, selected str
 		v.NextURL = pageURL(v.Page + 1)
 	}
 	for _, j := range shown[(v.Page-1)*jobsPerPage : min(v.Page*jobsPerPage, len(shown))] {
-		row := jobRow{Job: j, StateClass: stateClass(j.State), Requester: requester(j), Progress: -1, Selected: j.ID == selected}
+		row := jobRow{Href: "/jobs/" + url.PathEscape(j.ID) + "?" + keep.Encode(), Job: j, StateClass: stateClass(j.State), Requester: requester(j), Progress: -1, Selected: j.ID == selected}
 		switch {
 		case jobStateGroup(j.State) == "active":
 			var d api.JobDetail
