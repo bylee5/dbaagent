@@ -9,6 +9,8 @@
 #   sh test/linux/lab.sh reset-login   alice 의 임시 비밀번호를 새로 받고 OTP 등록을 지움
 #   sh test/linux/lab.sh deploy   지금 소스로 controller·dbactl·agent 바이너리만 바꾸고 재시작 (rpm 버전은 그대로)
 #                                 바이너리 버전은 VERSION, 없으면 마지막 릴리즈 태그. 묶음은 .lab-dist/에 (dist/는 그대로)
+#   sh test/linux/lab.sh agent-rpm [버전]   릴리즈 태그(기본 마지막 태그) 소스로 dba-agent rpm 을 빌드해 저장소에 넣고
+#                                 agent 를 재시작(저장소 다시 조회): 웹 UI 의 agent 업데이트로 설치
 #   sh test/linux/lab.sh datadog  rpmbuilder 의 datadog-agent7 rpm 을 저장소에 넣고 Datadog API 키(시험용)를 둠
 #                                 (DD_RPMS, 기본 ../rpmbuilder/dist/al2023/datadog-agent7; DD_API_KEY)
 #   sh test/linux/lab.sh majors   rpmbuilder 의 다음 메이저 rpm(mysql97, mysql2610, mongodb90 의 가장 새 빌드)을
@@ -224,8 +226,30 @@ deploy() { # the working tree's binaries in place of the installed ones (same rp
   sleep 3; alice "dbactl agent list"
 }
 
+agentrpm() { # agentrpm [version]: the release tag's dba-agent rpm into the lab repository
+  local g; g() { (cd "$ROOT" && git "$@"); }
+  local v="${1:-$(g describe --tags --abbrev=0 | sed 's/^v//')}" wt out rpm
+  g rev-parse -q --verify "refs/tags/v$v" >/dev/null || { echo "no tag v$v"; exit 1; }
+  rpm="dba-agent-$v-1.DBA.x86_64.rpm"
+  if docker exec "$CTL" test -f "/srv/repo/yum/al2023/x86_64/dba-agent1/$rpm"; then echo "$rpm: already in the repository"; return; fi
+  out=$(labdist); wt="$out/src-$v"
+  rm -rf "$wt"; g worktree prune
+  g worktree add -q --detach ".lab-dist/src-$v" "v$v"
+  (cd "$wt" && env -u MSYS_NO_PATHCONV DIST_DIR="$out" VERSION="$v" bash packaging/dist.sh >/dev/null) || { g worktree remove --force ".lab-dist/src-$v"; exit 1; }
+  put "$CTL" "$out/dba-agent-$v.linux-amd64.tar.gz" "/root/rpmbuild/SOURCES/dba-agent-$v.linux-amd64.tar.gz"
+  put "$CTL" "$wt/packaging/rpm/dba-agent1/dba-agent1.spec" /root/specs/dba-agent1.spec
+  g worktree remove --force ".lab-dist/src-$v"
+  docker exec "$CTL" bash -c "rpmbuild -bb --define 'dist .DBA' --define 'app_ver $v' /root/specs/dba-agent1.spec >/tmp/rb.log 2>&1 || { tail -20 /tmp/rb.log; exit 1; }
+    repo.sh add dba-agent1 /root/rpmbuild/RPMS/x86_64/$rpm >/dev/null 2>&1" || exit 1
+  echo "$rpm: in the repository"
+  for c in $(docker ps --format '{{.Names}}' --filter "name=^$P-db[0-9]+$"); do
+    docker exec "$c" systemctl restart dba-agent && echo "$c: agent restarted (checks the repository now)"
+  done
+}
+
 case "${1:-}" in
   up) up ;;
+  agent-rpm) agentrpm "${2:-}" ;;
   deploy) deploy ;;
   datadog) datadog ;;
   majors) majors ;;
@@ -245,5 +269,5 @@ case "${1:-}" in
     info ;;
   shell) docker exec -it "$P-${2:?ctl|db1|db2|db3}" bash ;;
   down) docker rm -f $ALL >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; echo removed ;;
-  *) sed -n '3,22p' "$0"; exit 1 ;;
+  *) sed -n '3,24p' "$0"; exit 1 ;;
 esac
