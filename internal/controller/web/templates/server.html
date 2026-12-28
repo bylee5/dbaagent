@@ -17,7 +17,7 @@
   </section>
   {{with .Agent.Inventory}}{{range $in := .Instances}}{{with $r := $in.Replication}}{{if or $r.Summary $r.Problem}}
   <section class="card pad-card" aria-labelledby="repl-h-{{$in.Engine}}">
-    <h2 id="repl-h-{{$in.Engine}}" class="card-h">복제 <span class="muted small">{{$in.Engine}}</span></h2>
+    <h2 id="repl-h-{{$in.Engine}}" class="card-h">복제 <span class="muted small">{{eng $in.Engine}}</span></h2>
     <dl class="kv">
       <dt>역할</dt><dd>{{$r.Role}}{{if $r.ReadOnly}} <span class="chip">read_only</span>{{end}}{{with $r.Summary}} · {{.}}{{end}}</dd>
       {{with $r.Problem}}<dt>이상</dt><dd class="t-bad">{{.}}</dd>{{end}}
@@ -128,7 +128,7 @@
   </form>
   {{range .Backups}}
   <section class="card pad-card" aria-labelledby="backup-h-{{.Engine}}">
-    <h2 id="backup-h-{{.Engine}}" class="card-h">DB백업 <span class="muted small">{{.Engine}}</span></h2>
+    <h2 id="backup-h-{{.Engine}}" class="card-h">DB백업 <span class="muted small">{{eng .Engine}}</span></h2>
     <dl class="kv">
       <dt>자동 DB백업</dt><dd>{{if .Disabled}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{else}}<span class="chip ok">켬</span> {{.Policy}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>
       <dt>PITR</dt><dd>{{if .PITR}}<span class="chip ok">켬</span> {{.PITR}}{{else}}<span class="chip off">끔</span>{{end}}</dd>
@@ -152,7 +152,7 @@
   {{end}}
   {{range $.Data.Creds}}
   <section class="card pad-card" aria-labelledby="cred-h-{{.Engine}}">
-    <h2 id="cred-h-{{.Engine}}" class="card-h">DB 계정 <span class="muted small">{{.Engine}} · agent가 만든 계정, 비밀번호는 escrow에만</span></h2>
+    <h2 id="cred-h-{{.Engine}}" class="card-h">DB 계정 <span class="muted small">{{eng .Engine}} · agent가 만든 계정, 비밀번호는 escrow에만</span></h2>
     <table class="t">
       <thead><tr><th>계정</th><th>escrow 버전</th><th>마지막 교체</th><th>누가</th>{{if .Due}}<th>교체 예정</th>{{end}}</tr></thead>
       <tbody>
@@ -175,7 +175,7 @@
   <section class="card pad-card" aria-labelledby="diag-h">
     <h2 id="diag-h" class="card-h">진단</h2>
     <dl class="kv">
-      {{range .Engines}}<dt>{{.Engine}} 트리거</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> <span class="small">{{.Triggers}}</span>{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>{{end}}
+      {{range .Engines}}<dt>{{eng .Engine}} 트리거</dt><dd>{{if .Enabled}}<span class="chip ok">켬</span> <span class="small">{{.Triggers}}</span>{{else}}<span class="chip off">끔</span>{{if not .Custom}} <span class="muted small">설정 안 함</span>{{end}}{{end}} <a href="{{.Edit}}" class="small">설정</a></dd>{{end}}
       <dt>최근 수집</dt><dd>{{range .Recent}}<div><a href="/diag/{{.ID}}" class="mono small">{{.ID}}</a> <span class="small">{{if eq .Trigger "manual"}}수동{{else}}{{.TriggerText}}{{end}}</span>{{if eq .Status "deleted"}} <span class="chip off">지움</span>{{else if ne .Status "ok"}} <span class="chip bad">실패</span>{{end}}</div>{{else}}<span class="muted">없음</span>{{end}} <a href="/diag?host={{.Host}}" class="small">모두 보기</a>{{if .CanRun}} · <a href="/diag?host={{.Host}}#cap-h" class="small">지금 수집…</a>{{end}}</dd>
     </dl>
   </section>

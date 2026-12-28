@@ -13,7 +13,7 @@
       <div class="row2">
         <label class="field"><span>원본 서버</span>
           <select class="input" name="source">
-            {{range .Sources}}<option value="{{.Host}}|{{.Engine}}" data-env="{{.Env}}"{{if eq .Host $.Data.Source}} selected{{end}}>{{.Host}} · {{.Engine}} ({{.Env}})</option>{{end}}
+            {{range .Sources}}<option value="{{.Host}}|{{.Engine}}" data-env="{{.Env}}"{{if eq .Host $.Data.Source}} selected{{end}}>{{.Host}} · {{eng .Engine}} ({{.Env}})</option>{{end}}
           </select>
         </label>
         <label class="field"><span>DB백업</span>
@@ -91,7 +91,7 @@
       {{range .OldDirs}}
         <tr>
           <th scope="row" class="mono nw">{{.Host}} <span class="chip env-{{.Env}}">{{.Env}}</span></th>
-          <td>{{.Engine}}</td>
+          <td>{{eng .Engine}}</td>
           <td class="mono small">{{.Path}}</td>
           <td>{{bytes .Bytes}}</td>
           <td><span title="{{utc .MovedAt}}">{{at .MovedAt}}</span></td>

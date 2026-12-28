@@ -27,7 +27,7 @@ type njHost struct {
 func (h njHost) Label() string {
 	l := h.Host + " · " + string(h.Env)
 	if h.Engine != "" {
-		l += " · " + h.Engine + " " + shortEVR(h.Version)
+		l += " · " + engineName(h.Engine) + " " + shortEVR(h.Version)
 	}
 	if h.Offline {
 		l += " · 오프라인"

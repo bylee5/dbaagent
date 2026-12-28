@@ -247,6 +247,9 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 			if fd.key == "status" || fd.key == "kind" || fd.key == "location" {
 				label = backupKo(k)
 			}
+			if fd.key == "engine" {
+				label = engineName(k)
+			}
 			fc.Values = append(fc.Values, facetValue{Value: k, Label: label, Class: cls, Count: counts[k],
 				Checked: sel[fd.key][k] || len(sel[fd.key]) == 0})
 		}

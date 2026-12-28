@@ -2,7 +2,7 @@
 {{define "content"}}{{with .Data}}
 <main class="main">
   <div class="head-row">
-    <h1>진단 정책 · <span class="mono">{{.P.Hostname}}</span> {{.P.Engine}}</h1>
+    <h1>진단 정책 · <span class="mono">{{.P.Hostname}}</span> {{eng .P.Engine}}</h1>
     <span class="chip env-{{.P.Env}}">{{.P.Env}}</span>
     {{if .P.Builtin}}<span class="muted small">아직 정하지 않아 기본값(꺼짐)입니다</span>{{else if .P.UpdatedBy}}<span class="muted small">{{.P.UpdatedBy}} · <span title="{{utc .P.UpdatedAt}}">{{at .P.UpdatedAt}}</span></span>{{end}}
     <span class="bar-right"><a href="/diag?tab=policy&host={{.P.Hostname}}">← 정책 목록</a></span>

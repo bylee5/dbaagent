@@ -11,7 +11,7 @@
       {{range .Sets}}
         <tr>
           <th scope="row" class="mono"><a href="/masks?name={{.Name}}">{{.Name}}</a></th>
-          <td>{{.Engine}}</td>
+          <td>{{eng .Engine}}</td>
           <td>{{len .Rules}}개</td>
           <td>{{.Note}}</td>
           <td>{{.UpdatedBy}}</td>
@@ -32,7 +32,7 @@
         <div class="row2">
           <label class="field"><span>이름 (소문자·숫자·-·_)</span><input class="input mono" name="name" value="{{.Name}}" maxlength="64" autocomplete="off"{{if not $.Data.New}} readonly{{end}}></label>
           <label class="field"><span>엔진</span>
-            <select class="input" name="engine">{{range $.Data.Engines}}<option value="{{.}}"{{if eq . $.Data.Edit.Engine}} selected{{end}}>{{.}}</option>{{end}}</select>
+            <select class="input" name="engine">{{range $.Data.Engines}}<option value="{{.}}"{{if eq . $.Data.Edit.Engine}} selected{{end}}>{{eng .}}</option>{{end}}</select>
           </label>
         </div>
         <label class="field"><span>규칙 (한 줄에 <span class="mono">db.table.column=방법[:값]</span>)</span>

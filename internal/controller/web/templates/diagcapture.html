@@ -3,7 +3,7 @@
 <main class="main">
   <div class="head-row">
     <span class="head-actions"><h1 class="mono">{{.D.ID}}</h1>
-    <a href="/servers/{{.D.Hostname}}" class="mono">{{.D.Hostname}}</a> <span class="chip env-{{.D.Env}}">{{.D.Env}}</span> <span class="chip">{{.D.Engine}}</span>
+    <a href="/servers/{{.D.Hostname}}" class="mono">{{.D.Hostname}}</a> <span class="chip env-{{.D.Env}}">{{.D.Env}}</span> <span class="chip">{{eng .D.Engine}}</span>
     {{if eq .D.Status "ok"}}<span class="chip ok">완료</span>{{else}}<span class="chip bad">실패</span>{{end}}</span>
     <span class="head-actions">
       {{if .Prev}}<a href="{{.Prev}}" class="btn sm" rel="prev">← 이전</a>{{else}}<span class="btn sm" aria-disabled="true">← 이전</span>{{end}}

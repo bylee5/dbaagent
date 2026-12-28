@@ -18,7 +18,7 @@
       {{range .Policies}}
         <tr{{if .On}} class="sel"{{end}}>
           <th scope="row" class="nw"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
-          <td class="nw">{{.Engine}}</td>
+          <td class="nw">{{eng .Engine}}</td>
           {{if .Enabled}}
           <td><span class="chip ok">켬</span> <span class="chip">{{if eq .Method "physical"}}물리{{else}}논리{{end}}</span>{{if eq .Mode "incremental"}} <span class="chip">전체+증분</span>{{end}}</td>
           <td class="mono">{{.Cron}}{{if ne .TZ "Asia/Seoul"}} <span class="muted small">{{.TZ}}</span>{{end}}</td>
@@ -103,7 +103,7 @@
         <div class="row3">
           <label class="field"><span>env</span><select class="input" name="env">{{range .Envs}}<option>{{.}}</option>{{end}}</select></label>
           <label class="field"><span>종류</span><select class="input" name="job_type">{{range .Types}}<option>{{.}}</option>{{end}}</select></label>
-          <label class="field" data-show-for="update backup restore_test"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option><option>mssql</option></select></label>
+          <label class="field" data-show-for="update backup restore_test"><span>엔진</span><select class="input" name="engine"><option>mysql</option><option>mongodb</option><option value="mssql">sqlserver</option></select></label>
         </div>
         <label class="field"><span>이름</span><input class="input mono" name="name" required pattern="[a-z0-9][a-z0-9._\-]{0,99}" autocomplete="off" placeholder="stg-restore-test"></label>
         <label class="field" data-show-for="restore_test"><span>원본 서버</span><select class="input" name="source_host">{{range $env, $hs := .Hosts}}{{range $hs}}<option data-env="{{$env}}">{{.}}</option>{{end}}{{end}}</select></label>

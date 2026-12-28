@@ -76,7 +76,7 @@
       {{range .Servers}}
         <tr>
           <th scope="row" class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
-          <td>{{.Engine}}</td>
+          <td>{{eng .Engine}}</td>
           <td class="small">{{.Setting}}</td>
           <td>{{.Backups}}{{if .LocalOnly}} <span class="chip warn" title="S3 사본 없음">로컬만 {{.LocalOnly}}</span>{{end}}</td>
           <td>{{bytes .S3}}</td>

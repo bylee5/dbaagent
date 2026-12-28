@@ -15,7 +15,7 @@
         <tbody>
         {{range .Programs}}
           <tr data-row data-installed="{{.Installed}}" id="p-{{.Name}}">
-            <th scope="row" class="mono">{{.Name}}</th><td>{{.KindLabel}}</td>
+            <th scope="row" class="mono">{{eng .Name}}</th><td>{{.KindLabel}}</td>
             <td>{{if .Installed}}{{ver .Installed}}{{else}}<span class="muted">없음</span>{{end}}</td>
             <td><span class="chip {{.State.Class}}" title="{{.State.Title}}">{{.State.Text}}</span></td>
             <td><select class="input" name="a.{{.Name}}" data-action aria-label="{{.Name}} 작업">

@@ -30,6 +30,9 @@ document.addEventListener('DOMContentLoaded', function () {
 // ---------- helpers ----------
 function $(sel, root) { return (root || document).querySelector(sel); }
 function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+// engName is how the screens name an engine: the mssql engine shows as sqlserver.
+function engName(e) { return e === 'mssql' ? 'sqlserver' : e; }
+
 function el(tag, attrs, children) {
   var e = document.createElement(tag);
   Object.keys(attrs || {}).forEach(function (k) {
@@ -219,9 +222,9 @@ function openBulk(kind, hosts) {
   var box = $('[data-bulk-plan]', d);
   clearNode(box);
   keys.forEach(function (k) {
-    var rows = [el('div', {}, [el('b', { class: 'mono', text: k }), ' · ' + groups[k].length + '대']),
+    var rows = [el('div', {}, [el('b', { class: 'mono', text: engName(k) }), ' · ' + groups[k].length + '대']),
       el('div', { class: 'hosts mono small', text: groups[k].join(', ') })];
-    if (kind !== 'backup') rows.push(el('a', { class: 'btn sm primary', href: rolloutURL(k, groups[k]), text: k + ' 확인 →' }));
+    if (kind !== 'backup') rows.push(el('a', { class: 'btn sm primary', href: rolloutURL(k, groups[k]), text: engName(k) + ' 확인 →' }));
     box.appendChild(el('div', { class: 'plan' }, rows));
   });
   if (skipped.length) box.appendChild(el('p', { class: 'muted small', text: '엔진이 없어 빠지는 서버: ' + skipped.join(', ') }));
@@ -754,7 +757,7 @@ document.addEventListener('DOMContentLoaded', function () {
     dlg.classList.toggle('danger-dialog', !!r.confirm);
     var ul = $('[data-c-list]', dlg);
     clearNode(ul);
-    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + h.engine + ' 수동 전체 DB백업 (' + ({ physical: '물리', native: '네이티브' }[p.method] || '논리') + ', ' +
+    ul.appendChild(el('li', {}, ['대상 ', el('b', { class: 'mono', text: h.host }), ' · ' + engName(h.engine) + ' 수동 전체 DB백업 (' + ({ physical: '물리', native: '네이티브' }[p.method] || '논리') + ', ' +
       ({ s3: 'S3', local: '로컬', both: '로컬+S3' }[p.location] || 'S3') + (p.storage ? ' ' + p.storage : '') + ') · 메모: ' + p.note]));
     ul.appendChild(el('li', { text: (later ? kstText(new Date(req.not_before)) + ' KST에 시작' : '지금 시작') +
       (req.not_after ? ', ' + kstText(new Date(req.not_after)) + '까지 시작하지 못하면 만료' : '') }));
@@ -903,7 +906,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (next.disabled) return;
     if (others().length) { location.href = reviewURL(); return; }
     var h = info(), r = rule(h) || {}, req = build(), p = req.params, later = !!req.not_before;
-    $('[data-c-title]', dlg).textContent = h.env + ' 서버의 ' + h.engine + ' 설정을 ' + (later ? '바꾸도록 예약합니다' : '바꿉니다');
+    $('[data-c-title]', dlg).textContent = h.env + ' 서버의 ' + engName(h.engine) + ' 설정을 ' + (later ? '바꾸도록 예약합니다' : '바꿉니다');
     dlg.classList.toggle('danger-dialog', !!r.confirm);
     var ul = $('[data-c-list]', dlg);
     clearNode(ul);
@@ -1345,7 +1348,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-cred-rotate]').forEach(function (b) {
     b.addEventListener('click', function () {
       var host = b.dataset.host, engine = b.dataset.credRotate, confirmHost = '';
-      if (!confirm(host + '의 ' + engine + ' 계정 비밀번호를 모두 새로 바꿀까요?\nescrow에 먼저 맡기고 DB·로컬 파일·exporter 순서로 바꿉니다. 실패하면 이전 비밀번호로 되돌립니다.')) return;
+      if (!confirm(host + '의 ' + engName(engine) + ' 계정 비밀번호를 모두 새로 바꿀까요?\nescrow에 먼저 맡기고 DB·로컬 파일·exporter 순서로 바꿉니다. 실패하면 이전 비밀번호로 되돌립니다.')) return;
       if (b.dataset.confirm) {
         confirmHost = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
         if (!confirmHost) return;

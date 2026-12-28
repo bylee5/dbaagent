@@ -3,7 +3,7 @@
 <main class="main">
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
   <div class="head-row">
-    <h1><span class="mono">{{.Name}}</span> <span class="muted small">{{.Kind}}</span></h1>
+    <h1><span class="mono">{{eng .Name}}</span> <span class="muted small">{{.Kind}}</span></h1>
     <a href="/packages" class="small">← 패키지 목록</a>
   </div>
   <section class="card pad-card">

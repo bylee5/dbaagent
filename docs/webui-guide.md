@@ -246,9 +246,9 @@ controller가 Slack으로 보낸 알림입니다(90일 보관, 읽기 전용).
 
 ## 13.1 Windows·sqlserver 서버
 
-Windows 서버(엔진 `mssql`)도 같은 메뉴를 씁니다([windows-mssql.md](windows-mssql.md)). 다른 점만 적습니다.
+Windows 서버(엔진 `mssql`, 화면에서는 sqlserver로 보입니다)도 같은 메뉴를 씁니다([windows-mssql.md](windows-mssql.md)). 다른 점만 적습니다.
 
-- **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 `mssql` 줄은 보기만 합니다. sqlserver 패치(CU·GDR)는 서버 상세의 **sqlserver 패치** 카드에서, sqlserver가 없는 Windows 서버의 설치는 **sqlserver 설치** 카드에서 합니다(`점검 → 적용`, operator 이상, prod는 admin과 서버 이름 입력). 패키지 화면의 "sqlserver 패치" 표에 서버마다 빌드와 추천 패치가 있고, 패키지 목록에 엔진 `mssql`과 도구 `mssqltop` 줄이 있습니다. 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
+- **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 sqlserver 줄은 보기만 합니다. 검색식은 `engine:sqlserver`와 `engine:mssql` 둘 다 됩니다. sqlserver 패치(CU·GDR)는 서버 상세의 **sqlserver 패치** 카드에서, sqlserver가 없는 Windows 서버의 설치는 **sqlserver 설치** 카드에서 합니다(`점검 → 적용`, operator 이상, prod는 admin과 서버 이름 입력). 패키지 화면의 "sqlserver 패치" 표에 서버마다 빌드와 추천 패치가 있고, 패키지 목록에 엔진 `mssql`과 도구 `mssqltop` 줄이 있습니다. 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
 - **DB백업**: 도구는 "네이티브 · BACKUP DATABASE" 하나입니다. 수동 DB백업은 로그 백업 사슬을 끊지 않습니다(COPY_ONLY. 전체 백업이 한 번도 없던 DB는 일반 전체로 받아 사슬을 시작). 목록의 "DB n개"를 펼치면 DB마다 복구 모델·크기가 보입니다.
 - **PITR 막대**: 서버 막대 아래에 FULL 복구 모델 DB마다 막대가 있습니다. "로그 사슬 없음"은 그 DB의 전체 DB백업 뒤 로그 백업이 아직 없다는 뜻입니다.
 - **DB복구**: 방식에 **rename**(원래 DB 옆에 `<DB>_restored_<시각>`으로, 서비스 중단 없음)이 더 있고 partial은 없습니다. "대상 DB"에 쉼표로 적으면 그 DB만, 비우면 전부 복구합니다. in-place가 옆으로 옮긴 옛 DB(`<DB>_before_restore_<시각>`)는 스토리지 화면의 정리 목록에 나옵니다.

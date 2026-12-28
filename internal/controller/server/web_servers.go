@@ -74,11 +74,11 @@ func (r serverRow) EngineList() string {
 	return strings.Join(out, ",")
 }
 
-// engineLabels is "mysql 8.4.13" for each engine line.
+// engineLabels is "mysql 8.4.13" for each engine line, with the engine named as on the screens.
 func (r serverRow) engineLabels() []string {
 	var out []string
 	for _, l := range r.Engines {
-		out = append(out, l.Engine+" "+l.Ver)
+		out = append(out, engineName(l.Engine)+" "+l.Ver)
 	}
 	return out
 }
@@ -549,7 +549,7 @@ func (t searchTerm) match(row serverRow) bool {
 		return strings.EqualFold(t.val, string(row.Env))
 	case "engine":
 		for _, l := range row.Engines {
-			if strings.EqualFold(t.val, l.Engine) {
+			if strings.EqualFold(t.val, l.Engine) || strings.EqualFold(t.val, engineName(l.Engine)) {
 				return true
 			}
 		}

@@ -98,7 +98,7 @@
   </div>
   {{with .HostMap}}
   <h3 class="small">호스트 대응 <span class="muted">로그의 이름 → env·엔진</span></h3>
-  <ul class="small mono">{{range .}}<li>{{.Hostname}} → {{.Env}} · {{.Engine}}{{if .PGPrefix}} · prefix {{.PGPrefix}}{{end}}{{if .Encoding}} · {{.Encoding}}{{end}}</li>{{end}}</ul>
+  <ul class="small mono">{{range .}}<li>{{.Hostname}} → {{.Env}} · {{eng .Engine}}{{if .PGPrefix}} · prefix {{.PGPrefix}}{{end}}{{if .Encoding}} · {{.Encoding}}{{end}}</li>{{end}}</ul>
   {{end}}
   <p class="small muted">담당 수집기: {{range $i, $c := .Collectors}}{{if $i}}, {{end}}<span class="mono">{{$c.Hostname}}</span>{{else}}없음{{end}}. 원격 출처는 키·권한을 함께 다루므로 웹에서는 보기만 합니다: <span class="mono">dbactl log source add|set|delete|check</span>, <span class="mono">dbactl log ec2 map|unmap</span>, <span class="mono">dbactl log collector set|unset</span>.</p>
 </section>

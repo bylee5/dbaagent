@@ -599,12 +599,22 @@ func (l *ipLimiter) sweep(now time.Time) {
 	}
 }
 
+// engineName is how the screens name an engine: the mssql engine shows as sqlserver. The value in
+// URLs, forms, the API and dbactl stays the engine identifier.
+func engineName(e string) string {
+	if e == api.EngineMSSQL {
+		return "sqlserver"
+	}
+	return e
+}
+
 // ---------- rendering ----------
 
 var templateFuncs = template.FuncMap{
 	"since":      func(t time.Time) string { return humanSince(time.Since(t)) },
 	"when":       whenKST,
 	"at":         atKST,
+	"eng":        engineName,
 	"join":       func(xs []string, sep string) string { return strings.Join(xs, sep) },
 	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"kst":        func(t time.Time) string { return t.In(kstZone).Format("2006-01-02 15:04:05") },

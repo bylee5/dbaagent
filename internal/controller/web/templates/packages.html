@@ -13,7 +13,7 @@
         <th scope="col" class="num">업데이트 있음</th><th scope="col" class="num">중지됨</th><th scope="col" class="num">멈춤</th><th scope="col" class="num">설치 가능</th><th scope="col">가장 새 빌드</th></tr></thead>
       <tbody>
       {{range .Packages}}
-        <tr><th scope="row"><a href="/packages/{{.Name}}" class="mono">{{.Name}}</a></th><td>{{.Kind}}</td>
+        <tr><th scope="row"><a href="/packages/{{.Name}}" class="mono">{{eng .Name}}</a></th><td>{{.Kind}}</td>
           <td class="hosts">{{if .Installed}}<a href="{{pkgURL .Name "installed"}}"><b>{{.Installed}}</b></a>
             {{range .Hosts}}<a href="/servers/{{.Host}}" class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</a> {{end}}{{else}}<span class="muted">0</span>{{end}}</td>
           <td class="num">{{if .Current}}{{.Current}}{{else}}<span class="muted">0</span>{{end}}</td>

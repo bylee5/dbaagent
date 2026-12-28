@@ -43,7 +43,7 @@
         {{range .Policies}}
           <tr>
             <th scope="row" class="nw"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
-            <td>{{.Engine}}</td>
+            <td>{{eng .Engine}}</td>
             <td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}{{if .Builtin}} <span class="muted small">설정 안 함</span>{{end}}</td>
             <td class="small">{{.Triggers}}</td>
             <td class="small nowrap">{{.RunTimeSec}}초 · {{.IntervalSec}}초 간격</td>
@@ -94,7 +94,7 @@
           <tr>
             <th scope="row"><a href="/diag/{{.ID}}" class="mono nw">{{.ID}}</a>{{if .Note}}<div class="muted small">{{.Note}}</div>{{end}}</th>
             <td class="nw"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
-            <td class="nw">{{.Engine}}</td>
+            <td class="nw">{{eng .Engine}}</td>
             <td class="small">{{if eq .Trigger "manual"}}<span class="chip">수동</span>{{else}}{{.TriggerText}}{{end}}</td>
             <td>{{if eq .Status "ok"}}<span class="chip ok">완료</span>{{if .Stopped}} <span class="chip warn">일찍 멈춤 · {{.Stopped}}</span>{{end}}{{else if eq .Status "deleted"}}<span class="chip off">지움</span>{{if .Message}} <span class="muted small">{{.Message}}</span>{{end}}{{else}}<span class="chip bad">실패</span>{{if .Message}} <span class="t-bad small">{{.Message}}</span>{{end}}{{end}}</td>
             <td><span title="{{utc .StartedAt}}">{{at .StartedAt}}</span></td>
