@@ -8,7 +8,7 @@
 
 | 항목 | 정한 것 |
 | --- | --- |
-| 설치 방식 | **agent의 Go 구현(Job `mssql_install`).** rpmbuilder `install-mssql.ps1`과 같은 사내 표준(3장)을 쓴다. 스크립트는 사람이 손으로 설치할 때 그대로 쓴다 |
+| 설치 방식 | **agent의 Go 구현(Job `mssql_install`).** rpmbuilder `install-mssql.ps1`과 같은 사내 표준(3장)을 쓴다. 스크립트는 사람이 수동으로 설치할 때 그대로 쓴다 |
 | sa | 설치 때 agent가 무작위로 만들어 메모리에서만 쓴다. `dba_agent`를 만든 뒤 **sa를 끈다**(`ALTER LOGIN sa DISABLE`). 어디에도 남기지 않는다. Windows 관리자(`BUILTIN\Administrators`)는 sysadmin이라 서버에서 직접 관리할 길은 남는다 |
 | adopt | 필요 없음. 설치 Job이 `dba_agent`를 만들고 escrow·계정 파일까지 한다(adopt와 같은 순서) |
 | 에디션 | Standard·Developer. **env 제한 없음**(Developer는 개발·시험 전용 라이선스라는 경고만) |

@@ -139,7 +139,7 @@
 | 10 | 사후 확인: 버전, 접속, 오류 로그에 `[ERROR]` 없음, binlog 수집 다시 시작, mysqld_exporter 응답 | FAILED(서버는 새 버전으로 떠 있음) |
 
 - 단계 9에서 새 mysqld가 오류 로그에 데이터 사전·서버 업그레이드 시작(`MY-013381`, "Data dictionary upgrading", "Server upgrade from")을 남겼으면 데이터가 바뀐 것으로 보고 이전 메이저로 되돌리지 않는다. 결과에 `restore: true`, Slack은 Critical(빨강)이다.
-- agent가 단계 2~9 사이에 재시작되면 Job은 "agent restarted while the job was in RUNNING"으로 FAILED가 된다. 자동으로 이어 가지 않는다. 서버를 손으로 정리하는 방법은 [operations.md](operations.md) "메이저 업그레이드".
+- agent가 단계 2~9 사이에 재시작되면 Job은 "agent restarted while the job was in RUNNING"으로 FAILED가 된다. 자동으로 이어 가지 않는다. 서버를 수동으로 정리하는 방법은 [operations.md](operations.md) "메이저 업그레이드".
 
 ### 5.2 MongoDB
 

@@ -129,7 +129,7 @@ dbactl conf restore db-prod-01 --key <사본 키> --restart --confirm db-prod-01
 
 **저장 위치**(conf-backup-redesign 14.4): 기본은 S3(agent 버킷)다. `--storage`로 이름 붙은 S3 저장소, `--location local`이면 서버 디스크(`/backup/conf` 아래)에만, `both`면 둘 다 남긴다. 로컬에는 파일마다 `--local-keep`개(기본 10)만 두고, `--local-max-mb`를 주면 디렉터리 합계가 그 아래가 되게 오래된 자동 사본부터 지운다(파일마다 최신 사본과 수동·DB백업 사본은 남기고, 그래도 넘으면 Slack 경고). 지우는 것은 controller 보존 작업이 만드는 `conf_delete` Job이다. 로컬만 두면 서버를 잃을 때 사본도 잃으니 prod는 `both`를 권한다. 위치를 바꾸면 그 파일의 이력이 새 위치에서 다시 시작한다.
 
-**파일 복원**(14.5): `dbactl conf history`의 키나 파일백업 화면 이력 줄의 `복원…`(또는 비교 아래 `사본으로 복원…`)으로 한다. 가린 값(`***`)은 지금 파일의 같은 키 값으로 채우므로, 그 사이 비밀 옵션을 지운 파일에는 복원할 수 없다(거부 메시지에 키가 나온다. 그때는 손으로 맞춘다). 쓰기 전에 검사하고 지금 파일을 "복원 전: <키>" 수동 파일백업으로 남기므로, 되돌릴 때는 그 사본으로 다시 복원한다. `--restart`가 서비스를 띄우지 못하면 agent가 이전 파일로 되돌리고 다시 시작한다. 엔진 재시작은 즉시이므로 유지관리 시간에 하거나 파일만 쓰고 server-edit로 재시작한다.
+**파일 복원**(14.5): `dbactl conf history`의 키나 파일백업 화면 이력 줄의 `복원…`(또는 비교 아래 `사본으로 복원…`)으로 한다. 가린 값(`***`)은 지금 파일의 같은 키 값으로 채우므로, 그 사이 비밀 옵션을 지운 파일에는 복원할 수 없다(거부 메시지에 키가 나온다. 그때는 수동으로 맞춘다). 쓰기 전에 검사하고 지금 파일을 "복원 전: <키>" 수동 파일백업으로 남기므로, 되돌릴 때는 그 사본으로 다시 복원한다. `--restart`가 서비스를 띄우지 못하면 agent가 이전 파일로 되돌리고 다시 시작한다. 엔진 재시작은 즉시이므로 유지관리 시간에 하거나 파일만 쓰고 server-edit로 재시작한다.
 
 대상은 엔진 파일(my.cnf·mongod.conf)과 **설치된 패키지의 conf 파일**(exporter, datadog, dba-agent, prometheus, alertmanager, grafana; conf-backup-redesign 3.1), 서버별 추가 경로다. 추가 경로는 `/etc/` 아래만 받고 비밀 파일(키·인증서·secrets 디렉터리 등)은 거부한다. 형식은 경로로 정해지며(ini·yaml·env·text), text 파일은 값을 가리지 않으니 비밀이 있는 파일은 넣지 않는다.
 
@@ -154,7 +154,7 @@ dbactl conf show --host db-prod-01 --engine mysql --backup <backup_id>        # 
 ```
 
 - **누가 바꿨나:** `BY`가 Job id면 그 Job(install·update·restore·restore_test)이 바꾼 것이다. `hand`는 Job 밖에서 바뀐 것, 즉 **수동 변경**이다. Slack은 **수동 변경만** 알린다(정책 `notify`, 기본 prod warning·그 밖 info). Job 변경을 포함해 모두 감사 로그 `config.changed`에 옵션 diff와 함께 남는다.
-- **DB복구할 때:** DB백업을 다른 서버에 DB복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 같은 서버의 파일은 `conf restore`로 되돌릴 수 있다. 다른 서버에 옮기는 복원은 없으니 이 사본을 보고 손으로 맞춘다.
+- **DB복구할 때:** DB백업을 다른 서버에 DB복구하기 전에 `config show --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 확인한다. 같은 서버의 파일은 `conf restore`로 되돌릴 수 있다. 다른 서버에 옮기는 복원은 없으니 이 사본을 보고 수동으로 맞춘다.
 - **확인이 멈추면:** `DBAConfigCheckStale`(30분 넘게 비교·기록 못 함, warning)이 뜬다. `journalctl -u dba-agent | grep 'config check'`로 S3 권한이나 파일 읽기 오류를 본다. 버킷 설정이 없는 agent는 저장 위치가 `local`일 때만 사본을 남긴다.
 - **보존:** controller 보존 작업이 자동 사본을 `--keep-days`(기본 400일)가 지나면 지운다. 파일마다 최근 `--keep-min`개(기본 10), 보존 중인 DB백업이 가리키는 사본, 지우지 않은 수동 파일백업은 남는다. 파일별 규칙(`conf policy file`)이 서버 값을 덮는다. `current.json`은 하루 1회 다시 써서 S3 Lifecycle이 하나뿐인 사본을 지우지 않게 한다.
 - **대상이 아닌 것:** `!include`로 읽는 파일, `mysqld-auto.cnf`(`SET PERSIST`), systemd drop-in, keyFile 같은 비밀 파일. `/etc/` 아래 일반 파일은 `--extra-path`로 넣을 수 있다. 실행 중인 값(`SHOW GLOBAL VARIABLES`)과 파일 값의 차이는 보지 않는다.
@@ -296,7 +296,7 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01                     # �
 - 새 메이저에 맞는 DB백업 도구 규칙(D15)이 없으면 `tool_compat`에서 막힌다. MongoDB는 시리즈마다 규칙이 필요하다: `dbactl compat set mongodb 9.0 --tool-repo mongodb-tools100 --tool mongodb-tools --min-tool 100.20.0 --note "..."`. MySQL은 기본 규칙(`*`, Shell ≥ 서버)이 맞춘다.
 - 새 기본 설정은 `my.cnf.rpmnew`·`mongod.conf.rpmnew`로 남는다. 바뀐 기본값을 비교해 필요한 것만 옮긴다.
 
-**agent가 업그레이드 도중 재시작되어 Job이 FAILED("agent restarted while the job was in RUNNING")가 되면** 손으로 정리한다. 자동으로 이어 가지 않는다.
+**agent가 업그레이드 도중 재시작되어 Job이 FAILED("agent restarted while the job was in RUNNING")가 되면** 수동으로 정리한다. 자동으로 이어 가지 않는다.
 
 1. `rpm -q mysql`(또는 `mongodb`)로 어느 메이저가 설치되어 있는지, `ls /etc/yum.repos.d/`로 저장소 파일을 본다. `<옛 저장소>.repo.major`가 남아 있으면 교체 도중이었다.
 2. 패키지가 없거나 옛 메이저면: 새 저장소 파일을 지우고 `<옛 저장소>.repo.major`를 `<옛 저장소>.repo`로 되돌린 뒤 옛 패키지를 설치하고 `systemctl enable --now mysqld`. 설정 파일이 `.rpmsave`로 남았으면 되돌린다.

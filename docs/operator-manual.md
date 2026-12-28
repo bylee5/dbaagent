@@ -175,7 +175,7 @@ dbactl change apply --host db-dev-01 --at maintenance --item postgresql:major@po
 - MongoDB replica set 순차 메이저 업그레이드(v0.5.82): `dbactl replica upgrade --engine mongodb --primary <PRIMARY> --replica <먼저 PRIMARY가 될 SECONDARY> --repo mongodb90 --plan`으로 점검하고 `--confirm <PRIMARY>`와 함께 실행합니다. SECONDARY를 모두 먼저 올리고, `--replica`로 PRIMARY를 넘긴 뒤, 옛 PRIMARY를 올립니다. 모든 멤버를 agent가 관리해야 하고 `--replica`에 투표권이 있어야 합니다. featureCompatibilityVersion은 그대로이니 다 잘 돌면 `mongodb_fcv`로 올립니다.
 - PostgreSQL standby 만들기(v0.5.83, [ha.md](ha.md) 6.4): 같은 env·같은 메이저로 새로 설치한 서버에서 `dbactl replica setup --engine postgresql --source <원본> --replica <새 서버> --plan`으로 점검하고 실행합니다. DB백업 대신 `pg_basebackup`으로 원본을 바로 복사합니다. 원본의 `listen_addresses`가 기본값(localhost)이면 원본을 한 번 재시작해야 하므로 `--restart`를 붙여야 진행됩니다(없으면 아무것도 바꾸지 않고 멈춤). standby는 원본과 같은 DB 계정·비밀번호를 씁니다. 비밀번호 교체는 원본에서만 하면 되고(standby에 요청하면 거절됨), 끝나면 컨트롤 서버가 standby에 새 값을 넣는 `secret_restore`를 자동으로 만듭니다. standby를 버릴 때는 원본의 replication slot(`dba_<서버 이름>`)을 지웁니다(남으면 WAL이 최대 20GB 쌓임).
 - PostgreSQL 전환(v0.5.83, [ha.md](ha.md) 7.7): `dbactl replica switchover --engine postgresql --primary <원본> --replica <standby> --plan`으로 점검하고 실행합니다. 원본을 깨끗이 멈추고 standby가 마지막 WAL까지 받았는지 확인한 뒤 standby를 승격하고, 옛 원본은 데이터 복사 없이 새 원본의 standby로 붙습니다(실습 약 10초 쓰기 멈춤). 마지막 단계가 실패하면 옛 원본은 일부러 멈춘 채로 남으니 `replica setup --engine postgresql`로 다시 만듭니다. 응용 접속은 끝난 뒤 직접 바꿉니다.
-- 새 서버로 옮겨 올리는 방식은 기능이 없습니다. 새 서버 설치 → new-host DB복구 → 전환 순서로 손으로 합니다([major-upgrade.md](major-upgrade.md) 11.3).
+- 새 서버로 옮겨 올리는 방식은 기능이 없습니다. 새 서버 설치 → new-host DB복구 → 전환 순서로 수동으로 합니다([major-upgrade.md](major-upgrade.md) 11.3).
 
 ## 4. DB백업
 
@@ -239,7 +239,7 @@ dbactl restore run --host db-stg-01 --backup <prod DB백업> --mode partial --in
 
 - prod DB백업을 stg·dev 서버로 복구하면 `--mask-set` 또는 `--no-mask`가 꼭 있어야 합니다. `--no-mask`는 감사 로그에 남습니다.
 - 복구가 끝난 뒤 같은 Job에서 마스킹하고, 규칙마다 바뀐 행 수를 출력합니다. 복구되지 않은 표의 규칙은 건너뜁니다.
-- 규칙이 컬럼에 맞지 않으면(길이·종류·NOT NULL) Job이 실패하고 "NOT fully masked"라고 나옵니다. 복구된 데이터를 지우거나 손으로 마스킹합니다.
+- 규칙이 컬럼에 맞지 않으면(길이·종류·NOT NULL) Job이 실패하고 "NOT fully masked"라고 나옵니다. 복구된 데이터를 지우거나 수동으로 마스킹합니다.
 - 복구 직후 마스킹 전까지 원래 값이 잠깐 있으니 대상 서버 접속을 막아 둡니다. 자세한 것은 [masking.md](masking.md).
 
 ### 5.2 restore_test (주 1회 DB복구 시험)
@@ -534,7 +534,7 @@ dbactl mssql install win-db-01 --edition standard --confirm win-db-01 --wait    
 
 dba-agent 메이저 교체 뒤 새 agent가 뜨지 않으면(서버가 `offline`) 자동으로 되돌리지 못합니다. 서버에서 `journalctl -u dba-agent`로 원인을 보고, 되돌리려면 `/etc/yum.repos.d/dba-agent2.repo`를 지우고 `dba-agent1.repo.major`를 `dba-agent1.repo`로 바꾼 뒤 `dnf downgrade dba-agent`(또는 이전 rpm 설치)를 합니다.
 
-메이저 업그레이드 도중 agent가 재시작되어 실패했다면 자동으로 이어 가지 않습니다. `rpm -q mysql`과 `/etc/yum.repos.d/`의 `.repo.major` 파일로 상태를 보고 손으로 정리한 뒤 `dbactl upgrade check`로 다시 점검합니다.
+메이저 업그레이드 도중 agent가 재시작되어 실패했다면 자동으로 이어 가지 않습니다. `rpm -q mysql`과 `/etc/yum.repos.d/`의 `.repo.major` 파일로 상태를 보고 수동으로 정리한 뒤 `dbactl upgrade check`로 다시 점검합니다.
 
 ## 13. 정기 점검
 

@@ -299,7 +299,7 @@ dbactl change apply --host db-stg-01 --at maintenance \
 | 2 | db-dev-01 mongosh 2.14.0 → 2.14.3 + mongodb_exporter 중지. `stopped.json` 기록, unit inactive·disabled. 다시 시작하면 기록이 지워지고 `mongodb_up 1` |
 | 3 | db-prod-01 유지관리 시간을 5분 뒤로 바꾸고 mysql 업그레이드를 걸었다. `--confirm` 없으면 428. Job은 PENDING으로 기다리다 시간 시작 시각(정각)에 시작해 66초 만에 성공 |
 | 4 | 저장소에 없는 mysql-shell 버전 + node_exporter 중지: 1단계 FAILED, 2단계 CANCELED, change failed |
-| 5 | db-dev-01 mongodb 삭제: exporter 삭제 → mongosh 삭제 → mongod 중지 → mongodb·mongodb-tools 삭제. `/data/mongodb`(221M), keyfile, 비밀 파일, `mongod.conf.removed`가 남았다. 패키지를 손으로 다시 설치하고 설정을 되돌리자 같은 데이터로 다시 떴다(managed, oplog 수집) |
+| 5 | db-dev-01 mongodb 삭제: exporter 삭제 → mongosh 삭제 → mongod 중지 → mongodb·mongodb-tools 삭제. `/data/mongodb`(221M), keyfile, 비밀 파일, `mongod.conf.removed`가 남았다. 패키지를 수동으로 다시 설치하고 설정을 되돌리자 같은 데이터로 다시 떴다(managed, oplog 수집) |
 | + | db-stg-01 mysqld_exporter 삭제 → 다시 설치(change): escrow 비밀번호로 my.cnf를 쓰고 `mysql_up 1` |
 
 시험 중에 고친 것(본문에 반영): `--item` 저장소 구분자를 `@`로(버전의 epoch `:`와 겹쳐서), DB백업 도구는 `engine_remove`가 함께 지움, 멈춘 엔진도 중지 단계를 넣음, dbactl 출력 시각 KST.

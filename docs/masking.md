@@ -53,7 +53,7 @@ prod DB백업을 stg·dev 서버에 DB복구하면 개인정보가 prod 밖으�
    - PostgreSQL: `information_schema.columns`를 보고 `UPDATE`(dba_agent, superuser).
    - MSSQL: `<db>.INFORMATION_SCHEMA.COLUMNS`를 보고 `UPDATE [db].[schema].[table]`(dba_agent, sysadmin). 8장.
    - MongoDB: `null`·`fixed`는 `updateMany`, 나머지는 문서마다 값을 읽어 Go에서 계산하고 1000개씩 bulk write.
-5. 복구되지 않은 데이터베이스·표·컬렉션(partial 복구에서 빠진 것)의 규칙은 건너뛰고 결과에 `skipped`로 적는다. 표는 있는데 컬럼이 없거나, 컬럼이 규칙에 맞지 않으면(길이, 종류, NOT NULL) **Job이 실패**하고 메시지에 "the restored data is NOT fully masked"가 들어간다. 이때 복구된 데이터는 남아 있으니 지우거나 손으로 마스킹한다.
+5. 복구되지 않은 데이터베이스·표·컬렉션(partial 복구에서 빠진 것)의 규칙은 건너뛰고 결과에 `skipped`로 적는다. 표는 있는데 컬럼이 없거나, 컬럼이 규칙에 맞지 않으면(길이, 종류, NOT NULL) **Job이 실패**하고 메시지에 "the restored data is NOT fully masked"가 들어간다. 이때 복구된 데이터는 남아 있으니 지우거나 수동으로 마스킹한다.
 6. 결과 `masked`에 규칙마다 바뀐 행 수가 남는다. dbactl `--wait`가 출력한다.
 
 ### 4.1 한계
