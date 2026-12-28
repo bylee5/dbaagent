@@ -13,9 +13,9 @@
           <th scope="row" class="mono"><a href="/masks?name={{.Name}}">{{.Name}}</a></th>
           <td>{{.Engine}}</td>
           <td>{{len .Rules}}개</td>
-          <td>{{short .Note 60}}</td>
+          <td>{{.Note}}</td>
           <td>{{.UpdatedBy}}</td>
-          <td>{{if not .UpdatedAt.IsZero}}<span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
+          <td>{{if not .UpdatedAt.IsZero}}<span title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{end}}</td>
         </tr>
       {{else}}
         <tr><td colspan="6" class="empty">규칙 묶음이 없습니다.</td></tr>

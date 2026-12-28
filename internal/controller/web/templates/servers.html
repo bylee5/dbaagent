@@ -65,7 +65,7 @@
       </div>
       <div class="scroll" id="server-table" data-live="10">
       {{if .Packages}}{{template "package-table" .}}{{else}}
-      <table class="t all" data-cols="servers">
+      <table class="t" data-cols="servers">
         <thead><tr>
           <th scope="col" class="w-check"><input type="checkbox" aria-label="모두 선택" data-select-all></th>
           <th scope="col">서버</th>
@@ -112,7 +112,7 @@
 {{end}}{{end}}
 
 {{define "package-table"}}
-<table class="t one pk">
+<table class="t pk">
   <thead>
     <tr class="pk-groups"><th scope="col" class="w-check" rowspan="2"><input type="checkbox" aria-label="모두 선택" data-select-all></th><th scope="col" rowspan="2">서버</th>
       {{range .PkgGroups}}<th scope="colgroup" colspan="{{.Span}}">{{.Label}}</th>{{end}}</tr>
@@ -124,7 +124,7 @@
     {{range .Rows}}
     <tr>
       <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}" data-engines="{{.EngineList}}">{{end}}</td>
-      <th scope="row" class="host"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span>{{if .Offline}} <span class="chip bad">오프라인</span>{{end}}</th>
+      <th scope="row" class="host nw"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span>{{if .Offline}} <span class="chip bad">오프라인</span>{{end}}</th>
       {{range .Packages}}<td class="pc">{{if eq .State "na"}}<span class="na" title="{{.Title}}">·</span>{{else}}<a href="{{.Href}}" class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</a>{{end}}</td>{{end}}
     </tr>
     {{end}}

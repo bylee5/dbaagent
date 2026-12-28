@@ -13,27 +13,26 @@
       <h2 id="pol-h">서버별 백업정책</h2><span class="muted small">agent가 직접 실행 · 새 서버는 자동 DB백업·PITR 모두 꺼짐 · prod에서 끄려면 admin</span>
     </div>
     <table class="t">
-      <thead><tr><th scope="col">env</th><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">자동 DB백업</th><th scope="col">실행 (KST)</th><th scope="col">보존 일·주·월</th><th scope="col">위치</th><th scope="col">PITR</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
+      <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">자동 DB백업</th><th scope="col">실행 (KST)</th><th scope="col">보존 일·주·월</th><th scope="col">위치</th><th scope="col">PITR</th><th scope="col">바꾼 사람</th><th scope="col"><span class="hidden">수정</span></th></tr></thead>
       <tbody>
       {{range .Policies}}
         <tr{{if .On}} class="sel"{{end}}>
-          <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
-          <th scope="row"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a></th>
-          <td>{{.Engine}}</td>
+          <th scope="row" class="nw"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <td class="nw">{{.Engine}}</td>
           {{if .Enabled}}
           <td><span class="chip ok">켬</span> <span class="chip">{{if eq .Method "physical"}}물리{{else}}논리{{end}}</span>{{if eq .Mode "incremental"}} <span class="chip">전체+증분</span>{{end}}</td>
           <td class="mono">{{.Cron}}{{if ne .TZ "Asia/Seoul"}} <span class="muted small">{{.TZ}}</span>{{end}}</td>
-          <td>{{.Retention.Daily}} · {{.Retention.Weekly}} · {{.Retention.Monthly}}</td>
+          <td class="nw">{{.Retention.Daily}} · {{.Retention.Weekly}} · {{.Retention.Monthly}}</td>
           <td class="small">{{if eq .Location "local"}}로컬 <span class="mono">{{.LocalPath}}</span>{{else if eq .Location "both"}}로컬+S3{{if .Storage}} <span class="mono">{{.Storage}}</span>{{end}}{{else}}S3{{if .Storage}} <span class="mono">{{.Storage}}</span>{{end}}{{end}}</td>
           {{else}}
           <td><span class="chip">끔</span></td><td>—</td><td>—</td><td>—</td>
           {{end}}
-          <td>{{if .PITR}}<span class="chip ok">켬</span> <span class="small">{{.BinlogDays}}일</span>{{else}}<span class="chip">끔</span>{{end}}</td>
-          <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
+          <td class="nw">{{if .PITR}}<span class="chip ok">켬</span> <span class="small">{{.BinlogDays}}일</span>{{else}}<span class="chip">끔</span>{{end}}</td>
+          <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{end}}</td>
           <td>{{if .CanEdit}}<a href="/policies?edit={{.Key}}">설정</a>{{end}}</td>
         </tr>
       {{else}}
-        <tr><td colspan="10" class="empty">엔진이 있는 서버가 없습니다.</td></tr>
+        <tr><td colspan="9" class="empty">엔진이 있는 서버가 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>
@@ -54,9 +53,9 @@
             <th scope="row"><a href="/policies?tab=schedules&schedule={{.ID}}#schedules" class="mono">{{.Name}}</a></th>
             <td><span class="chip env-{{.Target.Env}}">{{.Target.Env}}</span></td>
             <td>{{.JobType}}</td>
-            <td>{{if .Cron}}<span class="mono">{{.Cron}}</span>{{else}}한 번 <span title="{{utc (ptime .RunAt)}}">{{when (ptime .RunAt)}}</span>{{end}}</td>
+            <td>{{if .Cron}}<span class="mono">{{.Cron}}</span>{{else}}한 번 <span title="{{utc (ptime .RunAt)}}">{{at (ptime .RunAt)}}</span>{{end}}</td>
             <td class="nowrap">{{.MaxParallel}} · {{if .HaltOnFailure}}중단{{else}}계속{{end}}</td>
-            <td class="nowrap">{{if and .Enabled .NextRunAt}}<span title="{{utc (ptime .NextRunAt)}}">{{when (ptime .NextRunAt)}}</span>{{else}}—{{end}}</td>
+            <td class="nowrap">{{if and .Enabled .NextRunAt}}<span title="{{utc (ptime .NextRunAt)}}">{{at (ptime .NextRunAt)}}</span>{{else}}—{{end}}</td>
             <td>{{if .Last}}<span class="chip {{.LastClass}}">{{.LastText}}</span>{{else}}—{{end}}</td>
             <td>{{if .CanToggle}}<button type="button" class="btn sm" data-schedule-toggle="{{.ID}}" data-enable="{{if .Enabled}}0{{else}}1{{end}}">{{if .Enabled}}끄기{{else}}켜기{{end}}</button>{{end}}</td>
           </tr>
@@ -75,7 +74,7 @@
         <dt>Job</dt><dd>{{.Schedule.JobType}} · <span class="chip env-{{.Schedule.Target.Env}}">{{.Schedule.Target.Env}}</span> {{if .Schedule.Target.Hosts}}<span class="mono small">{{range $i, $h := .Schedule.Target.Hosts}}{{if $i}}, {{end}}{{$h}}{{end}}</span>{{else}}<span class="muted">env 전체 (실행 시점)</span>{{end}}</dd>
         <dt>실행</dt><dd>{{if .Schedule.Cron}}<span class="mono">{{.Schedule.Cron}}</span> {{.Schedule.TZ}}{{else}}한 번 {{kst (ptime .Schedule.RunAt)}}{{end}} · 놓치면 {{if eq .Schedule.Misfire "run_once"}}한 번 실행{{else}}건너뜀{{end}}</dd>
         <dt>동시·실패</dt><dd>{{.Schedule.MaxParallel}}대씩 · 실패하면 {{if .Schedule.HaltOnFailure}}중단{{else}}계속{{end}}</dd>
-        <dt>만든 사람</dt><dd>{{.Schedule.CreatedBy}} · {{when .Schedule.CreatedAt}}</dd>
+        <dt>만든 사람</dt><dd>{{.Schedule.CreatedBy}} · {{at .Schedule.CreatedAt}}</dd>
         {{if .Params}}<dt>params</dt><dd><pre class="pre small">{{.Params}}</pre></dd>{{end}}
       </dl>
       <table class="t">
@@ -84,8 +83,8 @@
         {{$d := .}}
         {{range .Runs}}
           <tr>
-            <th scope="row" class="nowrap"><span title="{{utc .RunAt}}">{{when .RunAt}}</span></th>
-            <td class="nowrap"><span title="{{utc .FiredAt}}">{{when .FiredAt}}</span></td>
+            <th scope="row" class="nowrap"><span title="{{utc .RunAt}}">{{at .RunAt}}</span></th>
+            <td class="nowrap"><span title="{{utc .FiredAt}}">{{at .FiredAt}}</span></td>
             <td>{{if .Jobs}}<a href="/jobs?run={{.ID}}">{{.Jobs}}개</a>{{else}}—{{end}}</td>
             <td><span class="chip {{$d.RunClass .}}">{{$d.RunText .}}</span>{{if .Message}} <span class="muted small">{{.Message}}</span>{{end}}</td>
           </tr>
@@ -259,23 +258,22 @@
     <section class="table-card scroll" aria-labelledby="cp-h">
       <div class="table-bar"><h2 id="cp-h">서버별 파일백업 정책</h2></div>
       <table class="t">
-        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">env</th><th scope="col">서버</th><th scope="col">파일백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">위치</th><th scope="col">직접 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
+        <thead><tr><th scope="col">{{if $p.CanEdit}}<input type="checkbox" data-conf-all aria-label="모두 선택">{{end}}</th><th scope="col">서버</th><th scope="col">파일백업</th><th scope="col">대상</th><th scope="col">비교 주기</th><th scope="col">보존</th><th scope="col">위치</th><th scope="col">직접 수정 알림</th><th scope="col">바꾼 사람</th></tr></thead>
         <tbody>
         {{range $p.Rows}}
           <tr{{if .Sel}} class="sel"{{end}}>
             <td>{{if .CanEdit}}<input type="checkbox" name="hosts" value="{{.Hostname}}"{{if .Sel}} checked{{end}}{{if .AdminOff}} data-admin-off{{end}} aria-label="{{.Hostname}} 선택">{{end}}</td>
-            <td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
-            <th scope="row"><a href="/config?host={{.Hostname}}" class="mono">{{.Hostname}}</a></th>
+            <th scope="row" class="nw"><a href="/config?host={{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
             <td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}</td>
-            <td class="small">설치된 패키지 전부{{if .FilesOff}}<br><span class="muted">뺀 파일 {{.FilesOff}}개</span>{{end}}{{if .FileRules}}<br><span class="muted">따로 정한 파일 {{.FileRules}}개</span>{{end}} <a href="/policies?tab=file&edit={{.Hostname}}" class="small">파일별…</a>{{if .Off}}<br><span class="muted">제외: {{join .Off ", "}}</span>{{end}}{{if .ExtraPaths}}<br><span class="muted" title="{{join .ExtraPaths ", "}}">추가 경로 {{len .ExtraPaths}}개</span>{{end}}{{if .ExtraKeys}}<br><span class="muted">가릴 키 +{{join .ExtraKeys ", "}}</span>{{end}}</td>
-            <td>{{.IntervalMin}}분</td>
-            <td>{{.KeepDays}}일 · 최소 {{.KeepMin}}개</td>
+            <td class="small">설치된 패키지 전부{{if .FilesOff}}<br><span class="muted">뺀 파일 {{.FilesOff}}개</span>{{end}}{{if .FileRules}}<br><span class="muted">따로 정한 파일 {{.FileRules}}개</span>{{end}} <a href="/policies?tab=file&edit={{.Hostname}}" class="small">파일별…</a>{{if .Off}}<br><span class="muted">제외: {{join .Off ", "}}</span>{{end}}{{if .ExtraPaths}}<br><span class="muted">추가 경로: <span class="mono">{{join .ExtraPaths ", "}}</span></span>{{end}}{{if .ExtraKeys}}<br><span class="muted">가릴 키 +{{join .ExtraKeys ", "}}</span>{{end}}</td>
+            <td class="nw">{{.IntervalMin}}분</td>
+            <td class="nw">{{.KeepDays}}일 · 최소 {{.KeepMin}}개</td>
             <td class="small">{{.Where}}</td>
             <td>{{if eq .Notify "off"}}끔{{else if eq .Notify ""}}기본 <span class="muted small">{{if eq .Env "prod"}}warning{{else}}info{{end}}</span>{{else}}{{.Notify}}{{end}}</td>
-            <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{when .UpdatedAt}}</span>{{end}}</td>
+            <td>{{if .Builtin}}<span class="muted">설정 안 함</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{end}}</td>
           </tr>
         {{else}}
-          <tr><td colspan="10" class="empty">서버가 없습니다.</td></tr>
+          <tr><td colspan="9" class="empty">서버가 없습니다.</td></tr>
         {{end}}
         </tbody>
       </table>

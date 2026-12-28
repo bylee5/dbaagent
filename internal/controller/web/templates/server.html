@@ -11,7 +11,7 @@
   <section class="card pad-card">
     <dl class="kv">
       <dt>주소·OS</dt><dd>{{if .Agent.Address}}<span class="mono">{{.Agent.Address}}</span> · {{end}}{{.OS}}</dd>
-      <dt>마지막 연락</dt><dd>{{if .Agent.OfflineSince}}<span class="t-bad">오프라인</span> · {{end}}<span title="{{utc .Agent.LastSeen}}">{{when .Agent.LastSeen}}</span></dd>
+      <dt>마지막 연락</dt><dd>{{if .Agent.OfflineSince}}<span class="t-bad">오프라인</span> · {{end}}<span title="{{utc .Agent.LastSeen}}">{{at .Agent.LastSeen}}</span></dd>
       <dt>agent</dt><dd>{{ver .Agent.AgentVersion}}</dd>
     </dl>
   </section>
@@ -34,7 +34,7 @@
     <dl class="kv">
       <dt>빌드</dt><dd><span class="mono">{{or $in.Build "-"}}</span>{{with $in.Branch}} · {{.}} 경로{{end}}{{with $in.UpdateLevel}} · {{.}}{{end}}{{with $in.UpdateRef}} · {{.}}{{end}}</dd>
       <dt>재부팅</dt><dd>{{if $inv.RebootPending}}<span class="chip warn">재부팅 필요</span> <span class="small">{{range $i, $r := $inv.RebootReasons}}{{if $i}}, {{end}}{{$r}}{{end}}</span>{{else}}필요 없음{{end}}</dd>
-      <dt>맞는 패치</dt><dd>{{if $in.Patches}}{{range $in.Patches}}<span class="chip{{if .Security}} warn{{end}}" title="{{.Kind}} · {{.Released}} · {{.File}}"><span class="mono">{{.KB}}</span> {{.Level}} {{.Build}}{{if .ChangesBranch $in.Build}} (경로 변경){{end}}</span> {{end}}{{else}}<span class="muted">없음{{if not $in.PatchesAt.IsZero}} · {{when $in.PatchesAt}} 확인{{end}}</span>{{end}}</dd>
+      <dt>맞는 패치</dt><dd>{{if $in.Patches}}{{range $in.Patches}}<span class="chip{{if .Security}} warn{{end}}" title="{{.Kind}} · {{.Released}} · {{.File}}"><span class="mono">{{.KB}}</span> {{.Level}} {{.Build}}{{if .ChangesBranch $in.Build}} (경로 변경){{end}}</span> {{end}}{{else}}<span class="muted">없음{{if not $in.PatchesAt.IsZero}} · {{at $in.PatchesAt}} 확인{{end}}</span>{{end}}</dd>
     </dl>
     {{if and $.Data.CanOperate $in.Patches}}
     <form class="stack" data-mspatch="{{$.Data.Agent.Hostname}}"{{if eq $.Data.Agent.Env "prod"}} data-confirm="1"{{end}}>
@@ -156,7 +156,7 @@
     <table class="t">
       <thead><tr><th>계정</th><th>escrow 버전</th><th>마지막 교체</th><th>누가</th>{{if .Due}}<th>교체 예정</th>{{end}}</tr></thead>
       <tbody>
-      {{range .Rows}}<tr><td class="mono">{{.Account}}</td><td>{{.Version}}</td><td title="{{.ChangedAt}}">{{.Changed}}</td><td class="small">{{.By}}</td>{{if .Due}}<td>{{if .Overdue}}<span class="chip warn">{{.Due}}</span>{{else}}{{.Due}}{{end}}</td>{{end}}</tr>
+      {{range .Rows}}<tr><td class="mono">{{.Account}}</td><td>{{.Version}}</td><td>{{.ChangedAt}} ({{.Changed}})</td><td class="small">{{.By}}</td>{{if .Due}}<td>{{if .Overdue}}<span class="chip warn">{{.Due}}</span>{{else}}{{.Due}}{{end}}</td>{{end}}</tr>
       {{end}}
       </tbody>
     </table>
@@ -209,8 +209,8 @@
       <thead><tr><th scope="col">배포</th><th scope="col">상태</th><th scope="col">내용</th><th scope="col">시작</th><th scope="col">요청자</th></tr></thead>
       <tbody>
       {{range .Changes}}
-        <tr><th scope="row"><a href="/changes/{{.ID}}" class="mono">{{.ID}}</a></th><td><span class="chip {{.StateClass}}">{{changeKo .State}}</span></td>
-          <td>{{.Summary}}</td><td><span title="{{utc .NotBefore}}">{{when .NotBefore}}</span></td><td>{{.CreatedBy}}</td></tr>
+        <tr><th scope="row" class="nw"><a href="/changes/{{.ID}}" class="mono">{{.ID}}</a></th><td><span class="chip {{.StateClass}}">{{changeKo .State}}</span></td>
+          <td>{{.Summary}}</td><td><span title="{{utc .NotBefore}}">{{at .NotBefore}}</span></td><td>{{.CreatedBy}}</td></tr>
       {{else}}
         <tr><td colspan="5" class="empty">아직 배포가 없습니다.</td></tr>
       {{end}}

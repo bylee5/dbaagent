@@ -34,13 +34,13 @@
   </form>
   <form method="get" action="/packages/{{.Name}}/review" class="stack" data-pick-form data-versions="{{.VerJSON}}">
   <div class="table-card scroll">
-    <table class="t one">
+    <table class="t">
       <thead><tr>{{if .Picks}}<th scope="col" class="pick"><input type="checkbox" data-pick-all aria-label="모두 선택"></th>{{end}}<th scope="col">서버</th><th scope="col">설치된 버전</th><th scope="col">유지관리 시간</th><th scope="col">진행 중인 배포</th></tr></thead>
       <tbody>
       {{range .Rows}}
         <tr>{{if $.Data.Picks}}<td class="pick">{{if .Pick}}<input type="checkbox" name="h" value="{{.Agent.Hostname}}" data-pick data-actions="{{.Actions}}" data-repo="{{.Repo}}" data-env="{{.Agent.Env}}" aria-label="{{.Agent.Hostname}} 선택">{{end}}</td>{{end}}
-          <th scope="row" class="host"><a href="/servers/{{.Agent.Hostname}}" class="mono">{{.Agent.Hostname}}</a> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span>{{if .Agent.OfflineSince}} <span class="chip bad">오프라인</span>{{end}}</th>
-          <td>{{if eq .Cell.State "na"}}<span class="muted" title="{{.Cell.Title}}">해당 없음</span>{{else}}<a href="{{.Cell.Href}}" class="chip {{.Cell.Class}}" title="{{.Cell.Title}}">{{.Cell.Text}}</a>{{end}}</td>
+          <th scope="row" class="host nw"><a href="/servers/{{.Agent.Hostname}}" class="mono">{{.Agent.Hostname}}</a> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span>{{if .Agent.OfflineSince}} <span class="chip bad">오프라인</span>{{end}}</th>
+          <td>{{if eq .Cell.State "na"}}<span class="muted">해당 없음</span>{{else}}<a href="{{.Cell.Href}}" class="chip {{.Cell.Class}}" title="{{.Cell.Title}}">{{if eq .Cell.State "update"}}{{.Cell.Installed}} → {{.Cell.Next}}{{else}}{{.Cell.Text}}{{end}}</a>{{end}}</td>
           <td>{{.Window}}</td>
           <td>{{with .Active}}<a href="/changes/{{.ID}}" class="mono small">{{.ID}}</a> <span class="chip run">{{changeKo .State}}</span>{{else}}<span class="muted">—</span>{{end}}</td></tr>
       {{else}}

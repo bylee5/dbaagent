@@ -57,7 +57,7 @@ func TestServersTableAll(t *testing.T) {
 		t.Fatalf("%d %.500s", w.Code, body)
 	}
 	for _, want := range []string{
-		`<table class="t all" data-cols="servers">`,
+		`<table class="t" data-cols="servers">`,
 		`<th scope="col" data-col="host">연락 · 주소 · OS</th>`, `<th scope="col" data-col="status">설치됨</th>`,
 		`(3분 전) · <span class="mono">10.0.0.5</span> · `, // last contact with how long ago, address, OS
 		`db-stg-01</a> <span class="chip env-stg">stg</span>`,

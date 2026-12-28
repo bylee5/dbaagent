@@ -37,8 +37,8 @@
         {{range .Rows}}
           <tr>
             <th scope="row" class="nowrap"><span title="{{utc .Time}}">{{kst .Time}}</span></th>
-            <td>{{.Actor}}</td>
-            <td>{{if .Via}}<span class="chip {{.ViaClass}}">{{.Via}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td class="nw">{{.Actor}}</td>
+            <td class="nw">{{if .Via}}<span class="chip {{.ViaClass}}">{{.Via}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
             <td class="mono {{.Class}}">{{.Action}}</td>
             <td class="mono">{{if .Target}}{{.Target}}{{else}}—{{end}}</td>
             <td>{{if .Env}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{else}}<span class="muted">—</span>{{end}}</td>

@@ -8,7 +8,7 @@
     <span class="muted small">우리가 관리하는 패키지 · 서버 수는 내가 볼 수 있는 서버 기준</span>
   </div>
   <div class="table-card scroll">
-    <table class="t one">
+    <table class="t">
       <thead><tr><th scope="col">패키지</th><th scope="col">종류</th><th scope="col">설치</th><th scope="col" class="num">최신</th>
         <th scope="col" class="num">업데이트 있음</th><th scope="col" class="num">중지됨</th><th scope="col" class="num">멈춤</th><th scope="col" class="num">설치 가능</th><th scope="col">가장 새 빌드</th></tr></thead>
       <tbody>
@@ -30,16 +30,16 @@
   {{with .MSSQL}}
   <h2 id="mssql-h">SQL Server 패치 <span class="muted">({{len .}})</span></h2>
   <div class="table-card scroll">
-    <table class="t one" aria-labelledby="mssql-h">
-      <thead><tr><th scope="col">서버</th><th scope="col">env</th><th scope="col">빌드</th><th scope="col">경로</th><th scope="col">수준</th>
+    <table class="t" aria-labelledby="mssql-h">
+      <thead><tr><th scope="col">서버</th><th scope="col">빌드</th><th scope="col">경로</th><th scope="col">수준</th>
         <th scope="col">추천 패치</th><th scope="col" class="num">맞는 패치</th><th scope="col">재부팅</th></tr></thead>
       <tbody>
       {{range .}}
-        <tr><th scope="row"><a href="/servers/{{.Host}}#mspatch-h" class="mono">{{.Host}}</a></th><td><span class="chip env-{{.Env}}">{{.Env}}</span></td>
-          <td class="mono">{{or .Build "-"}}</td><td>{{or .Branch "-"}}</td><td>{{or .Level "-"}}</td>
-          <td>{{with .Suggest}}<span class="chip{{if .Security}} warn{{end}}" title="{{.Kind}} · {{.Released}}"><span class="mono">{{.KB}}</span> {{.Level}} {{.Build}}</span>{{else}}<span class="muted">—</span>{{end}}{{if .Security}} 보안{{end}}{{if .BranchChange}} (경로 변경){{end}}</td>
+        <tr><th scope="row" class="nw"><a href="/servers/{{.Host}}#mspatch-h" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <td class="mono nw">{{or .Build "—"}}</td><td class="nw">{{or .Branch "—"}}</td><td class="nw">{{or .Level "—"}}</td>
+          <td>{{with .Suggest}}<span class="chip{{if .Security}} warn{{end}}"><span class="mono">{{.KB}}</span> {{.Level}} {{.Build}}</span> <span class="muted small">{{.Kind}} · {{.Released}}</span>{{else}}<span class="muted">—</span>{{end}}{{if .Security}} 보안{{end}}{{if .BranchChange}} (경로 변경){{end}}</td>
           <td class="num">{{.Count}}</td>
-          <td>{{if .Reboot}}<span class="chip warn" title="{{.Reasons}}">재부팅 필요</span>{{else}}<span class="muted">—</span>{{end}}</td></tr>
+          <td>{{if .Reboot}}<span class="chip warn">재부팅 필요</span>{{if .Reasons}} <span class="muted small">{{.Reasons}}</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td></tr>
       {{end}}
       </tbody>
     </table>

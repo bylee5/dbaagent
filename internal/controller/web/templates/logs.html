@@ -40,10 +40,10 @@
     <thead><tr><th scope="col">서버</th><th scope="col">출처</th><th scope="col">상태</th><th scope="col">마지막 보냄</th><th scope="col">빠진 구간</th><th scope="col">24시간</th><th scope="col" title="정시부터 지금까지 받은 행">이번 시간</th><th scope="col">오늘</th><th scope="col">오류</th></tr></thead>
     <tbody>
     {{range .Rows}}
-      <tr><th scope="row" class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+      <tr><th scope="row" class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
         <td class="mono small">{{if eq .State "off"}}<span class="muted">{{.Source}}</span>{{else}}<a href="{{.SearchURL}}">{{.Source}}</a>{{end}}</td>
         <td><span class="chip {{if eq .State "ok"}}ok{{else if eq .State "error"}}bad{{else if eq .State "lag"}}warn{{else}}off{{end}}">{{.StateText}}</span></td>
-        <td class="nowrap small">{{with .LastSent}}<span title="{{utc .}}">{{since .}}</span>{{else}}<span class="muted">-</span>{{end}}</td>
+        <td class="nowrap small">{{with .LastSent}}<span title="{{utc .}}">{{at .}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num">{{if .Gaps}}<span class="chip warn">{{.Gaps}}</span>{{else}}0{{end}}</td>
         <td>{{bars .Hourly .HourlyMax "시간별 행 수"}}</td>
         <td class="num">{{.LastHour}}</td><td class="num">{{.TodayRows}}</td>
@@ -64,12 +64,12 @@
       <tbody>
       {{range .Policies}}{{$p := .}}
         <tr data-log-policy="{{.Hostname}}">
-          <th scope="row" class="mono"><a href="/servers/{{.Hostname}}">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <th scope="row" class="nw mono"><a href="/servers/{{.Hostname}}">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
           <td><input type="checkbox" name="enabled" aria-label="{{.Hostname}} 수집 켬"{{if .Enabled}} checked{{end}}{{if not .CanEdit}} disabled{{end}}></td>
           {{range $.Data.AllSources}}<td><input type="checkbox" name="src" value="{{.}}" aria-label="{{$p.Hostname}} {{.}}"{{if index $p.On .}} checked{{end}}{{if not $p.CanEdit}} disabled{{end}}></td>{{end}}
           <td><input class="input sm-input num" type="number" name="backfill_hours" min="0" max="168" value="{{.BackfillHours}}" aria-label="처음 읽을 시간"{{if not .CanEdit}} disabled{{end}}></td>
           <td><input class="input sm-input num" type="number" name="max_lines_per_sec" min="0" max="100000" value="{{.MaxLinesPerSec}}" aria-label="초당 줄"{{if not .CanEdit}} disabled{{end}}></td>
-          <td class="small">{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} <span class="muted">{{since .UpdatedAt}}</span>{{end}}</td>
+          <td class="small">{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{end}}</td>
           <td>{{if .CanEdit}}<button type="button" class="btn sm" data-log-policy-save>저장</button> <span class="err small" data-err hidden></span>{{end}}</td></tr>
       {{else}}
         <tr><td colspan="20" class="empty">등록된 서버가 없습니다.</td></tr>
@@ -168,7 +168,7 @@
         <tbody>
         {{range .Res.Logs}}
           <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th>
-            <td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+            <td class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <td class="mono small">{{.Source}}</td>
             <td><span class="chip {{if or (eq .Level "error") (eq .Level "fatal")}}bad{{else if eq .Level "warning"}}warn{{end}}">{{.Level}}</span></td>
             <td class="mono small">{{.Code}}</td>
@@ -185,7 +185,7 @@
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">사용자</th><th scope="col">DB</th><th scope="col">시간(ms)</th><th scope="col">보낸 행</th><th scope="col">읽은 행</th><th scope="col">쿼리</th></tr></thead>
         <tbody>
         {{range .Res.Slow}}
-          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td><td class="mono">{{.User}}</td><td class="mono">{{.DB}}{{if .NS}}{{.NS}}{{end}}</td>
+          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td><td class="mono">{{.User}}</td><td class="mono">{{.DB}}{{if .NS}}{{.NS}}{{end}}</td>
             <td class="num">{{printf "%.0f" .DurationMS}}</td><td class="num">{{.RowsSent}}</td><td class="num">{{.RowsExamined}}</td>
             <td><div class="pre-wrap mono small log-msg">{{if .Query}}{{.Query}}{{else}}<span class="muted">(원문 숨김)</span>{{end}}</div>{{template "lognorm" (pair $.Data .LogNorm)}}</td></tr>
         {{else}}
@@ -200,7 +200,7 @@
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">종류</th><th scope="col">사용자</th><th scope="col">접속 주소</th><th scope="col">연결</th><th scope="col">작업</th><th scope="col">DB</th><th scope="col">결과</th><th scope="col">쿼리</th></tr></thead>
         <tbody>
         {{range .Res.Queries}}
-          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td><td>{{.Kind}}</td><td class="mono">{{.User}}</td><td class="mono">{{.Client}}</td>
+          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td><td>{{.Kind}}</td><td class="mono">{{.User}}</td><td class="mono">{{.Client}}</td>
             <td class="num">{{if .ConnID}}{{.ConnID}}{{end}}</td><td>{{if eq .Op "FAILED_CONNECT"}}<span class="chip bad">{{.Op}}</span>{{else}}{{.Op}}{{end}}</td><td class="mono">{{.DB}}</td><td class="num">{{.Retcode}}</td>
             <td><div class="pre-wrap mono small log-msg">{{if .Query}}{{.Query}}{{else if ne .Op "FAILED_CONNECT"}}<span class="muted">(원문 숨김)</span>{{end}}</div>{{template "lognorm" (pair $.Data .LogNorm)}}</td></tr>
         {{else}}
@@ -215,7 +215,7 @@
         <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">서버</th><th scope="col">종류</th><th scope="col">대상</th><th scope="col">작업</th><th scope="col">행</th><th scope="col">연결·세션</th><th scope="col">문장</th></tr></thead>
         <tbody>
         {{range .Res.Changes}}
-          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+          <tr><th scope="row" class="nowrap"><span title="{{utc .TS}}">{{kst .TS}}</span></th><td class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <td>{{if eq .Kind "security"}}<span class="chip bad">{{.Category}}</span>{{else if eq .Kind "big_txn"}}<span class="chip warn">큰 트랜잭션</span>{{else}}{{.Kind}}{{end}}</td>
             <td class="mono">{{if .DB}}{{.DB}}.{{end}}{{.Object}}</td><td>{{.Op}}</td><td class="num">{{.Rows}}</td>
             <td class="mono small">{{if .ConnID}}{{.ConnID}}{{else}}{{.Session}}{{end}}</td>

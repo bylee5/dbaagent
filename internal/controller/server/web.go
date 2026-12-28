@@ -640,15 +640,19 @@ var templateFuncs = template.FuncMap{
 	},
 }
 
-// whenKST is a short KST time: 오늘 03:00, 어제 03:00, 12-08 03:00, 2025-12-08.
-// atKST is whenKST with how long ago: "오늘 10:24 (3분 전)", "—" when unset.
+// atKST is whenKST with how long ago or how long to go: "오늘 10:24 (3분 전)", "내일 03:00 (16시간 후)", "—" when unset.
 func atKST(t time.Time) string {
 	if t.IsZero() {
 		return "—"
 	}
-	return whenKST(t) + " (" + humanSince(time.Since(t)) + ")"
+	d := time.Since(t)
+	if d < -time.Minute { // a time to come: the next run, not before
+		return whenKST(t) + " (" + strings.Replace(humanSince(-d), " 전", " 후", 1) + ")"
+	}
+	return whenKST(t) + " (" + humanSince(d) + ")"
 }
 
+// whenKST is a short KST time: 오늘 03:00, 어제 03:00, 내일 03:00, 12-08 03:00, 2025-12-08.
 func whenKST(t time.Time) string {
 	if t.IsZero() {
 		return "—"
@@ -662,6 +666,8 @@ func whenKST(t time.Time) string {
 		return "오늘 " + k.Format("15:04")
 	case k.Add(24*time.Hour).Format("20060102") == now.Format("20060102"):
 		return "어제 " + k.Format("15:04")
+	case k.Add(-24*time.Hour).Format("20060102") == now.Format("20060102"):
+		return "내일 " + k.Format("15:04")
 	case y1 == y2:
 		return k.Format("01-02 15:04")
 	}

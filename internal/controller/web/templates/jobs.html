@@ -34,13 +34,13 @@
         <tbody>
         {{range .Rows}}
           <tr{{if .Selected}} class="sel"{{end}}>
-            <th scope="row"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
-            <td>{{.Type}}</td>
-            <td class="mono">{{.Hostname}} <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+            <th scope="row" class="nw"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
+            <td class="nw">{{.Type}}</td>
+            <td class="nw"><a href="/servers/{{.Hostname}}" class="mono">{{.Hostname}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
             <td><span class="chip {{.StateClass}}">{{jobKo .State}}</span></td>
             <td>{{if ge .Progress 0}}<div class="progress"><progress value="{{.Progress}}" max="100" aria-label="진행률"></progress>{{.Progress}}%</div>{{else}}<span class="{{.SumClass}}">{{.Summary}}</span>{{end}}</td>
-            <td>{{if .ScheduleID}}<a href="/policies?tab=schedules&schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
-            <td><span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
+            <td class="nw">{{if .ScheduleID}}<a href="/policies?tab=schedules&schedule={{.ScheduleID}}">schedule</a>{{else}}{{.Requester}}{{end}}</td>
+            <td><span title="{{utc .CreatedAt}}">{{at .CreatedAt}}</span></td>
           </tr>
         {{else}}
           <tr><td colspan="7" class="empty">조건에 맞는 실행이 없습니다.</td></tr>

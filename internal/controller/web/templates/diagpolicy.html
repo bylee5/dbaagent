@@ -4,7 +4,7 @@
   <div class="head-row">
     <h1>진단 정책 · <span class="mono">{{.P.Hostname}}</span> {{.P.Engine}}</h1>
     <span class="chip env-{{.P.Env}}">{{.P.Env}}</span>
-    {{if .P.Builtin}}<span class="muted small">아직 정하지 않아 기본값(꺼짐)입니다</span>{{else if .P.UpdatedBy}}<span class="muted small">{{.P.UpdatedBy}} · <span title="{{utc .P.UpdatedAt}}">{{when .P.UpdatedAt}}</span></span>{{end}}
+    {{if .P.Builtin}}<span class="muted small">아직 정하지 않아 기본값(꺼짐)입니다</span>{{else if .P.UpdatedBy}}<span class="muted small">{{.P.UpdatedBy}} · <span title="{{utc .P.UpdatedAt}}">{{at .P.UpdatedAt}}</span></span>{{end}}
     <span class="bar-right"><a href="/diag?tab=policy&host={{.P.Hostname}}">← 정책 목록</a></span>
   </div>
   <form class="stack card pad-card" data-diag-policy="{{.P.Hostname}}" data-engine="{{.P.Engine}}">

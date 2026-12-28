@@ -12,8 +12,8 @@
       {{if .Change.Message}}<span class="{{if eq .StateClass "bad"}}t-bad{{end}}">{{.Change.Message}}</span>{{end}}</p>
     <dl class="kv">
       <dt>시작 시점</dt><dd>{{if eq .Change.When "now"}}즉시{{else}}유지관리 시간{{end}} · <span title="{{utc .Change.NotBefore}}">{{kst .Change.NotBefore}}</span> ~ <span title="{{utc .Change.NotAfter}}">{{kst .Change.NotAfter}}</span> KST</dd>
-      <dt>요청</dt><dd>{{.Change.CreatedBy}} · <span title="{{utc .Change.CreatedAt}}">{{when .Change.CreatedAt}}</span></dd>
-      {{if .Change.FinishedAt}}<dt>끝남</dt><dd><span title="{{utc (ptime .Change.FinishedAt)}}">{{when (ptime .Change.FinishedAt)}}</span></dd>{{end}}
+      <dt>요청</dt><dd>{{.Change.CreatedBy}} · <span title="{{utc .Change.CreatedAt}}">{{at .Change.CreatedAt}}</span></dd>
+      {{if .Change.FinishedAt}}<dt>끝남</dt><dd><span title="{{utc (ptime .Change.FinishedAt)}}">{{at (ptime .Change.FinishedAt)}}</span></dd>{{end}}
     </dl>
     <div class="table-card scroll">
       <table class="t">

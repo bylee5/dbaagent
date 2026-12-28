@@ -67,14 +67,14 @@
       <tbody>
       {{range .History}}
         <tr>
-          <th scope="row"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
+          <th scope="row" class="nw"><a href="/jobs/{{.ID}}" class="mono">{{.ID}}</a></th>
           <td>{{if eq .Type "restore_test"}}DB복구 시험{{else}}DB복구 <span class="muted small">{{.Mode}}</span>{{end}}</td>
           <td class="mono small">{{.Source}} → {{.Hostname}}</td>
           <td class="mono small">{{if .Backup}}{{.Backup}}{{else}}<span class="muted">최신</span>{{end}}</td>
           <td class="small">{{if .Until}}{{kst (ptime .Until)}}{{else}}<span class="muted">DB백업 시점</span>{{end}}</td>
           <td><span class="chip {{stateClass .State}}">{{jobKo .State}}</span></td>
           <td>{{if .Took}}{{.Took}}{{else}}—{{end}}</td>
-          <td>{{.CreatedBy}} · <span title="{{utc .CreatedAt}}">{{when .CreatedAt}}</span></td>
+          <td>{{.CreatedBy}} · <span title="{{utc .CreatedAt}}">{{at .CreatedAt}}</span></td>
         </tr>
       {{else}}
         <tr><td colspan="8" class="empty">아직 DB복구한 적이 없습니다.</td></tr>
@@ -90,11 +90,11 @@
       <tbody>
       {{range .OldDirs}}
         <tr>
-          <th scope="row" class="mono">{{.Host}} <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <th scope="row" class="mono nw">{{.Host}} <span class="chip env-{{.Env}}">{{.Env}}</span></th>
           <td>{{.Engine}}</td>
           <td class="mono small">{{.Path}}</td>
           <td>{{bytes .Bytes}}</td>
-          <td><span title="{{utc .MovedAt}}">{{when .MovedAt}}</span></td>
+          <td><span title="{{utc .MovedAt}}">{{at .MovedAt}}</span></td>
           <td>{{if .CanClean}}<button type="button" class="btn sm" data-old-clean="{{.Path}}" data-host="{{.Host}}" data-confirm="{{if .Confirm}}1{{end}}">정리…</button>{{end}}</td>
         </tr>
       {{else}}

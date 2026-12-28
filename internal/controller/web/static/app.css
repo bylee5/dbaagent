@@ -84,17 +84,16 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .t .empty{text-align:center;color:var(--muted);padding:16px}
 .t.wide{min-width:980px}
 .w-check{width:24px}
-/* table standard (docs/webui.md 6.0): rows wrap with no line limit, nothing only in a tooltip */
-.t.all td,.t.all th{white-space:normal;overflow-wrap:anywhere}
-.t.all thead th{white-space:nowrap}
-.t.all .nw{white-space:nowrap;overflow-wrap:normal}
-.t.all .chip{white-space:normal;margin-bottom:2px}
-.t.all .nw .chip,.t.all .chip.ver{white-space:nowrap}
-.t.all .line+.line{margin-top:3px}
-/* servers: one line per server */
-.t.one td,.t.one th{white-space:nowrap;vertical-align:middle}
-.t.one .st{overflow:hidden;text-overflow:ellipsis;max-width:clamp(200px,calc(100vw - 1160px),720px)}
-.t.one .sub{color:var(--muted);font-size:11px}
+/* table standard (docs/webui.md 6.0): related values joined with a dot, rows wrap with no line limit,
+   short or unbreakable values on one line (nw), nothing only in a tooltip. The package matrix (.pk) is the exception */
+.t td,.t th{white-space:normal;overflow-wrap:anywhere}
+.t thead th{white-space:nowrap}
+.t .nw,.t .nowrap{white-space:nowrap;overflow-wrap:normal}
+.t td .chip,.t th .chip{white-space:normal;margin-bottom:2px}
+.t .nw .chip,.t .nowrap .chip,.t .chip.ver{white-space:nowrap}
+.t .line+.line{margin-top:3px}
+.t .sub{color:var(--muted);font-size:11px}
+.t.pk td,.t.pk th,.t.pk .chip{white-space:nowrap}
 .table-card{border:1px solid var(--line2);border-radius:8px;background:var(--surface)}
 .table-card>.t:first-child thead tr:first-child>:first-child,.table-card>.scroll:first-child>.t thead tr:first-child>:first-child{border-top-left-radius:7px}
 .table-card>.t:first-child thead tr:first-child>:last-child,.table-card>.scroll:first-child>.t thead tr:first-child>:last-child{border-top-right-radius:7px}

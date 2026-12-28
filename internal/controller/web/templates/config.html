@@ -26,8 +26,8 @@
           {{range .Rows}}
             <tr{{if .Sel}} class="sel"{{end}}>
               <td><input type="checkbox" value="{{.Key}}" aria-label="{{short .SHA256 8}} 비교"{{if .Sel}} checked{{end}}></td>
-              <th scope="row" class="nowrap"><span title="{{utc .DetectedAt}}">{{when .DetectedAt}}</span></th>
-              <td>{{if eq .Kind "manual"}}<a href="/config?tab=manual&host={{$.Data.Host}}" class="chip run" title="{{.SetID}}">수동 파일백업</a>{{else if eq .Kind "backup"}}<span class="chip">DB백업 때 사본</span>{{else if .JobID}}{{if .JobType}}{{.JobType}} {{end}}<a href="/jobs/{{.JobID}}" class="mono">{{short .JobID 14}}…</a>{{else}}<span class="chip {{.WhoClass}}">{{.Who}}</span>{{end}}</td>
+              <th scope="row" class="nowrap"><span title="{{utc .DetectedAt}}">{{at .DetectedAt}}</span></th>
+              <td>{{if eq .Kind "manual"}}<a href="/config?tab=manual&host={{$.Data.Host}}" class="chip run" title="{{.SetID}}">수동 파일백업</a>{{else if eq .Kind "backup"}}<span class="chip">DB백업 때 사본</span>{{else if .JobID}}{{if .JobType}}{{.JobType}} {{end}}<a href="/jobs/{{.JobID}}" class="mono nw">{{.JobID}}</a>{{else}}<span class="chip {{.WhoClass}}">{{.Who}}</span>{{end}}</td>
               <td class="nowrap">{{if eq .Change "deleted"}}<span class="t-bad">파일 삭제</span>{{else if eq .Change "copied"}}<span class="muted">사본</span>{{if .Sum}} · {{.Sum}}{{end}}{{else}}{{.Sum}}{{end}}</td>
               <td class="mono">{{if .SHA256}}{{short .SHA256 8}}{{else}}—{{end}}</td>
               <td class="nowrap">{{if .RestoreURL}}<a href="{{.RestoreURL}}" class="btn sm" title="이 사본을 지금 파일과 비교하고 복원">복원…</a>{{end}}</td>
@@ -123,7 +123,7 @@
       <span class="bar-right small">{{if $m.ShowAll}}<a href="/config?tab=manual{{if $m.Host}}&host={{$m.Host}}{{end}}">남아 있는 것만</a>{{else}}<a href="/config?tab=manual&deleted=1{{if $m.Host}}&host={{$m.Host}}{{end}}">지운 것도 보기</a>{{end}}</span>
     </div>
     <table class="t">
-      <thead><tr><th scope="col">ID</th><th scope="col">서버</th><th scope="col">메모</th><th scope="col">파일</th><th scope="col">만든 사람</th><th scope="col">나이</th><th scope="col">실행</th><th scope="col"><span class="hidden">삭제</span></th></tr></thead>
+      <thead><tr><th scope="col">ID</th><th scope="col">서버</th><th scope="col">메모</th><th scope="col">파일</th><th scope="col">만든 사람</th><th scope="col">만든 시각</th><th scope="col">실행</th><th scope="col"><span class="hidden">삭제</span></th></tr></thead>
       <tbody>
       {{range $m.Sets}}
         <tr{{if .DeletedAt}} class="off"{{end}}>
@@ -132,8 +132,8 @@
           <td>{{.Note}}</td>
           <td>{{if .Files}}{{range $i, $c := .Copies}}{{if $i}}, {{end}}<span class="mono small" title="{{$c.SHA256}}">{{$c.Path}}</span>{{end}}{{else if .DeletedAt}}—{{else}}<span class="muted small">복사 중</span>{{end}}</td>
           <td>{{.CreatedBy}}</td>
-          <td class="nowrap"><span title="{{utc .CreatedAt}}"{{if .Old}} class="t-warn"{{end}}>{{.Age}}</span></td>
-          <td>{{if .JobID}}<a href="/jobs/{{.JobID}}" class="mono">{{short .JobID 14}}…</a>{{end}}</td>
+          <td><span title="{{utc .CreatedAt}}"{{if .Old}} class="t-warn"{{end}}>{{at .CreatedAt}}</span></td>
+          <td>{{if .JobID}}<a href="/jobs/{{.JobID}}" class="mono nw">{{.JobID}}</a>{{end}}</td>
           <td class="nowrap">{{if .DeletedAt}}<span class="muted small">{{.DeletedBy}} 삭제</span>{{else if .CanDelete}}<button type="button" class="btn sm" data-conf-delete="{{.ID}}" data-host="{{.Hostname}}" data-note="{{.Note}}">삭제…</button>{{end}}</td>
         </tr>
       {{else}}

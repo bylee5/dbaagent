@@ -21,7 +21,7 @@
         <tr>
           <th scope="row">{{.Name}}{{if .Builtin}} <span class="chip">기본</span>{{end}}{{if .Note}}<div class="muted small">{{.Note}}</div>{{end}}</th>
           <td class="small{{if ne .Target "local"}} mono{{end}}">{{.Where}}{{if .Endpoint}}<div class="muted">{{.Endpoint}}</div>{{end}}</td>
-          <td class="small">{{if .Region}}{{.Region}} · {{if .SSE}}{{.SSE}}{{if .KMSKey}} <span class="mono">{{short .KMSKey 16}}</span>{{end}}{{else if .Endpoint}}없음{{else}}AES256{{end}}{{else}}—{{end}}</td>
+          <td class="small">{{if .Region}}{{.Region}} · {{if .SSE}}{{.SSE}}{{if .KMSKey}} <span class="mono">{{.KMSKey}}</span>{{end}}{{else if .Endpoint}}없음{{else}}AES256{{end}}{{else}}—{{end}}</td>
           <td>{{.Backups}}</td>
           <td>{{bytes .Bytes}}</td>
           <td>{{if .Trend}}<svg class="spark" viewBox="0 0 290 32" preserveAspectRatio="none" role="img" aria-label="30일 추세"><polyline points="{{.Trend}}" fill="none" stroke="currentColor" stroke-width="2"/></svg> <span class="muted small">{{.TrendTo}}</span>{{else}}<span class="muted small">기록 없음</span>{{end}}</td>
@@ -75,13 +75,13 @@
       <tbody>
       {{range .Servers}}
         <tr>
-          <th scope="row" class="mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
+          <th scope="row" class="nw mono"><a href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
           <td>{{.Engine}}</td>
           <td class="small">{{.Setting}}</td>
           <td>{{.Backups}}{{if .LocalOnly}} <span class="chip warn" title="S3 사본 없음">로컬만 {{.LocalOnly}}</span>{{end}}</td>
           <td>{{bytes .S3}}</td>
           <td>{{bytes .Local}}</td>
-          <td>{{if .Last.IsZero}}—{{else}}<span title="{{utc .Last}}">{{when .Last}}</span>{{end}}</td>
+          <td>{{if .Last.IsZero}}—{{else}}<span title="{{utc .Last}}">{{at .Last}}</span>{{end}}</td>
         </tr>
       {{else}}
         <tr><td colspan="7" class="empty">DB백업이 있는 서버가 없습니다.</td></tr>
