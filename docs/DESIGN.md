@@ -1112,6 +1112,7 @@ M1~M8은 끝났다(마지막은 M8 D5 실습 검증, v0.5.40). M0 PoC ①은 S3 
 | 항목 | 내용 | 바꿀 것 |
 |---|---|---|
 | controller 클러스터(active-active) | controller 여러 대를 L4 로드밸런서 뒤에 두고 동시에 운영한다. 지금은 한 대 전제다(2.x 고가용성). 정기 DB백업은 controller와 무관하게 돌므로(D5), 1회성 Job·일정·알림·웹이 몇 분도 멈추면 안 될 때 한다 | ① 백그라운드 작업 7개(scheduler·monitor·retention·log watch·log export·auth fail·log summary)는 리더 한 대만: 메타DB `GET_LOCK`으로 리더 선출(마이그레이션과 같은 방식), 리더가 죽으면 다른 서버가 이어받음. ② agent의 Job 대기 깨우기(지금 서버 메모리 notifier): 다른 서버에서 만든 Job도 바로 받게 메타DB 조회나 서버 사이 전달. ③ Slack 큐는 서버 메모리 그대로, 리더만 알림을 만든다. ④ CA 개인키·vault master key·메타DB 접속 파일을 모든 서버에 같게 두고, `sealed` 모드면 서버마다 unseal. ⑤ agent(8443)는 mTLS라 TLS를 끝내지 않는 L4(AWS NLB, 알리바바 NLB·CLB TCP), 웹·`/sd`도 TCP 통과. ⑥ 웹 세션은 이미 메타DB, 진단 캐시는 서버별이라 그대로. ⑦ 메타DB는 RDS Multi-AZ·ApsaraDB 고가용성판. 클라우드(AWS·알리바바)마다 따로 구성한다 |
+| 내부 CA 교체 | 내부 CA는 처음 만들 때 10년짜리이고 교체 절차가 없다. 만료 180일 전부터 시스템 상태 화면(`/system`)이 빨간 줄로 알린다. 그 전에, 또는 CA 개인키가 새어 나갔을 때 한다 | ① 새 CA를 만들고 controller가 옛 CA와 새 CA를 함께 믿는 기간을 둔다(agent 클라이언트 인증서 검증에 두 CA 묶음). ② agent에 새 CA를 내려보내 agent가 옛·새 CA를 함께 믿게 한다(agent 하트비트 응답 또는 Job). ③ agent 인증서 갱신(90일, 1/3 남으면)을 새 CA로 서명하고, 남은 agent는 강제 갱신. ④ 모든 agent가 새 CA 인증서를 쓰면 controller 서버 인증서(8443·8444)를 새 CA로 바꾸고 옛 CA를 뺀다. ⑤ Prometheus의 `ca.crt`, 키 DB백업(`vault export`)도 새로 받는다. ⑥ 개인키 유출이면 기간을 두지 않고 옛 CA를 바로 빼고 agent를 다시 등록한다(토큰) |
 
 ---
 
