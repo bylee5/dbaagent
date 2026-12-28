@@ -12,7 +12,7 @@
     <dl class="kv">
       <dt>주소·OS</dt><dd>{{if .Agent.Address}}<span class="mono">{{.Agent.Address}}</span> · {{end}}{{.OS}}</dd>
       <dt>마지막 연락</dt><dd>{{if .Agent.OfflineSince}}<span class="t-bad">오프라인</span> · {{end}}<span title="{{utc .Agent.LastSeen}}">{{at .Agent.LastSeen}}</span></dd>
-      <dt>agent</dt><dd>{{ver .Agent.AgentVersion}}</dd>
+      <dt>agent</dt><dd>{{if .AgentRPM}}{{if ne .AgentRPM .Agent.AgentVersion}}{{ver .AgentRPM}}<span class="chip warn" title="설치된 rpm은 {{.AgentRPM}}, 실행 중인 agent는 {{.Agent.AgentVersion}}: 바이너리를 rpm 없이 바꿨습니다. agent 업데이트로 맞춥니다">실행 {{.Agent.AgentVersion}}</span>{{else}}{{ver .AgentRPM}}{{end}}{{else}}{{ver .Agent.AgentVersion}}{{end}}</dd>
     </dl>
   </section>
   {{with .Agent.Inventory}}{{range $in := .Instances}}{{with $r := $in.Replication}}{{if or $r.Summary $r.Problem}}

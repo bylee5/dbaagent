@@ -93,6 +93,7 @@ type serverRow struct {
 	Offline           bool
 	EngineStopped     bool // stopped on purpose by a server change
 	AgentVersion      string
+	AgentShown        string // the cell's version: the installed rpm's, else the running agent's
 	AgentLatest       bool
 	EngineUpdate      string   // "mysql → 8.4.5" when the repository has a newer build
 	ToolUpdates       []string // "mysql-shell → 9.1.0", "node_exporter → 1.9.1"
@@ -223,9 +224,14 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			add(probUpdate, chip{Text: "agent " + a.AgentVersion + " → " + agentLatest, Class: "warn", Title: title}, nil)
 			row.AgentChips = append(row.AgentChips, chip{Text: "→ " + agentLatest, Class: "warn", Title: title})
 		}
-		if rpm := agentRPMVersion(a); rpm != "" && a.AgentVersion != "" && rpm != a.AgentVersion {
-			row.AgentChips = append(row.AgentChips, chip{Text: "rpm " + rpm, Class: "warn",
-				Title: "실행 중인 agent는 " + a.AgentVersion + ", 설치된 rpm은 " + rpm + ": 바이너리를 rpm 없이 바꿨습니다. agent 업데이트로 맞춥니다"})
+		row.AgentShown = a.AgentVersion
+		if rpm := agentRPMVersion(a); rpm != "" {
+			row.AgentShown = rpm
+			if a.AgentVersion != "" && rpm != a.AgentVersion {
+				row.AgentLatest = false // the version chip turns yellow
+				row.AgentChips = append(row.AgentChips, chip{Text: "실행 " + a.AgentVersion, Class: "warn",
+					Title: "설치된 rpm은 " + rpm + ", 실행 중인 agent는 " + a.AgentVersion + ": 바이너리를 rpm 없이 바꿨습니다. agent 업데이트로 맞춥니다"})
+			}
 		}
 		stopped := map[string]bool{} // engines stopped on purpose: no backups expected
 		inv := a.Inventory

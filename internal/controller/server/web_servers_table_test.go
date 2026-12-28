@@ -39,8 +39,11 @@ func TestServersTableAll(t *testing.T) {
 	w := call(h, "GET", "/servers", c, nil)
 	body := w.Body.String()
 	// the binary (1.3.0, from the heartbeat) was replaced without the rpm (1.2.1)
-	if !strings.Contains(body, `>rpm 1.2.1</span>`) {
-		t.Errorf("no rpm mismatch chip in the agent cell")
+	if !strings.Contains(body, `>1.2.1</span><span class="chip warn">실행 1.3.0</span>`) {
+		t.Errorf("agent cell: not the installed rpm with the running version beside it")
+	}
+	if w := call(h, "GET", "/servers/db-stg-01", c, nil); !strings.Contains(w.Body.String(), `<span class="chip ver">1.2.1</span><span class="chip warn"`) {
+		t.Errorf("server page: no installed rpm with the running version beside it: %.300s", w.Body.String())
 	}
 	if w := call(h, "GET", "/packages/dba-agent", c, nil); !strings.Contains(w.Body.String(), "1.2.1 (실행 1.3.0)") {
 		t.Errorf("package page: no running version next to the rpm: %.300s", w.Body.String())

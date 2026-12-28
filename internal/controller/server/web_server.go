@@ -143,6 +143,7 @@ func itemsFrom(a api.Agent, q url.Values) []api.ChangeItem {
 
 type serverPageView struct {
 	Agent      api.Agent
+	AgentRPM   string // the installed dba-agent rpm's version ("" without one, as on Windows)
 	OS         string
 	Window     string
 	WindowSet  bool
@@ -206,7 +207,7 @@ func (s *Server) serverView(w http.ResponseWriter, r *http.Request) (serverPageV
 		return serverPageView{}, false
 	}
 	o := opFrom(r)
-	v := serverPageView{Agent: a, OS: shortOS(a), Window: s.maintWindow(a).Ko(), WindowSet: a.MaintWindow != "",
+	v := serverPageView{Agent: a, AgentRPM: agentRPMVersion(a), OS: shortOS(a), Window: s.maintWindow(a).Ko(), WindowSet: a.MaintWindow != "",
 		Programs: programRows(a, r.URL.Query()), CanOperate: o.can(a.Env, api.RoleOperator)}
 	v.MSSQLInstall = v.CanOperate && a.OS == "windows" && instanceOf(a, api.EngineMSSQL) == nil
 	if need, err := policy.ForJob(policy.JobMongoFCV, a.Env, nil); err == nil {
