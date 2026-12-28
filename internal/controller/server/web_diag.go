@@ -54,17 +54,19 @@ type diagDay struct {
 }
 
 type diagListView struct {
-	Tab                             string // captures, policy
-	Env, Host, Engine, Trigger, Per string
-	Hosts                           []hostLink
-	Triggers                        []string
-	Rows                            []diagRow
-	Days                            []diagDay // the chosen server's captures per day (14 days)
-	DaysMax                         int
-	Policies                        []diagPolicyRow
-	CanCapture                      bool
-	CaptureHosts                    []hostLink
-	Errors                          []string
+	Tab          string // captures, policy
+	Host, Per    string
+	Engine       string // the manual capture's engine, from the engine box when one is checked
+	Hosts        []hostLink
+	Facets       []facet // env, engine, trigger (docs/webui.md 6.0)
+	Shown, Total int
+	Rows         []diagRow
+	Days         []diagDay // the chosen server's captures per day (14 days)
+	DaysMax      int
+	Policies     []diagPolicyRow
+	CanCapture   bool
+	CaptureHosts []hostLink
+	Errors       []string
 }
 
 type diagPolicyRow struct {
@@ -87,7 +89,7 @@ func triggerText(d api.DiagCapture) string {
 func (s *Server) handleDiagPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	o := opFrom(r)
-	v := diagListView{Tab: q.Get("tab"), Env: q.Get("env"), Host: q.Get("host"), Engine: q.Get("engine"), Trigger: q.Get("trigger"), Per: q.Get("period")}
+	v := diagListView{Tab: q.Get("tab"), Host: strings.TrimSpace(q.Get("host")), Per: q.Get("period"), Engine: q.Get("engine")}
 	var agents []api.Agent
 	if err := s.apiGet(r, "/v1/agents", &agents); err != nil {
 		v.Errors = append(v.Errors, err.Error())
@@ -123,10 +125,12 @@ func (s *Server) handleDiagPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Tab = "captures"
 	qq := url.Values{}
-	for _, k := range []string{"env", "host", "engine", "trigger"} {
-		if x := q.Get(k); x != "" {
-			qq.Set(k, x)
-		}
+	exact := false // a whole host name: the API narrows to it, and the page shows its timeline
+	for _, h := range v.Hosts {
+		exact = exact || h.Host == v.Host
+	}
+	if exact {
+		qq.Set("host", v.Host)
 	}
 	now := s.now()
 	switch v.Per {
@@ -144,19 +148,24 @@ func (s *Server) handleDiagPage(w http.ResponseWriter, r *http.Request) {
 	if err := s.apiGet(r, "/v1/diag/captures?"+qq.Encode(), &list); err != nil {
 		v.Errors = append(v.Errors, err.Error())
 	}
-	seen := map[string]bool{}
-	for _, d := range list {
+	specs := []facetSpec[api.DiagCapture]{
+		envFacet(func(d api.DiagCapture) string { return string(d.Env) }, false),
+		{Key: "engine", Label: "엔진", Of: func(d api.DiagCapture) string { return d.Engine }, Label1: engineName},
+		{Key: "trigger", Label: "트리거", Of: func(d api.DiagCapture) string { return d.Trigger },
+			Label1: func(t string) string {
+				if t == api.DiagManualTrigger {
+					return "수동"
+				}
+				return t
+			}},
+	}
+	var shown []api.DiagCapture
+	v.Facets, shown = buildFacets(list, q, specs, func(d api.DiagCapture) bool { return v.Host == "" || exact || glob(v.Host, d.Hostname) })
+	v.Total, v.Shown = len(list), len(shown)
+	for _, d := range shown {
 		v.Rows = append(v.Rows, diagRow{DiagCapture: d, TriggerText: triggerText(d)})
-		if !seen[d.Trigger] {
-			seen[d.Trigger] = true
-			v.Triggers = append(v.Triggers, d.Trigger)
-		}
 	}
-	sort.Strings(v.Triggers)
-	if v.Trigger != "" && !seen[v.Trigger] {
-		v.Triggers = append(v.Triggers, v.Trigger)
-	}
-	if v.Host != "" {
+	if exact {
 		v.Days, v.DaysMax = s.diagTimeline(r, v.Host, now)
 	}
 	s.render(w, http.StatusOK, "layout", "diag", s.appPage(r, "/diag", v))

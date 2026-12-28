@@ -107,53 +107,53 @@
 {{else if eq .Tab "search"}}
 <div class="split">
   <aside class="facets" aria-label="필터">
-    <form method="get" action="/logs/search" class="filter-form">
-      <label class="field"><span class="fh">테이블</span><select class="input sm-input" name="table">
-        {{range .Tables}}<option value="{{.Key}}"{{if eq $.Data.Table .Key}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-      <label class="field"><span class="fh">env</span><select class="input sm-input" name="env">
+    <form method="get" action="/logs/search" data-autosubmit id="filters">
+      <fieldset class="facet-group"><legend class="fh">테이블</legend><select data-autosubmit-select class="input sm-input" name="table">
+        {{range .Tables}}<option value="{{.Key}}"{{if eq $.Data.Table .Key}} selected{{end}}>{{.Label}}</option>{{end}}</select></fieldset>
+      <fieldset class="facet-group"><legend class="fh">env</legend><select data-autosubmit-select class="input sm-input" name="env">
         <option value=""{{if eq .Env ""}} selected{{end}}>볼 수 있는 전체</option>
-        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option><option{{if eq .Env "global"}} selected{{end}}>global</option></select></label>
-      <label class="field"><span class="fh">서버</span><input class="input sm-input mono" name="host" value="{{.Host}}" maxlength="255" placeholder="db-prod-01"></label>
-      <label class="field"><span class="fh">기간</span><select class="input sm-input" name="period">
-        {{range .Periods}}<option value="{{.Value}}"{{if eq $.Data.Period .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-      <label class="field"><span class="fh">또는 시작</span><input class="input sm-input mono" name="since" value="{{.Since}}" maxlength="40" placeholder="2026-12-23 09:00"></label>
-      <label class="field"><span class="fh">끝</span><input class="input sm-input mono" name="until" value="{{.Until}}" maxlength="40" placeholder="비우면 지금 · 최대 7일"></label>
-      <label class="field"><span class="fh">출처</span><input class="input sm-input mono" name="source" value="{{.Source}}" maxlength="200" placeholder="mysql_error, mongod"></label>
+        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option><option{{if eq .Env "global"}} selected{{end}}>global</option></select></fieldset>
+      <fieldset class="facet-group"><legend class="fh">서버</legend><input class="input sm-input mono" name="host" value="{{.Host}}" maxlength="255" placeholder="db-prod-01"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">기간</legend><select data-autosubmit-select class="input sm-input" name="period">
+        {{range .Periods}}<option value="{{.Value}}"{{if eq $.Data.Period .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select></fieldset>
+      <fieldset class="facet-group"><legend class="fh">또는 시작</legend><input class="input sm-input mono" name="since" value="{{.Since}}" maxlength="40" placeholder="2026-12-23 09:00"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">끝</legend><input class="input sm-input mono" name="until" value="{{.Until}}" maxlength="40" placeholder="비우면 지금 · 최대 7일"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">출처</legend><input class="input sm-input mono" name="source" value="{{.Source}}" maxlength="200" placeholder="mysql_error, mongod"></fieldset>
       {{if eq .Table "logs"}}
-      <label class="field"><span class="fh">등급</span><select class="input sm-input" name="level">
+      <fieldset class="facet-group"><legend class="fh">등급</legend><select data-autosubmit-select class="input sm-input" name="level">
         <option value=""{{if eq .Level ""}} selected{{end}}>전체</option>
         <option value="fatal"{{if eq .Level "fatal"}} selected{{end}}>fatal</option>
         <option value="error"{{if eq .Level "error"}} selected{{end}}>error 이상</option>
         <option value="warning"{{if eq .Level "warning"}} selected{{end}}>warning 이상</option>
-        <option value="info"{{if eq .Level "info"}} selected{{end}}>info 이상</option></select></label>
+        <option value="info"{{if eq .Level "info"}} selected{{end}}>info 이상</option></select></fieldset>
       {{else if eq .Table "slow"}}
-      <label class="field"><span class="fh">사용자</span><input class="input sm-input mono" name="user" value="{{.User}}" maxlength="255"></label>
-      <label class="field"><span class="fh">DB</span><input class="input sm-input mono" name="db" value="{{.DB}}" maxlength="255"></label>
+      <fieldset class="facet-group"><legend class="fh">사용자</legend><input class="input sm-input mono" name="user" value="{{.User}}" maxlength="255"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">DB</legend><input class="input sm-input mono" name="db" value="{{.DB}}" maxlength="255"></fieldset>
       {{else if eq .Table "queries"}}
-      <label class="field"><span class="fh">종류</span><select class="input sm-input" name="kind">
+      <fieldset class="facet-group"><legend class="fh">종류</legend><select data-autosubmit-select class="input sm-input" name="kind">
         <option value=""{{if eq .Kind ""}} selected{{end}}>전체</option>
         <option value="general"{{if eq .Kind "general"}} selected{{end}}>general</option>
-        <option value="audit"{{if eq .Kind "audit"}} selected{{end}}>audit</option></select></label>
-      <label class="field"><span class="fh">작업</span><input class="input sm-input mono" name="op" value="{{.Op}}" maxlength="64" placeholder="FAILED_CONNECT, QUERY"></label>
-      <label class="field"><span class="fh">사용자</span><input class="input sm-input mono" name="user" value="{{.User}}" maxlength="255"></label>
-      <label class="field"><span class="fh">접속 주소</span><input class="input sm-input mono" name="client" value="{{.Client}}" maxlength="255"></label>
-      <label class="field"><span class="fh">DB</span><input class="input sm-input mono" name="db" value="{{.DB}}" maxlength="255"></label>
+        <option value="audit"{{if eq .Kind "audit"}} selected{{end}}>audit</option></select></fieldset>
+      <fieldset class="facet-group"><legend class="fh">작업</legend><input class="input sm-input mono" name="op" value="{{.Op}}" maxlength="64" placeholder="FAILED_CONNECT, QUERY"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">사용자</legend><input class="input sm-input mono" name="user" value="{{.User}}" maxlength="255"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">접속 주소</legend><input class="input sm-input mono" name="client" value="{{.Client}}" maxlength="255"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">DB</legend><input class="input sm-input mono" name="db" value="{{.DB}}" maxlength="255"></fieldset>
       <p class="small"><a href="/logs/search?table=queries&amp;op=FAILED_CONNECT&amp;period=-24h{{if .Host}}&amp;host={{.Host}}{{end}}">로그인 실패만 보기</a></p>
       {{else if eq .Table "changes"}}
-      <label class="field"><span class="fh">종류</span><select class="input sm-input" name="kind">
+      <fieldset class="facet-group"><legend class="fh">종류</legend><select data-autosubmit-select class="input sm-input" name="kind">
         <option value=""{{if eq .Kind ""}} selected{{end}}>전체</option>
         <option value="summary"{{if eq .Kind "summary"}} selected{{end}}>요약</option>
         <option value="ddl"{{if eq .Kind "ddl"}} selected{{end}}>DDL</option>
         <option value="big_txn"{{if eq .Kind "big_txn"}} selected{{end}}>큰 트랜잭션</option>
-        <option value="security"{{if eq .Kind "security"}} selected{{end}}>보안 사건</option></select></label>
-      <label class="field"><span class="fh">보안 분류</span><select class="input sm-input" name="category">
+        <option value="security"{{if eq .Kind "security"}} selected{{end}}>보안 사건</option></select></fieldset>
+      <fieldset class="facet-group"><legend class="fh">보안 분류</legend><select data-autosubmit-select class="input sm-input" name="category">
         <option value=""{{if eq .Category ""}} selected{{end}}>전체</option>
-        {{range .Categories}}<option{{if eq $.Data.Category .}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-      <label class="field"><span class="fh">테이블</span><input class="input sm-input mono" name="object" value="{{.Object}}" maxlength="255" placeholder="shop.orders"></label>
+        {{range .Categories}}<option{{if eq $.Data.Category .}} selected{{end}}>{{.}}</option>{{end}}</select></fieldset>
+      <fieldset class="facet-group"><legend class="fh">테이블</legend><input class="input sm-input mono" name="object" value="{{.Object}}" maxlength="255" placeholder="shop.orders"></fieldset>
       {{end}}
-      <label class="field"><span class="fh">포함 검색어</span><input class="input sm-input" name="q" value="{{.Q}}" maxlength="200" placeholder="Access denied"></label>
-      <label class="field"><span class="fh">digest</span><input class="input sm-input mono" name="digest" value="{{.Digest}}" maxlength="40" placeholder="0x… 32자리"></label>
-      <button class="btn primary">찾기</button>
+      <fieldset class="facet-group"><legend class="fh">포함 검색어</legend><input class="input sm-input" name="q" value="{{.Q}}" maxlength="200" placeholder="Access denied"></fieldset>
+      <fieldset class="facet-group"><legend class="fh">digest</legend><input class="input sm-input mono" name="digest" value="{{.Digest}}" maxlength="40" placeholder="0x… 32자리"></fieldset>
+      <noscript><button class="btn">적용</button></noscript>
       <p class="small"><a href="/logs/search?table={{.Table}}">필터 지우기</a></p>
     </form>
   </aside>

@@ -30,15 +30,22 @@ type auditRow struct {
 }
 
 type auditView struct {
-	Actor, Action, Target, Env, Period string
-	Rows                               []auditRow
-	NextURL, CSVURL                    string
-	Error                              string
+	Actor, Target, Period string
+	Facets                []facet // env, via, action (docs/webui.md 6.0)
+	Shown, Total          int
+	Rows                  []auditRow
+	Page, Pages           int
+	PrevURL, NextURL      string
+	OlderURL, CSVURL      string
+	Oldest                int64 // the window's oldest entry: where the older ones start
+	Error                 string
 }
 
+// auditWindow is how many entries the page reads at once: the boxes filter and count within it.
+const auditWindow = 500
+
 func auditQuery(q url.Values, now time.Time) (string, auditView) {
-	v := auditView{Actor: strings.TrimSpace(q.Get("actor")), Action: strings.TrimSpace(q.Get("action")),
-		Target: strings.TrimSpace(q.Get("target")), Env: q.Get("env"), Period: q.Get("period")}
+	v := auditView{Actor: strings.TrimSpace(q.Get("actor")), Target: strings.TrimSpace(q.Get("target")), Period: q.Get("period")}
 	p := url.Values{}
 	set := func(k, val string) {
 		if val != "" {
@@ -46,9 +53,7 @@ func auditQuery(q url.Values, now time.Time) (string, auditView) {
 		}
 	}
 	set("actor", v.Actor)
-	set("action", v.Action)
 	set("target", v.Target)
-	set("env", v.Env)
 	switch v.Period {
 	case "24h":
 		p.Set("since", now.Add(-24*time.Hour).UTC().Format(time.RFC3339))
@@ -63,8 +68,10 @@ func auditQuery(q url.Values, now time.Time) (string, auditView) {
 	return p.Encode(), v
 }
 
+// auditRows reads up to limit entries and keeps those the boxes (env, via, action) let through.
 func (s *Server) auditRows(r *http.Request, limit int) ([]auditRow, auditView) {
-	qs, v := auditQuery(r.URL.Query(), s.now())
+	q := r.URL.Query()
+	qs, v := auditQuery(q, s.now())
 	var es []api.AuditEntry
 	if err := s.apiGet(r, "/v1/audit?limit="+strconv.Itoa(limit)+"&"+qs, &es); err != nil {
 		v.Error = err.Error()
@@ -111,6 +118,23 @@ func (s *Server) auditRows(r *http.Request, limit int) ([]auditRow, auditView) {
 		}
 		rows = append(rows, row)
 	}
+	via := func(a auditRow) string {
+		if a.Via == "" {
+			return "auto"
+		}
+		return a.Via
+	}
+	specs := []facetSpec[auditRow]{
+		envFacet(func(a auditRow) string { return string(a.Env) }, false),
+		{Key: "via", Label: "경로", Fixed: []facetValue{{Value: "웹", Label: "웹"}, {Value: "CLI", Label: "CLI"}, {Value: "auto", Label: "agent·자동"}}, Of: via},
+		{Key: "action", Label: "동작", Of: func(a auditRow) string { return a.Action }},
+	}
+	v.Total = len(rows)
+	if len(rows) > 0 {
+		v.Oldest = rows[len(rows)-1].ID
+	}
+	v.Facets, rows = buildFacets(rows, q, specs, nil)
+	v.Shown = len(rows)
 	return rows, v
 }
 
@@ -142,14 +166,31 @@ func summarizeParams(p map[string]any) string {
 }
 
 func (s *Server) handleAuditPage(w http.ResponseWriter, r *http.Request) {
-	rows, v := s.auditRows(r, auditPerPage)
-	v.Rows = rows
+	all, v := s.auditRows(r, auditWindow)
 	q := cloneValues(r.URL.Query())
-	if len(rows) == auditPerPage {
-		q.Set("before", strconv.FormatInt(rows[len(rows)-1].ID, 10))
-		v.NextURL = "/audit?" + q.Encode()
+	v.Pages = max(1, (len(all)+auditPerPage-1)/auditPerPage)
+	v.Page, _ = strconv.Atoi(q.Get("page"))
+	v.Page = min(max(v.Page, 1), v.Pages)
+	pageURL := func(p int) string {
+		qq := cloneValues(q)
+		qq.Set("page", strconv.Itoa(p))
+		return "/audit?" + qq.Encode()
+	}
+	if v.Page > 1 {
+		v.PrevURL = pageURL(v.Page - 1)
+	}
+	if v.Page < v.Pages {
+		v.NextURL = pageURL(v.Page + 1)
+	}
+	v.Rows = all[(v.Page-1)*auditPerPage : min(v.Page*auditPerPage, len(all))]
+	if v.Total == auditWindow && v.Oldest > 0 {
+		qq := cloneValues(q)
+		qq.Del("page")
+		qq.Set("before", strconv.FormatInt(v.Oldest, 10))
+		v.OlderURL = "/audit?" + qq.Encode()
 	}
 	q.Del("before")
+	q.Del("page")
 	v.CSVURL = "/audit.csv?" + q.Encode()
 	s.render(w, http.StatusOK, "layout", "audit", s.appPage(r, "/audit", v))
 }

@@ -306,7 +306,7 @@ func (s *Server) handleLogsSearchPage(w http.ResponseWriter, r *http.Request) {
 		v.Table, path = "logs", "search"
 	}
 	if v.Period == "" && v.Since == "" {
-		v.Period = "-1h"
+		v.Period = "-7d" // every log the search may reach, newest first; the left panel narrows it
 	}
 	pageQ := cloneValues(q)
 	v.DigestURL = func(d string) string {

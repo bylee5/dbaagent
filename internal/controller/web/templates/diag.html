@@ -2,28 +2,21 @@
 {{define "content"}}{{with .Data}}
 <div class="split">
   <aside class="facets" aria-label="필터">
-    <form method="get" action="/diag" class="filter-form">
+    <form method="get" action="/diag" data-autosubmit id="filters">
       {{if eq .Tab "policy"}}<input type="hidden" name="tab" value="policy">{{end}}
-      <label class="field"><span class="fh">서버</span><select class="input sm-input" name="host">
-        <option value=""{{if eq .Host ""}} selected{{end}}>전체</option>
-        {{range .Hosts}}<option value="{{.Host}}"{{if .On}} selected{{end}}>{{.Host}} ({{.Env}})</option>{{end}}</select></label>
+      <fieldset class="facet-group"><legend class="fh">서버</legend>
+        <input class="input sm-input mono" name="host" value="{{.Host}}" list="diag-hosts" maxlength="255" placeholder="db-prod-01, db-prod-*" aria-label="서버"></fieldset>
+      <datalist id="diag-hosts">{{range .Hosts}}<option value="{{.Host}}">{{.Env}}</option>{{end}}</datalist>
       {{if ne .Tab "policy"}}
-      <label class="field"><span class="fh">env</span><select class="input sm-input" name="env">
-        <option value=""{{if eq .Env ""}} selected{{end}}>전체</option>
-        <option{{if eq .Env "prod"}} selected{{end}}>prod</option><option{{if eq .Env "stg"}} selected{{end}}>stg</option><option{{if eq .Env "dev"}} selected{{end}}>dev</option></select></label>
-      <label class="field"><span class="fh">엔진</span><select class="input sm-input" name="engine">
-        <option value=""{{if eq .Engine ""}} selected{{end}}>전체</option>
-        <option{{if eq .Engine "mysql"}} selected{{end}}>mysql</option><option{{if eq .Engine "mongodb"}} selected{{end}}>mongodb</option></select></label>
-      <label class="field"><span class="fh">트리거</span><select class="input sm-input" name="trigger">
-        <option value=""{{if eq .Trigger ""}} selected{{end}}>전체</option>
-        {{range .Triggers}}<option value="{{.}}"{{if eq . $.Data.Trigger}} selected{{end}}>{{if eq . "manual"}}수동{{else}}{{.}}{{end}}</option>{{end}}</select></label>
-      <label class="field"><span class="fh">기간</span><select class="input sm-input" name="period">
+      {{template "facet-groups" .Facets}}
+      <fieldset class="facet-group"><legend class="fh">기간</legend>
+        <select name="period" class="input sm-input" data-autosubmit-select>
         <option value="24h"{{if eq .Per "24h"}} selected{{end}}>최근 24시간</option>
         <option value="7d"{{if eq .Per "7d"}} selected{{end}}>최근 7일</option>
         <option value="14d"{{if eq .Per "14d"}} selected{{end}}>최근 14일</option>
-        <option value="all"{{if eq .Per "all"}} selected{{end}}>전체</option></select></label>
+        <option value="all"{{if eq .Per "all"}} selected{{end}}>전체 (최근 500건)</option></select></fieldset>
       {{end}}
-      <button class="btn primary">찾기</button>
+      <noscript><button class="btn">적용</button></noscript>
       <p class="small"><a href="/diag{{if eq .Tab "policy"}}?tab=policy{{end}}">필터 지우기</a></p>
     </form>
   </aside>
@@ -32,6 +25,7 @@
     <div class="head-row with-tabs">
       <h1>서버진단</h1>
       <nav class="seg" aria-label="진단 보기"><a href="/diag{{if .Host}}?host={{.Host}}{{end}}" class="btn sm{{if ne .Tab "policy"}} primary{{end}}"{{if ne .Tab "policy"}} aria-current="page"{{end}}>수집 목록</a><a href="/diag?tab=policy{{if .Host}}&host={{.Host}}{{end}}" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>정책</a></nav>
+      {{if ne .Tab "policy"}}<span class="muted small">{{.Shown}} / {{.Total}}건</span>{{end}}
       <span class="muted small">트리거가 넘으면 agent가 상태를 몇십 초 모아 묶음으로 보냅니다 (RainGauge)</span>
     </div>
 

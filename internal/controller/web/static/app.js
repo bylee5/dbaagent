@@ -74,7 +74,11 @@ function stamp(d) {
 // ---------- filter forms ----------
 document.addEventListener('DOMContentLoaded', function () {
   $$('form[data-autosubmit]').forEach(function (f) {
-    f.addEventListener('change', function (ev) { if (ev.target.type === 'checkbox') submitFilters(f); });
+    f.addEventListener('change', function (ev) {
+      var t = ev.target;
+      // boxes at once; a search field of the left panel when it is left (Enter submits too)
+      if (t.type === 'checkbox' || (t.tagName === 'INPUT' && t.type !== 'hidden' && t.closest('.facets'))) submitFilters(f);
+    });
     f.addEventListener('submit', function (ev) { ev.preventDefault(); submitFilters(f); });
   });
   $$('[data-autosubmit-select]').forEach(function (s) {
