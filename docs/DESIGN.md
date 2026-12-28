@@ -7,6 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.87 | **수동 패키지 변경 알림**(9.6): controller가 인벤토리(5분마다)의 추적 패키지를 앞 보고와 비교해, 패키지 Job 없이 바뀐 것을 Slack(prod warning, 그 밖 info)으로 알리고 모든 변경을 감사 로그 `package.changed`에 남긴다. agent 칸은 설치된 rpm 버전과 `실행 …` 칩(v1.4.1). 내부 CA 교체를 추후 작업으로 기록(11.3) |
 | v0.5.86 | **SQL Server 실제 설치(I5)**([mssql-install.md](mssql-install.md) v0.3, 8장): 개발 PC의 SQLEXPRESS를 지우고 `mssql_install` 전체를 실제로 실행(`TestRealInstall`), 2019 Developer + KB5136060 → 15.0.4520.7, 19분, `dba_agent`·sa 꺼짐까지 통과. 패키지 화면 엔진 페이지에 **DB백업 도구 호환표**(보기만, D15·6.3, [webui.md](webui.md) 6.9). controller 클러스터를 추후 작업으로 기록(11.3) |
 | v0.5.85 | **SQL Server 설치**([mssql-install.md](mssql-install.md) v0.2, [windows-mssql.md](windows-mssql.md) WQ1을 바꿈).<br>- rpmbuilder 설치 미디어 저장소 `windows/mssql2019/`·`mssql2022/`(ISO, `SHA256SUMS`, `LATEST`)와 `install-mssql.ps1`의 사내 표준을 agent Job `mssql_install`(Go)로: ISO SHA256 → 마운트한 `setup.exe` 서명·빌드 → 구성 파일(데이터 `D:\MSSQL`, 혼합 인증, 고정 포트, tempdb·메모리, 패치 함께 적용) → setup(0·3010) → TCP 포트·재시작 → `sp_configure` → `dba_agent`(adopt와 같은 escrow 순서) → sa 끔 → 확인(에디션·빌드·혼합 인증·sa 꺼짐).<br>- `POST /v1/mssql/installs`(점검), 권한 dev·stg operator, prod admin + 확인, 에디션은 env 제한 없음(Developer 경고), 감사 `mssql.install`, 끝 알림.<br>- dbactl `mssql install`, 웹 서버 상세 "SQL Server 설치" 카드, 운영자 매뉴얼 11.5(실패 시 정리).<br>- 시험: 가짜 setup·마운트로 모든 결과 경로, 이 PC에서 실제 ISO 마운트·서명, 실습 컨테이너에서 설치 뒤 SQL 설정. 실제 설치(I5)는 아직 |
 | v0.5.84 | **SQL Server 패치(CU·GDR) 적용**([mssql-patch.md](mssql-patch.md) v0.3, [windows-mssql.md](windows-mssql.md) WQ1을 바꿈).<br>- 인벤토리: MSSQL 빌드·경로(GDR·CU)·수준·KB, 저장소 `windows/mssql20xx-patch/PATCHES.tsv`에서 맞는 패치, Windows 재부팅 대기(레지스트리 세 곳).<br>- 받기: SHA256SUMS + Authenticode(Microsoft) 확인.<br>- Job `mssql_patch`: 적용 범위·경로 변경·재부팅 대기·다른 설치 프로그램·디스크 점검 → 설치 프로그램(`/Action=Patch`, 0·3010 성공, Summary.txt) → 서비스·접속(18401 재시도)·빌드·DB 상태 확인 → 재부팅 알림 또는 자동 재부팅 후 이어서 확인. 실패는 자동으로 되돌리지 않음.<br>- `POST /v1/mssql/patches`(점검·`backup` → `mssql_patch` 체인·유지관리 시간), 권한(prod admin + 확인, 자동 재부팅·경로 변경 admin), 감사 `mssql.patch`, 재부팅 필요 알림, 연락 없는 패치 감시(30분, Critical).<br>- dbactl `mssql patches`·`mssql patch`(여러 대는 차례로, 실패하면 멈춤), 웹 서버 상세 "SQL Server 패치" 카드와 적용 폼, 패키지 화면의 SQL Server 표, 운영자 매뉴얼 11.4(되돌리기 절차).<br>- 시험: 가짜 설치 프로그램으로 모든 결과 경로, 이 PC에서 인벤토리·Authenticode. 실제 적용(P5)은 아직 |
@@ -959,6 +960,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 | vault rekey / 키 DB백업 | warning / info |
 | 파일백업: 직접 수정한 파일(8.2). 정책의 알림 수준, 서버마다 1분 묶음 | info / warning |
 | 진단 수집(트리거). 정책 `notify: info`일 때, 서버마다 10분 묶음 (M8, 8.3) | info |
+| 수동 패키지 변경: 인벤토리의 추적 패키지(`catalog.TrackedPackages`)가 설치·업그레이드·삭제됐는데 그 사이 그 서버에서 패키지 Job(install·update·engine_remove·major_upgrade·restore·exporter·tool·agent_update·mssql_install·mssql_patch)이 돌지 않음. 감사 로그 `package.changed`는 Job이 한 변경까지 모두 남긴다(`by: manual`·`job`, `job_ids`, `changes`). 아무 패키지도 없는 보고는 읽기 실패로 보고 비교하지 않는다 | prod warning (critical로 올리지 않음), 그 밖 info |
 
 - 메시지는 글자만 쓴다(이모지·아이콘·이미지 없음, 9.3과 같음): `[등급][env] 내용`, 예 `[CRITICAL][prod] agent db-prod-01 is offline`. env가 없으면 `global`.
 - 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.

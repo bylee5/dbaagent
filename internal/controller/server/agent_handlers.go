@@ -348,6 +348,7 @@ func (s *Server) handleInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.replicationAlerts(a, a.Inventory, &inv)
+	s.packageAlerts(r.Context(), a, a.Inventory, &inv)
 	w.WriteHeader(http.StatusNoContent)
 }
 
