@@ -84,6 +84,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("POST /v1/replicas", s.handleCreateReplica)
 	mux.HandleFunc("POST /v1/switchovers", s.handleSwitchover)
 	mux.HandleFunc("POST /v1/mssql/patches", s.handleMSSQLPatch)
+	mux.HandleFunc("POST /v1/mssql/installs", s.handleMSSQLInstall)
 	mux.HandleFunc("POST /v1/replicas/remove", s.handleRemoveMember)
 	mux.HandleFunc("POST /v1/rolling-upgrades", s.handleRollingUpgrade)
 	mux.HandleFunc("GET /v1/pitr", s.handlePITR)
@@ -300,6 +301,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	case policy.JobMSSQLPatch:
 		writeErr(w, http.StatusBadRequest, "a SQL Server patch is applied with POST /v1/mssql/patches (dbactl mssql patch)")
+		return
+	case policy.JobMSSQLInstall:
+		writeErr(w, http.StatusBadRequest, "SQL Server is installed with POST /v1/mssql/installs (dbactl mssql install)")
 		return
 	case policy.JobSwitchoverDemote, policy.JobSwitchoverPromote, policy.JobSwitchoverRevert, policy.JobRSStepDown:
 		writeErr(w, http.StatusBadRequest, "a switchover is made with POST /v1/switchovers (dbactl replica switchover)")

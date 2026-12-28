@@ -47,6 +47,8 @@ const (
 	// SQL Server (docs/windows-mssql.md 5.1)
 	JobMSSQLAdopt = "mssql_adopt" // create the dba_agent login with an administrator login given once
 	JobMSSQLPatch = "mssql_patch" // a CU or GDR; created by POST /v1/mssql/patches (docs/mssql-patch.md)
+	// a new SQL Server; created by POST /v1/mssql/installs (docs/mssql-install.md)
+	JobMSSQLInstall = "mssql_install"
 	// password rotation (docs/credential-rotate.md)
 	JobCredentialRotate = "credential_rotate"
 	// lost secrets (docs/credential-reset.md)
@@ -75,7 +77,7 @@ var knownTypes = map[string]bool{
 	JobToolInstall: true, JobToolRemove: true, JobExporterRemove: true, JobService: true, JobEngineRemove: true,
 	JobBackupDelete: true, JobBackupCopy: true, JobStorageCheck: true, JobRestoreCleanup: true,
 	JobConfBackup: true, JobConfDelete: true, JobConfRestore: true,
-	JobDiagCapture: true, JobMSSQLAdopt: true, JobMSSQLPatch: true, JobCredentialRotate: true,
+	JobDiagCapture: true, JobMSSQLAdopt: true, JobMSSQLPatch: true, JobMSSQLInstall: true, JobCredentialRotate: true,
 	JobSecretRestore: true, JobCredentialReset: true, JobConfigApply: true,
 	JobReplAccount: true, JobReplicaStart: true, JobRSJoin: true, JobRSMemberAdd: true,
 	JobSwitchoverDemote: true, JobSwitchoverPromote: true, JobSwitchoverRevert: true,
@@ -203,6 +205,14 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 		}
 		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "patches SQL Server (it restarts)"}
 		if prod || p.Reboot == api.PatchRebootAuto || p.AllowBranchChange {
+			r.MinRole = api.RoleAdmin
+		}
+		return r, nil
+
+	case JobMSSQLInstall:
+		// docs/mssql-install.md 5: operator in dev and stg, admin and the host name in prod
+		r := Requirement{MinRole: api.RoleOperator, NeedConfirm: prod, Reason: "installs SQL Server"}
+		if prod {
 			r.MinRole = api.RoleAdmin
 		}
 		return r, nil

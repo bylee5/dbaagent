@@ -291,6 +291,7 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 		}
 		s.pgCredentialsEnded(ctx, j)
 		s.mssqlPatchEnded(ctx, j)
+		s.mssqlInstallEnded(ctx, j)
 		if j.State == api.JobFailed {
 			sev := notify.Warning
 			if j.Type == policy.JobMajorUpgrade && needsRestore(j.Result) {
