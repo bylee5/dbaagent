@@ -47,6 +47,45 @@ type chip struct {
 	Text, Class, Title string
 }
 
+// engineLine is one engine instance in the engine cell, with what concerns it: stopped,
+// down, binlog, replication.
+type engineLine struct {
+	Engine, Ver string
+	Chips       []chip
+}
+
+// backupLine is one engine's last DB backup in the backup cell, with its policy off or late.
+type backupLine struct {
+	Engine string
+	Last   *api.Backup // the newest, failed or not
+	Chips  []chip
+}
+
+// EngineList is the engines of the row, each once, for the bulk actions: "mysql,mongodb".
+func (r serverRow) EngineList() string {
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range r.Engines {
+		if !seen[l.Engine] {
+			seen[l.Engine] = true
+			out = append(out, l.Engine)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// engineLabels is "mysql 8.4.13" for each engine line.
+func (r serverRow) engineLabels() []string {
+	var out []string
+	for _, l := range r.Engines {
+		out = append(out, l.Engine+" "+l.Ver)
+	}
+	return out
+}
+
+// backupFacetRank orders the backup facet values of a host's engines: the worst one counts.
+var backupFacetRank = map[string]int{"none": 0, "off": 1, "ok": 2, "late": 3}
+
 type serverRow struct {
 	Host, OS, Address string
 	Env               api.Env
@@ -60,9 +99,12 @@ type serverRow struct {
 	Engine            string   // engine of the first instance, "" when none
 	EngineLabel       string   // "mysql 8.4.13"
 	EngineVer         string   // "8.4.13"
-	Problems          []chip
-	Features          []chip
-	Available         []chip // installable tools and exporters
+	Problems          []chip   // every problem: facets and the CSV; the page shows each in its cell
+	SeenChips         []chip   // offline, in the last contact cell
+	AgentChips        []chip   // certificate, newer agent, in the agent cell
+	Engines           []engineLine
+	Installed         []chip       // tools and exporters, and package updates (설치됨)
+	Backups           []backupLine // one per engine the agent backs up
 	ProblemKeys       map[string]bool
 	BackupFacet       string // ok, late, off, none
 	LastBackup        *api.Backup
@@ -121,7 +163,8 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 	now := s.now()
 	latest := latestAgentVersion(d.Agents)
 
-	lastBackup := map[string]*api.Backup{}
+	lastBackup := map[string]*api.Backup{}       // by host
+	lastEngineBackup := map[string]*api.Backup{} // by host/engine
 	verified := map[string]bool{}
 	for i := range d.Backups {
 		b := &d.Backups[i]
@@ -131,6 +174,9 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 		}
 		if lastBackup[h] == nil {
 			lastBackup[h] = b
+		}
+		if k := h + "/" + b.Manifest.Engine; lastEngineBackup[k] == nil {
+			lastEngineBackup[k] = b
 		}
 		if b.VerifiedAt != nil {
 			verified[h] = true
@@ -156,23 +202,32 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 		// the newest agent: the controller's release, the fleet's, or what the host's repository has
 		agentLatest := agentNewest(a, latest)
 		row.AgentLatest = agentLatest == "" || a.AgentVersion == "" || pkgmgr.Vercmp(a.AgentVersion, agentLatest) >= 0
-		add := func(key string, c chip) {
+		// add records a problem (facets, CSV) and shows it in the cell it concerns (to; nil when
+		// the cell shows it its own way)
+		add := func(key string, c chip, to *[]chip) {
 			row.ProblemKeys[key] = true
 			row.Problems = append(row.Problems, c)
+			if to != nil {
+				*to = append(*to, c)
+			}
 		}
 		if a.OfflineSince != nil {
 			row.Offline = true
-			add(probOffline, chip{Text: "오프라인 " + shortDur(now.Sub(a.LastSeen)), Class: "bad"})
+			add(probOffline, chip{Text: "오프라인 " + shortDur(now.Sub(a.LastSeen)), Class: "bad"}, &row.SeenChips)
 		}
 		if left := a.CertNotAfter.Sub(now); !a.CertNotAfter.IsZero() && left < certWarnBefore {
-			add(probCert, chip{Text: fmt.Sprintf("인증서 %d일 남음", int(left.Hours()/24)), Class: "warn"})
+			add(probCert, chip{Text: fmt.Sprintf("인증서 %d일 남음", int(left.Hours()/24)), Class: "warn"}, &row.AgentChips)
 		}
 		if !row.AgentLatest {
-			add(probUpdate, chip{Text: "agent " + a.AgentVersion + " → " + agentLatest, Class: "warn", Title: "agent " + agentLatest + " 있음 · 설치됨 " + a.AgentVersion})
+			title := "agent " + agentLatest + " 있음 · 설치됨 " + a.AgentVersion
+			add(probUpdate, chip{Text: "agent " + a.AgentVersion + " → " + agentLatest, Class: "warn", Title: title}, nil)
+			row.AgentChips = append(row.AgentChips, chip{Text: "→ " + agentLatest, Class: "warn", Title: title})
 		}
+		stopped := map[string]bool{} // engines stopped on purpose: no backups expected
 		inv := a.Inventory
 		if inv != nil {
 			for _, in := range inv.Instances {
+				line := engineLine{Engine: in.Engine, Ver: shortEVR(in.Version)}
 				if row.Engine == "" {
 					row.Engine, row.EngineLabel, row.EngineVer = in.Engine, in.Engine+" "+shortEVR(in.Version), shortEVR(in.Version)
 				}
@@ -180,40 +235,40 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 				if p := packageOf(inv, in.Engine); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 					row.EngineUpdate = in.Engine + " → " + shortEVR(p.Latest)
 					add(probUpdate, chip{Text: in.Engine + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
-						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
-				}
-				// the first instance has its own column; others and a stopped one show here
-				if row.EngineLabel != in.Engine+" "+shortEVR(in.Version) {
-					row.Features = append(row.Features, chip{Text: in.Engine + " " + shortEVR(in.Version)})
+						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR}, &row.Installed)
 				}
 				switch {
 				case in.Stopped:
 					row.EngineStopped = true
-					row.Features = append(row.Features, chip{Text: in.Engine + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: DB백업·알림 없음"})
+					stopped[in.Engine] = true
+					line.Chips = append(line.Chips, chip{Text: "중지됨", Class: "off", Title: "서버 수정으로 중지함: DB백업·알림 없음"})
 				case !in.Active:
-					row.Features = append(row.Features, chip{Text: in.Engine + " 멈춤", Class: "warn", Title: "서비스가 멈춰 있음"})
+					line.Chips = append(line.Chips, chip{Text: "멈춤", Class: "warn", Title: "서비스가 멈춰 있음"})
 				}
 				if in.Binlog {
-					row.Features = append(row.Features, chip{Text: "binlog"})
+					line.Chips = append(line.Chips, chip{Text: "binlog"})
 				}
 				// replication (docs/ha.md 5)
 				if r := in.Replication; r != nil {
 					if t := r.Summary(); t != "" {
-						row.Features = append(row.Features, chip{Text: t})
+						line.Chips = append(line.Chips, chip{Text: t})
 					}
 					if p := r.Problem(); p != "" {
-						add(probRepl, chip{Text: in.Engine + " 복제 이상: " + p, Class: "bad", Title: p})
+						add(probRepl, chip{Text: in.Engine + " 복제 이상: " + p, Class: "bad", Title: p}, nil)
+						line.Chips = append(line.Chips, chip{Text: "복제 이상: " + p, Class: "bad"})
 					} else if lag, ok := r.Lagging(); ok {
-						add(probRepl, chip{Text: fmt.Sprintf("%s 복제 지연 %d초", in.Engine, lag), Class: "warn"})
+						add(probRepl, chip{Text: fmt.Sprintf("%s 복제 지연 %d초", in.Engine, lag), Class: "warn"}, nil)
+						line.Chips = append(line.Chips, chip{Text: fmt.Sprintf("복제 지연 %d초", lag), Class: "warn"})
 					}
 				}
+				row.Engines = append(row.Engines, line)
 			}
 			// tools that came with the engines (tool_update)
 			for _, t := range catalog.Tools {
 				if p := packageOf(inv, t.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 					row.ToolUpdates = append(row.ToolUpdates, t.Package+" → "+shortEVR(p.Latest))
 					add(probUpdate, chip{Text: t.Package + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
-						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
+						Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR}, &row.Installed)
 				}
 			}
 			for _, e := range inv.Exporters {
@@ -224,57 +279,56 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 					if p := packageOf(inv, x.Package); p != nil && p.Latest != "" && pkgmgr.Vercmp(p.EVR, p.Latest) < 0 {
 						row.ToolUpdates = append(row.ToolUpdates, e.Name+" → "+shortEVR(p.Latest))
 						add(probUpdate, chip{Text: e.Name + " " + shortEVR(p.EVR) + " → " + shortEVR(p.Latest), Class: "warn",
-							Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR})
+							Title: "저장소 최신 " + p.Latest + " · 설치됨 " + p.EVR}, &row.Installed)
 						update = true
 					}
 				}
 				if e.Stopped {
-					row.Features = append(row.Features, chip{Text: e.Name + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: 수집·알림 없음"})
+					row.Installed = append(row.Installed, chip{Text: e.Name + " 중지됨", Class: "off", Title: "서버 수정으로 중지함: 수집·알림 없음"})
 					continue
 				}
 				if e.Enabled && !e.Active {
-					add(probExporter, chip{Text: e.Name + " 멈춤", Class: "bad"})
+					add(probExporter, chip{Text: e.Name + " 멈춤", Class: "bad"}, &row.Installed)
 					continue
 				}
 				if !update {
-					row.Features = append(row.Features, chip{Text: e.Name})
+					row.Installed = append(row.Installed, chip{Text: e.Name})
 				}
-			}
-			// tools and exporters the host could have: in the repository, not installed (own column)
-			for _, av := range inv.Available {
-				name := av.Name
-				for _, x := range catalog.Exporters {
-					if x.Package == av.Name {
-						name = x.Name
-					}
-				}
-				row.Available = append(row.Available, chip{Text: name + " " + shortEVR(av.Latest), Class: "avail",
-					Title: name + " " + shortEVR(av.Latest) + " 설치 가능 (" + av.Repo + " 저장소 " + av.Latest + ")"})
 			}
 		}
-		// backup: only hosts with an engine are expected to have one
+		// backup: per engine the agent backs up; the facet is the worst engine's
 		row.BackupFacet = "none"
-		if row.Engine != "" {
-			pol, err := s.effectivePolicy(r.Context(), a.Env, a.Hostname, row.Engine)
+		for _, eng := range strings.Split(row.EngineList(), ",") {
+			if !api.BackupEngine(eng) {
+				continue
+			}
+			bl := backupLine{Engine: eng, Last: lastEngineBackup[a.Hostname+"/"+eng]}
+			facet := "ok"
+			pol, err := s.effectivePolicy(r.Context(), a.Env, a.Hostname, eng)
 			switch {
 			case err == nil && !pol.Enabled:
-				row.BackupFacet = "off"
-				row.Features = append(row.Features, chip{Text: "DB백업 끔"})
-			case row.EngineStopped: // no backups while stopped on purpose
-				row.BackupFacet = "off"
+				facet = "off"
+				bl.Chips = append(bl.Chips, chip{Text: "DB백업 끔"})
+			case stopped[eng]: // no backups while stopped on purpose
+				facet = "off"
 			default:
-				b := lastOK(d.Backups, a.Hostname)
+				b := lastOK(d.Backups, a.Hostname, eng)
 				switch {
 				case b == nil:
-					row.BackupFacet = "late"
-					add(probBackup, chip{Text: "DB백업 없음", Class: "warn"})
+					facet = "late"
+					add(probBackup, chip{Text: eng + " DB백업 없음", Class: "warn"}, nil)
+					bl.Chips = append(bl.Chips, chip{Text: "DB백업 없음", Class: "warn"})
 				case now.Sub(b.Manifest.StartedAt) > backupLateAfter:
-					row.BackupFacet = "late"
-					add(probBackup, chip{Text: "DB백업 " + shortDur(now.Sub(b.Manifest.StartedAt)) + " 전", Class: "warn"})
-				default:
-					row.BackupFacet = "ok"
+					facet = "late"
+					late := "DB백업 " + shortDur(now.Sub(b.Manifest.StartedAt)) + " 전"
+					add(probBackup, chip{Text: eng + " " + late, Class: "warn"}, nil)
+					bl.Chips = append(bl.Chips, chip{Text: late, Class: "warn"})
 				}
 			}
+			if backupFacetRank[facet] > backupFacetRank[row.BackupFacet] {
+				row.BackupFacet = facet
+			}
+			row.Backups = append(row.Backups, bl)
 		}
 		row.LastBackup = lastBackup[a.Hostname]
 		row.Verified = verified[a.Hostname]
@@ -287,7 +341,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 			}
 		} else if j := lastJob[a.Hostname]; j != nil && (j.State == api.JobFailed || j.State == api.JobRolledBack) {
 			row.FailedJob = j
-			add(probJob, chip{Text: j.Type + " 실패", Class: "bad"})
+			add(probJob, chip{Text: j.Type + " 실패", Class: "bad"}, nil) // the job cell links it
 		}
 		row.Packages = packageCells(a, row.CanOperate)
 		for i, c := range row.Packages {
@@ -309,9 +363,9 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 	return rows, latest, d.Errors
 }
 
-func lastOK(bs []api.Backup, host string) *api.Backup {
+func lastOK(bs []api.Backup, host, engine string) *api.Backup {
 	for i := range bs {
-		if bs[i].Manifest.Hostname == host && bs[i].Status == api.BackupOK {
+		if bs[i].Manifest.Hostname == host && bs[i].Manifest.Engine == engine && bs[i].Status == api.BackupOK {
 			return &bs[i]
 		}
 	}
@@ -434,10 +488,10 @@ func facetValueOf(row serverRow, key string) []string {
 	case "env":
 		return []string{string(row.Env)}
 	case "engine":
-		if row.EngineLabel == "" {
+		if len(row.Engines) == 0 {
 			return []string{"none"}
 		}
-		return []string{row.EngineLabel}
+		return row.engineLabels()
 	case "agent":
 		return []string{row.AgentVersion}
 	case "backup":
@@ -494,17 +548,23 @@ func (t searchTerm) match(row serverRow) bool {
 	case "env":
 		return strings.EqualFold(t.val, string(row.Env))
 	case "engine":
-		return strings.EqualFold(t.val, row.Engine)
+		for _, l := range row.Engines {
+			if strings.EqualFold(t.val, l.Engine) {
+				return true
+			}
+		}
+		return false
 	case "version":
-		if row.Engine == "" {
-			return false
+		for _, l := range row.Engines {
+			if strings.ContainsAny(t.val, "*?[") {
+				if ok, _ := path.Match(t.val, l.Ver); ok {
+					return true
+				}
+			} else if l.Ver == t.val || strings.HasPrefix(l.Ver, t.val+".") {
+				return true
+			}
 		}
-		ver := strings.TrimPrefix(row.EngineLabel, row.Engine+" ")
-		if strings.ContainsAny(t.val, "*?[") {
-			ok, _ := path.Match(t.val, ver)
-			return ok
-		}
-		return ver == t.val || strings.HasPrefix(ver, t.val+".")
+		return false
 	case "agent":
 		return glob(t.val, row.AgentVersion)
 	case "status":
@@ -668,10 +728,10 @@ func (s *Server) serversView(r *http.Request) (serversView, []serverRow) {
 		case "env":
 			return string(row.Env)
 		case "engine":
-			if row.EngineLabel == "" {
+			if len(row.Engines) == 0 {
 				return "엔진 없음"
 			}
-			return row.EngineLabel
+			return strings.Join(row.engineLabels(), " + ")
 		case "agent":
 			return "agent " + row.AgentVersion
 		}
@@ -729,7 +789,7 @@ func (s *Server) handleServersCSV(w http.ResponseWriter, r *http.Request) {
 			lb, lbs = row.LastBackup.Manifest.StartedAt.In(kstZone).Format("2006-01-02 15:04"), row.LastBackup.Status
 		}
 		rec := []string{csvSafe(row.Host), string(row.Env), csvSafe(row.OS), row.Address, status, csvSafe(row.AgentVersion),
-			csvSafe(row.EngineLabel), csvSafe(strings.Join(probs, "; ")), lb, lbs, row.LastSeen.In(kstZone).Format("2006-01-02 15:04:05")}
+			csvSafe(strings.Join(row.engineLabels(), "; ")), csvSafe(strings.Join(probs, "; ")), lb, lbs, row.LastSeen.In(kstZone).Format("2006-01-02 15:04:05")}
 		for _, c := range row.Packages {
 			rec = append(rec, csvSafe(c.CSV()))
 		}

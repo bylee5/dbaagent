@@ -59,8 +59,7 @@
       <div class="col-picker" hidden data-col-picker>
         <label><input type="checkbox" value="host" checked> 연락·주소·OS</label>
         <label><input type="checkbox" value="agent" checked> agent</label>
-        <label><input type="checkbox" value="status" checked> 상태·기능</label>
-        <label><input type="checkbox" value="avail" checked> 설치 가능</label>
+        <label><input type="checkbox" value="status" checked> 설치됨</label>
         <label><input type="checkbox" value="backup" checked> 마지막 DB백업</label>
         <label><input type="checkbox" value="job" checked> 실행</label>
       </div>
@@ -73,30 +72,28 @@
           <th scope="col" data-col="host">연락 · 주소 · OS</th>
           <th scope="col">엔진</th>
           <th scope="col" data-col="agent">agent</th>
-          <th scope="col" data-col="status">상태·기능</th>
-          <th scope="col" data-col="avail">설치 가능</th>
+          <th scope="col" data-col="status">설치됨</th>
           <th scope="col" data-col="backup">마지막 DB백업</th>
           <th scope="col" data-col="job">실행</th>
         </tr></thead>
         {{range .Groups}}
         <tbody>
-          {{if .Label}}<tr class="group-row"><th colspan="9" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
+          {{if .Label}}<tr class="group-row"><th colspan="8" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
           {{range .Rows}}
           <tr>
-            <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
+            <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}" data-engines="{{.EngineList}}">{{end}}</td>
             <th scope="row" class="nw"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></th>
-            <td data-col="host">{{at .LastSeen}}{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}}{{if .OS}} · {{.OS}}{{end}}</td>
-            <td>{{if .EngineLabel}}{{.Engine}} {{ver .EngineVer}}{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="agent">{{if .AgentVersion}}<span class="chip ver {{if .AgentLatest}}ok{{else}}warn{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="status">{{range .Problems}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{range .Features}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}{{if not (or .Problems .Features)}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="avail">{{range .Available}}<span class="chip {{.Class}}">{{.Text}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="backup">{{with .LastBackup}}{{at .Manifest.StartedAt}}{{if eq .Status "failed"}} · <span class="t-bad">실패{{if .Message}}: {{.Message}}{{end}}</span>{{else}} · {{dur .Manifest.StartedAt .Manifest.FinishedAt}} · {{bytes .Manifest.StoredBytes}}{{if .VerifiedAt}} · <span class="t-ok">DB복구 시험 통과</span>{{end}}{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
-            <td data-col="job">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a>{{if lt .ActiveProgress 0}} <span class="muted">{{jobKo .ActiveJob.State}}</span>{{end}}{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="host">{{at .LastSeen}}{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}}{{if .OS}} · {{.OS}}{{end}}{{range .SeenChips}} <span class="chip {{.Class}}">{{.Text}}</span>{{end}}</td>
+            <td>{{range .Engines}}<div class="line"><span class="nw">{{.Engine}} {{ver .Ver}}</span>{{range .Chips}} <span class="chip {{.Class}}">{{.Text}}</span>{{end}}</div>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="agent" class="nw">{{if .AgentVersion}}<span class="chip ver {{if .AgentLatest}}ok{{else}}warn{{end}}">{{.AgentVersion}}</span>{{else}}<span class="muted">—</span>{{end}}{{range .AgentChips}}<span class="chip {{.Class}}">{{.Text}}</span>{{end}}</td>
+            <td data-col="status">{{range .Installed}}<span class="chip {{.Class}}">{{.Text}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="backup">{{range .Backups}}<div class="line"><span class="nw">{{.Engine}}</span> {{with .Last}}{{at .Manifest.StartedAt}}{{if eq .Status "failed"}} · <span class="t-bad">실패{{if .Message}}: {{.Message}}{{end}}</span>{{else}} · {{dur .Manifest.StartedAt .Manifest.FinishedAt}} · {{bytes .Manifest.StoredBytes}}{{if .VerifiedAt}} · <span class="t-ok">DB복구 시험 통과</span>{{end}}{{end}}{{else}}{{if not .Chips}}<span class="muted">—</span>{{end}}{{end}}{{range .Chips}} <span class="chip {{.Class}}">{{.Text}}</span>{{end}}</div>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="job" class="nw">{{if .ActiveJob}}<a href="/jobs/{{.ActiveJob.ID}}">{{.ActiveJob.Type}}{{if ge .ActiveProgress 0}} {{.ActiveProgress}}%{{end}}</a>{{if lt .ActiveProgress 0}} <span class="muted">{{jobKo .ActiveJob.State}}</span>{{end}}{{else if .FailedJob}}<a href="/jobs/{{.FailedJob.ID}}" class="t-bad">{{.FailedJob.Type}} 실패</a>{{else}}<span class="muted">—</span>{{end}}</td>
           </tr>
           {{end}}
         </tbody>
         {{else}}
-        <tbody><tr><td colspan="9" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
+        <tbody><tr><td colspan="8" class="empty">조건에 맞는 서버가 없습니다.</td></tr></tbody>
         {{end}}
       </table>
       {{end}}
@@ -126,7 +123,7 @@
     {{if .Label}}<tr class="group-row"><th colspan="99" scope="rowgroup">{{verText .Label}} <span class="muted">· {{len .Rows}}대</span></th></tr>{{end}}
     {{range .Rows}}
     <tr>
-      <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}">{{end}}</td>
+      <td>{{if .CanOperate}}<input type="checkbox" aria-label="{{.Host}} 선택" data-host="{{.Host}}" data-env="{{.Env}}" data-engine="{{.Engine}}" data-engines="{{.EngineList}}">{{end}}</td>
       <th scope="row" class="host"><a href="/servers/{{.Host}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span>{{if .Offline}} <span class="chip bad">오프라인</span>{{end}}</th>
       {{range .Packages}}<td class="pc">{{if eq .State "na"}}<span class="na" title="{{.Title}}">·</span>{{else}}<a href="{{.Href}}" class="chip {{.Class}}" title="{{.Title}}">{{.Text}}</a>{{end}}</td>{{end}}
     </tr>

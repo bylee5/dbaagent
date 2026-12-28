@@ -89,6 +89,8 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .t.all thead th{white-space:nowrap}
 .t.all .nw{white-space:nowrap;overflow-wrap:normal}
 .t.all .chip{white-space:normal;margin-bottom:2px}
+.t.all .nw .chip,.t.all .chip.ver{white-space:nowrap}
+.t.all .line+.line{margin-top:3px}
 /* servers: one line per server */
 .t.one td,.t.one th{white-space:nowrap;vertical-align:middle}
 .t.one .st{overflow:hidden;text-overflow:ellipsis;max-width:clamp(200px,calc(100vw - 1160px),720px)}
@@ -101,7 +103,7 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .bar-right{margin-left:auto;display:flex;gap:16px}
 .btn.sm{padding:2px 9px;font-size:11.5px}
 .col-picker{display:flex;gap:14px;padding:4px 8px;border-bottom:1px solid var(--line);font-size:12px}
-.hide-host [data-col=host],.hide-avail [data-col=avail],.hide-agent [data-col=agent],.hide-status [data-col=status],.hide-backup [data-col=backup],.hide-job [data-col=job]{display:none}
+.hide-host [data-col=host],.hide-agent [data-col=agent],.hide-status [data-col=status],.hide-backup [data-col=backup],.hide-job [data-col=job]{display:none}
 .pager{display:flex;justify-content:flex-end;align-items:center;gap:10px;font-size:12px}
 .pager select,.search select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:1px 6px}
 

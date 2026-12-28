@@ -153,7 +153,8 @@ document.addEventListener('DOMContentLoaded', function () {
 // ---------- row selection and bulk actions ----------
 function selectedHosts() {
   return $$('input[data-host]:checked').map(function (c) {
-    return { host: c.dataset.host, env: c.dataset.env, engine: c.dataset.engine };
+    var engines = (c.dataset.engines || c.dataset.engine || '').split(',').filter(Boolean);
+    return { host: c.dataset.host, env: c.dataset.env, engine: engines[0] || '', engines: engines };
   });
 }
 
@@ -195,15 +196,16 @@ function rolloutURL(program, hosts) {
 }
 
 // openBulk acts on the servers picked in the list. Updates become rollouts: the review page
-// of one, or a choice when the servers run different engines. A backup is one job per server.
+// of one, or a choice when the servers run different engines (a server with several engines is
+// under each). A backup is one job per server and engine.
 function openBulk(kind, hosts) {
   var d = $('#bulk-dialog');
   if (!d || !hosts.length) return;
   var groups = {}, skipped = [];
   hosts.forEach(function (h) {
-    if (kind !== 'agent_update' && !h.engine) { skipped.push(h.host); return; }
-    var k = kind === 'agent_update' ? 'dba-agent' : h.engine;
-    (groups[k] = groups[k] || []).push(h.host);
+    if (kind === 'agent_update') { (groups['dba-agent'] = groups['dba-agent'] || []).push(h.host); return; }
+    if (!h.engines.length) { skipped.push(h.host); return; }
+    h.engines.forEach(function (k) { (groups[k] = groups[k] || []).push(h.host); });
   });
   var keys = Object.keys(groups);
   if (kind !== 'backup' && keys.length === 1 && !skipped.length) {
@@ -212,7 +214,7 @@ function openBulk(kind, hosts) {
   }
   $('[data-bulk-title]', d).textContent = bulkLabels[kind] + ' · ' + hosts.length + '대';
   $('[data-bulk-desc]', d).textContent = kind === 'backup'
-    ? '서버마다 backup 실행을 지금 만듭니다.'
+    ? '서버의 엔진마다 backup 실행을 지금 만듭니다.'
     : '엔진마다 롤아웃을 하나씩 만듭니다. 확인 화면에서 시작 시점과 진행 방식을 고릅니다.';
   var box = $('[data-bulk-plan]', d);
   clearNode(box);
@@ -232,8 +234,9 @@ function openBulk(kind, hosts) {
     go.disabled = true;
     var calls = [];
     hosts.forEach(function (h) {
-      if (!h.engine) return;
-      calls.push(function () { return api('POST', '/v1/jobs', { hostname: h.host, type: 'backup', params: { engine: h.engine } }); });
+      h.engines.forEach(function (eng) {
+        calls.push(function () { return api('POST', '/v1/jobs', { hostname: h.host, type: 'backup', params: { engine: eng } }); });
+      });
     });
     calls.reduce(function (prev, c) { return prev.then(c); }, Promise.resolve()).then(function () {
       location.href = '/jobs';
