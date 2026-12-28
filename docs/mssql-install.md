@@ -1,6 +1,6 @@
 # MSSQL 엔진 설치 설계
 
-- 상태: 설계 v0.1 (2026-12-28)
+- 상태: v0.2 (2026-12-28). I1~I4 구현(8장). I5 실제 설치는 허락받은 뒤
 - 범위: [windows-mssql.md](windows-mssql.md) WQ1에서 맡지 않던 **SQL Server 2019·2022 새로 설치**. 이미 설치된 인스턴스의 관리·패치([mssql-patch.md](mssql-patch.md))는 그대로
 - 관련: rpmbuilder `packages/mssql/windows/fetch-mssql-media.ps1`·`install-mssql.ps1`(fef9b46, 2026-12-28), windows-mssql.md 5.1(adopt), mssql-patch.md 3(패치 저장소)
 
@@ -96,3 +96,30 @@
 | I3 | controller `POST /v1/mssql/installs`, 권한·감사·알림 |
 | I4 | dbactl·웹·문서(운영자 매뉴얼, windows-mssql.md WQ1, DESIGN) |
 | I5 | 실제 설치(허락받을 때) |
+
+## 8. 구현 기록 (2026-12-28)
+
+| 단계 | 커밋 | 내용 |
+| --- | --- | --- |
+| I1 | 3da250e | `internal/api/mssqlinstall.go`(인자 기본값·검사, 미디어 이름, 함께 적용할 패치 고르기), `internal/agent/mssqlpatch/media.go`(LATEST·SHA256SUMS·ISO 받기), `iso.go`(PowerShell `Mount-DiskImage`, 파일 버전. 경로는 환경 변수로) |
+| I2 | ca47307 | `internal/agent/engine/mssql/install.go`(`mssql_install`), `install_windows.go`(레지스트리 TCP 고정 포트, 메모리 크기). adopt의 `dba_agent` 만들기를 `makeAgentLogin`으로 나눠 같이 씀 |
+| I3 | 84dc946 | `internal/controller/server/mssql_install.go`: `POST /v1/mssql/installs`, 권한(dev·stg operator, prod admin + 확인), 감사 `mssql.install`·`mssql.install.done`, 끝 알림 |
+| I4 | fae86ec | dbactl `mssql install`, 웹 서버 상세 "SQL Server 설치" 카드(점검 → 설치) |
+
+- 구성 파일은 `<state>\install\<job>.ini`(UTF-16 BOM)에 sa 비밀번호와 함께 쓰고 setup이 끝나면 바로 지운다. 결과·로그·진행 메시지에는 sa 비밀번호가 없다(시험으로 확인).
+- 설치 뒤 접속 순서: 레지스트리 `IPAll` 포트 → SQL Server Agent 멈춤 → 엔진 다시 시작 → Agent 시작 → `127.0.0.1,<port>`로 sa 접속(5분까지 다시 시도).
+- 방화벽은 `netsh advfirewall firewall`(같은 이름의 규칙이 있으면 더하지 않음).
+- controller 점검은 인벤토리 기준(Windows, SQL Server 없음, 재부팅 대기 없음)이고, 저장소의 미디어·패치·디스크는 agent PRECHECK가 본다.
+
+시험:
+
+| 시험 | 내용 |
+| --- | --- |
+| `TestMSSQLInstallParams`·`TestMSSQLMedia`·`TestInstallPatch` | 인자 기본값과 거부 15가지, ISO 이름, CU·GDR 경로 패치 고르기 |
+| `TestMedia`·`TestSQLBuild` | LATEST, 없는 에디션·빌드, SHA256 불일치 시 파일 지움, 원격 http 거부 |
+| `TestMountHere` | 이 PC의 `sqlservr.exe`를 `setup.exe`로 담은 ISO를 IMAPI2로 만들어 실제로 마운트 → 버전(16.0.1230.4)·Microsoft 서명 확인 → 분리 |
+| `TestInstallPrecheck`·`TestInstallRun` | 가짜 저장소·마운트·setup으로 설치됨·재부팅 대기·디스크·미디어 없음·KB 경로 불일치, CU 함께 적용(구성 파일 값 전부), 이름 붙은 인스턴스 GDR Developer 3010, 패치 없음, setup 1603, 미디어 빌드 불일치, 서명 실패, Evaluation, sa 켜짐 |
+| `TestLabInstallConfigure` | 실습 SQL Server 컨테이너(16.0.4335.5 Developer)에서 CONFIGURE의 SQL 부분: `sp_configure` 다섯 값, `dba_agent` escrow·계정 파일, sa 접속 거부, 끝에 sa 다시 켬 |
+| `TestMSSQLInstall`·`TestMSSQLInstallWeb`·`TestMSSQLInstallCmd` | controller 점검·거부 6가지·prod 확인·감사·알림, 웹 카드(Windows·미설치·operator만)와 `/api` 경유 점검·생성, dbactl 점검 → 생성 |
+
+남은 것: I5 실제 설치(인스턴스가 없는 Windows Server, 허락받을 때). Standard ISO가 저장소에 올라가야 한다(rpmbuilder `fetch-mssql-media.ps1` → `publish-s3.sh windows mssql2022`).

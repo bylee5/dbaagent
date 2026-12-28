@@ -67,7 +67,7 @@ dbactl role set alice dev admin
    Get-Content C:\ProgramData\dba-agent\logs\dba-agent.log -Tail 20   # "enrolled" 확인
    ```
 
-3. SQL Server는 **혼합 인증 모드**여야 합니다. agent 계정을 한 번 만듭니다. 관리자 로그인은 터미널에서 숨김 입력으로 받고 agent 공개키로 봉인해 넘기며, 어디에도 남지 않습니다.
+3. SQL Server가 없는 서버는 dba-agent로 설치할 수 있습니다(11.5). 설치하면 agent 계정까지 만들어지므로 아래 adopt는 하지 않습니다. 이미 설치된 SQL Server는 **혼합 인증 모드**여야 합니다. agent 계정을 한 번 만듭니다. 관리자 로그인은 터미널에서 숨김 입력으로 받고 agent 공개키로 봉인해 넘기며, 어디에도 남지 않습니다.
 
    ```bash
    dbactl mssql adopt win-db-01 --confirm win-db-01   # prod는 --confirm, 인스턴스가 둘 이상이면 --instance SQLEXPRESS
@@ -496,6 +496,29 @@ dbactl mssql patch win-db-01 --kb KB5xxxxxx --backup system --at maintenance --c
 3. 적용된 패치를 빼야 하면 서버에서 제어판 > 프로그램 > **설치된 업데이트**의 "SQL Server 20xx의 업데이트(KB…)"를 제거하고, SQL Server를 다시 시작합니다. `dbactl mssql patches <host>`로 빌드가 돌아왔는지 봅니다(인벤토리는 5분마다).
 4. 제거해도 DB 내부 업그레이드는 남습니다. SQL Server가 뜨지 않거나 DB가 이상하면 적용 전 DB백업에서 복구합니다(5장, `--backup system`이면 master·msdb부터).
 5. 패치 중 서버가 30분 넘게 연락이 없으면 Job은 실패로 바뀌고 Critical 알림이 갑니다. 서버에 접속해 서비스 `dba-agent`와 SQL Server 서비스를 확인합니다.
+
+## 11.5 SQL Server 설치
+
+SQL Server가 없는 Windows 서버에 SQL Server 2019·2022를 설치합니다. 설치 미디어는 rpmbuilder 저장소 `windows/mssql2019/`·`windows/mssql2022/`의 ISO입니다. 자세한 규칙은 [mssql-install.md](mssql-install.md).
+
+```bash
+dbactl mssql install win-db-01 --edition standard --plan               # 점검만
+dbactl mssql install win-db-01 --edition standard --wait               # 2022, CU 경로 최신 패치 함께, D:\MSSQL, TCP 1433
+dbactl mssql install win-db-01 --edition developer --major 2019 --instance DEV01 --port 14330 --patch gdr --firewall --wait
+dbactl mssql install win-db-01 --edition standard --confirm win-db-01 --wait                         # prod (admin)
+```
+
+- 웹: 서버 상세의 "SQL Server 설치" 카드(Windows 서버이고 SQL Server가 없을 때 operator 이상에게 보임)에서 `점검` → `설치`.
+- 사내 표준으로 설치합니다: 데이터 `<root>\Data`·로그 `<root>\Log`·tempdb `<root>\TempDB`·백업 `<root>\Backup`, 혼합 인증, 고정 TCP 포트, SQL Browser·명명된 파이프 끔, 정렬 `Korean_Wansung_CI_AS`, 최대 메모리 = 전체 − max(4GB, 10%).
+- 설치가 끝나면 agent가 `dba_agent`를 만들어 vault에 맡기고 **sa를 끕니다**. sa 비밀번호는 어디에도 남지 않습니다. 서버에서 직접 관리할 때는 Windows 관리자 계정으로 접속합니다(`BUILTIN\Administrators`가 sysadmin).
+- Developer 에디션은 개발·시험 전용 라이선스입니다. 운영에는 Standard를 씁니다.
+- Windows가 재부팅을 기다리면 시작하지 않습니다. 설치 뒤 재부팅이 필요하면 Job은 성공으로 끝나고 알림이 갑니다.
+
+실패했을 때(자동으로 되돌리지 않습니다):
+
+1. Job 결과의 종료 코드와 `Summary.txt` 요약을 봅니다. 자세한 로그는 서버의 `C:\Program Files\Microsoft SQL Server\<160 또는 150>\Setup Bootstrap\Log\` 아래 최신 폴더에 있습니다.
+2. setup이 실패했으면 반쯤 설치된 인스턴스를 서버에서 지웁니다: 제어판 > 프로그램 > "Microsoft SQL Server 20xx" 제거, 또는 미디어의 `setup.exe /Action=Uninstall /FEATURES=SQLENGINE /INSTANCENAME=<이름> /QUIET`. 그다음 다시 설치합니다.
+3. setup은 성공했는데 설정 단계(포트·`dba_agent`·sa 끄기)에서 실패했으면 인스턴스는 그대로 씁니다. Windows 관리자로 접속해 원인을 고친 뒤 `dbactl mssql adopt`로 agent 계정을 만들고, sa가 켜져 있으면 끕니다(`ALTER LOGIN sa DISABLE`).
 
 ## 12. 장애 시 동작
 

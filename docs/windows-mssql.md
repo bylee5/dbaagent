@@ -10,7 +10,7 @@ Windows Server(10대 미만)의 MSSQL 2019·2022를 Linux 서버와 **같은 con
 
 | 들어가는 것 | 빠지는 것(이 판) |
 | --- | --- |
-| dba-agent를 Windows 서비스로 실행, 등록(mTLS), heartbeat, 인벤토리 | MSSQL 엔진 설치(WQ1). CU·GDR 적용은 [mssql-patch.md](mssql-patch.md)(v0.5.84 구현, 실제 적용 확인 전) |
+| dba-agent를 Windows 서비스로 실행, 등록(mTLS), heartbeat, 인벤토리 | (없음) 엔진 설치는 [mssql-install.md](mssql-install.md)(v0.5.85), CU·GDR 적용은 [mssql-patch.md](mssql-patch.md)(v0.5.84). 둘 다 실제 Windows Server 확인 전 |
 | MSSQL 연결 계정 `dba_agent` 만들기와 비밀 보관(escrow) | Always On·로그 전달 같은 이중화(11.2 이중화 연동) |
 | DB백업: `BACKUP DATABASE`·`BACKUP LOG`를 로컬에 받아 S3에 올림, PITR | MySQL·MongoDB on Windows |
 | DB복구: new-host·in-place·DB 하나·restore_test, 시점 복구 | 테이블 하나 복구(MSSQL은 DB 단위만) |
@@ -238,7 +238,7 @@ WQ6·WQ11·WQ12는 답, 나머지는 추천대로 정했다.
 
 | 번호 | 질문 | 정한 것 |
 | --- | --- | --- |
-| WQ1 | MSSQL 엔진 설치·CU 적용을 agent가 맡나 | **설치는 맡지 않음.** 이미 설치된 인스턴스를 관리. 설치 미디어가 rpmbuilder에 없고 서버가 10대 미만. CU 적용은 다음 판 → 2026-12-26 CU·GDR 적용을 맡기로 함([mssql-patch.md](mssql-patch.md)) |
+| WQ1 | MSSQL 엔진 설치·CU 적용을 agent가 맡나 | **설치는 맡지 않음.** 이미 설치된 인스턴스를 관리. 설치 미디어가 rpmbuilder에 없고 서버가 10대 미만. CU 적용은 다음 판 → 2026-12-26 CU·GDR 적용을 맡기로 함([mssql-patch.md](mssql-patch.md)) → 2026-12-28 설치도 맡기로 함: rpmbuilder에 설치 미디어 저장소가 생김([mssql-install.md](mssql-install.md)) |
 | WQ2 | dba-agent Windows 배포 형태 | **zip + `install-dba-agent.ps1`**, 저장소 `windows/dba-agent1/`. MSI는 만들지 않음 |
 | WQ3 | 처음 연결 방법 | **`mssql_adopt` Job**: 관리자 로그인을 한 번 넣으면 agent가 `dba_agent`를 만듦(저장 안 함) |
 | WQ4 | `dba_agent` 권한 | **sysadmin** |
