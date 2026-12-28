@@ -499,6 +499,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		if goos == "windows" { // CU and GDR with Microsoft's installer (docs/mssql-patch.md 4.3)
 			runner.Register("mssql_patch", mssqleng.Patch{Engine: ms, Repo: mssqlpatch.Repo{BaseURL: cfg.RepoBaseURL},
 				Dir: filepath.Join(cfg.StateDir, "patch"), Services: msServices(sys)})
+			// a new instance from the install media (docs/mssql-install.md 4)
+			runner.Register("mssql_install", mssqleng.Install{Engine: ms, Repo: mssqlpatch.Repo{BaseURL: cfg.RepoBaseURL},
+				Dir: filepath.Join(cfg.StateDir, "install"), Services: msServices(sys)})
 		}
 		if pkg != nil && sys != nil { // the Windows packages (docs/windows-mssql.md 4)
 			msLocks := map[string]*sync.Mutex{api.EngineMSSQL: ms.Lock}

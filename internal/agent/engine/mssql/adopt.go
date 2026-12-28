@@ -106,35 +106,8 @@ func (h Adopt) Run(ctx context.Context, j api.Job, p jobrunner.Progress) (json.R
 		return nil, err
 	}
 	defer db.Close()
-	pw, err := password()
+	v, created, err := makeAgentLogin(ctx, h.Engine, db, addr, p)
 	if err != nil {
-		return nil, err
-	}
-	// escrow first: if it fails nothing has changed (DESIGN 3.5.1)
-	p("escrowing the "+Login+" password", 0.2)
-	v, err := h.Engine.Escrow.PutSecret(ctx, SecretName(Login), pw)
-	if err != nil {
-		return nil, fmt.Errorf("escrow: %w", err)
-	}
-	var exists int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.server_principals WHERE name = @p1 AND type = 'S'`, Login).Scan(&exists); err != nil {
-		return nil, err
-	}
-	p("creating the login "+Login, 0.5)
-	stmt := "CREATE LOGIN " + quoteName(Login) + " WITH PASSWORD = " + quoteString(pw) +
-		", CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = [master]"
-	if exists > 0 {
-		stmt = "ALTER LOGIN " + quoteName(Login) + " WITH PASSWORD = " + quoteString(pw) +
-			", CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF; ALTER LOGIN " + quoteName(Login) + " ENABLE"
-	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return nil, fmt.Errorf("%s login: %w", Login, redact(err, pw))
-	}
-	if _, err := db.ExecContext(ctx, "ALTER SERVER ROLE [sysadmin] ADD MEMBER "+quoteName(Login)); err != nil {
-		return nil, fmt.Errorf("sysadmin: %w", err)
-	}
-	p("writing the account file", 0.8)
-	if err := WriteAccount(h.Engine.Secrets, Account{User: Login, Password: pw, Server: addr}); err != nil {
 		return nil, err
 	}
 	agent, err := h.Engine.Open(ctx, "")
@@ -151,7 +124,7 @@ func (h Adopt) Run(ctx context.Context, j api.Job, p jobrunner.Progress) (json.R
 		name = f.Name
 	}
 	return json.Marshal(api.MSSQLAdoptResult{Instance: name, Version: info.Label(), Edition: info.Edition,
-		Login: Login, SecretVersion: v, Created: exists == 0})
+		Login: Login, SecretVersion: v, Created: created})
 }
 
 func (h Adopt) Postcheck(ctx context.Context, _ api.Job, p jobrunner.Progress) error {
@@ -169,6 +142,42 @@ func (h Adopt) Postcheck(ctx context.Context, _ api.Job, p jobrunner.Progress) e
 		return fmt.Errorf("%s is not a sysadmin", Login)
 	}
 	return nil
+}
+
+// makeAgentLogin creates (or resets) dba_agent as sysadmin over an administrator connection:
+// the password is escrowed first (DESIGN 3.5.1), then set, then written to the account file.
+func makeAgentLogin(ctx context.Context, e *Engine, db *sql.DB, addr string, p jobrunner.Progress) (version int, created bool, err error) {
+	pw, err := password()
+	if err != nil {
+		return 0, false, err
+	}
+	p("escrowing the "+Login+" password", 0.2)
+	v, err := e.Escrow.PutSecret(ctx, SecretName(Login), pw)
+	if err != nil {
+		return 0, false, fmt.Errorf("escrow: %w", err)
+	}
+	var exists int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sys.server_principals WHERE name = @p1 AND type = 'S'`, Login).Scan(&exists); err != nil {
+		return 0, false, err
+	}
+	p("creating the login "+Login, 0.5)
+	stmt := "CREATE LOGIN " + quoteName(Login) + " WITH PASSWORD = " + quoteString(pw) +
+		", CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = [master]"
+	if exists > 0 {
+		stmt = "ALTER LOGIN " + quoteName(Login) + " WITH PASSWORD = " + quoteString(pw) +
+			", CHECK_POLICY = OFF, CHECK_EXPIRATION = OFF; ALTER LOGIN " + quoteName(Login) + " ENABLE"
+	}
+	if _, err := db.ExecContext(ctx, stmt); err != nil {
+		return 0, false, fmt.Errorf("%s login: %w", Login, redact(err, pw))
+	}
+	if _, err := db.ExecContext(ctx, "ALTER SERVER ROLE [sysadmin] ADD MEMBER "+quoteName(Login)); err != nil {
+		return 0, false, fmt.Errorf("sysadmin: %w", err)
+	}
+	p("writing the account file", 0.8)
+	if err := WriteAccount(e.Secrets, Account{User: Login, Password: pw, Server: addr}); err != nil {
+		return 0, false, err
+	}
+	return v, exists == 0, nil
 }
 
 // redact keeps a password out of an error a driver may have echoed the statement into.
