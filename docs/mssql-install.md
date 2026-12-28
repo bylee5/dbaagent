@@ -1,6 +1,6 @@
 # MSSQL 엔진 설치 설계
 
-- 상태: v0.2 (2026-12-28). I1~I4 구현(8장). I5 실제 설치는 허락받은 뒤
+- 상태: v0.3 (2026-12-28). I1~I5 구현·시험(8장). I5는 개발 PC에서 SQL Server 2019 Developer 실제 설치
 - 범위: [windows-mssql.md](windows-mssql.md) WQ1에서 맡지 않던 **SQL Server 2019·2022 새로 설치**. 이미 설치된 인스턴스의 관리·패치([mssql-patch.md](mssql-patch.md))는 그대로
 - 관련: rpmbuilder `packages/mssql/windows/fetch-mssql-media.ps1`·`install-mssql.ps1`(fef9b46, 2026-12-28), windows-mssql.md 5.1(adopt), mssql-patch.md 3(패치 저장소)
 
@@ -85,7 +85,7 @@
 | --- | --- |
 | 단위 | 미디어 이름·LATEST·SHA256SUMS, 구성 파일 내용(UTF-16, 표준 값, sa 비밀번호는 Job 결과·로그에 없음), 가짜 `setup.exe`(0·3010·실패)와 가짜 마운트·서명으로 Job 전 단계 |
 | 실습 | CONFIGURE의 SQL 부분(`sp_configure`·`dba_agent`·sa 끄기)을 MSSQL 컨테이너에서(끝나면 sa를 다시 켬) |
-| 실제 설치 | 인스턴스가 없는 Windows Server(시험용 EC2). 이 PC는 SQLEXPRESS가 있어 설치가 막힌다. **따로 허락받을 때** |
+| 실제 설치 | `TestRealInstall`(`DBA_TEST_MSSQL_INSTALL`, 관리자 셸, SQL Server가 없는 PC). 개발 PC의 SQLEXPRESS를 지우고 2019 Developer로 통과(8장). 2022 Standard는 미디어가 저장소에 올라가면 같은 시험으로 |
 
 ## 7. 단계
 
@@ -95,7 +95,7 @@
 | I2 | `mssql_install` Job |
 | I3 | controller `POST /v1/mssql/installs`, 권한·감사·알림 |
 | I4 | dbactl·웹·문서(운영자 매뉴얼, windows-mssql.md WQ1, DESIGN) |
-| I5 | 실제 설치(허락받을 때) |
+| I5 | 실제 설치(개발 PC, 2019 Developer + KB5136060) |
 
 ## 8. 구현 기록 (2026-12-28)
 
@@ -117,9 +117,13 @@
 | --- | --- |
 | `TestMSSQLInstallParams`·`TestMSSQLMedia`·`TestInstallPatch` | 인자 기본값과 거부 15가지, ISO 이름, CU·GDR 경로 패치 고르기 |
 | `TestMedia`·`TestSQLBuild` | LATEST, 없는 에디션·빌드, SHA256 불일치 시 파일 지움, 원격 http 거부 |
-| `TestMountHere` | 이 PC의 `sqlservr.exe`를 `setup.exe`로 담은 ISO를 IMAPI2로 만들어 실제로 마운트 → 버전(16.0.1230.4)·Microsoft 서명 확인 → 분리 |
+| `TestMountHere` | 이 PC의 `sqlservr.exe`를 `setup.exe`로 담은 ISO를 IMAPI2로 만들어 실제로 마운트 → 버전(처음 16.0.1230.4, I5 뒤 15.0.4520.7)·Microsoft 서명 확인 → 분리 |
 | `TestInstallPrecheck`·`TestInstallRun` | 가짜 저장소·마운트·setup으로 설치됨·재부팅 대기·디스크·미디어 없음·KB 경로 불일치, CU 함께 적용(구성 파일 값 전부), 이름 붙은 인스턴스 GDR Developer 3010, 패치 없음, setup 1603, 미디어 빌드 불일치, 서명 실패, Evaluation, sa 켜짐 |
 | `TestLabInstallConfigure` | 실습 SQL Server 컨테이너(16.0.4335.5 Developer)에서 CONFIGURE의 SQL 부분: `sp_configure` 다섯 값, `dba_agent` escrow·계정 파일, sa 접속 거부, 끝에 sa 다시 켬 |
 | `TestMSSQLInstall`·`TestMSSQLInstallWeb`·`TestMSSQLInstallCmd` | controller 점검·거부 6가지·prod 확인·감사·알림, 웹 카드(Windows·미설치·operator만)와 `/api` 경유 점검·생성, dbactl 점검 → 생성 |
 
-남은 것: I5 실제 설치(인스턴스가 없는 Windows Server, 허락받을 때). Standard ISO가 저장소에 올라가야 한다(rpmbuilder `fetch-mssql-media.ps1` → `publish-s3.sh windows mssql2022`).
+| `TestRealInstall` | **I5 실제 설치**(2026-12-28, 2a1a165). 개발 PC(Windows 11, 관리자 셸)의 SQLEXPRESS(2022 Express)를 지우고 재부팅한 뒤, rpmbuilder dist를 loopback http 저장소로 두고 `mssql_install` 전체(PRECHECK → DOWNLOAD → SETUP → CONFIGURE → POSTCHECK)를 기본값으로 실행: `mssql-2019-15.0.2000.5-developer-x64.iso`(1367MB) + KB5136060(CU32+GDR) → **15.0.4520.7 Developer**, `MSSQLSERVER`, TCP 1433, `D:\MSSQL`, Korean_Wansung_CI_AS, 혼합 인증, `sp_configure` 다섯 값, max server memory 28478MB(32GB PC), `dba_agent` 만들고 sa 꺼짐, SQL Server Agent 자동 시작, Browser 꺼짐. 18분 55초, 재부팅 필요 없음. ISO는 분리되고 받은 파일·구성 파일은 지워짐(`D:\MSSQL\install`에 빈 폴더만 남음). 설치한 인스턴스는 그대로 둠 |
+
+설치 전 재부팅 대기(`PendingFileRenameOperations`)가 있으면 PRECHECK가 거부하므로, SQL Server를 지운 뒤에는 재부팅하고 시험한다. 이 PC의 SQL Server가 2019로 바뀐 뒤 `TestMountHere`는 15.0.4520.7로 통과한다.
+
+남은 것: 2022 Standard 실제 설치. Standard ISO가 저장소에 올라가야 한다(rpmbuilder `fetch-mssql-media.ps1` → `publish-s3.sh windows mssql2022`).
