@@ -19,25 +19,52 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
-// webTestServer is a Server without listeners, CA or vault, on a settable clock.
-func webTestServer(t *testing.T) (*Server, http.Handler, *time.Time) {
+// webEnv is a Server for the page tests: a memory store, a fixed clock (settable through clock),
+// no listeners, CA or vault, and the web handler.
+type webEnv struct {
+	t     *testing.T
+	ctx   context.Context
+	s     *Server
+	st    *store.Mem
+	h     http.Handler
+	clock time.Time
+}
+
+func newWebEnv(t *testing.T, clock time.Time) *webEnv {
 	t.Helper()
-	st := store.NewMem()
-	clock := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
-	s := &Server{cfg: config.Default(), store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		now: func() time.Time { return clock }, notify: newNotifier(), alerts: notify.Nop{}}
-	h, err := s.WebHandler()
+	e := &webEnv{t: t, ctx: context.Background(), st: store.NewMem(), clock: clock}
+	cfg := config.Default()
+	cfg.StateDir = t.TempDir()
+	e.s = &Server{cfg: cfg, store: e.st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		now: func() time.Time { return e.clock }, notify: newNotifier(), alerts: notify.Nop{}}
+	h, err := e.s.WebHandler()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	if err := st.SetUserRole(ctx, api.UserRole{User: "carol", Env: api.EnvDev, Role: api.RoleViewer}); err != nil {
-		t.Fatal(err)
+	e.h = h
+	return e
+}
+
+// user gives a web account a role in env, making the account on its first role.
+func (e *webEnv) user(name string, env api.Env, role api.Role) {
+	e.t.Helper()
+	if err := e.st.SetUserRole(e.ctx, api.UserRole{User: name, Env: env, Role: role}); err != nil {
+		e.t.Fatal(err)
 	}
-	if err := st.CreateWebUser(ctx, store.WebUser{User: "carol", PasswordHash: "x", CreatedAt: clock, UpdatedAt: clock}); err != nil {
-		t.Fatal(err)
+	if _, err := e.st.GetWebUser(e.ctx, name); err == nil {
+		return
 	}
-	return s, h, &clock
+	if err := e.st.CreateWebUser(e.ctx, store.WebUser{User: name, PasswordHash: "x", CreatedAt: e.clock, UpdatedAt: e.clock}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// webTestServer is a webEnv with carol, a viewer in dev.
+func webTestServer(t *testing.T) (*Server, http.Handler, *time.Time) {
+	t.Helper()
+	e := newWebEnv(t, time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
+	e.user("carol", api.EnvDev, api.RoleViewer)
+	return e.s, e.h, &e.clock
 }
 
 func (s *Server) testSession(t *testing.T, stage string) (*http.Cookie, store.WebSession) {

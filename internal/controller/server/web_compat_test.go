@@ -1,45 +1,29 @@
 package server
 
 import (
-	"context"
-	"io"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
-	"github.com/bylee5/dbaagent/internal/controller/config"
-	"github.com/bylee5/dbaagent/internal/controller/notify"
-	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
 // TestPackageCompat: the package page of an engine whose DB backups need a tool shows its backup
 // tool compatibility rules (read only), and the server edit page links to them.
 func TestPackageCompat(t *testing.T) {
-	ctx := context.Background()
-	st := store.NewMem()
 	clock := time.Now().UTC()
-	cfg := config.Default()
-	cfg.StateDir = t.TempDir()
-	s := &Server{cfg: cfg, store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		now: func() time.Time { return clock }, notify: newNotifier(), alerts: notify.Nop{}}
+	e := newWebEnv(t, clock)
+	ctx, st, s := e.ctx, e.st, e.s
 	_ = st.UpsertAgent(ctx, api.Agent{ID: "a1", Hostname: "db-stg-01", Env: api.EnvStg, EnrolledAt: clock, LastSeen: clock})
 	_ = st.SetInventory(ctx, "a1", api.Inventory{Instances: []api.Instance{{Engine: api.EngineMongoDB, Name: "mongod",
 		Version: "9.0.8", Active: true, Managed: true}},
 		Packages: []api.InstalledPackage{{Name: "mongodb", EVR: "9.0.8-1.amzn2023"}}}, clock)
-	_ = st.SetUserRole(ctx, api.UserRole{User: "op", Env: api.EnvStg, Role: api.RoleOperator})
-	if err := st.CreateWebUser(ctx, store.WebUser{User: "op", PasswordHash: "x", CreatedAt: clock, UpdatedAt: clock}); err != nil {
-		t.Fatal(err)
-	}
+	e.user("op", api.EnvStg, api.RoleOperator)
 	if err := st.PutCompat(ctx, api.CompatRule{ServerPackage: "mongodb", Series: "9.0", ToolRepo: "mongodb-tools100",
 		ToolPackage: "mongodb-tools", MinToolVersion: "100.20.0", Note: "tools 100.20 for 9.0", UpdatedBy: "alice", UpdatedAt: clock}); err != nil {
 		t.Fatal(err)
 	}
-	h, err := s.WebHandler()
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := e.h
 	c, _ := s.testSessionFor(t, "op", "full")
 	get := func(path string, want, not []string) {
 		t.Helper()

@@ -146,28 +146,17 @@ func TestMSSQLInstall(t *testing.T) {
 // TestMSSQLInstallWeb: the server page of a Windows server without SQL Server has the install
 // card, and its form plans and creates through /api.
 func TestMSSQLInstallWeb(t *testing.T) {
-	ctx := context.Background()
-	st := store.NewMem()
 	clock := time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)
-	cfg := config.Default()
-	cfg.StateDir = t.TempDir()
-	s := &Server{cfg: cfg, store: st, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		now: func() time.Time { return clock }, notify: newNotifier(), alerts: notify.Nop{}}
+	e := newWebEnv(t, clock)
+	ctx, st, s := e.ctx, e.st, e.s
 	_ = st.UpsertAgent(ctx, api.Agent{ID: "w1", Hostname: "win-dev-01", Env: api.EnvDev, OS: "windows", EnrolledAt: clock, LastSeen: clock})
 	_ = st.SetInventory(ctx, "w1", api.Inventory{}, clock)
 	_ = st.UpsertAgent(ctx, api.Agent{ID: "w2", Hostname: "win-dev-02", Env: api.EnvDev, OS: "windows", EnrolledAt: clock, LastSeen: clock})
 	_ = st.SetInventory(ctx, "w2", api.Inventory{Instances: []api.Instance{{Engine: api.EngineMSSQL, Name: "MSSQLSERVER"}}}, clock)
 	_ = st.UpsertAgent(ctx, api.Agent{ID: "l1", Hostname: "db-dev-01", Env: api.EnvDev, OS: "linux", EnrolledAt: clock, LastSeen: clock})
-	for _, u := range []string{"op", "viewer"} {
-		_ = st.SetUserRole(ctx, api.UserRole{User: u, Env: api.EnvDev, Role: map[string]api.Role{"op": api.RoleOperator, "viewer": api.RoleViewer}[u]})
-		if err := st.CreateWebUser(ctx, store.WebUser{User: u, PasswordHash: "x", CreatedAt: clock, UpdatedAt: clock}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h, err := s.WebHandler()
-	if err != nil {
-		t.Fatal(err)
-	}
+	e.user("op", api.EnvDev, api.RoleOperator)
+	e.user("viewer", api.EnvDev, api.RoleViewer)
+	h := e.h
 	c, sess := s.testSessionFor(t, "op", "full")
 	vc, _ := s.testSessionFor(t, "viewer", "full")
 	page := func(c *http.Cookie, host string) string {
