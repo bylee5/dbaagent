@@ -1625,7 +1625,7 @@ document.addEventListener('DOMContentLoaded', function () {
     go.addEventListener('click', function () {
       if (!planned || !planned.ok) return;
       var r = req();
-      if (!confirm(host + '에 ' + r.kb + '를 적용할까요?\nmssql이 멈췄다 다시 뜨고, 실패해도 자동으로 되돌리지 않습니다.')) return;
+      if (!confirm(host + '에 ' + r.kb + '를 적용할까요?\nsqlserver가 멈췄다 다시 뜨고, 실패해도 자동으로 되돌리지 않습니다.')) return;
       if (planned.confirm || f.dataset.confirm) {
         r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
         if (!r.confirm) return;
@@ -1667,7 +1667,7 @@ document.addEventListener('DOMContentLoaded', function () {
     go.addEventListener('click', function () {
       if (!planned || !planned.ok) return;
       var r = req();
-      if (!confirm(host + '에 mssql ' + r.major + ' ' + r.edition + '를 설치할까요?\n실패해도 자동으로 되돌리지 않습니다.')) return;
+      if (!confirm(host + '에 sqlserver ' + r.major + ' ' + r.edition + '를 설치할까요?\n실패해도 자동으로 되돌리지 않습니다.')) return;
       if (planned.confirm || f.dataset.confirm) {
         r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
         if (!r.confirm) return;

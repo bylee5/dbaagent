@@ -14,8 +14,8 @@ import (
 	"github.com/bylee5/dbaagent/internal/controller/store"
 )
 
-// TestPackagesMSSQL: the packages page always has the mssql patch section (saying when there is
-// no mssql server), and lists the mssql engine and its tool mssqltop.
+// TestPackagesMSSQL: the packages page always has the sqlserver patch section (saying when there
+// is no sqlserver server), and lists the mssql engine and its tool mssqltop.
 func TestPackagesMSSQL(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMem()
@@ -45,13 +45,13 @@ func TestPackagesMSSQL(t *testing.T) {
 				t.Errorf("%s: no %q", path, x)
 			}
 		}
-		for _, x := range []string{"SQL Server 패치", "SQL Server 설치"} {
+		for _, x := range []string{"SQL Server 패치", "SQL Server 설치", "mssql 패치", "mssql 설치"} {
 			if strings.Contains(w.Body.String(), x) {
-				t.Errorf("%s: says %q, not mssql", path, x)
+				t.Errorf("%s: says %q, not sqlserver", path, x)
 			}
 		}
 	}
-	get("/packages", `<h2 id="mssql-h">mssql 패치`, "mssql 서버가 없습니다",
+	get("/packages", `<h2 id="mssql-h">sqlserver 패치`, "sqlserver 서버가 없습니다",
 		`href="/packages/mssql"`, `href="/packages/mssqltop"`)
 
 	// a Windows server with mssql: its row in the section, and the engine page

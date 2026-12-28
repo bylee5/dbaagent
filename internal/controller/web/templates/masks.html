@@ -38,7 +38,7 @@
         <label class="field"><span>규칙 (한 줄에 <span class="mono">db.table.column=방법[:값]</span>)</span>
           <textarea class="input mono" name="rules" rows="12" spellcheck="false" autocomplete="off">{{.Text}}</textarea>
         </label>
-        <p class="muted small">방법: {{range $i, $m := $.Data.Methods}}{{if $i}} · {{end}}<span class="mono">{{$m}}</span>{{end}}. PostgreSQL·MSSQL은 <span class="mono">db.schema.table.column</span>(없으면 public·dbo), MongoDB는 <span class="mono">db.collection.field.sub</span>. <span class="mono">fixed</span>만 값을 받습니다(예: <span class="mono">app.users.name=fixed:회원</span>).</p>
+        <p class="muted small">방법: {{range $i, $m := $.Data.Methods}}{{if $i}} · {{end}}<span class="mono">{{$m}}</span>{{end}}. PostgreSQL·sqlserver는 <span class="mono">db.schema.table.column</span>(없으면 public·dbo), MongoDB는 <span class="mono">db.collection.field.sub</span>. <span class="mono">fixed</span>만 값을 받습니다(예: <span class="mono">app.users.name=fixed:회원</span>).</p>
         <label class="field"><span>설명</span><input class="input" name="note" value="{{.Note}}" maxlength="500" autocomplete="off"></label>
       </fieldset>
       <p class="err" data-mask-err hidden></p>

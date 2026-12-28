@@ -191,7 +191,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>`(7) |
 | `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup·upgrade_check·mongodb_fcv·config_apply(설정 적용)·credential_rotate(비밀번호 교체)와 조회 전용 `pkg_versions`(버전 목록)만 허용(`webJobTypes`). app.js가 만드는 타입은 모두 이 목록에 있어야 한다(`TestWebJSJobTypes`). 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장). 진단 수집·파일백업은 아래 각자의 API로만 만든다 |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
-| `POST /v1/mssql/patches`, `POST /v1/mssql/installs` | ✅ | 서버 상세의 mssql 패치·설치 카드(6.8). 권한은 처리기가 확인([mssql-patch.md](mssql-patch.md) 5.2, [mssql-install.md](mssql-install.md) 5) |
+| `POST /v1/mssql/patches`, `POST /v1/mssql/installs` | ✅ | 서버 상세의 sqlserver 패치·설치 카드(6.8). 권한은 처리기가 확인([mssql-patch.md](mssql-patch.md) 5.2, [mssql-install.md](mssql-install.md) 5) |
 | `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
 | `GET/POST /v1/rollouts`, `GET /v1/rollouts/{id}`, `POST /v1/rollouts/{id}/cancel` | ✅ | 롤아웃([package-view.md](package-view.md) 6장). `dry_run` 계획은 viewer도 된다 |
 | `GET/PUT /v1/agents/{host}/maintenance`, `GET /v1/agents/{host}/versions`, `PUT /v1/agents/{host}/auto-upgrade`, `GET /v1/auto-upgrade` | ✅ | 서버 유지관리([server-maintenance.md](server-maintenance.md)) |
@@ -318,7 +318,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | backup | **수동 DB백업** `/backups/new`: 서버(엔진마다 한 줄), DB백업 도구, 저장 위치, 메모(필수), 시작(`not_before`)·만료(`not_after`), prod는 확인 창에서 서버 이름 입력. DB백업 화면의 `수동 DB백업…`과 서버 상세 DB백업 카드에서 온다 |
 | restore, restore_test | **DB복구** 화면 `/restore`(6.10). 사전 확인을 거친다 |
 | mask set | **마스킹 규칙 묶음** `/masks`([masking.md](masking.md) 5장): 목록·편집기, prod admin만 저장·지우기. DB복구 화면에서 링크 |
-| config_apply | **설정 적용** `/config/apply`([config-apply.md](config-apply.md) 10장): 서버(관리하는 엔진마다 한 줄), 프리셋(그 엔진 것만), `이름=값` 줄, 재시작 허락(MSSQL은 없음), 시작·만료, 같은 dbactl 명령. 재시작 허락이나 prod는 확인 창에서 서버 이름 입력. 서버 상세의 안내문에서 온다. 같은 엔진의 다른 서버를 함께 고르면 롤아웃 확인 화면 `/packages/<엔진>/review?a=config`로(10.1, mssql 제외) |
+| config_apply | **설정 적용** `/config/apply`([config-apply.md](config-apply.md) 10장): 서버(관리하는 엔진마다 한 줄), 프리셋(그 엔진 것만), `이름=값` 줄, 재시작 허락(sqlserver는 없음), 시작·만료, 같은 dbactl 명령. 재시작 허락이나 prod는 확인 창에서 서버 이름 입력. 서버 상세의 안내문에서 온다. 같은 엔진의 다른 서버를 함께 고르면 롤아웃 확인 화면 `/packages/<엔진>/review?a=config`로(10.1, mssql 제외) |
 | 패키지 작업 | 패키지 화면(6.9)과 서버 수정(6.8) |
 
 - 예전 주소 `/jobs/new?type=…`는 위 화면으로 넘긴다(원본·DB백업·시점·대상 파라미터는 그대로).
@@ -410,7 +410,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | ④ 진행 | `/changes/{id}` | 단계별 Job 상태와 진행률. 끝날 때까지 3초마다 갱신. `남은 단계 취소` |
 
 - 상세의 프로그램 표 아래 `메이저 업그레이드 [프로그램 저장소 → 갈 저장소] 점검…`은 `upgrade_check`를 만들고 실행이력으로 간다. 실행이력은 점검 결과를 막음·경고·통과 표로 보여 준다. MongoDB가 있으면 `FCV 올리기…`(서버 이름 입력, `mongodb_fcv`).
-- Windows 서버의 상세에는 **mssql 패치** 카드(빌드·GDR/CU 경로·맞는 패치·재부팅 필요, `점검 → 적용`, [mssql-patch.md](mssql-patch.md))가 있다. mssql이 아직 없으면 **mssql 설치** 카드(판·버전·인스턴스·경로·포트, `점검 → 설치`, [mssql-install.md](mssql-install.md))가 대신 나온다. 둘 다 operator 이상, prod는 admin과 서버 이름 입력.
+- Windows 서버의 상세에는 **sqlserver 패치** 카드(빌드·GDR/CU 경로·맞는 패치·재부팅 필요, `점검 → 적용`, [mssql-patch.md](mssql-patch.md))가 있다. sqlserver가 아직 없으면 **sqlserver 설치** 카드(판·버전·인스턴스·경로·포트, `점검 → 설치`, [mssql-install.md](mssql-install.md))가 대신 나온다. 둘 다 operator 이상, prod는 admin과 서버 이름 입력.
 - 의도한 중지는 서버 목록에서 회색 `중지됨` 칩이고 문제 필터(`exporter 멈춤`, DB백업 늦음)에 잡히지 않는다.
 
 ### 6.9 패키지·롤아웃·변경 ([package-view.md](package-view.md))
@@ -420,7 +420,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | 서버 목록 패키지 보기 | `/servers?view=packages` | 서버 한 줄 × 관리하는 패키지 열(엔진, agent, 도구, exporter, 모니터링). 칸은 버전·`↑`(새 빌드)·중지됨·멈춤·`○`(설치 가능)·해당 없음. 패키지·상태로 거르기, CSV |
 | 패키지 목록 | `/packages` | 패키지마다 설치(서버 수와, 설치된 서버마다 칩 `db-dev-01 0.1.0 → 0.1.1`: 업데이트 있음은 노랑, 멈춤은 빨강, 중지됨은 회색)·최신·업데이트 있음·중지·멈춤·설치 가능 서버 수 |
 | 패키지 상세 | `/packages/{name}` | 버전 분포, 권장 버전(저장소마다, 모든 env admin이 바꾼다), 서버별 상태. 서버를 골라 작업(설치·업그레이드·중지·시작·삭제)과 버전(서버들 인벤토리의 목록을 합친 것, 기본은 권장 버전. 없으면 env가 가장 낮은 서버의 `pkg_versions`)을 정한다. 고른 서버에서 그 작업이 안 되는 수를 "가능 n대 / 제외 m대"로 보여 준다 |
-| mssql 패치 | `/packages#mssql-h` | 패키지 목록 아래. mssql 서버마다 빌드·경로·수준·추천 패치·맞는 패치 수·재부팅 필요. mssql 서버가 없어도 제목과 안내(연결·설치 방법)가 나온다. 패키지 목록에는 엔진 `mssql`과 도구 `mssqltop` 줄도 있다(설치·업데이트는 서버 상세의 mssql 패치·설치 카드, 롤아웃 대상은 아님) |
+| sqlserver 패치 | `/packages#mssql-h` | 패키지 목록 아래. sqlserver 서버마다 빌드·경로·수준·추천 패치·맞는 패치 수·재부팅 필요. sqlserver 서버가 없어도 제목과 안내(연결·설치 방법)가 나온다. 패키지 목록에는 엔진 `mssql`과 도구 `mssqltop` 줄도 있다(설치·업데이트는 서버 상세의 sqlserver 패치·설치 카드, 롤아웃 대상은 아님) |
 | 롤아웃 확인 | `/packages/{name}/review` | 서버마다 순서·버전·단계·시작·필요한 권한, 빠지는 서버와 이유. 시작 시점(즉시 / 각 서버의 유지관리 시간), 동시 대수, 실패 시 멈춤·계속, env 순서. prod가 있으면 `prod` 입력 |
 | 롤아웃 진행 | `/rollouts/{id}` | 서버별 변경 상태·진행률. 끝날 때까지 3초마다 갱신. `남은 서버 취소` |
 | 배포 (옛 변경 메뉴) | `/changes` | 패키지 메뉴의 `배포` 버튼. 롤아웃 목록과, 롤아웃에 속하지 않은 서버 배포(서버 한 대의 change) 목록. 화면 글에서는 change를 **배포**라 부른다(배포 상세, 최근 배포, 진행 중인 배포) |
