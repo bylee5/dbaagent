@@ -107,7 +107,8 @@ type serverRow struct {
 	Installed         []chip       // tools and exporters, and package updates (설치됨)
 	Backups           []backupLine // one per engine the agent backs up
 	ProblemKeys       map[string]bool
-	BackupFacet       string // ok, late, off, none
+	ProblemsBy        map[string][]chip // Problems by kind: the 확인할 것 page
+	BackupFacet       string            // ok, late, off, none
 	LastBackup        *api.Backup
 	LastBackupFailed  bool
 	ActiveJob         *api.Job
@@ -198,7 +199,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 	rows := make([]serverRow, 0, len(d.Agents))
 	for _, a := range d.Agents {
 		row := serverRow{Host: a.Hostname, Env: a.Env, OS: shortOS(a), Address: a.Address, LastSeen: a.LastSeen,
-			AgentVersion: a.AgentVersion, ProblemKeys: map[string]bool{}, ActiveProgress: -1,
+			AgentVersion: a.AgentVersion, ProblemKeys: map[string]bool{}, ProblemsBy: map[string][]chip{}, ActiveProgress: -1,
 			CanOperate: o.can(a.Env, api.RoleOperator)}
 		// the newest agent: the controller's release, the fleet's, or what the host's repository has
 		agentLatest := agentNewest(a, latest)
@@ -208,6 +209,7 @@ func (s *Server) serverRows(r *http.Request) ([]serverRow, string, []string) {
 		add := func(key string, c chip, to *[]chip) {
 			row.ProblemKeys[key] = true
 			row.Problems = append(row.Problems, c)
+			row.ProblemsBy[key] = append(row.ProblemsBy[key], c)
 			if to != nil {
 				*to = append(*to, c)
 			}

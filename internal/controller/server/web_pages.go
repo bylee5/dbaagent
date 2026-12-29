@@ -21,6 +21,7 @@ type navGroup struct {
 // webMenu groups the pages by task. A page names the item it belongs to (appPage's active):
 // detail and review pages name their list.
 var webMenu = []navGroup{
+	{Label: "확인할 것", Items: []navItem{{Href: "/", Label: "확인할 것"}}},
 	{Label: "서버", Items: []navItem{{Href: "/servers", Label: "서버"}}},
 	{Label: "변경", Items: []navItem{{Href: "/packages", Label: "패키지"}, {Href: "/changes", Label: "배포"}, {Href: "/jobs", Label: "실행이력"}}},
 	{Label: "백업", Items: []navItem{{Href: "/backups", Label: "DB백업"}, {Href: "/restore", Label: "DB복구"}, {Href: "/config", Label: "파일백업"},
@@ -77,7 +78,7 @@ func (s *Server) appPage(r *http.Request, active string, data any) appPage {
 // webPages registers the app pages; all need a full session.
 func (s *Server) webPages(mux *http.ServeMux) {
 	page := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireWeb(false, h)) }
-	page("GET /{$}", func(w http.ResponseWriter, r *http.Request) { redirect(w, r, "/servers") })
+	page("GET /{$}", s.handleHomePage)
 	page("GET /servers", s.handleServersPage)
 	page("GET /servers.csv", s.handleServersCSV)
 	page("GET /servers/{host}", s.handleServerPage)

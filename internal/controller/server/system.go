@@ -256,6 +256,15 @@ func (s *Server) systemClickHouse(ctx context.Context, now time.Time) *api.Syste
 	return ch
 }
 
+// systemLast is the last status (nil before the first check), checked again in the background
+// like systemProblemCount.
+func (s *Server) systemLast() *api.SystemStatus {
+	s.systemProblemCount()
+	s.system.mu.Lock()
+	defer s.system.mu.Unlock()
+	return s.system.last
+}
+
 // systemProblemCount is the top bar's count: the last status, checked again in the background
 // when it is older than a minute (a page never waits for ClickHouse).
 func (s *Server) systemProblemCount() int {

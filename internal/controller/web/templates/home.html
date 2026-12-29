@@ -1,0 +1,44 @@
+{{define "title"}}확인할 것{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" id="home-live" data-live="30">
+  {{range .Errors}}<p class="err">{{.}}</p>{{end}}
+  <div class="head-row">
+    <h1>확인할 것 <span class="muted small">서버 {{.Servers}}대 · {{at .Now}} 기준 · 30초마다 새로 고침</span></h1>
+    <span class="head-actions">{{if .Running}}<a class="pill" href="/jobs?state=RUNNING"><span class="dot"></span>실행 중 {{.Running}}</a>{{end}}</span>
+  </div>
+
+  {{if .AllClear}}
+  <section class="card pad-card home-clear" aria-label="상태">
+    <p><span class="chip ok">이상 없음</span> 서버·시스템·최근 24시간 얼럿에 볼 것이 없습니다.</p>
+    <p class="muted small">전체 목록은 <a href="/servers">서버</a> 화면에 있습니다.</p>
+  </section>
+  {{end}}
+
+  <div class="home-grid">
+  {{if .System}}
+  <section class="card pad-card stack home-card" aria-labelledby="home-sys-h">
+    <h2 id="home-sys-h" class="card-h"><span class="chip bad">시스템 이상 {{len .System}}</span> <a class="small" href="/system">시스템 화면 →</a></h2>
+    <ul class="home-list">{{range .System}}<li><span class="chip {{if eq .Severity "critical"}}bad{{else}}warn{{end}}">{{.Part}}</span> {{.Text}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+
+  {{range .Sections}}
+  <section class="card pad-card stack home-card" aria-labelledby="home-{{.Key}}-h">
+    <h2 id="home-{{.Key}}-h" class="card-h"><span class="chip {{.Class}}">{{.Title}} {{.Count}}</span> <a class="small" href="{{.MoreURL}}">서버 목록에서 보기 →</a></h2>
+    <p class="muted small">{{.Hint}}</p>
+    <ul class="home-list">{{range .Items}}<li><a class="mono" href="/servers/{{.Host}}">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span> {{range .Chips}}<span class="chip {{.Class}}"{{if .Title}} title="{{.Title}}"{{end}}>{{verText .Text}}</span> {{end}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+
+  {{if .Alerts}}
+  <section class="card pad-card stack home-card home-wide" aria-labelledby="home-alerts-h">
+    <h2 id="home-alerts-h" class="card-h"><span class="chip warn">최근 24시간 얼럿 {{.AlertsTotal}}</span> <span class="muted small">critical·warning{{if gt .AlertsTotal (len .Alerts)}} · 최근 {{len .Alerts}}건{{end}}</span> <a class="small" href="{{.AlertsURL}}">얼럿로그에서 보기 →</a></h2>
+    <ul class="home-list">{{range .Alerts}}<li><span class="muted small">{{at .At}}</span> <span class="chip {{.SevClass}}">{{.Severity}}</span>{{if .Host}} <a class="mono" href="/servers/{{.Host}}">{{.Host}}</a>{{end}} {{.Text}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+  </div>
+
+  {{if .Updates}}<p class="muted small">업데이트가 있는 서버 {{.Updates}}대는 급하지 않아 여기에 넣지 않았습니다: <a href="{{.UpdatesURL}}">서버 목록에서 보기</a>.</p>{{end}}
+  {{if not .SystemChecked}}<p class="muted small">시스템 확인을 아직 하지 않았습니다. 잠시 뒤 새로 고치면 나옵니다.</p>{{end}}
+</main>
+{{end}}{{end}}

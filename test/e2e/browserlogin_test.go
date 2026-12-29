@@ -85,11 +85,12 @@ func TestWebBrowserLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step("/servers",
+	// the first page after login is 확인할 것 (/)
+	step("/",
 		chromedp.SendKeys(chromedp.CSS(`input[name=code]`), totpNow(secret, 0)),
 		chromedp.Submit(chromedp.CSS(`input[name=code]`)))
-	if !strings.Contains(body(), "+ 현재 필터 저장") {
-		t.Fatalf("servers page: %.300s", body())
+	if !strings.Contains(body(), "확인할 것") {
+		t.Fatalf("home page: %.300s", body())
 	}
 	// a post from the logged-in page: logout
 	step("/auth/login", chromedp.Click(chromedp.CSS(`form[action="/auth/logout"] button`)))
