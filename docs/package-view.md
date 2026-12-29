@@ -104,7 +104,7 @@ Job 화면은 남기고 메뉴에 `패키지`를 더했다(12장 결정 2).
 
 - Job의 절반 이상은 패키지와 무관하다(backup, restore, restore_test, pkg_versions). 장애 분석, 감사, 진행률과 로그 보기도 Job 단위다.
 - **웹에서 패키지를 바꾸는 입구는 패키지 화면(롤아웃)과 서버 수정(change) 둘뿐이다.** 웹에서 `POST /v1/jobs`로는 패키지 작업을 만들 수 없다(webui 5.1). 그래서 순서, 유지관리 시간, 의도한 중지 규칙이 웹의 모든 패키지 변경에 걸린다. 반복 업데이트 예약(schedules)과 dbactl `job create`는 Job을 직접 만들 수 있다. 새 Job 화면은 v0.5.30에 없앴다(webui 6.3).
-- 메뉴: v0.5.34부터 `변경`·`Job` 메뉴는 없고, 패키지 메뉴 위의 `목록`·`배포`(`/changes`)·`실행이력`(`/jobs`) 버튼이 됐다([webui.md](webui.md) 6.2).
+- 메뉴: `변경` 메뉴의 하위 메뉴 `패키지`·`배포`(`/changes`)·`실행이력`(`/jobs`)이다(2026-12-29, [webui.md](webui.md) 6장 머리말). v0.5.34~2026-12-28에는 패키지 화면 위의 버튼이었다.
 
 ## 5. 패키지 화면
 
@@ -197,7 +197,7 @@ node_exporter 설치 1.9.1 — 2대
 | 위치 | 내용 |
 |---|---|
 | 서버 목록 | `상태 | 패키지` 보기 전환, 패키지 상태 필터, 여러 대 업데이트 → 롤아웃 확인 |
-| 메뉴 `패키지` | `/packages`, `/packages/{name}`, `/packages/{name}/review`, `/rollouts/{id}`. 위 버튼 `배포`(`/changes`: 롤아웃 목록과, 롤아웃에 속하지 않은 서버 배포 목록)·`실행이력`(`/jobs`) |
+| 메뉴 `변경` | `/packages`, `/packages/{name}`, `/packages/{name}/review`, `/rollouts/{id}`. 하위 메뉴 `배포`(`/changes`: 롤아웃 목록과, 롤아웃에 속하지 않은 서버 배포 목록)·`실행이력`(`/jobs`) |
 | API | `/v1/rollouts` 4개, 웹 allowlist에 있음(webui 5.1). `PUT /v1/datadog/key`·`GET /v1/datadog`는 dbactl만 |
 | 메타DB | 0013 `rollouts`, `changes.rollout_id`. 0014 `global_secrets` |
 

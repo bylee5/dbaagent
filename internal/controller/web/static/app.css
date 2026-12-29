@@ -54,6 +54,10 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .nav a{color:var(--ink3);padding:8px 10px 6px;border-bottom:3px solid transparent}
 .nav a.on{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
 .nav a:hover{text-decoration:none;color:var(--ink)}
+.subnav{display:flex;flex-wrap:wrap;gap:2px;padding:4px 14px;border-bottom:1px solid var(--line);background:var(--surface2)}
+.subnav a{color:var(--ink3);padding:3px 10px;border-radius:5px;font-size:13px}
+.subnav a.on{color:var(--ink);font-weight:600;background:var(--sel)}
+.subnav a:hover{text-decoration:none;color:var(--ink)}
 .top-right{margin-left:auto;display:flex;align-items:center;gap:10px;padding:3px 0}
 .pill{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:999px;padding:1px 10px;color:var(--ink)}
 .pill.pill-bad{border-color:var(--bad-bd);background:var(--bad-bg);color:var(--bad);font-weight:600}

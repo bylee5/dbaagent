@@ -62,5 +62,5 @@ func (s *Server) handleMasksPage(w http.ResponseWriter, r *http.Request) {
 	if v.Edit == nil && r.URL.Query().Get("new") != "" {
 		v.New, v.Edit = true, &maskSetRow{MaskSet: api.MaskSet{Engine: api.EngineMySQL}}
 	}
-	s.render(w, http.StatusOK, "layout", "masks", s.appPage(r, "/restore", v))
+	s.render(w, http.StatusOK, "layout", "masks", s.appPage(r, "/masks", v))
 }

@@ -140,12 +140,11 @@ func TestBackupKinds(t *testing.T) {
 			!strings.Contains(w.body, `name="kind" value="manual"`) || strings.Contains(w.body, `<legend class="fh">종류</legend>`) {
 			t.Fatalf("%.4000s", w.body)
 		}
-		// 배포 and 실행이력 are buttons in the 패키지 menu, not menus of their own
-		for page, btn := range map[string]string{"/packages": "목록", "/changes": "배포", "/jobs": "실행이력"} {
+		// 패키지, 배포 and 실행이력 are the second row of the 변경 menu
+		for page, btn := range map[string]string{"/packages": "패키지", "/changes": "배포", "/jobs": "실행이력"} {
 			w.get(page)
-			w.expect(200, page, `aria-current="page">`+btn+`</a>`)
-			if !strings.Contains(w.body, `href="/packages" class="on" aria-current="page">패키지</a>`) ||
-				strings.Contains(w.body, `href="/changes">변경</a>`) || strings.Contains(w.body, `href="/jobs">Job</a>`) {
+			w.expect(200, page, `href="`+page+`" class="on" aria-current="page">`+btn+`</a>`)
+			if !strings.Contains(w.body, `href="/packages" class="on">변경</a>`) || strings.Contains(w.body, `href="/jobs">Job</a>`) {
 				t.Fatalf("%s: %.3000s", page, w.body)
 			}
 		}

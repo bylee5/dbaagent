@@ -25,7 +25,7 @@
   <main class="main">
     {{range .Errors}}<p class="err">{{.}}</p>{{end}}
     <div class="head-row with-tabs">
-      <h1>패키지</h1>{{template "pkg-tabs" "jobs"}}{{if .Host}}<span class="mono">{{.Host}}</span>{{end}}{{if .Run}}<span>예약 run <span class="mono">{{.Run}}</span></span>{{end}}
+      <h1>실행이력</h1>{{if .Host}}<span class="mono">{{.Host}}</span>{{end}}{{if .Run}}<span>예약 run <span class="mono">{{.Run}}</span></span>{{end}}
       <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}개</span></span>
     </div>
     <div class="jobs-panes{{if .Detail}} with-detail{{end}}">
