@@ -162,6 +162,42 @@ type SwitchoverResult struct {
 	LSN      string `json:"lsn,omitempty"`      // PostgreSQL demote: the old source's shutdown checkpoint
 }
 
+// FailoverBackfillRequest: POST /v1/failover-backfills (docs/ha.md 7.8). After a replica was
+// promoted by hand because its source failed, the old source may hold transactions the replica
+// never received. failover_backfill on the new source finds them (GTIDs only the old source
+// has), checks them against the new source and, with Execute, replays their row changes there.
+type FailoverBackfillRequest struct {
+	Engine     string   `json:"engine"`      // mysql
+	OldPrimary string   `json:"old_primary"` // the failed source, back up and read-only
+	NewPrimary string   `json:"new_primary"` // the promoted replica, the source now
+	Include    []string `json:"include,omitempty"`
+	Exclude    []string `json:"exclude,omitempty"`
+	Execute    bool     `json:"execute,omitempty"` // false: find and check only
+	Confirm    string   `json:"confirm,omitempty"`
+}
+
+// FailoverBackfillParams are the params of failover_backfill on the new source: Peer is the old
+// source, reached as the replication account (password sealed to the job key).
+type FailoverBackfillParams struct {
+	Engine   string   `json:"engine"`
+	Peer     string   `json:"peer"` // host:port
+	Password string   `json:"password"`
+	Include  []string `json:"include,omitempty"`
+	Exclude  []string `json:"exclude,omitempty"`
+	Execute  bool     `json:"execute,omitempty"`
+}
+
+// FailoverBackfillResult is the result of failover_backfill.
+type FailoverBackfillResult struct {
+	Missing    string `json:"missing"`              // GTIDs only the old source has ("" nothing to do)
+	Files      int    `json:"files,omitempty"`      // binlog files read from the old source
+	Conflicts  bool   `json:"conflicts,omitempty"`  // rows on the new source differ from what the changes expect
+	Report     string `json:"report,omitempty"`     // the conflicts report (its last lines)
+	Statements int    `json:"statements,omitempty"` // row changes found (applied when Applied)
+	Applied    bool   `json:"applied,omitempty"`
+	Verify     string `json:"verify,omitempty"`
+}
+
 // RSStepDownParams are the params of rs_stepdown (MongoDB switchover, docs/ha.md 7.2) on the
 // PRIMARY: Target, a voting SECONDARY, becomes the PRIMARY.
 type RSStepDownParams struct {

@@ -84,6 +84,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("POST /v1/restores/plan", s.handleRestorePlan)
 	mux.HandleFunc("POST /v1/replicas", s.handleCreateReplica)
 	mux.HandleFunc("POST /v1/switchovers", s.handleSwitchover)
+	mux.HandleFunc("POST /v1/failover-backfills", s.handleFailoverBackfill)
 	mux.HandleFunc("POST /v1/mssql/patches", s.handleMSSQLPatch)
 	mux.HandleFunc("POST /v1/mssql/installs", s.handleMSSQLInstall)
 	mux.HandleFunc("POST /v1/replicas/remove", s.handleRemoveMember)
@@ -308,6 +309,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	case policy.JobSwitchoverDemote, policy.JobSwitchoverPromote, policy.JobSwitchoverRevert, policy.JobRSStepDown:
 		writeErr(w, http.StatusBadRequest, "a switchover is made with POST /v1/switchovers (dbactl replica switchover)")
+		return
+	case policy.JobFailoverBackfill:
+		writeErr(w, http.StatusBadRequest, "it is made with POST /v1/failover-backfills (dbactl replica backfill)")
 		return
 	case policy.JobCredentialRotate, policy.JobCredentialReset:
 		if why := pgCredentialRefusal(req.Type, a, req.Params); why != "" {

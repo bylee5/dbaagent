@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,17 +99,32 @@ func (h Restore) backfill(ctx context.Context, work string, files []string, pl r
 }
 
 // runBackfill runs pt-binlog-backfill in the work directory. Exit status 0 only is success: 1
-// is failed changes or differences, 2 an error or a safety stop, 3 not finished.
-func (h Restore) runBackfill(ctx context.Context, work string, args []string) (string, error) {
-	cmd := exec.CommandContext(ctx, h.Paths.Backfill, args...)
+// is failed changes, differences or conflicts, 2 an error or a safety stop, 3 not finished.
+func (e *Engine) runBackfill(ctx context.Context, work string, args []string) (string, error) {
+	out, code, err := e.backfillStatus(ctx, work, args)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit status %d: %s", code, lastLines(out, 15))
+	}
+	return out, err
+}
+
+// backfillStatus runs pt-binlog-backfill and returns its output and exit status; err is a run
+// that did not exit (not found, killed).
+func (e *Engine) backfillStatus(ctx context.Context, work string, args []string) (string, int, error) {
+	cmd := exec.CommandContext(ctx, e.Paths.Backfill, args...)
 	cmd.Dir = work
 	cmd.Env = append(os.Environ(), "TZ=UTC", "LC_ALL=C", "HOME="+work)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		return out.String(), fmt.Errorf("%v: %s", err, lastLines(out.String(), 15))
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.Exited() {
+		return out.String(), ee.ExitCode(), nil
 	}
-	return out.String(), nil
+	if err != nil {
+		return out.String(), -1, fmt.Errorf("%v: %s", err, lastLines(out.String(), 15))
+	}
+	return out.String(), 0, nil
 }
 
 // countStatements counts the row change statements of a to-sql file.

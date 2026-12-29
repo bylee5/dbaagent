@@ -228,6 +228,24 @@ Job을 앞 Job이 끝나면 차례로(6.3 `after`):
 - 점검: 같은 env, 과거 원본은 `primary`이고 standby가 이 서버 하나(`application_name`이 standby 이름), standby는 과거 원본을 source로 streaming·재생 중·지연 60초 이하, job key, vault `postgresql.dba_repl`. 권한은 7.1과 같다.
 - 응용 접속은 운영자가 바꾼다. 쓰기는 demote의 멈춤부터 promote까지 멈춘다(실습 약 10초).
 
+### 7.8 MySQL 수동 승격 뒤 정리 (failover backfill, 구현 v0.5.92)
+
+자동 failover는 하지 않는다(2장). 원본이 죽어 운영자가 replica를 **수동으로** 승격하면, 과거 원본에는 replica가 받지 못한 트랜잭션이 남을 수 있다. 과거 원본을 다시 띄웠을 때 이 트랜잭션을 찾아 새 원본에 옮긴다. 도구는 pt-binlog-backfill이다(테이블 시점 DB복구와 같은 도구, [mysql-ops.md](mysql-ops.md) 4).
+
+`dbactl replica backfill --old <과거 원본> --new <새 원본> [--include ...] [--exclude ...] [--execute [--confirm <새 원본>]]` (`POST /v1/failover-backfills`, `?dry_run=1`). Job은 새 원본의 `failover_backfill` 하나다.
+
+1. 과거 원본에 `dba_repl`로 접속한다(TLS, 7.1과 같은 비밀번호를 vault에서 봉인해 넘김). 과거 원본은 `super_read_only=ON`이어야 하고, 새 원본은 replica가 아니며 쓰기를 받는 상태여야 한다.
+2. `GTID_SUBTRACT(과거 원본 gtid_executed, 새 원본 gtid_executed)`가 과거 원본에만 있는 트랜잭션이다. 비어 있으면 할 일이 없다.
+3. `mysqlbinlog --read-from-remote-source=BINLOG-DUMP-GTIDS --exclude-gtids=<새 원본> --raw --to-last-log`로 과거 원본의 binlog를 받는다. 로그인 정보는 임시 옵션 파일에 두고 argv에 넣지 않는다.
+4. `pt-binlog-backfill conflicts --include-gtids <차이>`: 바뀔 행이 새 원본에서 기대한 상태인지 본다(CHANGED 승격 뒤에 바뀜, MISSING 없음, EXISTS 키가 다른 행으로 있음, SAME 이미 있음). 결과 표는 Job 결과의 `report`에 남는다.
+5. `--execute`일 때만, 그리고 **충돌이 하나도 없을 때만** `to-sql` → `apply --stop-on-error` → `verify`를 실행한다. 평범한 INSERT·UPDATE·DELETE로 적용하므로 새 원본에서 새 GTID를 받고, 새 원본의 replica로도 간다. 충돌이 있으면 아무것도 적용하지 않고 실패하며, 메시지에 합계가 나온다.
+
+- 먼저 `--execute` 없이 실행해 차이와 충돌 보고서를 본다. 충돌한 행은 운영자가 판단해 직접 고친 뒤 다시 실행하거나 `--include`·`--exclude`로 범위를 줄인다.
+- DDL과 statement 형식 변경은 다시 적용하지 않는다.
+- 끝난 뒤에도 과거 원본에는 새 원본에 없는 GTID(원래 트랜잭션)가 남는다. 과거 원본은 `dbactl replica setup`(DB복구)으로 새 원본의 replica로 다시 만든다.
+- 권한: 찾고 비교만 하면 operator, `--execute`는 operator(prod에서는 admin과 새 원본 이름 확인). 새 원본에 `pt-binlog-backfill`(서버 편집 → 도구 설치), job key, 두 서버 중 하나의 vault에 `mysql.dba_repl`이 있어야 한다.
+- 실습(2026-12-29, MySQL 9.7): replica를 멈추고 과거 원본에 INSERT·UPDATE·DELETE 3건 → `super_read_only` → replica 수동 승격 → 새 쓰기 1건. 비교 결과는 충돌 0, 행 변경 3건이었고, `--execute` 결과 3건이 적용되고 verify가 통과했으며 새 쓰기는 그대로 남았다. 같은 명령을 다시 실행하면 CHANGED·MISSING·SAME이 나와 적용하지 않았다.
+
 ## 8. 시험
 
 | 수준 | 내용 | 결과 |
@@ -280,4 +298,5 @@ Job을 앞 Job이 끝나면 차례로(6.3 `after`):
 | replica에서 DB백업 | `internal/agent/engine/mysql/replica_backup.go`(`pauseReplica`, `pausedFor`), `internal/agent/engine/mysql/backup.go`(`do`), `internal/api/replication.go`(`Paused`) |
 | MongoDB 전환·멤버 제거 | `internal/controller/server/rs_handlers.go`(`stepDownPlan`, `POST /v1/replicas/remove`), `internal/agent/engine/mongodb/stepdown.go`(`RSStepDown`, `raisePriority`, `RSMemberRemove`, `removeMember`) |
 | PostgreSQL standby·전환 | `internal/controller/server/replica_pg.go`(`pgReplicaPlan`, `createPGReplica`, `pgSwitchoverChecks`, `pgSwitchoverJobs`), `internal/agent/engine/postgresql/replica.go`(`ReplAccount`, `ReplicaStart`, `SwitchoverDemote`, `SwitchoverPromote`, `SwitchoverRevert`), `internal/agent/enginemux.go`(엔진별 Job 나눔) |
+| 수동 승격 뒤 정리 | `internal/controller/server/failover_backfill.go`(`POST /v1/failover-backfills`, `failoverBackfillPlan`), `internal/agent/engine/mysql/failover_backfill.go`(`FailoverBackfill`, `fetchPeerBinlogs`, `conflictTable`), `internal/agent/engine/mysql/backfill.go`(`backfillStatus`) |
 | Job 순서 | `internal/controller/store/memstore.go`(`afterBlocks`), `internal/controller/store/mysql.go`(`ClaimNextJob`), migration `0032_job_after.sql` |

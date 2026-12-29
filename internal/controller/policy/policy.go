@@ -67,6 +67,8 @@ const (
 	JobSwitchoverRevert  = "switchover_revert"  // the old source writes again after a failed promote
 	JobRSStepDown        = "rs_stepdown"        // MongoDB: the PRIMARY hands over to a SECONDARY (7.2)
 	JobRSMemberRemove    = "rs_member_remove"   // MongoDB: the PRIMARY removes a member (7.3)
+	// after a promotion by hand (docs/ha.md 7.8); created by POST /v1/failover-backfills
+	JobFailoverBackfill = "failover_backfill" // the new source replays what only the old source has
 )
 
 var knownTypes = map[string]bool{
@@ -81,7 +83,7 @@ var knownTypes = map[string]bool{
 	JobSecretRestore: true, JobCredentialReset: true, JobConfigApply: true,
 	JobReplAccount: true, JobReplicaStart: true, JobRSJoin: true, JobRSMemberAdd: true,
 	JobSwitchoverDemote: true, JobSwitchoverPromote: true, JobSwitchoverRevert: true,
-	JobRSStepDown: true, JobRSMemberRemove: true,
+	JobRSStepDown: true, JobRSMemberRemove: true, JobFailoverBackfill: true,
 }
 
 // ErrForbidden is returned for requests no role may make (e.g. restoring dev data into prod).
@@ -187,6 +189,24 @@ func ForJob(jobType string, env api.Env, params json.RawMessage) (Requirement, e
 		r := Requirement{MinRole: api.RoleOperator, Reason: "sets up replication"}
 		if prod {
 			r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+		}
+		return r, nil
+
+	case JobFailoverBackfill:
+		// docs/ha.md 7.8: finding and checking reads only; replaying writes to the source, admin
+		// and the host name in prod
+		var p api.FailoverBackfillParams
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &p); err != nil {
+				return Requirement{}, fmt.Errorf("params: %w", err)
+			}
+		}
+		r := Requirement{MinRole: api.RoleOperator, Reason: "finds the old source's lost transactions"}
+		if p.Execute {
+			r.Reason = "replays the old source's lost transactions on the new source"
+			if prod {
+				r.MinRole, r.NeedConfirm = api.RoleAdmin, true
+			}
 		}
 		return r, nil
 

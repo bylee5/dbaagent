@@ -327,6 +327,16 @@ func (c *Client) Switchover(ctx context.Context, req api.SwitchoverRequest, dry 
 	return out, c.do(ctx, http.MethodPost, path, req, &out)
 }
 
+// FailoverBackfill plans (dry) or creates failover_backfill (docs/ha.md 7.8).
+func (c *Client) FailoverBackfill(ctx context.Context, req api.FailoverBackfillRequest, dry bool) (api.ReplicaPlan, error) {
+	var out api.ReplicaPlan
+	path := "/v1/failover-backfills"
+	if dry {
+		path += "?dry_run=1"
+	}
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
 // MSSQLPatch plans (dry) or creates a SQL Server patch (docs/mssql-patch.md 5).
 func (c *Client) MSSQLPatch(ctx context.Context, req api.MSSQLPatchRequest, dry bool) (api.MSSQLPatchPlan, error) {
 	var out api.MSSQLPatchPlan

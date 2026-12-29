@@ -73,3 +73,29 @@ func TestBinlogHelpers(t *testing.T) {
 		t.Error("reset statement")
 	}
 }
+
+func TestFailoverBackfillHelpers(t *testing.T) {
+	out := "pt-binlog-backfill conflicts  2026-12-29 04:43:21 UTC  (read-only)\nhead\n\n" +
+		"TABLE                                                        ROWS        OK   CHANGED   MISSING    EXISTS      SAME\n" +
+		"shop.orders                                                     3         0         1         1         0         1\n" +
+		"TOTAL                                                           3         0         1         1         0         1\n" +
+		"\nOK       the target row is as the first change expects it\nconflicts: replaying changes rows changed on the target\n"
+	r := conflictTable(out)
+	if !strings.HasPrefix(r, "TABLE") || !strings.Contains(r, "shop.orders") || !strings.HasSuffix(r, "changed on the target") || strings.Contains(r, "OK       the") {
+		t.Errorf("table: %q", r)
+	}
+	if got := conflictTotals(r); got != "rows 3, ok 0, changed 1, missing 1, exists 0, same 1" {
+		t.Error(got)
+	}
+	job := func(p string) api.Job { return api.Job{Params: json.RawMessage(p)} }
+	for _, c := range []struct{ params, want string }{
+		{`{"engine":"mongodb","peer":"db1:3306"}`, "for mysql"},
+		{`{"engine":"mysql","peer":"db1"}`, "host:port"},
+		{`{"engine":"mysql","peer":"db1:3306","include":["a.b.c"]}`, "schema"},
+		{`{"engine":"mysql","peer":"db1:3306"}`, "job key"},
+	} {
+		if _, _, err := parseFailoverBackfill(job(c.params), nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.params, err, c.want)
+		}
+	}
+}

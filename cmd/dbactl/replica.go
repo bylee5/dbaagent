@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -117,7 +119,7 @@ Both servers are in the same env and run the same PostgreSQL major. No backup is
 	f.BoolVar(&wait, "wait", false, "wait for the three jobs")
 	_ = setup.MarkFlagRequired("source")
 	_ = setup.MarkFlagRequired("replica")
-	c.AddCommand(setup, switchoverCmd(), replicaRemoveCmd(), rollingUpgradeCmd())
+	c.AddCommand(setup, switchoverCmd(), replicaRemoveCmd(), rollingUpgradeCmd(), failoverBackfillCmd())
 	return c
 }
 
@@ -211,6 +213,110 @@ of lag.`,
 	_ = c.MarkFlagRequired("primary")
 	_ = c.MarkFlagRequired("replica")
 	return c
+}
+
+func failoverBackfillCmd() *cobra.Command {
+	req := api.FailoverBackfillRequest{Engine: api.EngineMySQL}
+	var include, exclude string
+	var planOnly, wait bool
+	c := &cobra.Command{
+		Use:   "backfill --old <host> --new <host> [--include ...] [--execute [--confirm <new>]]",
+		Short: "After a promotion by hand: find, check and replay the old source's lost transactions",
+		Long: `MySQL, after a replica was promoted by hand because its source failed (docs/ha.md 7.8).
+The old source, started again read-only (super_read_only=ON), may hold transactions the new
+source never received. One job, failover_backfill on the new source:
+
+  1. compares the two gtid_executed: the GTIDs only the old source has
+  2. reads their binlogs from the old source as the replication account
+  3. pt-binlog-backfill conflicts: rows on the new source that differ from what those changes
+     expect (changed since, missing, or a key already taken)
+  4. with --execute and no conflict: replays the row changes as plain statements (new GTIDs on
+     the new source) and verifies them. With any conflict nothing is applied.
+
+Run it first without --execute and read the report. DDL and statement-format changes are not
+replayed. Afterwards the old source has GTIDs the new one lacks: make it a replica again with
+dbactl replica setup (a restore). The new source needs pt-binlog-backfill (tool_install).
+With --execute in prod it needs admin and --confirm <new>.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			req.Include, req.Exclude = splitList(include), splitList(exclude)
+			pl, err := cl().FailoverBackfill(ctx, req, true)
+			if err != nil {
+				return err
+			}
+			if planOnly && asJSON {
+				return printJSON(pl)
+			}
+			if planOnly || !pl.OK {
+				printReplicaPlan(pl)
+				if !pl.OK {
+					return errors.New("the job would fail: fix the errors above")
+				}
+				return nil
+			}
+			if pl, err = cl().FailoverBackfill(ctx, req, false); err != nil {
+				return err
+			}
+			j := pl.Jobs[0]
+			fmt.Printf("%s %s %s\n", j.ID, j.Type, j.Hostname)
+			if !wait {
+				return nil
+			}
+			d, err := cl().WaitJob(ctx, j.ID, 2*time.Second)
+			if err != nil {
+				return err
+			}
+			var r api.FailoverBackfillResult
+			_ = json.Unmarshal(d.Job.Result, &r)
+			if asJSON {
+				return printJSON(r)
+			}
+			switch {
+			case d.Job.State != api.JobSucceeded && r.Missing == "":
+				// a failed job keeps no result: the message says it all
+			case r.Missing == "":
+				fmt.Printf("%s has no transaction %s lacks\n", req.OldPrimary, req.NewPrimary)
+			default:
+				fmt.Printf("only on %s: %s\n", req.OldPrimary, r.Missing)
+				fmt.Printf("binlog files read: %d, row changes: %d\n", r.Files, r.Statements)
+				if r.Report != "" {
+					fmt.Printf("conflicts check:\n%s\n", r.Report)
+				}
+				if r.Applied {
+					fmt.Printf("applied on %s; verify: %s\n", req.NewPrimary, r.Verify)
+				} else if d.Job.State == api.JobSucceeded && r.Statements > 0 {
+					fmt.Println("nothing applied: run again with --execute to replay them")
+				}
+			}
+			if d.Job.State != api.JobSucceeded {
+				return fmt.Errorf("job %s ended %s: %s", d.Job.ID, d.Job.State, d.Job.Message)
+			}
+			return nil
+		},
+	}
+	f := c.Flags()
+	f.StringVar(&req.OldPrimary, "old", "", "the failed source, running again read-only")
+	f.StringVar(&req.NewPrimary, "new", "", "the promoted replica, the source now")
+	f.StringVar(&include, "include", "", "only these: comma-separated schema or schema.table")
+	f.StringVar(&exclude, "exclude", "", "not these: comma-separated schema or schema.table")
+	f.BoolVar(&req.Execute, "execute", false, "replay the changes when nothing conflicts (default: find and check only)")
+	f.StringVar(&req.Confirm, "confirm", "", "the new source's hostname, required with --execute in prod")
+	f.BoolVar(&planOnly, "plan", false, "only print the controller's checks")
+	f.BoolVar(&wait, "wait", false, "wait for the job and print what it found")
+	_ = c.MarkFlagRequired("old")
+	_ = c.MarkFlagRequired("new")
+	return c
+}
+
+// splitList splits a comma-separated list, dropping empty items.
+func splitList(s string) []string {
+	var out []string
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func replicaRemoveCmd() *cobra.Command {

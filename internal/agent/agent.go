@@ -322,6 +322,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			"switchover_demote":  {api.EngineMySQL: mysqleng.SwitchoverDemote{Engine: my, Key: key}},
 			"switchover_promote": {api.EngineMySQL: mysqleng.SwitchoverPromote{Engine: my, Key: key}},
 			"switchover_revert":  {api.EngineMySQL: mysqleng.SwitchoverRevert{Engine: my, Key: key}},
+			"failover_backfill":  {api.EngineMySQL: mysqleng.FailoverBackfill{Engine: my, Key: key}},
 		}
 		// MongoDB member add (docs/ha.md 6.2)
 		runner.Register("rs_join", mongoeng.RSJoin{Engine: mg, Key: key})
