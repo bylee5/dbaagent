@@ -103,12 +103,13 @@ DBA_TEST_MYSQL_DSN='root:<pw>@tcp(127.0.0.1:33306)/' go test ./... -count=1 -tim
 
 ## 실습 환경
 
-docker로 controller 1대와 DB 서버 3대(prod·stg MySQL, dev MongoDB), 메타DB, S3(SeaweedFS)를 띄웁니다. AL2023 systemd 컨테이너를 쓰고, docker와 go가 필요합니다.
+docker 컨테이너 3개로 띄웁니다: controller(메타DB·S3·ClickHouse를 같은 컨테이너에), db-prod-01(MySQL·MongoDB), db-stg-01(MySQL·PostgreSQL). AL2023 systemd 컨테이너를 쓰고, docker와 go가 필요합니다. 엔진은 작은 메모리 값으로 설치하고 컨테이너마다 메모리 상한(ctl 3g, DB 2g)을 둡니다. PostgreSQL·ClickHouse·XtraBackup rpm은 rpmbuilder 결과(`../rpmbuilder/dist/al2023`)에서 복사합니다.
 
 ```sh
 sh test/linux/lab.sh up       # 처음 20~30분. 끝나면 웹 주소와 임시 계정을 출력
-sh test/linux/lab.sh deploy   # 지금 소스로 바이너리만 바꾸고 재시작 (모든 DB 컨테이너, 버전은 마지막 릴리즈 태그, dist/는 그대로)
+sh test/linux/lab.sh deploy   # 지금 소스로 바이너리만 바꾸고 재시작 (모든 DB 컨테이너, 버전은 마지막 릴리즈 태그, dist/는 그대로; deploy ctl 은 controller만)
 sh test/linux/lab.sh agent-rpm    # 릴리즈 뒤: 마지막 태그 소스로 dba-agent rpm을 빌드해 실습 저장소에 넣음 (웹 UI agent 업데이트로 설치)
+sh test/linux/lab.sh extra up  # 복제·replica set 실습용 prod 서버 2대를 더함 (extra stop|start|down)
 sh test/linux/lab.sh info     # 접속 주소와 웹 계정
 sh test/linux/lab.sh down     # 모두 지움
 ```
