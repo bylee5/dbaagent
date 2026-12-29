@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/bylee5/dbaagent/internal/api"
@@ -43,8 +44,19 @@ type configRow struct {
 
 type diffLine struct{ Text, Class string }
 
+// configOverviewRow is one file of one server on the page without a server (every server's files).
+type configOverviewRow struct {
+	api.ConfFile
+	Host string
+	Env  api.Env
+	Name string
+	URL  string
+}
+
 type configView struct {
 	Hosts         []hostLink
+	AllServers    bool                // no server asked for: Overview lists every server's files
+	Overview      []configOverviewRow // newest copy first
 	Files         []fileLink
 	Host, Engine  string
 	Path, Package string
@@ -118,16 +130,33 @@ func (s *Server) handleConfigPage(w http.ResponseWriter, r *http.Request) {
 		if a.Inventory == nil {
 			continue
 		}
-		if v.Host == "" {
-			v.Host = a.Hostname
-		}
 		if a.Hostname == v.Host {
 			v.Env = a.Env
 		}
 		v.Hosts = append(v.Hosts, hostLink{Host: a.Hostname, Env: a.Env, On: a.Hostname == v.Host})
 	}
 	if v.Host == "" {
-		v.Error = "설정 파일을 보관하는 서버가 없습니다."
+		// every server's files, newest copy first: pick one to see its history
+		v.AllServers = true
+		for _, h := range v.Hosts {
+			var files []api.ConfFile
+			_ = s.apiGet(r, "/v1/conf/files?host="+url.QueryEscape(h.Host), &files)
+			for _, f := range files {
+				row := configOverviewRow{ConfFile: f, Host: h.Host, Env: h.Env, Name: f.Path,
+					URL: "/config?host=" + url.QueryEscape(h.Host) + "&path=" + url.QueryEscape(f.Path) + v.TabQ}
+				if f.Engine != "" {
+					row.URL = "/config?host=" + url.QueryEscape(h.Host) + "&engine=" + url.QueryEscape(f.Engine) + v.TabQ
+					if row.Name == "" {
+						row.Name = configfile.Name(f.Engine)
+					}
+				}
+				v.Overview = append(v.Overview, row)
+			}
+		}
+		sort.SliceStable(v.Overview, func(i, j int) bool { return v.Overview[i].Last.After(v.Overview[j].Last) })
+		if len(v.Hosts) == 0 {
+			v.Error = "설정 파일을 보관하는 서버가 없습니다."
+		}
 		s.render(w, http.StatusOK, "layout", "config", s.appPage(r, "/config", v))
 		return
 	}

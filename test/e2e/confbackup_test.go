@@ -256,6 +256,12 @@ func TestConfBackupWeb(t *testing.T) {
 	}
 	w.get("/config?host=db-w&tab=auto")
 	w.expect(200, "/config", `aria-current="page">자동</a>`)
+	// no server: every server's files, not the first server's history (2026-12-29)
+	w.get("/config")
+	w.expect(200, "/config", `aria-current="page">모든 서버</a>`)
+	if !strings.Contains(w.body, `href="/config?host=db-w&amp;engine=mysql"`) || strings.Contains(w.body, "자동 파일백업 켬") {
+		t.Fatalf("all servers: %.3000s", w.body)
+	}
 
 	if code := w.api("POST", "/v1/conf/backups", `{"hostname":"db-w","note":"web before tuning"}`, true); code != 201 {
 		t.Fatalf("conf backup %d %s", code, w.body)

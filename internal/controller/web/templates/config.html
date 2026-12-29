@@ -5,7 +5,8 @@
   <aside class="facets" aria-label="서버">
     <div class="fh">서버</div>
     <nav class="host-list">
-      {{range .Hosts}}<a href="/config?host={{.Host}}"{{if .On}} class="on" aria-current="page"{{end}}><span class="mono">{{.Host}}</span> <span class="muted small">{{.Env}}</span></a>{{else}}<span class="muted small">없음</span>{{end}}
+      <a href="/config{{if .TabQ}}?tab=auto{{end}}"{{if .AllServers}} class="on" aria-current="page"{{end}}>모든 서버</a>
+      {{range .Hosts}}<a href="/config?host={{.Host}}{{$.Data.TabQ}}"{{if .On}} class="on" aria-current="page"{{end}}><span class="mono">{{.Host}}</span> <span class="muted small">{{.Env}}</span></a>{{else}}<span class="muted small">없음</span>{{end}}
     </nav>
   </aside>
   <main class="main">
@@ -17,7 +18,27 @@
     </div>
     {{with .Policy}}{{if not .Enabled}}<p class="warn-note small">이 서버는 파일백업이 꺼져 있습니다. 파일이 바뀌어도 사본을 남기지 않습니다(수동 파일백업과 DB백업 때 사본만 남음).{{if $.Data.CanPolicy}} <a href="/policies?tab=file&host={{.Hostname}}">켜기…</a>{{end}}</p>{{else}}<p class="muted small">자동 파일백업 켬 · {{.IntervalMin}}분마다 비교 · {{.KeepDays}}일 보존, 파일마다 최소 {{.KeepMin}}개 · {{$.Data.Where}}</p>{{end}}{{end}}
     {{if .Files}}<nav class="file-list" aria-label="파일">{{range .Files}}<a href="{{.URL}}" class="chip{{if .On}} run{{end}}"{{if .On}} aria-current="page"{{end}} title="{{.Package}} · 사본 {{.Copies}}개"><span class="muted">{{.Package}}</span> <span class="mono">{{.Name}}</span>{{if .Deleted}} <span class="t-bad">삭제됨</span>{{end}}</a>{{end}}</nav>{{end}}
-    {{if .Error}}<p class="err">{{.Error}}</p>{{else}}
+    {{if .Error}}<p class="err">{{.Error}}</p>{{else if .AllServers}}
+    <p class="muted small">모든 서버의 보관 파일입니다. 파일을 누르면 그 파일의 사본 이력과 비교를 봅니다.</p>
+    <div class="table-card scroll">
+      <table class="t">
+        <thead><tr><th scope="col">서버</th><th scope="col">파일</th><th scope="col" class="num">사본</th><th scope="col">마지막 사본</th><th scope="col">마지막 변경</th></tr></thead>
+        <tbody>
+        {{range .Overview}}
+          <tr>
+            <td class="nw"><a href="/config?host={{.Host}}{{$.Data.TabQ}}" class="mono">{{.Host}}</a> <span class="chip env-{{.Env}}">{{.Env}}</span></td>
+            <th scope="row"><a href="{{.URL}}"><span class="muted">{{.Package}}</span> <span class="mono">{{.Name}}</span></a>{{if .Deleted}} <span class="t-bad">삭제됨</span>{{else if .Missing}} <span class="muted small">파일 없음</span>{{end}}</th>
+            <td class="num">{{.Copies}}</td>
+            <td class="nw">{{if .Last.IsZero}}—{{else}}<span title="{{utc .Last}}">{{at .Last}}</span>{{end}}</td>
+            <td class="nw">{{if eq .Change "deleted"}}<span class="t-bad">파일 삭제</span>{{else if eq .Change "modified"}}바뀜{{else if eq .Change "created"}}다시 생김{{else if eq .Change "initial"}}처음 사본{{else if eq .Change "copied"}}<span class="muted">사본</span>{{else}}—{{end}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="5" class="empty">아직 파일 사본이 없습니다.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
     <div class="config-split">
       <div class="table-card scroll config-list">
         <table class="t" data-compare>
