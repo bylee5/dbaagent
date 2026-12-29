@@ -19,6 +19,9 @@
 #   sh test/linux/lab.sh extra up    복제·replica set 실습용 서버 2대(db3 db-prod-02, db4 db-prod-03, 엔진 없음)를 더해 등록
 #   sh test/linux/lab.sh extra stop|start   그 2대를 멈춤·다시 켬 (평소에는 멈춰 둔다)
 #   sh test/linux/lab.sh extra down  그 2대의 컨테이너를 지움. 서버 목록에는 연결 끊김으로 남고, 다음 extra up 이 같은 이름으로 다시 등록
+#   sh test/linux/lab.sh clickstack up|down   ClickHouse 를 HyperDX(ClickStack local 이미지, 로그인 없음)로 보기
+#                                 http://localhost:18080 (LAB_CLICKSTACK_PORT). 처음 up 은 이미지를 받는다(압축 약 566MB).
+#                                 실습 전용 읽기 계정 clickstack 으로 읽고, 소스는 test/linux/clickstack/sources.json
 #   sh test/linux/lab.sh shell <ctl|db1|db2|db3|db4>   컨테이너 셸 (ctl 에서는 su - alice 후 dbactl)
 #   sh test/linux/lab.sh down     모두 지움
 #
@@ -252,6 +255,36 @@ extra() {
   esac
 }
 
+# clickstack up|down : HyperDX of the ClickStack local image on the lab network, reading the lab
+# ClickHouse (test/linux/clickstack/entry.sh: no own ClickHouse or collector). ClickHouse listens on
+# ctl's lab address too (config.d/lab-listen.xml: a listen_host there replaces the vendor list, so
+# the loopback addresses are listed again), for the lab-only read-only user clickstack.
+CLICKSTACK_IMAGE=clickhouse/clickstack-local:latest
+clickstack() {
+  local c=$P-clickstack port="${LAB_CLICKSTACK_PORT:-18080}" ip d
+  case "${1:-}" in
+    up)
+      ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$CTL")
+      [ -n "$ip" ] || { echo "$CTL is not on $NET: lab.sh up first"; exit 1; }
+      docker exec "$CTL" bash -c "f=/etc/clickhouse-server/config.d/lab-listen.xml
+        want='<clickhouse><listen_host>::1</listen_host><listen_host>127.0.0.1</listen_host><listen_host>$ip</listen_host></clickhouse>'
+        if [ \"\$(cat \$f 2>/dev/null)\" != \"\$want\" ]; then echo \"\$want\" > \$f; systemctl restart clickhouse-server; sleep 5; fi
+        clickhouse-client -n -q \"CREATE USER IF NOT EXISTS clickstack IDENTIFIED WITH sha256_password BY 'lab-ch-viz' HOST IP '${ip%.*.*}.0.0/16' SETTINGS readonly = 2;
+          GRANT SELECT ON dba_logs_all.* TO clickstack; GRANT SELECT ON dba_logs_prod.* TO clickstack; GRANT SELECT ON dba_logs_stg.* TO clickstack;
+          GRANT SELECT ON dba_logs_dev.* TO clickstack; GRANT SELECT ON dba_logs_global.* TO clickstack; GRANT SELECT ON system.* TO clickstack;\""
+      docker image inspect "$CLICKSTACK_IMAGE" >/dev/null 2>&1 || docker pull "$CLICKSTACK_IMAGE"
+      docker rm -f "$c" >/dev/null 2>&1 || true
+      d="$(cd "$ROOT/test/linux/clickstack" && (pwd -W 2>/dev/null || pwd))"
+      docker run -d --name "$c" --network "$NET" --memory 1500m -p "127.0.0.1:$port:8080" \
+        -e "FRONTEND_URL=http://localhost:$port" -v "$d:/lab:ro" \
+        -e 'DEFAULT_CONNECTIONS=[{"name":"dba-agent lab","host":"http://ctl:8123","username":"clickstack","password":"lab-ch-viz"}]' \
+        --entrypoint bash "$CLICKSTACK_IMAGE" /lab/entry.sh >/dev/null
+      echo "HyperDX: http://localhost:$port (no login; sources: DB 로그, 슬로우 쿼리, 감사 쿼리, 변경 요약, controller 이벤트)" ;;
+    down) docker rm -f "$c" >/dev/null 2>&1 && echo "$c: removed"; true ;;
+    *) echo "lab.sh clickstack up|down"; exit 1 ;;
+  esac
+}
+
 # labdist: a folder for the lab's tarballs, so the release files in dist/ stay as they are
 labdist() { local d="$ROOT/.lab-dist"; mkdir -p "$d"; echo "$d"; }
 
@@ -308,7 +341,9 @@ case "${1:-}" in
   info) info ;;
   status) alice "dbactl agent list"; alice "dbactl job list --limit 10" ;;
   extra) extra "${2:-}" ;;
-  stop) for c in $(labs | grep -v -- -ctl); do docker stop "$c" >/dev/null; done; docker stop "$CTL" >/dev/null; echo stopped ;;
+  clickstack) clickstack "${2:-}" ;;
+  stop) docker rm -f $P-clickstack >/dev/null 2>&1 || true
+    for c in $(labs | grep -v -- -ctl); do docker stop "$c" >/dev/null; done; docker stop "$CTL" >/dev/null; echo stopped ;;
   start)
     # ctl first: the metadata DB, S3 and ClickHouse start with it (systemd), then the controller
     docker start "$CTL" >/dev/null; boot "$CTL"
@@ -319,10 +354,10 @@ case "${1:-}" in
     info ;;
   shell) docker exec -it "$P-${2:?ctl|db1|db2|db3|db4}" bash ;;
   down)
-    for c in $(labs); do docker rm -f "$c" >/dev/null; done
+    for c in $(labs) $P-clickstack; do docker rm -f "$c" >/dev/null 2>&1 || true; done
     # containers of the old layout (before 2026-12-29), and others joined to the network, are let go
     docker rm -f $P-metadb $P-s3 >/dev/null 2>&1 || true
     for c in $(docker network inspect "$NET" --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null); do docker network disconnect -f "$NET" "$c" >/dev/null 2>&1 || true; done
     docker network rm "$NET" >/dev/null 2>&1 || true; echo removed ;;
-  *) sed -n '3,42p' "$0"; exit 1 ;;
+  *) sed -n '3,45p' "$0"; exit 1 ;;
 esac

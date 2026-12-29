@@ -110,6 +110,7 @@ sh test/linux/lab.sh up       # 처음 20~30분. 끝나면 웹 주소와 임시 
 sh test/linux/lab.sh deploy   # 지금 소스로 바이너리만 바꾸고 재시작 (모든 DB 컨테이너, 버전은 마지막 릴리즈 태그, dist/는 그대로; deploy ctl 은 controller만)
 sh test/linux/lab.sh agent-rpm    # 릴리즈 뒤: 마지막 태그 소스로 dba-agent rpm을 빌드해 실습 저장소에 넣음 (웹 UI agent 업데이트로 설치)
 sh test/linux/lab.sh extra up  # 복제·replica set 실습용 prod 서버 2대를 더함 (extra stop|start|down)
+sh test/linux/lab.sh clickstack up  # ClickHouse를 HyperDX(ClickStack)로 보기: http://localhost:18080, 로그인 없음 (clickstack down)
 sh test/linux/lab.sh info     # 접속 주소와 웹 계정
 sh test/linux/lab.sh down     # 모두 지움
 ```
