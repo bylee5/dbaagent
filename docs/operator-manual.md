@@ -353,6 +353,8 @@ dbactl alert summary <id> --prompt      # 모델에 보낸 로그까지 (prod는
 ### 9.2 얼럿 요약 켜기
 
 1. Slack bot에 `chat:write` 권한을 주고 알림 채널에 초대합니다.
+   - `chat:write`는 Bot Token Scopes에 넣고 **Reinstall to Workspace**를 눌러야 토큰에 반영됩니다. 빠지면 얼럿로그에 `failed (slack: missing_scope (needed chat:write:bot, token has …))`가 남습니다.
+   - 앱 이름과 아이콘은 Slack 앱 설정에서 정합니다(controller는 보낸 사람 이름·아이콘을 지정하지 않음). 이름은 `dba-agent`(Basic Information의 App name, App Home의 Bot Name), 아이콘은 [images/slack-app-icon.png](images/slack-app-icon.png)(512×512, 배경 `#1E2B4A`)를 씁니다.
 2. bot token과 모델 API 키를 vault에 넣습니다(화면에 값이 남지 않게 `read -rs`로 입력).
 
    ```bash
