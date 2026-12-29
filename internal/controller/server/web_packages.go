@@ -55,12 +55,19 @@ func packageColumns() []pkgColumn {
 			}
 		}
 	}
-	for _, x := range catalog.Exporters {
-		group := "exporter"
-		if x.Monitor {
-			group = "모니터링"
+	// exporters first, then the monitoring agents: one header group each (datadog-agent sits
+	// between the Linux and Windows exporters in the catalog)
+	for _, monitor := range []bool{false, true} {
+		for _, x := range catalog.Exporters {
+			if x.Monitor != monitor {
+				continue
+			}
+			group := "exporter"
+			if x.Monitor {
+				group = "모니터링"
+			}
+			cols = append(cols, pkgColumn{Key: x.Name, Label: x.Name, Group: group})
 		}
-		cols = append(cols, pkgColumn{Key: x.Name, Label: x.Name, Group: group})
 	}
 	return cols
 }
