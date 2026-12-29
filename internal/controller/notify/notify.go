@@ -333,6 +333,9 @@ func (s *Slack) botPost(ctx context.Context, msg map[string]string) (posted, boo
 	var out struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
+		// missing_scope names the scope the call needs and the ones the token has
+		Needed   string `json:"needed"`
+		Provided string `json:"provided"`
 		posted
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
@@ -341,6 +344,9 @@ func (s *Slack) botPost(ctx context.Context, msg map[string]string) (posted, boo
 	if !out.OK {
 		// ratelimited and Slack's own failures may pass; a bad token or channel will not
 		again := out.Error == "ratelimited" || out.Error == "internal_error" || out.Error == "fatal_error" || out.Error == "service_unavailable"
+		if out.Needed != "" {
+			return posted{}, again, fmt.Errorf("slack: %s (needed %s, token has %s)", out.Error, out.Needed, out.Provided)
+		}
 		return posted{}, again, fmt.Errorf("slack: %s", out.Error)
 	}
 	return out.posted, false, nil

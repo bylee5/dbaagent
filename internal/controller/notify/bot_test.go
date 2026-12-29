@@ -104,6 +104,19 @@ func TestBotDelivery(t *testing.T) {
 	if reads < 3 {
 		t.Fatalf("token read %d times: it must be read on every post", reads)
 	}
+	// missing_scope names the scope needed and the ones the token has
+	api0.mu.Lock()
+	api0.answers = []string{`missing_scope","needed":"chat:write","provided":"users:read`}
+	api0.mu.Unlock()
+	s.Notify(Event{ID: 9, Env: api.EnvDev, Severity: Warning, Text: "x"})
+	select {
+	case r = <-results:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no result")
+	}
+	if r.Status != StatusFailed || r.Attempts != 1 || r.Err != "slack: missing_scope (needed chat:write, token has users:read)" {
+		t.Fatalf("result %+v", r)
+	}
 	cancel()
 	<-s.Done()
 
