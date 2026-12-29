@@ -1,5 +1,5 @@
 {{define "title"}}감사로그{{end}}
-{{define "content"}}{{with .Data}}
+{{define "content"}}{{with .Data}}{{$list := .ListURL}}
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/audit" data-autosubmit id="filters">
@@ -24,18 +24,20 @@
       <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}건 · 읽기 전용</span><a href="{{.CSVURL}}">CSV 내려받기</a></span>
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+    <div class="panes{{if .Detail}} with-detail{{end}}">
+    <div class="panes-list">
     <div class="table-card scroll">
       <table class="t audit">
-        <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">누가</th><th scope="col">경로</th><th scope="col">동작</th><th scope="col">대상</th><th scope="col">env</th><th scope="col" class="w-content">내용</th></tr></thead>
+        <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">누가</th><th scope="col" data-col="via">경로</th><th scope="col">동작</th><th scope="col">대상</th><th scope="col" data-col="env">env</th><th scope="col" class="w-content">내용</th></tr></thead>
         <tbody>
         {{range .Rows}}
-          <tr>
-            <th scope="row" class="nowrap"><span title="{{utc .Time}}">{{kst .Time}}</span></th>
+          <tr{{if .Selected}} class="sel"{{end}}>
+            <th scope="row" class="nowrap"><a href="{{.Href}}" data-keep-scroll title="{{utc .Time}}">{{kst .Time}}</a></th>
             <td class="nw">{{.Actor}}</td>
-            <td class="nw">{{if .Via}}<span class="chip {{.ViaClass}}">{{.Via}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td class="nw" data-col="via">{{if .Via}}<span class="chip {{.ViaClass}}">{{.Via}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
             <td class="mono {{.Class}}">{{.Action}}</td>
             <td class="mono">{{if .Target}}{{.Target}}{{else}}—{{end}}</td>
-            <td>{{if .Env}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="env">{{if .Env}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
             <td>{{if .JSON}}<details><summary>{{if .Summary}}{{.Summary}}{{else}}params{{end}}{{if .IP}} <span class="muted">· {{.IP}}</span>{{end}}</summary><pre class="log">{{.JSON}}</pre></details>{{else}}{{if .IP}}<span class="muted">{{.IP}}</span>{{end}}{{end}}</td>
           </tr>
         {{else}}
@@ -49,6 +51,23 @@
       <span class="muted">{{.Page}} / {{.Pages}}</span>
       {{if .NextURL}}<a href="{{.NextURL}}">다음 →</a>{{end}}
       {{if .OlderURL}}<a href="{{.OlderURL}}">더 오래된 기록 →</a>{{end}}
+    </div>
+    </div>
+    {{with .Detail}}
+    <aside class="card detail side-panel" aria-label="선택한 기록" id="audit-detail">
+      <div class="head-row">
+        <h2>감사 {{.ID}} · <span class="mono {{.Class}}">{{.Action}}</span></h2>
+        <span class="head-actions"><a class="btn" href="{{$list}}" data-keep-scroll aria-label="패널 닫기">닫기</a></span>
+      </div>
+      <dl class="kv">
+        <dt>시각</dt><dd><span title="{{utc .Time}}">{{at .Time}}</span></dd>
+        <dt>누가</dt><dd>{{.Actor}}{{if .Via}} <span class="chip {{.ViaClass}}">{{.Via}}</span>{{end}}{{if .IP}} · <span class="mono">{{.IP}}</span>{{end}} · <a href="/audit?actor={{.Actor}}">이 사람의 기록</a></dd>
+        {{if .Target}}<dt>대상</dt><dd><span class="mono">{{.Target}}</span> · <a href="/audit?target={{.Target}}">이 대상의 기록</a></dd>{{end}}
+        {{if .Env}}<dt>env</dt><dd><span class="chip env-{{.Env}}">{{.Env}}</span></dd>{{end}}
+      </dl>
+      {{if .JSON}}<pre class="log" aria-label="params">{{.JSON}}</pre>{{else}}<p class="muted small">params 없음</p>{{end}}
+    </aside>
+    {{end}}
     </div>
     <p class="muted small">줄을 펼치면 params 전체를 봅니다. 남의 로그인 기록(IP)은 admin만 봅니다.</p>
   </main>

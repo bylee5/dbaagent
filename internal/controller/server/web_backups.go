@@ -35,8 +35,10 @@ type backupRow struct {
 	Took       string
 	TestJob    *api.Job // a restore test of this backup still running
 	CanRestore bool
-	CanDelete  bool // the caller may delete it (deleteRole)
-	CanCopy    bool // a local copy only: it can be copied to S3
+	CanDelete  bool   // the caller may delete it (deleteRole)
+	CanCopy    bool   // a local copy only: it can be copied to S3
+	Href       string // the row's panel
+	Selected   bool
 }
 
 // kindTab is one of the buttons above a list: 전체 · 자동 · 수동.
@@ -61,6 +63,8 @@ type backupsView struct {
 	More      string
 	Errors    []string
 	Now       time.Time
+	Detail    *backupRow // the panel's backup (?sel=<id>)
+	ListURL   string     // the panel's close link
 }
 
 func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
@@ -256,22 +260,31 @@ func (s *Server) handleBackupsPage(w http.ResponseWriter, r *http.Request) {
 		v.Facets = append(v.Facets, fc)
 	}
 	v.Total = len(all)
+	rowURL, list := panelLinks("/backups", q)
+	v.ListURL = list
+	pick := q.Get("sel")
 	for _, b := range all {
-		if !match(b, "") {
+		if !match(b, "") && b.ID != pick {
 			continue
 		}
-		v.Shown++
-		if len(v.Rows) >= limit {
-			continue
-		}
-		row := backupRow{Backup: b, TestJob: testing[b.ID],
+		row := backupRow{Backup: b, TestJob: testing[b.ID], Href: rowURL(b.ID), Selected: b.ID == pick,
 			CanRestore: b.Status == api.BackupOK && o.can(b.Manifest.Env, api.RoleOperator),
 			CanDelete:  b.Status != api.BackupDeleted && o.can(b.Manifest.Env, deleteRole(b)),
 			CanCopy:    b.Status == api.BackupOK && b.Manifest.LocationOf() == api.LocationLocal && o.can(b.Manifest.Env, api.RoleOperator)}
 		if b.Status == api.BackupOK {
 			row.Took = longDur(b.Manifest.FinishedAt.Sub(b.Manifest.StartedAt))
 		}
-		v.Rows = append(v.Rows, row)
+		if row.Selected {
+			d := row
+			v.Detail = &d
+		}
+		if !match(b, "") {
+			continue // the selected backup, filtered out of the list: only its panel
+		}
+		v.Shown++
+		if len(v.Rows) < limit {
+			v.Rows = append(v.Rows, row)
+		}
 	}
 	if v.Shown > len(v.Rows) {
 		qq := cloneValues(q)

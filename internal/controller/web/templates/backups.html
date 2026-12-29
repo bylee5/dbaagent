@@ -1,5 +1,5 @@
 {{define "title"}}DB백업{{end}}
-{{define "content"}}{{with .Data}}
+{{define "content"}}{{with .Data}}{{$list := .ListURL}}
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/backups" data-autosubmit id="filters">
@@ -52,23 +52,25 @@
       </div>
       {{end}}
     </section>
+    <div class="panes{{if .Detail}} with-detail{{end}}">
+    <div class="panes-list">
     <div class="table-card scroll">
       <table class="t">
-        <thead><tr><th scope="col">DB백업 ID</th><th scope="col">서버</th><th scope="col">종류</th><th scope="col">위치</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col">걸린 시간</th><th scope="col">크기</th><th scope="col">DB복구 시험</th><th scope="col">설정</th><th scope="col"></th></tr></thead>
+        <thead><tr><th scope="col">DB백업 ID</th><th scope="col">서버</th><th scope="col" data-col="kind">종류</th><th scope="col" data-col="loc">위치</th><th scope="col">상태</th><th scope="col">시작</th><th scope="col" data-col="took">걸린 시간</th><th scope="col" data-col="size">크기</th><th scope="col" data-col="test">DB복구 시험</th><th scope="col" data-col="conf">설정</th><th scope="col" data-col="act"></th></tr></thead>
         <tbody>
         {{range .Rows}}
-          <tr>
-            <th scope="row" class="mono nw">{{.ID}}</th>
+          <tr{{if .Selected}} class="sel"{{end}}>
+            <th scope="row" class="mono nw"><a href="{{.Href}}" data-keep-scroll>{{.ID}}</a></th>
             <td class="nw"><a href="/servers/{{.Manifest.Hostname}}" class="mono">{{.Manifest.Hostname}}</a> <span class="chip env-{{.Manifest.Env}}">{{.Manifest.Env}}</span></td>
-            <td><span class="chip{{if eq .Kind "manual"}} warn{{end}}">{{backupKo .Manifest.KindOf}}</span> <span class="chip">{{backupKo .Manifest.MethodOf}}</span>{{if eq .Manifest.LevelOf "incremental"}} <span class="chip">증분</span>{{end}}{{with .Manifest.Databases}}<details class="small"><summary>DB {{len .}}개</summary>{{range .}}<div class="mono">{{.Name}} · {{.Recovery}} · {{bytes .Size}}{{if .CopyOnly}} · COPY_ONLY{{end}}</div>{{end}}</details>{{end}}{{if .Manifest.Note}}<div class="small muted">{{if .CreatedBy}}{{.CreatedBy}}: {{end}}{{.Manifest.Note}}</div>{{end}}</td>
-            <td>{{range .Manifest.CopiesOf}}<div class="line">{{if .DeletedAt}}<span class="chip off"><del>{{copyName .}}</del></span> <span class="muted small">{{.DeletedBy}} 삭제 · <span title="{{utc (ptime .DeletedAt)}}">{{at (ptime .DeletedAt)}}</span></span>{{else}}<span class="chip">{{copyName .}}</span> <span class="mono small">{{if .Path}}{{.Path}}{{else}}{{.Bucket}}{{end}}</span>{{end}}</div>{{end}}{{if .CanCopy}}<button type="button" class="btn sm" data-backup-copy="{{.ID}}">S3로 복사</button>{{end}}</td>
+            <td data-col="kind"><span class="chip{{if eq .Kind "manual"}} warn{{end}}">{{backupKo .Manifest.KindOf}}</span> <span class="chip">{{backupKo .Manifest.MethodOf}}</span>{{if eq .Manifest.LevelOf "incremental"}} <span class="chip">증분</span>{{end}}{{with .Manifest.Databases}}<details class="small"><summary>DB {{len .}}개</summary>{{range .}}<div class="mono">{{.Name}} · {{.Recovery}} · {{bytes .Size}}{{if .CopyOnly}} · COPY_ONLY{{end}}</div>{{end}}</details>{{end}}{{if .Manifest.Note}}<div class="small muted">{{if .CreatedBy}}{{.CreatedBy}}: {{end}}{{.Manifest.Note}}</div>{{end}}</td>
+            <td data-col="loc">{{range .Manifest.CopiesOf}}<div class="line">{{if .DeletedAt}}<span class="chip off"><del>{{copyName .}}</del></span> <span class="muted small">{{.DeletedBy}} 삭제 · <span title="{{utc (ptime .DeletedAt)}}">{{at (ptime .DeletedAt)}}</span></span>{{else}}<span class="chip">{{copyName .}}</span> <span class="mono small">{{if .Path}}{{.Path}}{{else}}{{.Bucket}}{{end}}</span>{{end}}</div>{{end}}{{if .CanCopy}}<button type="button" class="btn sm" data-backup-copy="{{.ID}}">S3로 복사</button>{{end}}</td>
             <td><span class="chip {{if eq .Status "ok"}}ok{{else if eq .Status "failed"}}bad{{end}}">{{backupKo .Status}}</span>{{if and (eq .Status "ok") (not .Manifest.Consistent)}} <span class="chip warn">일관성 없음 · PITR 불가</span>{{end}}</td>
             <td><span title="{{utc .Manifest.StartedAt}}">{{at .Manifest.StartedAt}}</span></td>
-            <td class="num nw">{{if .Took}}{{.Took}}{{else}}—{{end}}</td>
-            <td class="num">{{if eq .Status "ok"}}<span class="nw">{{bytes .Manifest.StoredBytes}}</span>{{if .Manifest.DataBytes}} <span class="muted small nw">데이터 {{bytes .Manifest.DataBytes}}</span>{{end}}{{else}}—{{end}}</td>
-            <td>{{if .TestJob}}<a href="/jobs/{{.TestJob.ID}}" class="chip run">진행 중</a>{{else if .VerifiedAt}}<span class="chip ok">통과</span> <span class="muted small" title="{{utc (ptime .VerifiedAt)}}">{{at (ptime .VerifiedAt)}}</span>{{else if eq .Status "failed"}}<span class="t-bad small">{{.Message}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td>{{if .Manifest.ConfigSHA256}}<a href="/config?host={{.Manifest.Hostname}}&engine={{.Manifest.Engine}}&key={{.Manifest.ConfigKey}}" class="mono" title="{{.Manifest.ConfigSHA256}}">{{short .Manifest.ConfigSHA256 4}}…</a>{{else}}<span class="muted">—</span>{{end}}</td>
-            <td class="nowrap">{{if .CanRestore}}<a href="/restore?backup={{.ID}}&test=1">시험…</a> · <a href="/restore?backup={{.ID}}">DB복구…</a>{{end}}{{if .CanDelete}}{{if .CanRestore}} · {{end}}<button type="button" class="btn sm" data-backup-delete="{{.ID}}" data-kind="{{.Kind}}" data-host="{{.Manifest.Hostname}}">삭제…</button>{{end}}{{if .DeletedBy}}<span class="muted small">{{.DeletedBy}} 삭제</span>{{end}}</td>
+            <td data-col="took" class="num nw">{{if .Took}}{{.Took}}{{else}}—{{end}}</td>
+            <td data-col="size" class="num">{{if eq .Status "ok"}}<span class="nw">{{bytes .Manifest.StoredBytes}}</span>{{if .Manifest.DataBytes}} <span class="muted small nw">데이터 {{bytes .Manifest.DataBytes}}</span>{{end}}{{else}}—{{end}}</td>
+            <td data-col="test">{{if .TestJob}}<a href="/jobs/{{.TestJob.ID}}" class="chip run">진행 중</a>{{else if .VerifiedAt}}<span class="chip ok">통과</span> <span class="muted small" title="{{utc (ptime .VerifiedAt)}}">{{at (ptime .VerifiedAt)}}</span>{{else if eq .Status "failed"}}<span class="t-bad small">{{.Message}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="conf">{{if .Manifest.ConfigSHA256}}<a href="/config?host={{.Manifest.Hostname}}&engine={{.Manifest.Engine}}&key={{.Manifest.ConfigKey}}" class="mono" title="{{.Manifest.ConfigSHA256}}">{{short .Manifest.ConfigSHA256 4}}…</a>{{else}}<span class="muted">—</span>{{end}}</td>
+            <td data-col="act" class="nowrap">{{if .CanRestore}}<a href="/restore?backup={{.ID}}&test=1">시험…</a> · <a href="/restore?backup={{.ID}}">DB복구…</a>{{end}}{{if .CanDelete}}{{if .CanRestore}} · {{end}}<button type="button" class="btn sm" data-backup-delete="{{.ID}}" data-kind="{{.Kind}}" data-host="{{.Manifest.Hostname}}">삭제…</button>{{end}}{{if .DeletedBy}}<span class="muted small">{{.DeletedBy}} 삭제</span>{{end}}</td>
           </tr>
         {{else}}
           <tr><td colspan="11" class="empty">조건에 맞는 DB백업이 없습니다.</td></tr>
@@ -77,6 +79,32 @@
       </table>
     </div>
     <div class="pager"><span class="muted">{{.Shown}} / {{.Total}}개</span>{{if .More}}<a href="{{.More}}">더 보기</a>{{end}}</div>
+    </div>
+    {{with .Detail}}
+    <aside class="card detail side-panel" aria-label="선택한 DB백업" id="backup-detail">
+      <div class="head-row">
+        <h2><span class="mono">{{.ID}}</span> <span class="chip {{if eq .Status "ok"}}ok{{else if eq .Status "failed"}}bad{{end}}">{{backupKo .Status}}</span></h2>
+        <span class="head-actions"><a class="btn" href="{{$list}}" data-keep-scroll aria-label="패널 닫기">닫기</a></span>
+      </div>
+      {{if eq .Status "failed"}}<p class="err">{{.Message}}</p>{{end}}
+      <dl class="kv">
+        <dt>서버</dt><dd><a class="mono" href="/servers/{{.Manifest.Hostname}}">{{.Manifest.Hostname}}</a> <span class="chip env-{{.Manifest.Env}}">{{.Manifest.Env}}</span> · {{eng .Manifest.Engine}} {{ver .Manifest.EngineVersion}}{{if .Manifest.ReplicaOf}} · replica of <span class="mono">{{.Manifest.ReplicaOf}}</span>{{end}}</dd>
+        <dt>종류</dt><dd>{{backupKo .Manifest.KindOf}} · {{backupKo .Manifest.MethodOf}}{{if eq .Manifest.LevelOf "incremental"}} · 증분{{with .Manifest.ParentID}} (부모 <a class="mono" href="/backups?sel={{.}}">{{.}}</a>){{end}}{{end}} · {{.Manifest.Tool}} {{ver .Manifest.ToolVersion}}</dd>
+        {{if .Manifest.Note}}<dt>메모</dt><dd>{{if .CreatedBy}}{{.CreatedBy}}: {{end}}{{.Manifest.Note}}</dd>{{end}}
+        <dt>시각</dt><dd><span title="{{utc .Manifest.StartedAt}}">{{at .Manifest.StartedAt}}</span>{{if .Took}} · {{.Took}} 걸림{{end}}</dd>
+        {{if eq .Status "ok"}}<dt>크기</dt><dd>{{bytes .Manifest.StoredBytes}} 저장{{if .Manifest.DataBytes}} · 데이터 {{bytes .Manifest.DataBytes}}{{end}}{{if .Manifest.Compression}} · {{.Manifest.Compression}}{{end}}</dd>
+        <dt>일관성</dt><dd>{{if .Manifest.Consistent}}<span class="chip ok">일관됨</span>{{else}}<span class="chip warn">일관성 없음 · PITR 불가</span>{{end}}{{with .Manifest.Position}}{{if .BinlogFile}} · <span class="mono">{{.BinlogFile}}:{{.BinlogPos}}</span>{{end}}{{if .OplogTS}} · oplog <span class="mono">{{.OplogTS}}</span>{{end}}{{end}}</dd>{{end}}
+        <dt>위치</dt><dd>{{range .Manifest.CopiesOf}}<div>{{if .DeletedAt}}<span class="chip off"><del>{{copyName .}}</del></span> <span class="muted small">{{.DeletedBy}} 삭제</span>{{else}}<span class="chip">{{copyName .}}</span> <span class="mono small">{{if .Path}}{{.Path}}{{else}}{{.Bucket}}/{{$.Data.Detail.Manifest.Prefix}}{{end}}</span>{{end}}</div>{{end}}</dd>
+        <dt>DB복구 시험</dt><dd>{{if .TestJob}}<a href="/jobs/{{.TestJob.ID}}" class="chip run">진행 중</a>{{else if .VerifiedAt}}<span class="chip ok">통과</span> <span title="{{utc (ptime .VerifiedAt)}}">{{at (ptime .VerifiedAt)}}</span>{{else}}<span class="muted">안 함</span>{{end}}</dd>
+        {{if .Manifest.ConfigSHA256}}<dt>설정 파일</dt><dd><a href="/config?host={{.Manifest.Hostname}}&engine={{.Manifest.Engine}}&key={{.Manifest.ConfigKey}}" class="mono">{{short .Manifest.ConfigSHA256 12}}…</a></dd>{{end}}
+      </dl>
+      {{with .Manifest.Databases}}<h3 class="card-h">DB {{len .}}개</h3><div class="small">{{range .}}<div class="mono">{{.Name}} · {{.Recovery}} · {{bytes .Size}}{{if .CopyOnly}} · COPY_ONLY{{end}}</div>{{end}}</div>{{end}}
+      <div class="row-actions">{{if .CanRestore}}<a class="btn" href="/restore?backup={{.ID}}&test=1">DB복구 시험…</a> <a class="btn primary" href="/restore?backup={{.ID}}">DB복구…</a>{{end}}
+        {{if .CanCopy}}<button type="button" class="btn" data-backup-copy="{{.ID}}">S3로 복사</button>{{end}}
+        {{if .CanDelete}}<button type="button" class="btn" data-backup-delete="{{.ID}}" data-kind="{{.Kind}}" data-host="{{.Manifest.Hostname}}">삭제…</button>{{end}}</div>
+    </aside>
+    {{end}}
+    </div>
   </main>
 </div>
 {{end}}{{end}}

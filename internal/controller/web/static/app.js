@@ -402,6 +402,48 @@ function showFor(root, attr, val) {
 function shortEVR(v) { return (v || '').replace(/^\d+:/, '').replace(/-.*$/, ''); }
 function showErr(node, msg) { node.textContent = msg; node.hidden = !msg; }
 
+// confirmBox asks in the page's confirm dialog (docs/webui.md 5.3): o.title, o.items (lines:
+// what changes, its impact, that it cannot be undone), o.host (a hostname to type, prod), o.go
+// (the button) and o.danger. It resolves to the typed hostname ('' when none) or null when
+// the user goes back.
+function confirmBox(o) {
+  return new Promise(function (resolve) {
+    var dlg = $('#confirm-dialog');
+    if (!dlg) { // a page without the layout: the browser's own
+      if (!confirm(o.title + '\n' + (o.items || []).join('\n'))) { resolve(null); return; }
+      if (!o.host) { resolve(''); return; }
+      var t = prompt('확인을 위해 서버 이름(' + o.host + ')을 입력하세요');
+      resolve(t !== null && t.trim() === o.host ? t.trim() : null);
+      return;
+    }
+    var done = false, finish = function (v) { if (!done) { done = true; resolve(v); } };
+    $('[data-c-title]', dlg).textContent = o.title;
+    dlg.classList.toggle('danger-dialog', !!(o.danger || o.host));
+    var ul = $('[data-c-list]', dlg);
+    clearNode(ul);
+    (o.items || []).forEach(function (it) { ul.appendChild(typeof it === 'string' ? el('li', { text: it }) : el('li', {}, [it])); });
+    var box = $('[data-c-confirm]', dlg), inp = $('input', box), go = $('[data-c-go]', dlg), err = $('[data-c-error]', dlg);
+    box.hidden = !o.host;
+    inp.value = '';
+    showErr(err, '');
+    $('[data-c-host]', dlg).textContent = o.host || '';
+    go.textContent = o.go || '실행';
+    go.className = 'btn ' + (o.danger || o.host ? 'danger' : 'primary');
+    var ready = function () { go.disabled = !!o.host && inp.value.trim() !== o.host; };
+    inp.oninput = ready;
+    ready();
+    go.onclick = function () { finish(o.host ? inp.value.trim() : ''); dlg.close(); };
+    dlg.onclose = function () { finish(null); };
+    $('form', dlg).onsubmit = function (ev) { // Enter in the hostname box is the button, not 돌아가기
+      if (ev.submitter && ev.submitter.value === 'cancel') return;
+      ev.preventDefault();
+      if (!go.disabled) go.onclick();
+    };
+    dlg.showModal();
+    if (o.host) inp.focus();
+  });
+}
+
 // ---------- policies and schedules (docs/webui.md 6.6) ----------
 document.addEventListener('DOMContentLoaded', function () {
   $$('[data-cron-preview]').forEach(function (inp) {
@@ -509,10 +551,13 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-backup-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var id = b.dataset.backupDelete;
-      if (!confirm(b.dataset.host + '의 ' + (b.dataset.kind === 'auto' ? '자동' : '수동') + ' DB백업 ' + id + '을 지울까요? S3 사본은 바로, 로컬 사본은 agent가 지웁니다. 되돌릴 수 없습니다.')) return;
-      b.disabled = true;
-      api('DELETE', '/v1/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
-        .catch(function (x) { alert(x.message); b.disabled = false; });
+      confirmBox({ title: b.dataset.host + '의 ' + (b.dataset.kind === 'auto' ? '자동' : '수동') + ' DB백업을 지웁니다', go: '삭제', danger: true,
+        items: ['DB백업 ' + id, 'S3 사본은 바로, 로컬 사본은 agent가 지웁니다', '되돌릴 수 없습니다'] }).then(function (ok) {
+        if (ok === null) return;
+        b.disabled = true;
+        api('DELETE', '/v1/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
+          .catch(function (x) { alert(x.message); b.disabled = false; });
+      });
     });
   });
 });
@@ -533,10 +578,13 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-conf-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var id = b.dataset.confDelete;
-      if (!confirm(b.dataset.host + '의 수동 파일백업 ' + id + ' (' + b.dataset.note + ')을 지울까요? 사본이 바로 지워지고 되돌릴 수 없습니다.')) return;
-      b.disabled = true;
-      api('DELETE', '/v1/conf/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
-        .catch(function (x) { alert(x.message); b.disabled = false; });
+      confirmBox({ title: b.dataset.host + '의 수동 파일백업을 지웁니다', go: '삭제', danger: true,
+        items: [id + ' (' + b.dataset.note + ')', '사본이 바로 지워집니다', '되돌릴 수 없습니다'] }).then(function (ok) {
+        if (ok === null) return;
+        b.disabled = true;
+        api('DELETE', '/v1/conf/backups/' + encodeURIComponent(id)).then(function () { location.reload(); })
+          .catch(function (x) { alert(x.message); b.disabled = false; });
+      });
     });
   });
 
@@ -988,10 +1036,12 @@ document.addEventListener('DOMContentLoaded', function () {
   var del = $('[data-mask-delete]', f);
   if (del) del.addEventListener('click', function () {
     var name = e.name.value.trim();
-    if (!confirm(name + ' 묶음을 지웁니다. 되돌릴 수 없습니다.')) return;
-    api('DELETE', '/v1/mask-sets/' + encodeURIComponent(name))
-      .then(function () { location.href = '/masks'; })
-      .catch(function (x) { showErr(err, x.message); });
+    confirmBox({ title: '마스킹 묶음 ' + name + '을(를) 지웁니다', go: '삭제', danger: true, items: ['되돌릴 수 없습니다'] }).then(function (ok) {
+      if (ok === null) return;
+      api('DELETE', '/v1/mask-sets/' + encodeURIComponent(name))
+        .then(function () { location.href = '/masks'; })
+        .catch(function (x) { showErr(err, x.message); });
+    });
   });
 });
 
@@ -1351,16 +1401,15 @@ document.addEventListener('DOMContentLoaded', function () {
 document.addEventListener('DOMContentLoaded', function () {
   $$('[data-cred-rotate]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var host = b.dataset.host, engine = b.dataset.credRotate, confirmHost = '';
-      if (!confirm(host + '의 ' + engName(engine) + ' 계정 비밀번호를 모두 새로 바꿀까요?\nescrow에 먼저 맡기고 DB·로컬 파일·exporter 순서로 바꿉니다. 실패하면 이전 비밀번호로 되돌립니다.')) return;
-      if (b.dataset.confirm) {
-        confirmHost = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
-        if (!confirmHost) return;
-      }
-      b.disabled = true;
-      api('POST', '/v1/jobs', { hostname: host, type: 'credential_rotate', params: { engine: engine }, confirm: confirmHost })
-        .then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
-        .catch(function (x) { alert(x.message); b.disabled = false; });
+      var host = b.dataset.host, engine = b.dataset.credRotate;
+      confirmBox({ title: host + '의 ' + engName(engine) + ' 계정 비밀번호를 모두 새로 바꿉니다', go: '바꾸기', host: b.dataset.confirm ? host : '',
+        items: ['escrow에 먼저 맡기고 DB·로컬 파일·exporter 순서로 바꿉니다', '실패하면 이전 비밀번호로 되돌립니다'] }).then(function (typed) {
+        if (typed === null) return;
+        b.disabled = true;
+        api('POST', '/v1/jobs', { hostname: host, type: 'credential_rotate', params: { engine: engine }, confirm: typed })
+          .then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+          .catch(function (x) { alert(x.message); b.disabled = false; });
+      });
     });
   });
 });
@@ -1369,16 +1418,15 @@ document.addEventListener('DOMContentLoaded', function () {
 document.addEventListener('DOMContentLoaded', function () {
   $$('[data-old-clean]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var host = b.dataset.host, path = b.dataset.oldClean, confirmHost = '';
-      if (!confirm(host + '의 ' + path + ' 를 지울까요? 되돌릴 수 없습니다.')) return;
-      if (b.dataset.confirm) {
-        confirmHost = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
-        if (!confirmHost) return;
-      }
-      b.disabled = true;
-      api('POST', '/v1/jobs', { hostname: host, type: 'restore_cleanup', params: { paths: [path] }, confirm: confirmHost })
-        .then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
-        .catch(function (x) { alert(x.message); b.disabled = false; });
+      var host = b.dataset.host, path = b.dataset.oldClean;
+      confirmBox({ title: host + '의 옛 데이터 디렉터리를 지웁니다', go: '삭제', danger: true, host: b.dataset.confirm ? host : '',
+        items: [path, '되돌릴 수 없습니다'] }).then(function (typed) {
+        if (typed === null) return;
+        b.disabled = true;
+        api('POST', '/v1/jobs', { hostname: host, type: 'restore_cleanup', params: { paths: [path] }, confirm: typed })
+          .then(function (j) { location.href = '/jobs/' + encodeURIComponent(j.id); })
+          .catch(function (x) { alert(x.message); b.disabled = false; });
+      });
     });
   });
 
@@ -1500,10 +1548,12 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-storage-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var name = b.dataset.storageDelete;
-      if (!confirm('저장소 ' + name + '을(를) 지울까요? 버킷의 데이터는 그대로 둡니다.')) return;
-      b.disabled = true;
-      api('DELETE', '/v1/storages/' + encodeURIComponent(name)).then(function () { location.reload(); })
-        .catch(function (x) { alert(x.message); b.disabled = false; });
+      confirmBox({ title: '저장소 ' + name + '을(를) 지웁니다', go: '삭제', danger: true, items: ['버킷의 데이터는 그대로 둡니다'] }).then(function (ok) {
+        if (ok === null) return;
+        b.disabled = true;
+        api('DELETE', '/v1/storages/' + encodeURIComponent(name)).then(function () { location.reload(); })
+          .catch(function (x) { alert(x.message); b.disabled = false; });
+      });
     });
   });
   var host = $('[data-check-host]'), path = $('[data-check-path]');
@@ -1538,12 +1588,13 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-diag-delete]').forEach(function (b) {
     b.addEventListener('click', function () {
       var id = b.dataset.diagDelete, host = b.dataset.host;
-      var typed = prompt('수집 ' + id + '의 묶음과 행을 모두 지웁니다. 되돌릴 수 없습니다.\n확인하려면 서버 이름(' + host + ')을 입력하세요.');
-      if (typed === null) return;
-      if (typed.trim() !== host) { alert('서버 이름이 맞지 않습니다'); return; }
-      b.disabled = true;
-      api('DELETE', '/v1/diag/captures/' + encodeURIComponent(id)).then(function () { location.reload(); })
-        .catch(function (x) { alert(x.message); b.disabled = false; });
+      confirmBox({ title: '진단 수집 ' + id + '을(를) 지웁니다', go: '삭제', danger: true, host: host,
+        items: ['묶음과 행을 모두 지웁니다', '되돌릴 수 없습니다'] }).then(function (typed) {
+        if (typed === null) return;
+        b.disabled = true;
+        api('DELETE', '/v1/diag/captures/' + encodeURIComponent(id)).then(function () { location.reload(); })
+          .catch(function (x) { alert(x.message); b.disabled = false; });
+      });
     });
   });
   var pol = $('form[data-diag-policy]');
@@ -1632,16 +1683,16 @@ document.addEventListener('DOMContentLoaded', function () {
     go.addEventListener('click', function () {
       if (!planned || !planned.ok) return;
       var r = req();
-      if (!confirm(host + '에 ' + r.kb + '를 적용할까요?\nsqlserver가 멈췄다 다시 뜨고, 실패해도 자동으로 되돌리지 않습니다.')) return;
-      if (planned.confirm || f.dataset.confirm) {
-        r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
-        if (!r.confirm) return;
-      }
-      go.disabled = true;
-      api('POST', '/v1/mssql/patches', r).then(function (pl) {
-        var jobs = pl.jobs || [];
-        location.href = jobs.length ? '/jobs/' + encodeURIComponent(jobs[jobs.length - 1].id) : '/jobs?host=' + encodeURIComponent(host);
-      }).catch(function (x) { alert(x.message); go.disabled = false; });
+      confirmBox({ title: host + '에 ' + r.kb + '를 적용합니다', go: '적용', danger: true, host: planned.confirm || f.dataset.confirm ? host : '',
+        items: ['sqlserver가 멈췄다 다시 뜹니다', '실패해도 자동으로 되돌리지 않습니다'] }).then(function (typed) {
+        if (typed === null) return;
+        if (typed) r.confirm = typed;
+        go.disabled = true;
+        api('POST', '/v1/mssql/patches', r).then(function (pl) {
+          var jobs = pl.jobs || [];
+          location.href = jobs.length ? '/jobs/' + encodeURIComponent(jobs[jobs.length - 1].id) : '/jobs?host=' + encodeURIComponent(host);
+        }).catch(function (x) { alert(x.message); go.disabled = false; });
+      });
     });
   });
 });
@@ -1674,15 +1725,15 @@ document.addEventListener('DOMContentLoaded', function () {
     go.addEventListener('click', function () {
       if (!planned || !planned.ok) return;
       var r = req();
-      if (!confirm(host + '에 sqlserver ' + r.major + ' ' + r.edition + '를 설치할까요?\n실패해도 자동으로 되돌리지 않습니다.')) return;
-      if (planned.confirm || f.dataset.confirm) {
-        r.confirm = prompt('prod 서버입니다. 확인을 위해 호스트 이름을 입력하세요') || '';
-        if (!r.confirm) return;
-      }
-      go.disabled = true;
-      api('POST', '/v1/mssql/installs', r).then(function (pl) {
-        location.href = pl.job ? '/jobs/' + encodeURIComponent(pl.job.id) : '/jobs?host=' + encodeURIComponent(host);
-      }).catch(function (x) { alert(x.message); go.disabled = false; });
+      confirmBox({ title: host + '에 sqlserver ' + r.major + ' ' + r.edition + '를 설치합니다', go: '설치', host: planned.confirm || f.dataset.confirm ? host : '',
+        items: ['실패해도 자동으로 되돌리지 않습니다'] }).then(function (typed) {
+        if (typed === null) return;
+        if (typed) r.confirm = typed;
+        go.disabled = true;
+        api('POST', '/v1/mssql/installs', r).then(function (pl) {
+          location.href = pl.job ? '/jobs/' + encodeURIComponent(pl.job.id) : '/jobs?host=' + encodeURIComponent(host);
+        }).catch(function (x) { alert(x.message); go.disabled = false; });
+      });
     });
   });
 });

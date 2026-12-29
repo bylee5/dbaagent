@@ -20,6 +20,8 @@ type alertRow struct {
 	api.AlertRecord
 	StatusText, StatusClass, SevClass string
 	Summary                           *api.AlertSummary // the newest model summary (log-collection.md 10)
+	Href                              string            // the row's panel
+	Selected                          bool
 }
 
 type alertsView struct {
@@ -32,6 +34,8 @@ type alertsView struct {
 	OlderURL         string // the next 500 older than the window
 	Error            string
 	KeepDays         int
+	Detail           *alertRow // the panel's alert (?sel=<id>)
+	ListURL          string    // the panel's close link
 }
 
 // alertsWindow is how many alerts the page reads at once: the boxes filter and count within it.
@@ -127,8 +131,11 @@ func (s *Server) handleAlertsPage(w http.ResponseWriter, r *http.Request) {
 		qq.Set("before", strconv.FormatInt(as[len(as)-1].ID, 10))
 		v.OlderURL = "/alerts?" + qq.Encode()
 	}
-	for _, a := range shown[(v.Page-1)*alertsPerPage : min(v.Page*alertsPerPage, len(shown))] {
-		row := alertRow{AlertRecord: a}
+	rowURL, list := panelLinks("/alerts", q)
+	v.ListURL = list
+	sel := q.Get("sel")
+	mk := func(a api.AlertRecord) alertRow {
+		row := alertRow{AlertRecord: a, Href: rowURL(strconv.FormatInt(a.ID, 10)), Selected: sel != "" && sel == strconv.FormatInt(a.ID, 10)}
 		row.StatusText, row.StatusClass = alertStatusText(a.Status)
 		switch a.Severity {
 		case string(notify.Critical):
@@ -142,7 +149,24 @@ func (s *Server) handleAlertsPage(w http.ResponseWriter, r *http.Request) {
 				row.Summary = &ss[len(ss)-1]
 			}
 		}
+		return row
+	}
+	for _, a := range shown[(v.Page-1)*alertsPerPage : min(v.Page*alertsPerPage, len(shown))] {
+		row := mk(a)
+		if row.Selected {
+			d := row
+			v.Detail = &d
+		}
 		v.Rows = append(v.Rows, row)
+	}
+	if v.Detail == nil && sel != "" { // an alert of the window that is not on this page
+		for _, a := range as {
+			if strconv.FormatInt(a.ID, 10) == sel {
+				d := mk(a)
+				v.Detail = &d
+				break
+			}
+		}
 	}
 	s.render(w, http.StatusOK, "layout", "alerts", s.appPage(r, "/alerts", v))
 }

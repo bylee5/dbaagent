@@ -26,6 +26,7 @@
   {{with .Hub}}<nav aria-label="서버 {{.Host}}" class="hub"><span class="hub-host"><span class="mono">{{.Host}}</span> <span class="chip env-{{.Env}}">{{.Env}}</span></span>{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}<a href="/servers" class="hub-out small">서버 목록</a></nav>{{end}}
   {{template "content" .}}
 </div>
+{{template "confirm-dialog"}}
 </body>
 </html>{{end}}
 
@@ -62,3 +63,17 @@
       {{end}}{{end}}
 
 {{define "theme"}}<div class="theme" role="radiogroup" aria-label="테마"><input type="radio" name="theme" id="theme-light" value="light"><label for="theme-light">화이트</label><input type="radio" name="theme" id="theme-dark" value="dark"><label for="theme-dark">어두운</label></div>{{end}}
+
+{{/* the one confirm dialog of every app page (webui.md 5.3): app.js confirmBox and the forms that fill it */}}
+{{define "confirm-dialog"}}<dialog id="confirm-dialog" class="dialog">
+  <form method="dialog" class="dialog-body">
+    <h2 data-c-title></h2>
+    <ul class="c-list" data-c-list></ul>
+    <label class="field" data-c-confirm hidden><span>확인을 위해 서버 이름 <b class="mono" data-c-host></b>을 입력하세요</span><input class="input mono" name="confirm" autocomplete="off"></label>
+    <p class="err" data-c-error hidden></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn">돌아가기</button>
+      <button type="button" class="btn primary" data-c-go>실행</button>
+    </div>
+  </form>
+</dialog>{{end}}

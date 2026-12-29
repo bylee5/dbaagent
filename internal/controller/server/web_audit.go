@@ -27,6 +27,8 @@ type auditRow struct {
 	Summary       string
 	Class         string // bad: failed logins and locks; strong: secret reads, prod job creation
 	JSON          string
+	Href          string // the row's panel
+	Selected      bool
 }
 
 type auditView struct {
@@ -39,6 +41,8 @@ type auditView struct {
 	OlderURL, CSVURL      string
 	Oldest                int64 // the window's oldest entry: where the older ones start
 	Error                 string
+	Detail                *auditRow // the panel's entry (?sel=<id>)
+	ListURL               string    // the panel's close link
 }
 
 // auditWindow is how many entries the page reads at once: the boxes filter and count within it.
@@ -182,6 +186,17 @@ func (s *Server) handleAuditPage(w http.ResponseWriter, r *http.Request) {
 	if v.Page < v.Pages {
 		v.NextURL = pageURL(v.Page + 1)
 	}
+	rowURL, list := panelLinks("/audit", q)
+	v.ListURL = list
+	sel := q.Get("sel")
+	for i := range all {
+		id := strconv.FormatInt(all[i].ID, 10)
+		all[i].Href, all[i].Selected = rowURL(id), id == sel
+		if all[i].Selected {
+			d := all[i]
+			v.Detail = &d
+		}
+	}
 	v.Rows = all[(v.Page-1)*auditPerPage : min(v.Page*auditPerPage, len(all))]
 	if v.Total == auditWindow && v.Oldest > 0 {
 		qq := cloneValues(q)
@@ -191,6 +206,7 @@ func (s *Server) handleAuditPage(w http.ResponseWriter, r *http.Request) {
 	}
 	q.Del("before")
 	q.Del("page")
+	q.Del("sel")
 	v.CSVURL = "/audit.csv?" + q.Encode()
 	s.render(w, http.StatusOK, "layout", "audit", s.appPage(r, "/audit", v))
 }

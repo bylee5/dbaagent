@@ -93,3 +93,19 @@ func envFacet[T any](of func(T) string, global bool) facetSpec[T] {
 	}
 	return facetSpec[T]{Key: "env", Label: "env", Fixed: vals, Of: of}
 }
+
+// panelLinks are a list's right panel links (docs/webui.md 6.0, the list rule): a row's URL
+// opens its panel (?sel=<id>) with the list's filters and page kept, and the list's URL closes it.
+func panelLinks(base string, q url.Values) (row func(id string) string, list string) {
+	keep := cloneValues(q)
+	keep.Del("sel")
+	list = base
+	if enc := keep.Encode(); enc != "" {
+		list += "?" + enc
+	}
+	return func(id string) string {
+		k := cloneValues(keep)
+		k.Set("sel", id)
+		return base + "?" + k.Encode()
+	}, list
+}

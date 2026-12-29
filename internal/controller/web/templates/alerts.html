@@ -1,5 +1,5 @@
 {{define "title"}}얼럿로그{{end}}
-{{define "content"}}{{with .Data}}
+{{define "content"}}{{with .Data}}{{$list := .ListURL}}
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/alerts" data-autosubmit id="filters">
@@ -22,17 +22,19 @@
       <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}건</span><span class="muted small">controller가 Slack으로 보낸 알림 · {{.KeepDays}}일 보관</span></span>
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+    <div class="panes{{if .Detail}} with-detail{{end}}">
+    <div class="panes-list">
     <div class="table-card scroll">
       <table class="t alerts">
-        <thead><tr><th scope="col" class="w-time">시각</th><th scope="col">env</th><th scope="col">등급</th><th scope="col">결과</th><th scope="col">채널</th><th scope="col" class="w-content">내용</th></tr></thead>
+        <thead><tr><th scope="col" class="w-time">시각</th><th scope="col" data-col="env">env</th><th scope="col">등급</th><th scope="col">결과</th><th scope="col" data-col="ch">채널</th><th scope="col" class="w-content">내용</th></tr></thead>
         <tbody>
         {{range .Rows}}
-          <tr>
-            <th scope="row" class="nowrap"><span title="{{utc .At}}">{{kst .At}}</span></th>
-            <td>{{if .Env}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{else}}<span class="muted">전역</span>{{end}}</td>
+          <tr{{if .Selected}} class="sel"{{end}}>
+            <th scope="row" class="nowrap"><a href="{{.Href}}" data-keep-scroll title="{{utc .At}}">{{kst .At}}</a></th>
+            <td data-col="env">{{if .Env}}<span class="chip env-{{.Env}}">{{.Env}}</span>{{else}}<span class="muted">전역</span>{{end}}</td>
             <td><span class="chip {{.SevClass}}">{{.Severity}}</span></td>
             <td class="nowrap"><span class="chip {{.StatusClass}}">{{.StatusText}}</span>{{if gt .Attempts 1}} <span class="muted small">{{.Attempts}}회</span>{{end}}{{if .Error}}<div class="small err">{{.Error}}</div>{{end}}</td>
-            <td class="mono">{{if .Channel}}{{.Channel}}{{else}}—{{end}}</td>
+            <td class="mono" data-col="ch">{{if .Channel}}{{.Channel}}{{else}}—{{end}}</td>
             <td><div class="pre-wrap">{{.Text}}</div>{{with .Summary}}
               <details class="alert-sum"><summary>요약 <span class="muted small">{{.Status}}{{if .Posted}} · Slack 스레드에 붙음{{end}}{{if .Model}} · {{.Model}}{{end}}</span></summary>
                 {{if .Response}}<div class="pre-wrap">{{.Response}}</div>{{end}}{{if .Error}}<div class="small err">{{.Error}}</div>{{end}}
@@ -50,6 +52,27 @@
       <span class="muted">{{.Page}} / {{.Pages}}</span>
       {{if .NextURL}}<a href="{{.NextURL}}">다음 →</a>{{end}}
       {{if .OlderURL}}<a href="{{.OlderURL}}">더 오래된 기록 →</a>{{end}}
+    </div>
+    </div>
+    {{with .Detail}}
+    <aside class="card detail side-panel" aria-label="선택한 알림" id="alert-detail">
+      <div class="head-row">
+        <h2>알림 {{.ID}} <span class="chip {{.SevClass}}">{{.Severity}}</span>{{if .Env}} <span class="chip env-{{.Env}}">{{.Env}}</span>{{end}}</h2>
+        <span class="head-actions"><a class="btn" href="{{$list}}" data-keep-scroll aria-label="패널 닫기">닫기</a></span>
+      </div>
+      <div class="pre-wrap">{{.Text}}</div>
+      <dl class="kv">
+        <dt>시각</dt><dd><span title="{{utc .At}}">{{at .At}}</span></dd>
+        {{if .Host}}<dt>서버</dt><dd><a class="mono" href="/servers/{{.Host}}">{{.Host}}</a> · <a href="/alerts?q={{.Host}}">이 서버의 알림</a> · <a href="/logs/search?host={{.Host}}">로그</a> · <a href="/jobs?host={{.Host}}">실행이력</a></dd>{{end}}
+        <dt>결과</dt><dd><span class="chip {{.StatusClass}}">{{.StatusText}}</span> {{.Attempts}}회{{if .DoneAt}} · <span title="{{utc (ptime .DoneAt)}}">{{at (ptime .DoneAt)}}</span> 끝남{{end}}</dd>
+        {{if .Channel}}<dt>채널</dt><dd class="mono">{{.Channel}}{{if .SlackChannel}} · {{.SlackChannel}}{{end}}</dd>{{end}}
+        {{if .Error}}<dt>오류</dt><dd class="err">{{.Error}}</dd>{{end}}
+      </dl>
+      {{with .Summary}}<h3 class="card-h">요약 <span class="muted small">{{.Status}}{{if .Posted}} · Slack 스레드에 붙음{{end}}{{if .Model}} · {{.Model}}{{end}}</span></h3>
+        {{if .Response}}<div class="pre-wrap">{{.Response}}</div>{{end}}{{if .Error}}<div class="small err">{{.Error}}</div>{{end}}
+        <p class="small muted">dbactl alert summary {{.AlertID}} --prompt 로 모델에 보낸 로그를 봅니다.</p>{{end}}
+    </aside>
+    {{end}}
     </div>
     <p class="muted small">Prometheus(Alertmanager) 알림은 여기에 없습니다. 모니터링 서버의 Alertmanager에서 봅니다.</p>
   </main>
