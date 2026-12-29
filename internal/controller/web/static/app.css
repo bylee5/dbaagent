@@ -58,6 +58,12 @@ h1{margin:0;font-size:16px}h2{margin:0;font-size:14px}
 .subnav a{color:var(--ink3);padding:3px 10px;border-radius:5px;font-size:13px}
 .subnav a.on{color:var(--ink);font-weight:600;background:var(--sel)}
 .subnav a:hover{text-decoration:none;color:var(--ink)}
+.hub{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.hub-host{font-weight:600;margin-right:12px}
+.hub a{color:var(--ink3);padding:3px 10px;border-bottom:2px solid transparent}
+.hub a.on{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
+.hub a:hover{text-decoration:none;color:var(--ink)}
+.hub a.hub-out{margin-left:auto}
 .top-right{margin-left:auto;display:flex;align-items:center;gap:10px;padding:3px 0}
 .pill{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:999px;padding:1px 10px;color:var(--ink)}
 .pill.pill-bad{border-color:var(--bad-bd);background:var(--bad-bg);color:var(--bad);font-weight:600}

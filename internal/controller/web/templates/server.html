@@ -4,8 +4,7 @@
   {{range .Errors}}<p class="err">{{.}}</p>{{end}}
   <div class="head-row">
     <h1><span class="mono">{{.Agent.Hostname}}</span> <span class="chip env-{{.Agent.Env}}">{{.Agent.Env}}</span></h1>
-    <span class="head-actions"><a href="/servers" class="small">← 서버 목록</a>
-      <a href="/jobs?host={{.Agent.Hostname}}" class="btn">이 서버의 실행이력</a>
+    <span class="head-actions">
       {{if .CanOperate}}{{if .Active}}<a href="/changes/{{.Active.ID}}" class="btn" title="끝나지 않은 배포가 있어 새로 수정할 수 없습니다">진행 중인 배포 보기</a>{{else}}<a href="/servers/{{.Agent.Hostname}}/edit" class="btn primary">수정</a>{{end}}{{end}}</span>
   </div>
   <section class="card pad-card">

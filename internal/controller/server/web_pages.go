@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/bylee5/dbaagent/internal/api"
 )
@@ -48,10 +50,97 @@ func menu(active string) (top, sub []navItem) {
 	return top, sub
 }
 
+// serverHub is the bar of one server's pages (docs/webui.md 6.8.1): the server pages, and the
+// list pages filtered to exactly that server, link each other with the same tabs.
+type serverHub struct {
+	Host string
+	Env  api.Env
+	Tabs []navItem
+}
+
+// hubTabs are the hub's pages: the tab key, its label and its URL for a host.
+var hubTabs = []struct {
+	key, label string
+	url        func(host string) string
+}{
+	{"overview", "개요", func(h string) string { return "/servers/" + url.PathEscape(h) }},
+	{"edit", "수정", func(h string) string { return "/servers/" + url.PathEscape(h) + "/edit" }},
+	{"backups", "DB백업", func(h string) string { return "/backups?" + url.Values{"host": {h}}.Encode() }},
+	{"config", "파일백업", func(h string) string { return "/config?" + url.Values{"host": {h}}.Encode() }},
+	{"jobs", "실행이력", func(h string) string { return "/jobs?" + url.Values{"host": {h}}.Encode() }},
+	{"logs", "로그", func(h string) string { return "/logs/search?" + url.Values{"host": {h}}.Encode() }},
+	{"diag", "진단", func(h string) string { return "/diag?" + url.Values{"host": {h}}.Encode() }},
+	{"alerts", "얼럿", func(h string) string { return "/alerts?" + url.Values{"q": {h}}.Encode() }},
+	{"audit", "감사", func(h string) string { return "/audit?" + url.Values{"target": {h}}.Encode() }},
+}
+
+// hubOf finds the server a page is about and its tab: the path for the server pages, the one
+// host filter for the lists. "" when the page is not about one server.
+func hubOf(r *http.Request) (host, tab string) {
+	q, p := r.URL.Query(), r.URL.Path
+	one := func(k string) string {
+		if v := q[k]; len(v) == 1 && !strings.ContainsAny(v[0], "*? ") {
+			return strings.TrimSpace(v[0])
+		}
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(p, "/servers/"):
+		rest := strings.TrimPrefix(p, "/servers/")
+		if h, sub, ok := strings.Cut(rest, "/"); ok {
+			if sub == "edit" || sub == "review" {
+				return h, "edit"
+			}
+			return "", ""
+		}
+		return rest, "overview"
+	case p == "/backups":
+		return one("host"), "backups"
+	case p == "/config":
+		return one("host"), "config"
+	case p == "/jobs" || strings.HasPrefix(p, "/jobs/"):
+		return one("host"), "jobs"
+	case p == "/logs/search":
+		return one("host"), "logs"
+	case p == "/diag":
+		return one("host"), "diag"
+	case p == "/alerts":
+		return one("q"), "alerts"
+	case p == "/audit":
+		return one("target"), "audit"
+	}
+	return "", ""
+}
+
+// hub is the page's server hub, nil when it is not about one server the user can see.
+func (s *Server) hub(r *http.Request) *serverHub {
+	host, tab := hubOf(r)
+	if host == "" {
+		return nil
+	}
+	a, err := s.store.GetAgentByHostname(r.Context(), host)
+	if err != nil {
+		return nil
+	}
+	o := opFrom(r)
+	if !o.can(a.Env, api.RoleViewer) {
+		return nil
+	}
+	h := &serverHub{Host: a.Hostname, Env: a.Env}
+	for _, t := range hubTabs {
+		if t.key == "edit" && !o.can(a.Env, api.RoleOperator) && tab != "edit" {
+			continue
+		}
+		h.Tabs = append(h.Tabs, navItem{Href: t.url(a.Hostname), Label: t.label, Active: t.key == tab})
+	}
+	return h
+}
+
 // appPage is the data every app page gets; Data holds the page's own.
 type appPage struct {
 	Asset, CSRF, User, RoleSummary string
 	Nav, SubNav                    []navItem // menu(active)
+	Hub                            *serverHub
 	Running                        int
 	SysProblems                    int // failed system checks (system.go), a minute old at most
 	Roles                          []api.UserRole
@@ -62,7 +151,7 @@ func (s *Server) appPage(r *http.Request, active string, data any) appPage {
 	o := opFrom(r)
 	top, sub := menu(active)
 	p := appPage{Asset: s.web.asset, CSRF: webSessFrom(r).CSRF, User: o.User, RoleSummary: roleSummary(o.Roles),
-		Nav: top, SubNav: sub, Roles: o.Roles, Data: data}
+		Nav: top, SubNav: sub, Hub: s.hub(r), Roles: o.Roles, Data: data}
 	var jobs []api.Job
 	if err := s.apiGet(r, "/v1/jobs?limit=200", &jobs); err == nil {
 		for _, j := range jobs {

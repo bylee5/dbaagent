@@ -22,7 +22,8 @@
       <form method="post" action="/auth/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="linkbtn small">로그아웃</button></form>
     </div>
   </header>
-  {{if .SubNav}}<nav aria-label="하위 메뉴" class="subnav">{{range .SubNav}}<a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
+  {{if .SubNav}}<nav aria-label="하위 메뉴" class="subnav">{{range .SubNav}}<a href="{{.Href}}"{{if .Active}} class="on"{{if not $.Hub}} aria-current="page"{{end}}{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
+  {{with .Hub}}<nav aria-label="서버 {{.Host}}" class="hub"><span class="hub-host"><span class="mono">{{.Host}}</span> <span class="chip env-{{.Env}}">{{.Env}}</span></span>{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} class="on" aria-current="page"{{end}}>{{.Label}}</a>{{end}}<a href="/servers" class="hub-out small">서버 목록</a></nav>{{end}}
   {{template "content" .}}
 </div>
 </body>

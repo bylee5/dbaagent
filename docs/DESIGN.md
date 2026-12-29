@@ -7,7 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
-| v0.5.89 | **웹UI UX 개편**([webui.md](webui.md) v0.4, 6장 머리말). A: 상단 메뉴를 할 일 묶음 5개(서버·변경·백업·모니터링·관리)와 하위 메뉴 줄로 바꿈(`webMenu`). 주소는 그대로. C: 첫 화면 **확인할 것**(`/`, 6.16): 시스템 이상, 서버 문제 종류별 카드, 최근 24시간 critical·warning 얼럿 |
+| v0.5.89 | **웹UI UX 개편**([webui.md](webui.md) v0.4, 6장 머리말). A: 상단 메뉴를 할 일 묶음 5개(서버·변경·백업·모니터링·관리)와 하위 메뉴 줄로 바꿈(`webMenu`). 주소는 그대로. C: 첫 화면 **확인할 것**(`/`, 6.16): 시스템 이상, 서버 문제 종류별 카드, 최근 24시간 critical·warning 얼럿. B: **서버 허브**(6.8.1): 서버 상세·수정과 서버 한 대로 거른 목록(DB백업·파일백업·실행이력·로그·진단·얼럿·감사)에 같은 탭 막대 |
 | v0.5.88 | **XtraBackup을 rpmbuilder 패키지에 맞춤**(D15, 6.4): 패키지 `percona-xtrabackup`(메이저마다 같은 이름), 저장소는 서버 MySQL 메이저로 고른다(8.4 → `xtrabackup84`, 9.7 → `xtrabackup97`, `catalog.Tool.RepoFor`). 화면 이름은 저장소 이름(`xtrabackup84`), URL·API·dbactl은 rpm 이름. 실행 파일은 `/usr/local/bin/xtrabackup`, `/usr/local/bin/xbstream`(rpm이 `/opt/percona-xtrabackup/bin`에서 링크). 도구 자체의 메이저 업그레이드는 없고 MySQL 메이저 업그레이드가 같이 옮긴다(실패하면 mysqld는 새 메이저로 돌고 Job은 실패로 남는다). 이전 이름 `percona-xtrabackup-84`·`pxb84`는 Percona 공식 rpm이라 사내 저장소에 없었다 |
 | v0.5.87 | **수동 패키지 변경 알림**(9.6): controller가 인벤토리(5분마다)의 추적 패키지를 앞 보고와 비교해, 패키지 Job 없이 바뀐 것을 Slack(prod warning, 그 밖 info)으로 알리고 모든 변경을 감사 로그 `package.changed`에 남긴다. agent 칸은 설치된 rpm 버전과 `실행 …` 칩(v1.4.1). 내부 CA 교체를 추후 작업으로 기록(11.3) |
 | v0.5.86 | **SQL Server 실제 설치(I5)**([mssql-install.md](mssql-install.md) v0.3, 8장): 개발 PC의 SQLEXPRESS를 지우고 `mssql_install` 전체를 실제로 실행(`TestRealInstall`), 2019 Developer + KB5136060 → 15.0.4520.7, 19분, `dba_agent`·sa 꺼짐까지 통과. 패키지 화면 엔진 페이지에 **DB백업 도구 호환표**(보기만, D15·6.3, [webui.md](webui.md) 6.9). controller 클러스터를 추후 작업으로 기록(11.3) |
