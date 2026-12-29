@@ -51,7 +51,7 @@ func packageColumns() []pkgColumn {
 	for _, e := range pageEngines {
 		for _, t := range catalog.Tools {
 			if t.Engine == e {
-				cols = append(cols, pkgColumn{Key: t.Package, Label: t.Package, Group: "도구"})
+				cols = append(cols, pkgColumn{Key: t.Package, Label: pkgName(t.Package, ""), Group: "도구"})
 			}
 		}
 	}

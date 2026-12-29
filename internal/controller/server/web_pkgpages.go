@@ -83,6 +83,7 @@ func fleetCells(r *http.Request, as []api.Agent, name string) []hostCell {
 
 type pkgSummary struct {
 	Name, Kind                                             string
+	Label                                                  string // pkgLabel: xtrabackup84 · xtrabackup97
 	Installed, Current, Update, Stopped, Down, Missing, NA int
 	Newest                                                 string          // the newest build seen in the hosts' repositories
 	Hosts                                                  []installedHost // installed, in the server list order
@@ -176,6 +177,13 @@ func (s *Server) handlePackagesPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		var evrs []string
+		for _, h := range hs {
+			if h.Cell.is(cellInstalled) {
+				evrs = append(evrs, h.Cell.Installed)
+			}
+		}
+		sm.Label = pkgLabel(name, evrs)
 		v.Packages = append(v.Packages, sm)
 	}
 	v.MSSQL = mssqlPatchRows(as)
@@ -320,6 +328,11 @@ func (s *Server) handlePackagePage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	total := v.Installed + v.Missing
+	evrs := make([]string, 0, len(vers))
+	for ver := range vers {
+		evrs = append(evrs, ver)
+	}
+	v.Label = pkgLabel(name, evrs)
 	for ver, n := range vers {
 		v.Versions = append(v.Versions, verCount{Version: ver, Count: n})
 	}

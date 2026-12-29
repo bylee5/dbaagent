@@ -20,6 +20,10 @@ var MajorPaths = map[string][]string{
 // higher major of their family.
 var majorEngines = map[string]bool{"mysql": true, "mongodb": true}
 
+// majorMinorRepo packages are numbered like the engines (major and minor) but move with their
+// engine, not by MajorPaths: percona-xtrabackup 8.4.0.8 → xtrabackup84.
+var majorMinorRepo = map[string]bool{"percona-xtrabackup": true}
+
 // MajorNumber returns the trailing number of a repository ID: mysql84 → 84, mongosh2 → 2,
 // mysqlsh → -1 (no major).
 func MajorNumber(repo string) int {
@@ -51,7 +55,7 @@ func RepoForVersion(pkg, version string) string {
 	if pkg == AgentPackage && p[0] == "0" {
 		return AgentRepo // dba-agent 0.x came from dba-agent1 too
 	}
-	if majorEngines[pkg] {
+	if majorEngines[pkg] || majorMinorRepo[pkg] {
 		if len(p) < 2 {
 			return ""
 		}
@@ -91,6 +95,9 @@ func CheckMajorPath(pkg, from, to string) error {
 	if Family(from) != Family(to) || Package(to) != pkg {
 		return fmt.Errorf("%s: %s is not a repository of %s", pkg, to, pkg)
 	}
+	if t, ok := ToolByPackage(pkg); ok && t.EngineMajor {
+		return fmt.Errorf("%s: it changes majors with %s (a %s major upgrade moves it)", pkg, t.Engine, t.Engine)
+	}
 	if majorEngines[pkg] {
 		for _, ok := range MajorPaths[from] {
 			if ok == to {
@@ -120,7 +127,12 @@ func RepoOfInstalled(pkg, version, def string) string {
 
 // MajorPackage reports whether pkg is installed from repositories numbered by major, so a
 // major upgrade can apply.
-func MajorPackage(pkg string) bool { return familyOf(pkg) != "" && !windowsPackage(pkg) }
+func MajorPackage(pkg string) bool {
+	if t, ok := ToolByPackage(pkg); ok && t.EngineMajor {
+		return false // it moves with its engine's major upgrade (percona-xtrabackup with mysql)
+	}
+	return familyOf(pkg) != "" && !windowsPackage(pkg)
+}
 
 // windowsPackage: the Windows packages (docs/windows-mssql.md 4.1) have no major upgrade; a
 // new major is a new rpmbuilder repository the operator installs by hand.

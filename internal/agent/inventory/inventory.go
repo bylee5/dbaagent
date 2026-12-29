@@ -138,7 +138,11 @@ func (c Collector) available(ctx context.Context, installed map[string]*pkgmgr.N
 	}
 	for _, t := range catalog.Tools {
 		if t.ForOS(c.goos()) {
-			look(t.Package, t.Repo, t.Engine)
+			repo := t.Repo
+			if srv := installed[t.Engine]; t.EngineMajor && srv != nil {
+				repo = t.RepoFor(srv.Version) // xtrabackup97 next to MySQL 9.7
+			}
+			look(t.Package, repo, t.Engine)
 		}
 	}
 	return out

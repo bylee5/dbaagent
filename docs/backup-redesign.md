@@ -73,7 +73,7 @@ v0.2에서 바뀐 것 (검토 의견)
 
 | 엔진 | 논리 | 물리 |
 |---|---|---|
-| MySQL 8.4 | mysqlsh `util.dumpInstance` / `loadDump` | **Percona XtraBackup 8.4** (패키지 `percona-xtrabackup-84`, 저장소 `pxb84`) |
+| MySQL 8.4 | mysqlsh `util.dumpInstance` / `loadDump` | **Percona XtraBackup 8.4** (패키지 `percona-xtrabackup`, 저장소 `xtrabackup84`. MySQL 9.7은 `xtrabackup97`) |
 | MySQL 9.7 | mysqlsh 9.7 | 9.7을 지원하는 XtraBackup 빌드가 나오면 추가 |
 | MongoDB 8.3·9.0 | mongodump `--archive --gzip --oplog` | **없음.** 설정은 controller가, 수동 DB백업 Job은 agent가 거부한다(15장 D11) |
 
@@ -278,7 +278,7 @@ PITR은 DB백업 설정 안의 스위치다(따로 표를 두지 않았다).
 | `storage_usage` | 일별 위치·서버·엔진별 DB백업 수·크기 (0017) |
 | API | `GET/PUT/DELETE /v1/backup-policies`, `GET /v1/backup-policies/effective`, `GET /v1/backups`, `GET/DELETE /v1/backups/{id}`, `POST /v1/backups/{id}/copy`, `GET/PUT /v1/storages`, `DELETE /v1/storages/{name}`, `GET /v1/storages/usage`, `GET /v1/pitr`, `POST /v1/restores/plan`, `POST /v1/retention/run` |
 | Job | `backup`(params `method`·`level`·`location`·`storage`·`local_path`·`note`; 늘 수동), `backup_delete`, `backup_copy`, `storage_check`, `restore_cleanup`. `restore`는 manifest의 `method`로 절차를 고른다 |
-| D15 호환표 | 물리 도구는 `catalog.PhysicalTool`(MySQL ↔ `percona-xtrabackup-84`) |
+| D15 호환표 | 물리 도구는 `catalog.PhysicalTool`(MySQL ↔ `percona-xtrabackup`, 저장소는 `Tool.RepoFor`로 서버 메이저에 맞춤) |
 | dbactl | `backup run --method logical|physical --location --storage --local-path --note`, `backup list|get|delete|copy|retention`, `backup policy list|show|set|unset`, `storage list|add|delete|check`, `restore run [--plan]`, `restore test` |
 
 ## 13. 바뀌는 원칙과 바꾸지 않는 것

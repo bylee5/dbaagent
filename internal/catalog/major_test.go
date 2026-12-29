@@ -46,3 +46,41 @@ func TestCheckMajorPath(t *testing.T) {
 		t.Fatal("NextMajor")
 	}
 }
+
+// TestXtrabackupRepos: rpmbuilder's percona-xtrabackup has one repository per MySQL major and
+// moves only with MySQL; screens name it by that repository.
+func TestXtrabackupRepos(t *testing.T) {
+	xb, ok := PhysicalTool("mysql")
+	if !ok || xb.Package != "percona-xtrabackup" || !xb.EngineMajor {
+		t.Fatalf("%+v", xb)
+	}
+	for v, want := range map[string]string{"8.4.13": "xtrabackup84", "9.7.1": "xtrabackup97", "26.10.0": "xtrabackup2610", "x": "xtrabackup84"} {
+		if got := xb.RepoFor(v); got != want {
+			t.Errorf("RepoFor(%s) = %s, want %s", v, got, want)
+		}
+	}
+	if r := RepoForVersion("percona-xtrabackup", "9.7.2.3"); r != "xtrabackup97" {
+		t.Errorf("RepoForVersion: %s", r)
+	}
+	if r := RepoOfInstalled("percona-xtrabackup", "8.4.0.8", "xtrabackup84"); r != "xtrabackup84" {
+		t.Errorf("RepoOfInstalled: %s", r)
+	}
+	if Package("xtrabackup97") != "percona-xtrabackup" {
+		t.Errorf("Package(xtrabackup97) = %q", Package("xtrabackup97"))
+	}
+	if d := DisplayName("percona-xtrabackup", "xtrabackup97"); d != "xtrabackup97" {
+		t.Errorf("DisplayName: %s", d)
+	}
+	if d := DisplayName("percona-xtrabackup", ""); d != "xtrabackup84" {
+		t.Errorf("DisplayName default: %s", d)
+	}
+	if d := DisplayName("mongosh", "mongosh2"); d != "mongosh" {
+		t.Errorf("DisplayName mongosh: %s", d)
+	}
+	if MajorPackage("percona-xtrabackup") {
+		t.Errorf("percona-xtrabackup has a major upgrade of its own")
+	}
+	if err := CheckMajorPath("percona-xtrabackup", "xtrabackup84", "xtrabackup97"); err == nil {
+		t.Errorf("a major move of percona-xtrabackup alone was allowed")
+	}
+}

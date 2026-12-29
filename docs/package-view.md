@@ -18,7 +18,7 @@
 | mongodb | 엔진 | 모든 서버(설치) / MongoDB 서버 |
 | dba-agent | agent | 모든 서버 |
 | mysql-shell | 도구(DB백업) | MySQL 서버 |
-| percona-xtrabackup-84 | 도구(물리 DB백업, [backup-redesign.md](backup-redesign.md) 4) | MySQL 서버 |
+| percona-xtrabackup (화면 이름 `xtrabackup84`·`xtrabackup97`: 설치된 메이저의 저장소) | 도구(물리 DB백업, [backup-redesign.md](backup-redesign.md) 4) | MySQL 서버 |
 | mysqltop | 도구 | MySQL 서버 |
 | mongodb-tools | 도구(DB백업) | MongoDB 서버 |
 | mongosh | 도구 | MongoDB 서버 |

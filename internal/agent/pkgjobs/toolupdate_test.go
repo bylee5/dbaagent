@@ -225,3 +225,38 @@ func TestToolUpdateWaitsForBackup(t *testing.T) {
 		t.Fatal("did not continue after the lock was released")
 	}
 }
+
+// TestXtrabackupToolRepo: percona-xtrabackup comes from the MySQL major's repository; one left
+// on the old major after a MySQL major upgrade moves its repository on update.
+func TestXtrabackupToolRepo(t *testing.T) {
+	ctx := context.Background()
+	f := &agentPkg{toolPkg: toolPkg{
+		repos: map[string][]pkgmgr.NEVRA{
+			"xtrabackup84": {nv("percona-xtrabackup", "8.4.0.7"), nv("percona-xtrabackup", "8.4.0.8")},
+			"xtrabackup97": {nv("percona-xtrabackup", "9.7.2.3")},
+		},
+		installed: map[string]pkgmgr.NEVRA{"mysql": nv("mysql", "8.4.6")},
+	}}
+	run := func(h ToolUpdate, params string) error {
+		if err := h.Precheck(ctx, toolJob(params), func(string, float64) {}); err != nil {
+			return err
+		}
+		_, err := h.Run(ctx, toolJob(params), func(string, float64) {})
+		return err
+	}
+	install := ToolUpdate{Pkg: f, Install: true}
+	if err := run(install, `{"tool":"percona-xtrabackup"}`); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.installs, ",") != "xtrabackup84 percona-xtrabackup-2:8.4.0.8-1.DBA.x86_64" || len(f.switches) != 0 {
+		t.Fatalf("install on MySQL 8.4: %v %v", f.installs, f.switches)
+	}
+	// MySQL went to 9.7: updating XtraBackup switches xtrabackup84 → xtrabackup97
+	f.installed["mysql"] = nv("mysql", "9.7.1")
+	if err := run(ToolUpdate{Pkg: f}, `{"tool":"percona-xtrabackup"}`); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.switches, ",") != "xtrabackup84>xtrabackup97" || f.installs[len(f.installs)-1] != "xtrabackup97 percona-xtrabackup-2:9.7.2.3-1.DBA.x86_64" {
+		t.Fatalf("update after the MySQL major: %v %v", f.switches, f.installs)
+	}
+}

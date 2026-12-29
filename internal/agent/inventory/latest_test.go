@@ -88,7 +88,7 @@ func TestLatestCachesAndRetries(t *testing.T) {
 		}
 	}
 	if f.calls != 8 {
-		t.Fatalf("calls = %d, want 8 (mysql, dba-agent, mysql-shell, percona-xtrabackup-84, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)
+		t.Fatalf("calls = %d, want 8 (mysql, dba-agent, mysql-shell, percona-xtrabackup, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)
 	}
 
 	// within 6 hours: from memory, even when the repository is gone

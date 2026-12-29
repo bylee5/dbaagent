@@ -15,11 +15,13 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/catalog"
 	"github.com/bylee5/dbaagent/internal/controller/change"
 	"github.com/bylee5/dbaagent/internal/controller/policy"
 	"github.com/bylee5/dbaagent/internal/controller/store"
@@ -610,6 +612,41 @@ func engineName(e string) string {
 	return e
 }
 
+// pkgName is how the screens name a package installed from repo: percona-xtrabackup is
+// xtrabackup84 or xtrabackup97 (the repository: every major has the same rpm name), with no
+// repository known xtrabackup; an engine as engineName. URLs, forms and the API keep the rpm name.
+func pkgName(name, repo string) string {
+	if t, ok := catalog.ToolByPackage(name); ok && t.EngineMajor {
+		if repo == "" || catalog.Package(repo) != name {
+			return catalog.Family(t.Repo)
+		}
+		return catalog.DisplayName(name, repo)
+	}
+	return engineName(name)
+}
+
+// pkgLabel names a package over hosts: the majors installed (xtrabackup84 · xtrabackup97), else
+// pkgName with no repository.
+func pkgLabel(name string, installed []string) string {
+	t, ok := catalog.ToolByPackage(name)
+	if !ok || !t.EngineMajor {
+		return engineName(name)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, evr := range installed {
+		if r := catalog.RepoForVersion(name, shortEVR(evr)); r != "" && !seen[r] {
+			seen[r] = true
+			out = append(out, pkgName(name, r))
+		}
+	}
+	if len(out) == 0 {
+		return pkgName(name, "")
+	}
+	sort.Strings(out)
+	return strings.Join(out, " · ")
+}
+
 // ---------- rendering ----------
 
 var templateFuncs = template.FuncMap{
@@ -617,6 +654,7 @@ var templateFuncs = template.FuncMap{
 	"when":       whenKST,
 	"at":         atKST,
 	"eng":        engineName,
+	"pkgName":    pkgName,
 	"diskpct":    diskPct,
 	"join":       func(xs []string, sep string) string { return strings.Join(xs, sep) },
 	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },

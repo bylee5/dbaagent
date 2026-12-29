@@ -167,6 +167,7 @@ MySQL과 같은 순서다. 차이는 다음과 같다.
 
 - 동작 **`major`**("메이저 업그레이드")를 둔다. `--item mysql:major@mysql97`, `--item mongosh:major:3.0.1@mongosh3`처럼 갈 저장소를 붙인다.
 - 엔진에 `major`를 고르면 그 엔진의 DB백업 도구는 Job 안에서 D15대로 맞추므로 따로 고르지 않아도 된다.
+- XtraBackup(`percona-xtrabackup`)은 메이저마다 rpm 이름이 같고 저장소만 다르다(`xtrabackup84`, `xtrabackup97`). 그래서 도구 메이저 업그레이드는 없고, MySQL 메이저 업그레이드가 mysqld를 올린 뒤 XtraBackup을 다음 메이저 저장소에서 다시 설치한다. 사전 점검은 다음 메이저 저장소에 빌드가 없으면 warn을 낸다(물리 DB백업이 그동안 실패한다). 옮기기에 실패하면 mysqld는 새 메이저로 돌고 Job은 실패로 남는다: 서버 수정에서 XtraBackup을 업그레이드한다.
 - 단계 순서: 변경 전 파일백업 → 변경 전 수동 DB백업(켰을 때, 엔진 단계 바로 앞) → 엔진 메이저 → 도구·exporter 메이저 → 나머지(기존 순서). dba-agent 메이저는 맨 뒤(11.2).
 - 엔진 메이저는 유지보수 시간이 60분 이상 남아야 시작한다. 도구·exporter는 기존과 같이 5분.
 - 엔진의 `update`와 `major`는 한 변경에서 함께 고를 수 없다.

@@ -17,6 +17,7 @@ import (
 	"github.com/bylee5/dbaagent/internal/agent/major"
 	"github.com/bylee5/dbaagent/internal/agent/pkgmgr"
 	"github.com/bylee5/dbaagent/internal/api"
+	"github.com/bylee5/dbaagent/internal/catalog"
 )
 
 // Major is the MySQL part of major_upgrade and upgrade_check (docs/major-upgrade.md 4.2, 5.1).
@@ -71,6 +72,72 @@ func (h Major) MajorCheck(ctx context.Context, t major.Target, add major.Add) {
 		h.upgradeChecker(ctx, t.To.Version, add)
 	}
 	h.configCheck(ctx, t, add)
+	h.xtrabackupCheck(ctx, t, add)
+}
+
+// xtrabackupTarget is the XtraBackup move a major upgrade makes: from the installed build's
+// repository to the target major's, newest build. ok is false when XtraBackup is not
+// installed or already fits.
+func (h Major) xtrabackupTarget(ctx context.Context, to pkgmgr.NEVRA) (from, want *pkgmgr.NEVRA, fromRepo, toRepo string, ok bool, err error) {
+	xb, _ := catalog.PhysicalTool(api.EngineMySQL)
+	inst, err := h.Pkg.Installed(ctx, xb.Package)
+	if err != nil || inst == nil {
+		return nil, nil, "", "", false, err
+	}
+	fromRepo, toRepo = catalog.RepoOfInstalled(xb.Package, inst.Version, xb.Repo), xb.RepoFor(to.Version)
+	if fromRepo == toRepo {
+		return nil, nil, "", "", false, nil
+	}
+	vs, err := h.Pkg.Versions(ctx, toRepo, xb.Package)
+	if err != nil {
+		return inst, nil, fromRepo, toRepo, true, fmt.Errorf("%s: %w", toRepo, err)
+	}
+	if len(vs) == 0 {
+		return inst, nil, fromRepo, toRepo, true, fmt.Errorf("%s has no %s build", toRepo, xb.Package)
+	}
+	return inst, &vs[len(vs)-1], fromRepo, toRepo, true, nil
+}
+
+// xtrabackupCheck: an installed XtraBackup backs up only its own major, so the upgrade moves
+// it to the target major's repository; without a build there physical backups fail after it.
+func (h Major) xtrabackupCheck(ctx context.Context, t major.Target, add major.Add) {
+	_, want, fromRepo, toRepo, ok, err := h.xtrabackupTarget(ctx, t.To)
+	switch {
+	case !ok:
+	case err != nil:
+		add(api.FindingWarn, "xtrabackup", fmt.Sprintf("XtraBackup (%s) stays after the upgrade: %v; physical backups fail until %s has a build", fromRepo, err, toRepo))
+	default:
+		add(api.FindingOK, "xtrabackup", fmt.Sprintf("XtraBackup moves from %s to %s %s after the server", fromRepo, toRepo, want.Version))
+	}
+}
+
+// moveXtrabackup moves XtraBackup to the new major's repository after the server upgrade. A
+// failure leaves the old build and repository and is reported; the server upgrade stands.
+func (h Major) moveXtrabackup(ctx context.Context, t major.Target, prog jobrunner.Progress) error {
+	from, want, fromRepo, toRepo, ok, err := h.xtrabackupTarget(ctx, t.To)
+	if !ok {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	sr, isSw := h.Pkg.(pkgmgr.RepoSwitcher)
+	if !isSw {
+		return errors.New("the package manager cannot switch repositories")
+	}
+	prog("moving XtraBackup "+from.Version+" ("+fromRepo+") to "+want.Version+" ("+toRepo+")", 0.92)
+	sw, err := sr.SwitchRepo(ctx, fromRepo, toRepo)
+	if err != nil {
+		return err
+	}
+	if err := h.Pkg.Install(ctx, toRepo, *want); err != nil {
+		if uerr := sw.Undo(); uerr != nil {
+			err = fmt.Errorf("%w; putting %s back: %v", err, fromRepo, uerr)
+		}
+		return err
+	}
+	sw.Done()
+	return nil
 }
 
 // checkReport is the JSON of util.checkForServerUpgrade.
@@ -360,6 +427,9 @@ func (h Major) MajorUpgrade(ctx context.Context, t major.Target, prog jobrunner.
 		return true, fmt.Errorf("mysqld %s started with errors in %s:\n%s", t.To.Version, errLog, strings.Join(bad, "\n"))
 	}
 	sw.Done()
+	if err := h.moveXtrabackup(ctx, t, prog); err != nil {
+		return true, fmt.Errorf("mysqld %s runs, but XtraBackup stayed on the old major (physical backups fail until it moves: server edit, update percona-xtrabackup): %w", t.To.Version, err)
+	}
 	if active, _ := h.Sys.UnitStatus(ctx, ExporterUnit); active {
 		prog("checking mysqld_exporter", 0.9)
 		if err := h.probeExporter(ctx, time.Minute); err != nil {

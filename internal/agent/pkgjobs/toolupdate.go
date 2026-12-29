@@ -57,7 +57,7 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 	if p.Tool != "" {
 		t, ok := catalog.ToolByPackage(p.Tool)
 		if !ok {
-			return nil, fmt.Errorf("unknown tool %q (tools: mysql-shell, mongodb-tools, mongosh)", p.Tool)
+			return nil, fmt.Errorf("unknown tool %q (tools: mysql-shell, mongodb-tools, mongosh, percona-xtrabackup, mysqltop, mongodbtop)", p.Tool)
 		}
 		tools = []catalog.Tool{t}
 	} else {
@@ -93,9 +93,20 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 		}
 		installed++
 		pl := toolPlan{tool: t, repo: t.Repo}
+		if t.EngineMajor { // the engine's major names the repository (xtrabackup84 for MySQL 8.4)
+			srv, err := h.Pkg.Installed(ctx, serverPackage(t.Engine))
+			if err != nil {
+				return nil, err
+			}
+			if srv != nil {
+				pl.repo = t.RepoFor(srv.Version)
+			}
+		}
 		if inst != nil {
 			pl.inst = *inst
-			pl.repo = catalog.RepoOfInstalled(t.Package, inst.Version, t.Repo) // after a major upgrade
+			if !t.EngineMajor {
+				pl.repo = catalog.RepoOfInstalled(t.Package, inst.Version, t.Repo) // after a major upgrade
+			}
 		}
 		// a backup tool: the server's rule names its repository and the minimum it needs
 		min := ""
@@ -207,7 +218,7 @@ func (h ToolUpdate) Run(ctx context.Context, j api.Job, prog jobrunner.Progress)
 
 // install changes one tool, holding its engine's lock for a backup tool.
 func (h ToolUpdate) install(ctx context.Context, pl toolPlan, prog jobrunner.Progress, frac float64) error {
-	if l := h.Locks[pl.tool.Engine]; l != nil && pl.tool.Backup {
+	if l := h.Locks[pl.tool.Engine]; l != nil && (pl.tool.Backup || pl.tool.Physical) {
 		prog("waiting for the "+pl.tool.Engine+" instance lock (a backup or restore may be running)", frac)
 		for !l.TryLock() {
 			select {
@@ -217,6 +228,27 @@ func (h ToolUpdate) install(ctx context.Context, pl toolPlan, prog jobrunner.Pro
 			}
 		}
 		defer l.Unlock()
+	}
+	// an engine-major tool left on another major (MySQL went 8.4 → 9.7): its repository moves first
+	if from := catalog.RepoOfInstalled(pl.tool.Package, pl.inst.Version, pl.tool.Repo); pl.tool.EngineMajor && pl.inst.Name != "" && from != pl.repo {
+		sr, ok := h.Pkg.(pkgmgr.RepoSwitcher)
+		if !ok {
+			return errors.New("the package manager cannot switch repositories")
+		}
+		prog("switching the repository "+from+" → "+pl.repo, frac+0.05)
+		sw, err := sr.SwitchRepo(ctx, from, pl.repo)
+		if err != nil {
+			return err
+		}
+		prog("installing "+pl.target.String()+" from "+pl.repo, frac+0.1)
+		if err := h.Pkg.Install(ctx, pl.repo, pl.target); err != nil {
+			if uerr := sw.Undo(); uerr != nil {
+				err = fmt.Errorf("%w; putting %s back: %v", err, from, uerr)
+			}
+			return err
+		}
+		sw.Done()
+		return nil
 	}
 	prog("installing "+pl.target.String()+" from "+pl.repo, frac+0.1)
 	return h.Pkg.Install(ctx, pl.repo, pl.target)

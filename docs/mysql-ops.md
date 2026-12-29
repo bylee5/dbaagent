@@ -70,7 +70,7 @@ dbactl backup copy <backup-id>                 # 로컬 DB백업을 S3로 (다�
 ```
 
 - `--note`는 필수다. 수동 DB백업은 보존 주기가 없어 지울 때까지 남는다.
-- `--method physical`은 서버에 `percona-xtrabackup-84`가 있어야 한다. `--location`은 `s3`(기본, `--storage <이름>`), `local`(`--local-path`, 기본 `/backup`), `both`.
+- `--method physical`은 서버에 MySQL 메이저와 같은 XtraBackup(`percona-xtrabackup`, 화면 이름 `xtrabackup84`·`xtrabackup97`)이 있어야 한다. `--location`은 `s3`(기본, `--storage <이름>`), `local`(`--local-path`, 기본 `/backup`), `both`.
 - S3 경로: `s3://<버킷>/backups/<env>/<host>/mysql/full/<id>/`, `manifest.json`이 마지막에 올라간다. 로컬은 `<local-path>/backups/...`에 같은 구조로 남는다.
 
 ### 자동 DB백업 설정 (agent가 스스로 실행)

@@ -215,7 +215,13 @@ func Programs(a api.Agent) []Program {
 			continue
 		}
 		p := Program{Name: t.Package, Kind: KindTool, Engine: t.Engine, Repo: t.Repo}
-		if pk, ok := st.pkgs[t.Package]; ok {
+		if t.EngineMajor { // from the engine's major: xtrabackup97 next to MySQL 9.7
+			p.Repo = t.RepoFor(evrVersion(st.pkgs[t.Engine].EVR))
+		}
+		if pk, ok := st.pkgs[t.Package]; ok && t.EngineMajor {
+			p.Installed, p.Latest = pk.EVR, pk.Latest
+			p.Actions = []string{api.ActionUpdate, api.ActionRemove}
+		} else if ok {
 			p.Installed, p.Latest = pk.EVR, pk.Latest
 			p.Actions = []string{api.ActionUpdate}
 			if t.Backup {

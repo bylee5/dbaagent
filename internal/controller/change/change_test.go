@@ -136,7 +136,7 @@ func names(ps []Program) string {
 
 func TestPrograms(t *testing.T) {
 	got := names(Programs(mysqlHost().Agent))
-	want := "mysql[update,major,stop,remove,config] mongodb[install] postgresql[install] dba-agent[update,major] mysql-shell[update] percona-xtrabackup-84[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install]"
+	want := "mysql[update,major,stop,remove,config] mongodb[install] postgresql[install] dba-agent[update,major] mysql-shell[update] percona-xtrabackup[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install]"
 	if got != want {
 		t.Errorf("mysql host:\n got %s\nwant %s", got, want)
 	}

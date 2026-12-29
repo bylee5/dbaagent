@@ -26,7 +26,7 @@ func Family(repoID string) string {
 var packages = map[string]string{
 	"mysql":             "mysql",
 	"mysqlsh":           "mysql-shell",
-	"pxb":               "percona-xtrabackup-84",
+	"xtrabackup":        "percona-xtrabackup", // xtrabackup84, xtrabackup97: one per MySQL major
 	"mongodb":           "mongodb",
 	"mongodb-tools":     "mongodb-tools",
 	"mongosh":           "mongosh",
@@ -139,6 +139,10 @@ type Tool struct {
 	// Physical is the engine's physical backup tool (Percona XtraBackup, docs/backup-redesign.md
 	// 4): needed only by servers whose settings take physical backups.
 	Physical bool
+	// EngineMajor tools come from the repository of the engine's major (xtrabackup84 for MySQL
+	// 8.4, xtrabackup97 for 9.7): every major ships the same package name, and a build backs up
+	// only its own major (rpmbuilder packages/percona).
+	EngineMajor bool
 }
 
 // Tools are the tools tool_update knows (DESIGN 6.3, 7.2, 7.6).
@@ -146,8 +150,8 @@ var Tools = []Tool{
 	{Package: "mysql-shell", Repo: "mysqlsh", Engine: "mysql", Backup: true},
 	{Package: "mongodb-tools", Repo: "mongodb-tools100", Engine: "mongodb", Backup: true},
 	{Package: "mongosh", Repo: "mongosh2", Engine: "mongodb"},
-	// Percona XtraBackup 8.4 (Percona's RPM in a repository named pxb84)
-	{Package: "percona-xtrabackup-84", Repo: "pxb84", Engine: "mysql", Physical: true},
+	// Percona XtraBackup (rpmbuilder percona-xtrabackup: xtrabackup84 for MySQL 8.4, xtrabackup97 for 9.7)
+	{Package: "percona-xtrabackup", Repo: "xtrabackup84", Engine: "mysql", Physical: true, EngineMajor: true},
 	// the TUI monitors (rpmbuilder mysqltop0, mongodbtop0): no service, no data
 	{Package: "mysqltop", Repo: "mysqltop0", Engine: "mysql"},
 	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
@@ -157,6 +161,32 @@ var Tools = []Tool{
 
 // ForOS reports whether the tool runs on goos (runtime.GOOS).
 func (t Tool) ForOS(goos string) bool { return osMatch(t.OS, goos) }
+
+// RepoFor is the tool's repository on a server whose engine build is engineVersion: for an
+// EngineMajor tool the engine's major (mysql 9.7.1 → xtrabackup97), else Repo.
+func (t Tool) RepoFor(engineVersion string) string {
+	if !t.EngineMajor {
+		return t.Repo
+	}
+	er := RepoForVersion(t.Engine, engineVersion)
+	if er == "" {
+		return t.Repo
+	}
+	return Family(t.Repo) + er[len(Family(er)):]
+}
+
+// DisplayName is how a screen names a package: the repository for a package every major of
+// which has the same name (percona-xtrabackup from xtrabackup84 → xtrabackup84), else the
+// package. repo may be "" when not known: the default repository is shown.
+func DisplayName(pkg, repo string) string {
+	if t, ok := ToolByPackage(pkg); ok && t.EngineMajor {
+		if repo == "" || Package(repo) != pkg {
+			repo = t.Repo
+		}
+		return repo
+	}
+	return pkg
+}
 
 // ToolByPackage finds a tool by its package name.
 func ToolByPackage(name string) (Tool, bool) {
@@ -170,7 +200,7 @@ func ToolByPackage(name string) (Tool, bool) {
 
 // TrackedPackages are reported in the agent inventory when installed.
 var TrackedPackages = []string{
-	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup-84", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
+	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
 	"postgresql", "postgres-exporter", "postgresqltop", // docs/postgresql.md
 	"prometheus", "alertmanager", "grafana", "dba-controller",
@@ -182,7 +212,7 @@ var TrackedPackages = []string{
 // pkg_compat rule cannot be installed.
 var BackedUp = map[string]bool{"mysql": true, "mongodb": true}
 
-// PhysicalTool is the physical backup tool of an engine (percona-xtrabackup-84 for mysql).
+// PhysicalTool is the physical backup tool of an engine (percona-xtrabackup for mysql).
 func PhysicalTool(engine string) (Tool, bool) {
 	for _, t := range Tools {
 		if t.Engine == engine && t.Physical {

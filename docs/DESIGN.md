@@ -7,6 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.88 | **XtraBackup을 rpmbuilder 패키지에 맞춤**(D15, 6.4): 패키지 `percona-xtrabackup`(메이저마다 같은 이름), 저장소는 서버 MySQL 메이저로 고른다(8.4 → `xtrabackup84`, 9.7 → `xtrabackup97`, `catalog.Tool.RepoFor`). 화면 이름은 저장소 이름(`xtrabackup84`), URL·API·dbactl은 rpm 이름. 실행 파일은 `/usr/local/bin/xtrabackup`, `/usr/local/bin/xbstream`(rpm이 `/opt/percona-xtrabackup/bin`에서 링크). 도구 자체의 메이저 업그레이드는 없고 MySQL 메이저 업그레이드가 같이 옮긴다(실패하면 mysqld는 새 메이저로 돌고 Job은 실패로 남는다). 이전 이름 `percona-xtrabackup-84`·`pxb84`는 Percona 공식 rpm이라 사내 저장소에 없었다 |
 | v0.5.87 | **수동 패키지 변경 알림**(9.6): controller가 인벤토리(5분마다)의 추적 패키지를 앞 보고와 비교해, 패키지 Job 없이 바뀐 것을 Slack(prod warning, 그 밖 info)으로 알리고 모든 변경을 감사 로그 `package.changed`에 남긴다. agent 칸은 설치된 rpm 버전과 `실행 …` 칩(v1.4.1). 내부 CA 교체를 추후 작업으로 기록(11.3) |
 | v0.5.86 | **SQL Server 실제 설치(I5)**([mssql-install.md](mssql-install.md) v0.3, 8장): 개발 PC의 SQLEXPRESS를 지우고 `mssql_install` 전체를 실제로 실행(`TestRealInstall`), 2019 Developer + KB5136060 → 15.0.4520.7, 19분, `dba_agent`·sa 꺼짐까지 통과. 패키지 화면 엔진 페이지에 **DB백업 도구 호환표**(보기만, D15·6.3, [webui.md](webui.md) 6.9). controller 클러스터를 추후 작업으로 기록(11.3) |
 | v0.5.85 | **SQL Server 설치**([mssql-install.md](mssql-install.md) v0.2, [windows-mssql.md](windows-mssql.md) WQ1을 바꿈).<br>- rpmbuilder 설치 미디어 저장소 `windows/mssql2019/`·`mssql2022/`(ISO, `SHA256SUMS`, `LATEST`)와 `install-mssql.ps1`의 사내 표준을 agent Job `mssql_install`(Go)로: ISO SHA256 → 마운트한 `setup.exe` 서명·빌드 → 구성 파일(데이터 `D:\MSSQL`, 혼합 인증, 고정 포트, tempdb·메모리, 패치 함께 적용) → setup(0·3010) → TCP 포트·재시작 → `sp_configure` → `dba_agent`(adopt와 같은 escrow 순서) → sa 끔 → 확인(에디션·빌드·혼합 인증·sa 꺼짐).<br>- `POST /v1/mssql/installs`(점검), 권한 dev·stg operator, prod admin + 확인, 에디션은 env 제한 없음(Developer 경고), 감사 `mssql.install`, 끝 알림.<br>- dbactl `mssql install`, 웹 서버 상세 "SQL Server 설치" 카드, 운영자 매뉴얼 11.5(실패 시 정리).<br>- 시험: 가짜 setup·마운트로 모든 결과 경로, 이 PC에서 실제 ISO 마운트·서명, 실습 컨테이너에서 설치 뒤 SQL 설정. 실제 설치(I5)는 아직 |
@@ -120,7 +121,7 @@
 | D12 | MSSQL은 **Windows 전용** | SQL Server for Linux는 AL2023 미지원 |
 | D13 | controller와 메타DB(MySQL 8.4)는 **EC2**에 둔다. 메타DB도 dba-agent가 관리한다(자체 적용) | |
 | D14 | agent ↔ controller 인증은 **mTLS**(내부 CA)로 한다. 공유 keyfile 방식은 쓰지 않는다 | 서버별 차단, 탈취 범위 제한 |
-| D15 | **설치된 DB백업 도구는 서버 버전을 따라간다.** DB백업 도구(mysqlsh, mongodb-tools)가 설치된 서버에서는 호환되는 도구가 저장소에 없으면 update, major_upgrade를 사전 확인 단계에서 거부하고, 낮은 도구는 함께 올린다. 엔진 설치는 도구를 설치하지 않는다(v0.5.27): 도구는 서버 수정에서 따로 설치하고, 도구가 없으면 DB백업·DB복구 Job과 자동 DB백업 켜기를 거부한다. 물리 DB백업은 XtraBackup 8.4(`percona-xtrabackup-84`)가 있어야 하고 MySQL 8.4 서버에만 쓴다(v0.5.28) | DB백업 없는 운영 서버 방지 |
+| D15 | **설치된 DB백업 도구는 서버 버전을 따라간다.** DB백업 도구(mysqlsh, mongodb-tools)가 설치된 서버에서는 호환되는 도구가 저장소에 없으면 update, major_upgrade를 사전 확인 단계에서 거부하고, 낮은 도구는 함께 올린다. 엔진 설치는 도구를 설치하지 않는다(v0.5.27): 도구는 서버 수정에서 따로 설치하고, 도구가 없으면 DB백업·DB복구 Job과 자동 DB백업 켜기를 거부한다. 물리 DB백업은 서버 MySQL 메이저와 같은 XtraBackup(`percona-xtrabackup`, 저장소 `xtrabackup84`·`xtrabackup97`)이 있어야 한다(v0.5.28, v0.5.88). MySQL 메이저 업그레이드는 XtraBackup도 다음 메이저 저장소로 옮긴다 | DB백업 없는 운영 서버 방지 |
 | D16 | RPO/RTO 기본 목표는 8.1의 표를 따른다 | |
 | D17 | KMS를 쓰지 않는다. vault master key는 controller의 파일로 관리한다(3.5.5) | KMS 사용 불가 |
 | D18 | 환경 이름은 **`prod` / `stg` / `dev`** 세 가지로 고정한다(3.6) | 경로, IAM, 라벨, 안전 규칙의 기준 |
@@ -555,7 +556,7 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 | `dba-agent1`, `dba-controller1` | dba-agent, dba-controller | spec은 이 저장소 `packaging/rpm/`(6.5). rpmbuilder `packages/dba/`에 추가 필요 |
 | `mysql84`, `mysql97`, `mysql2610` | mysql | done |
 | `mysqlsh` | mysql-shell | done (항상 최신 하나) |
-| `pxb84` | percona-xtrabackup-84 | MySQL 8.4 물리 DB백업(D6, D15) |
+| `xtrabackup84`, `xtrabackup97` | percona-xtrabackup | MySQL 물리 DB백업(D6, D15). 저장소는 서버 MySQL 메이저로 고르고 화면에는 저장소 이름으로 보인다 |
 | `mongodb83`, `mongodb90`, `mongodb-tools100`, `mongosh2` | mongodb, mongodb-tools, mongosh | done |
 | `mysqltop0`, `mongodbtop0` | mysqltop, mongodbtop | 운영자용 도구(서비스 없음, [package-view.md](package-view.md) 2.1) |
 | `node-exporter1`, `mysqld-exporter0`, `mongodb-exporter0` | node-exporter, mysqld-exporter, mongodb-exporter | done. 서비스 `node_exporter`(9100), `mysqld_exporter`(9104), `mongodb_exporter`(9216) |

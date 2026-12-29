@@ -67,8 +67,8 @@ var DefaultPaths = Paths{
 	ExporterCnf: "/etc/mysqld-exporter/my.cnf",
 	BinDir:      "/opt/mysql/bin",
 	Mysqlsh:     "/usr/local/bin/mysqlsh",
-	Xtrabackup:  "/usr/bin/xtrabackup",
-	Xbstream:    "/usr/bin/xbstream",
+	Xtrabackup:  "/usr/local/bin/xtrabackup", // rpmbuilder percona-xtrabackup links /opt/percona-xtrabackup/bin
+	Xbstream:    "/usr/local/bin/xbstream",
 }
 
 // Escrow stores secrets on the controller (implemented by *client.Client).
