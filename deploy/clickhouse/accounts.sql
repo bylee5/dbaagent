@@ -15,6 +15,7 @@ GRANT INSERT ON dba_logs_prod.events, INSERT ON dba_logs_stg.events, INSERT ON d
 
 GRANT SELECT ON dba_logs_prod.*, SELECT ON dba_logs_stg.*, SELECT ON dba_logs_dev.*, SELECT ON dba_logs_global.*, SELECT ON dba_logs_all.* TO reader;
 GRANT SELECT ON system.tables, SELECT ON system.parts TO reader; -- the storage tab (9 ④)
+GRANT SELECT ON system.disks TO reader; -- free space on the system page (webui.md 6.15)
 
 -- diagnostic captures (docs/diag.md 6.1, schema version 3): the controller inserts and deletes as relay
 GRANT INSERT, ALTER DELETE ON dba_logs_prod.diag_captures, INSERT, ALTER DELETE ON dba_logs_prod.diag_bundles, INSERT, ALTER DELETE ON dba_logs_prod.diag_sessions, INSERT, ALTER DELETE ON dba_logs_prod.diag_status, INSERT, ALTER DELETE ON dba_logs_prod.diag_os TO relay;

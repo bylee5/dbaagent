@@ -634,7 +634,7 @@ pt-fingerprint(Percona Toolkit 3.7)의 기본 동작과 같게 만든다. pt-que
 | `ingest_collector` | 모든 env 데이터베이스의 같은 표에 `INSERT`만 | controller 서버의 수집 agent(LA33) |
 | `ingest_prod`·`ingest_stg`·`ingest_dev` | 자기 env 데이터베이스의 같은 표에 `INSERT`만 | `direct`를 쓰는 env의 DB 서버 agent만. `relay`만 쓰면 만들지 않는다 |
 | `events` | 모든 env와 `dba_logs_global`의 `events`에 `INSERT` | controller |
-| `reader` | `dba_logs_*` 전부 `SELECT` | controller(화면). 권한 판단은 controller API가 한다(9장) |
+| `reader` | `dba_logs_*` 전부 `SELECT`, `system.tables`·`system.parts`(저장소 탭)·`system.disks`(시스템 화면의 디스크 여유) 읽기 | controller(화면). 권한 판단은 controller API가 한다(9장) |
 | `analyzer` | `dba_logs_*` 전부 `SELECT`(진단 표 포함), `system.tables`·`system.parts` 읽기 | 따로 만들 로그 분석 시스템(LA46, 16장). 이 계정으로 읽은 원문의 권한 관리는 분석 시스템이 맡는다. `apply.sh accounts`가 만든다(C1) |
 | 사람 계정 | 볼 env의 데이터베이스에 `SELECT`. env를 넘어 볼 사람만 `dba_logs_all` | ClickHouse 클라이언트로 직접 조회 |
 

@@ -213,6 +213,9 @@ func (s *Server) systemClickHouse(ctx context.Context, now time.Time) *api.Syste
 		return nil
 	}); err != nil {
 		ch.Error = "system.disks: " + err.Error()
+		if strings.Contains(err.Error(), "ACCESS_DENIED") {
+			ch.Error = "system.disks: reader 계정에 SELECT ON system.disks 권한이 없습니다(deploy/clickhouse/apply.sh accounts로 권한을 다시 줍니다)"
+		}
 	}
 	tables, err := s.logStorageAll(ctx)
 	if err != nil {
