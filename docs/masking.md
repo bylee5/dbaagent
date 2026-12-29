@@ -93,7 +93,7 @@ prod DB백업을 stg·dev 서버에 DB복구하면 개인정보가 prod 밖으�
 | API·복구 검사 | `internal/controller/server/mask_handlers.go`(`prepareMask`), `restoretest.go`(`prepareRestore`), `restore_plan.go`(`mask` 점검) |
 | agent | `internal/agent/masking/`(복구 Job 감싸기, SQL 식), `engine/mysql/mask.go`, `engine/postgresql/mask.go`, `engine/mongodb/mask.go`, `engine/mssql/mask.go` |
 | dbactl | `cmd/dbactl/mask.go`, `restore run --mask-set --no-mask` |
-| 화면 | `web/templates/restore.html`, `static/app.js` |
+| 화면 | `web/templates/restore.html`, `static/backup.js` |
 
 ## 8. MSSQL (v1.1)
 

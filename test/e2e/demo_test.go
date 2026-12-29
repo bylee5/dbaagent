@@ -17,11 +17,12 @@ import (
 	"github.com/bylee5/dbaagent/internal/api"
 	"github.com/bylee5/dbaagent/internal/catalog"
 	ctrlcfg "github.com/bylee5/dbaagent/internal/controller/config"
+	"github.com/bylee5/dbaagent/internal/controller/web"
 )
 
 // TestDemo writes a static, clickable copy of the web UI (docs/webui.md) filled with the
 // screenshot test's sample fleet: every page the admin can reach by links, as served, with
-// app.js kept. testdata/demo.js stands in for the controller in the browser: links and
+// the page scripts kept (as one app.js). testdata/demo.js stands in for the controller in the browser: links and
 // filters go to the saved pages, API reads come from recorded answers, and writes do nothing.
 //
 //	DBA_DEMO_OUT=/path/to/dir go test ./test/e2e/ -run Demo
@@ -66,7 +67,7 @@ func TestDemo(t *testing.T) {
 
 	reHref := regexp.MustCompile(`href="(/[^"#]*)`)
 	reCSS := regexp.MustCompile(`/static/app\.css\?v=[^"]*`)
-	reJS := regexp.MustCompile(`<script src="/static/app\.js\?v=[^"]*"></script>`)
+	reJS := regexp.MustCompile(`(?:<script src="/static/[a-z]+\.js\?v=[^"]*"></script>\s*)+`)
 	pages := map[string]string{} // normalized path → file
 	order := []string{}
 	queue := append([]string{}, seeds...)
@@ -102,7 +103,7 @@ func TestDemo(t *testing.T) {
 			queue = append(queue, html.UnescapeString(m[1]))
 		}
 		body := reCSS.ReplaceAllString(w.body, "app.css")
-		body = reJS.ReplaceAllString(body, `<script src="demo-data.js"></script><script src="demo.js"></script><script src="app.js"></script>`)
+		body = reJS.ReplaceAllString(body, `<script src="demo-data.js"></script><script src="demo.js"></script><script src="app.js"></script>`+"\n")
 		// only the document's title: charts carry <title> elements too
 		if i := strings.Index(body, "</title>"); i >= 0 {
 			body = body[:i] + "</title>\n" + `<meta name="claude:search" content="dba-agent 웹 UI 데모: MySQL·MongoDB 서버, 패키지 배포, DB백업·DB복구, 파일백업, 서버진단, 로그수집, 얼럿로그를 관리하는 운영 콘솔을 예시 데이터로 눌러 볼 수 있다. 화면은 실제처럼 동작하지만 아무것도 실행하지 않는다.">` +
@@ -142,9 +143,13 @@ func TestDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("app.css", css)
-	js, err := os.ReadFile("../../internal/controller/web/static/app.js")
-	if err != nil {
-		t.Fatal(err)
+	var js []byte // the page scripts in load order, as one file
+	for _, f := range web.Scripts {
+		b, err := os.ReadFile("../../internal/controller/web/static/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js = append(append(js, b...), '\n')
 	}
 	src := regexp.MustCompile(`location\.href = ([^;]+);`).ReplaceAllString(string(js), "demoGo($1);")
 	src = strings.ReplaceAll(src, "new URL(location.href)", "new URL(demoSelf(), location.origin)")

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -211,16 +212,31 @@ func TestWebClientIP(t *testing.T) {
 	}
 }
 
-// TestWebJSRoutesAllowed: every operator API call in app.js is on the web allowlist, so no
+// webJS is the page scripts, all of static/*.js (core.js and the domain files).
+func webJS(t *testing.T) []byte {
+	t.Helper()
+	files, err := filepath.Glob("../web/static/*.js")
+	if err != nil || len(files) < 2 {
+		t.Fatalf("scripts: %v %v", files, err)
+	}
+	var all []byte
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, b...)
+	}
+	return all
+}
+
+// TestWebJSRoutesAllowed: every operator API call in the scripts is on the web allowlist, so no
 // button fails with 404 (the file restore once did). A call whose path is built (a literal
 // prefix + a value) must match a route whose next segment is a parameter.
-// TestWebJSJobTypes: every job type app.js creates passes the web job type filter, so no page
+// TestWebJSJobTypes: every job type the scripts create passes the web job type filter, so no page
 // offers an action that ends in "not available on the web".
 func TestWebJSJobTypes(t *testing.T) {
-	raw, err := os.ReadFile("../web/static/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := webJS(t)
 	dom := map[string]bool{"button": true, "checkbox": true, "submit": true, "text": true, "number": true, "hidden": true, "radio": true}
 	seen := 0
 	for _, m := range regexp.MustCompile(`type:\s*'([a-z_]+)'`).FindAllStringSubmatch(string(raw), -1) {
@@ -229,22 +245,19 @@ func TestWebJSJobTypes(t *testing.T) {
 		}
 		seen++
 		if !webJobTypes[m[1]] {
-			t.Errorf("app.js creates %q jobs: not in webJobTypes, the web refuses them", m[1])
+			t.Errorf("the scripts create %q jobs: not in webJobTypes, the web refuses them", m[1])
 		}
 	}
 	if seen < 5 {
-		t.Fatalf("found only %d job types: the pattern no longer matches app.js", seen)
+		t.Fatalf("found only %d job types: the pattern no longer matches the scripts", seen)
 	}
 }
 
 func TestWebJSRoutesAllowed(t *testing.T) {
-	raw, err := os.ReadFile("../web/static/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := webJS(t)
 	calls := regexp.MustCompile(`api\('(GET|POST|PUT|DELETE)',\s*'(/v1/[^'?]*)(\?[^']*)?'(\s*\+)?`).FindAllStringSubmatch(string(raw), -1)
 	if len(calls) < 30 {
-		t.Fatalf("found only %d calls: the pattern no longer matches app.js", len(calls))
+		t.Fatalf("found only %d calls: the pattern no longer matches the scripts", len(calls))
 	}
 	segs := regexp.MustCompile(`\{[^}]*\}`)
 	for _, c := range calls {
@@ -263,7 +276,7 @@ func TestWebJSRoutesAllowed(t *testing.T) {
 			}
 		}
 		if !ok {
-			t.Errorf("app.js calls %s %s (built %v): not on the web allowlist", method, path, built)
+			t.Errorf("the scripts call %s %s (built %v): not on the web allowlist", method, path, built)
 		}
 	}
 	// the file restore reaches its handler: it answers for the (missing) host, not "no route"

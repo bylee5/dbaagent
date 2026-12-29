@@ -655,6 +655,7 @@ var templateFuncs = template.FuncMap{
 	"at":         atKST,
 	"eng":        engineName,
 	"pkgName":    pkgName,
+	"scripts":    func() []string { return web.Scripts },
 	"diskpct":    diskPct,
 	"join":       func(xs []string, sep string) string { return strings.Join(xs, sep) },
 	"utc":        func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },

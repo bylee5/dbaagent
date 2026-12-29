@@ -13,6 +13,10 @@ var templates embed.FS
 //go:embed static
 var static embed.FS
 
+// Scripts are the page scripts in load order: core.js (helpers every other file uses) first,
+// then one file per part of the UI (docs/webui.md 3.2). Every app page loads them all.
+var Scripts = []string{"core.js", "jobs.js", "backup.js", "servers.js", "packages.js", "monitor.js", "mssql.js"}
+
 // Templates returns the page templates.
 func Templates() fs.FS { return templates }
 

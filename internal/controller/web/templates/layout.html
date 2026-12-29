@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{template "title" .}} · dba-agent</title>
 <link rel="stylesheet" href="/static/app.css?v={{.Asset}}">
-<script src="/static/app.js?v={{.Asset}}"></script>
+{{range scripts}}<script src="/static/{{.}}?v={{$.Asset}}"></script>
+{{end}}
 </head>
 <body data-csrf="{{.CSRF}}">
 <div class="app">
@@ -37,7 +38,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{template "title" .}} · dba-agent</title>
 <link rel="stylesheet" href="/static/app.css?v={{.Asset}}">
-<script src="/static/app.js?v={{.Asset}}"></script>
+<script src="/static/core.js?v={{.Asset}}"></script>
 </head>
 <body>
 <div class="auth">
@@ -64,7 +65,7 @@
 
 {{define "theme"}}<div class="theme" role="radiogroup" aria-label="테마"><input type="radio" name="theme" id="theme-light" value="light"><label for="theme-light">화이트</label><input type="radio" name="theme" id="theme-dark" value="dark"><label for="theme-dark">어두운</label></div>{{end}}
 
-{{/* the one confirm dialog of every app page (webui.md 5.3): app.js confirmBox and the forms that fill it */}}
+{{/* the one confirm dialog of every app page (webui.md 5.3): core.js confirmBox and the forms that fill it */}}
 {{define "confirm-dialog"}}<dialog id="confirm-dialog" class="dialog">
   <form method="dialog" class="dialog-body">
     <h2 data-c-title></h2>

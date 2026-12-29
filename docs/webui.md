@@ -56,7 +56,9 @@ agent  ────mTLS────────▶ controller  agent API (기존
 | SPA(React 등) + JSON API | 화면 상호작용이 풍부하다 | npm·번들러가 필요하다. 폐쇄망 빌드 환경과 의존성 관리 부담이 크다 |
 
 - 페이지는 서버가 HTML로 만든다. 템플릿은 `internal/controller/web/templates/`에 두고 embed한다.
-- JS는 아래 일만 한다. 모두 `static/app.js` 한 파일에 둔다(CSS는 `static/app.css`).
+- JS는 아래 일만 한다. 화면 묶음별로 `static/`의 파일 7개에 나눠 둔다(2026-12-29 개편 E, 그 전에는 `app.js` 한 파일). CSS는 `static/app.css` 하나다.
+  - `core.js`(공용: `$`, `api`, `confirmBox`, 표 선택·열·보기, 테마, `data-live` 새로고침, `engName`), `jobs.js`(실행 상세의 진행 로그, 배포 진행·취소), `backup.js`(DB백업·DB복구·파일백업·백업정책·스토리지·마스킹), `servers.js`(서버 목록 보기 전환, 서버 수정·검토, DB 계정 비밀번호 교체), `packages.js`(패키지 화면, 롤아웃 만들기·취소, 추천 버전), `monitor.js`(서버진단, 로그수집 정책), `mssql.js`(sqlserver 패치·설치).
+  - 순서는 `web.Scripts` 한 곳에서 정한다. 레이아웃이 이 순서대로 모두 싣고(`core.js`가 먼저), 로그인 화면은 `core.js`만 싣는다. 파일을 더하면 `web.Scripts`에 넣는다. 시험(`TestWebJSJobTypes`·`TestWebJSRoutesAllowed`)은 `static/*.js`를 모두 읽는다.
   - 실행 중인 Job의 진행률·로그 갱신(polling, 10장)
   - 목록 자동 새로고침
   - `confirm` 입력 창
@@ -189,7 +191,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 |---|---|---|
 | `GET /v1/whoami`, `GET /v1/agents` | ✅ | agent 목록에 인벤토리가 들어 있다 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | ✅ | `?after=<seq>`(7) |
-| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup·upgrade_check·mongodb_fcv·config_apply(설정 적용)·credential_rotate(비밀번호 교체)와 조회 전용 `pkg_versions`(버전 목록)만 허용(`webJobTypes`). app.js가 만드는 타입은 모두 이 목록에 있어야 한다(`TestWebJSJobTypes`). 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장). 진단 수집·파일백업은 아래 각자의 API로만 만든다 |
+| `POST /v1/jobs` | ✅ | 타입은 backup·restore·restore_test·storage_check·restore_cleanup·upgrade_check·mongodb_fcv·config_apply(설정 적용)·credential_rotate(비밀번호 교체)와 조회 전용 `pkg_versions`(버전 목록)만 허용(`webJobTypes`). 화면 JS가 만드는 타입은 모두 이 목록에 있어야 한다(`TestWebJSJobTypes`). 패키지 작업은 변경·롤아웃으로만 만든다([package-view.md](package-view.md) 4장). 진단 수집·파일백업은 아래 각자의 API로만 만든다 |
 | `POST /v1/jobs/{id}/cancel` | ✅ | |
 | `POST /v1/mssql/patches`, `POST /v1/mssql/installs` | ✅ | 서버 상세의 sqlserver 패치·설치 카드(6.8). 권한은 처리기가 확인([mssql-patch.md](mssql-patch.md) 5.2, [mssql-install.md](mssql-install.md) 5) |
 | `GET/POST /v1/changes`, `GET /v1/changes/{id}`, `POST /v1/changes/{id}/cancel` | ✅ | 서버 수정([server-edit.md](server-edit.md)). `dry_run`으로 계획만 받는 것은 viewer도 된다 |
@@ -204,7 +206,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET/POST /v1/schedules`, `GET /v1/schedules/{key}`, `.../enable`, `.../disable` | ✅ | 반복 업데이트를 위해 install·update·agent_update·tool_update도 허용(`pkg_versions`는 뺀다) |
 | `GET /v1/config/history`, `/show`, `/diff` | ✅ | 파일백업 이력·비교 |
 | `GET/PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET /v1/conf/files`, `GET/POST /v1/conf/backups`, `GET/DELETE /v1/conf/backups/{id}` | ✅ | 파일백업 정책·수동 파일백업([conf-backup-redesign.md](conf-backup-redesign.md)) |
-| `POST /v1/conf/restores` | ✅ | 파일 복원(6.5 `사본으로 복원…`). 권한(operator 이상, prod admin)과 prod 서버 이름 확인은 핸들러가 한다. app.js가 부르는 API는 모두 이 목록에 있어야 한다(`TestWebJSRoutesAllowed`) |
+| `POST /v1/conf/restores` | ✅ | 파일 복원(6.5 `사본으로 복원…`). 권한(operator 이상, prod admin)과 prod 서버 이름 확인은 핸들러가 한다. 화면 JS가 부르는 API는 모두 이 목록에 있어야 한다(`TestWebJSRoutesAllowed`) |
 | `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
 | `GET /v1/audit` | ✅ | (7) |
 | `GET /v1/alerts` | ✅ | 알림 이력(6.13). 행마다 env의 viewer 이상, 전역 행은 역할이 하나라도 있으면 |
@@ -244,7 +246,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   - 영향(재시작, binlog 수집 일시 중지 등)
   - 감사 로그에 남는 이름
 - 폼 아래에 **같은 동작의 dbactl 명령**을 보여 준다. 운영자가 웹과 CLI를 같은 모델로 이해하게 하고, 그대로 복사해 쓸 수도 있다.
-- **확인 창은 하나다**(2026-12-29 개편 D). 모든 화면의 레이아웃에 `#confirm-dialog`가 하나 있고(템플릿 `confirm-dialog`), 지우기·되돌릴 수 없는 작업·prod 서버 이름 입력은 모두 이 창으로 묻는다(app.js `confirmBox`: 제목, 줄 목록, 입력할 서버 이름, 버튼 글자). 그 전에 쓰던 브라우저 기본 `confirm()`·`prompt()`는 DB백업·파일백업·마스킹·저장소·진단 수집 삭제, 옛 데이터 디렉터리 정리, DB 계정 비밀번호 교체, sqlserver 패치·설치에서 없앴다. 서버 이름 칸에서 Enter는 실행 버튼과 같다.
+- **확인 창은 하나다**(2026-12-29 개편 D). 모든 화면의 레이아웃에 `#confirm-dialog`가 하나 있고(템플릿 `confirm-dialog`), 지우기·되돌릴 수 없는 작업·prod 서버 이름 입력은 모두 이 창으로 묻는다(core.js `confirmBox`: 제목, 줄 목록, 입력할 서버 이름, 버튼 글자). 그 전에 쓰던 브라우저 기본 `confirm()`·`prompt()`는 DB백업·파일백업·마스킹·저장소·진단 수집 삭제, 옛 데이터 디렉터리 정리, DB 계정 비밀번호 교체, sqlserver 패치·설치에서 없앴다. 서버 이름 칸에서 Enter는 실행 버튼과 같다.
 - 실행 취소·필터 저장처럼 가벼운 확인은 그대로 브라우저 기본 창이다.
 
 ## 6. 화면
@@ -292,9 +294,24 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | 2 | 줄 수 제한 없음 | 칸 안에서 줄을 바꿔 값을 모두 보인다. 말줄임(`…`)으로 자르지 않는다. 값이 짧은 칸(서버 이름, agent 버전, 실행)과 끊기면 읽기 어려운 값(주소, 엔진 이름과 버전)은 한 줄로 둔다(`nw`) |
 | 3 | 툴팁에만 두지 않음 | 크기, 실패 메시지, 복제 이상 까닭처럼 판단에 쓰는 값은 칸에 보인다. 툴팁은 같은 값의 설명(UTC 시각, 저장소 이름)만 |
 | 4 | 열 순서 | 선택 → 대상(서버·ID) → 핵심 값 → 시각·결과 → 실행·동작. 서버 칸은 `호스트 이름 env칩`이고 env를 따로 열로 두지 않는다(서버가 없는 표의 env 열은 그대로). 문제는 따로 모으지 않고 그 문제가 걸린 값의 칸에 둔다 |
-| 5 | 같은 이름 | 같은 것은 모든 표에서 같은 열 이름: 서버, env, 상태, 시작, 걸린 시간, 크기, 바꾼 사람, DB복구 시험. 엔진 `mssql`은 화면에서 sqlserver로 보인다(템플릿 함수 `eng`, app.js `engName`). URL·폼 값·API·dbactl·검색식은 `mssql` 그대로이고, 검색식 `engine:sqlserver`도 된다 |
+| 5 | 같은 이름 | 같은 것은 모든 표에서 같은 열 이름: 서버, env, 상태, 시작, 걸린 시간, 크기, 바꾼 사람, DB복구 시험. 엔진 `mssql`은 화면에서 sqlserver로 보인다(템플릿 함수 `eng`, core.js `engName`). URL·폼 값·API·dbactl·검색식은 `mssql` 그대로이고, 검색식 `engine:sqlserver`도 된다 |
 | 6 | 같은 형식 | 시각은 KST로 `오늘 10:24 (3분 전)`, 앞으로 올 시각은 `내일 03:00 (16시간 후)`(템플릿 `at`). 기록 표(감사로그, 얼럿로그, 로그 조회)와 DB복구 시점은 초까지 `2026-12-28 10:24:05`(`kst`). 마우스를 올리면 UTC. 숫자는 오른쪽 정렬에 단위. 빈 값은 `—`. 해시는 앞 몇 자리만 쓰고 전체는 툴팁(설명이라 규칙 3의 예외) |
 | 7 | 행렬은 예외 | 서버 × 패키지 행렬(`/servers?view=packages`)은 칸이 한 값이라 그대로 둔다 |
+
+#### 6.0.1 용어
+
+화면 글자는 아래 낱말로 맞춘다(2026-12-29 개편 E). 주소·폼 값·API·dbactl·감사로그 action 값은 영어 그대로 둔다(예: `/changes`, `type=backup`, `schedule=`, `package.changed`).
+
+| 화면 낱말 | 뜻 | 쓰지 않는 말 |
+|---|---|---|
+| 배포 | 서버 한 대의 패키지 설치·업데이트·삭제(change) | 변경 작업, change |
+| 롤아웃 | 여러 대에 차례로 하는 배포(rollout) | 일괄 배포 |
+| 실행 | agent가 하는 작업 하나(Job). 목록 화면은 실행이력 | Job, 작업 |
+| 예약 | 백업정책이 정한 시각에 만든 실행(schedule) | schedule, 스케줄 |
+| 얼럿로그 | 얼럿 기록 화면 | 알람 |
+| 알림 | 얼럿 한 건을 Slack으로 보낸 것 | 노티 |
+| DB백업 · DB복구 · 파일백업 | 엔진 데이터 백업 · 그 복구 · 설정 파일 사본 | 백업(엔진과 파일을 가리지 않을 때) |
+| 수동 | 사람이 dba-agent 밖에서 한 일(예: 수동으로 바꾼 패키지) | 손으로 |
 
 ### 6.1 서버
 

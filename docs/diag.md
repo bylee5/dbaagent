@@ -333,7 +333,7 @@ agent (mTLS)
 
 ### 9.1 메뉴
 
-상단 메뉴 **서버진단**(`/diag`). 위 버튼 `수집 목록` · `정책`. 기존 `layout.html`·`app.css`·`app.js`를 쓴다. v2.0에서 그래프·요약·증상 안내·이전/다음 비교를 지웠다(Q8). ClickHouse가 없으면 "진단 저장소(ClickHouse)가 설정되지 않아 서버진단이 꺼져 있습니다(controller.yaml의 log.clickhouse_url)."만 보인다.
+상단 메뉴 **서버진단**(`/diag`). 위 버튼 `수집 목록` · `정책`. 기존 `layout.html`·`app.css`·화면 JS(`monitor.js`)를 쓴다. v2.0에서 그래프·요약·증상 안내·이전/다음 비교를 지웠다(Q8). ClickHouse가 없으면 "진단 저장소(ClickHouse)가 설정되지 않아 서버진단이 꺼져 있습니다(controller.yaml의 log.clickhouse_url)."만 보인다.
 
 화면은 다른 화면처럼 운영자 API를 같은 사람으로 호출해 읽는다(웹 허용 목록 `webAPI`에 진단 API 10개, `view`는 지움). 웹에서 수동 수집은 `POST /v1/diag/captures`로만 만들고 일반 `POST /v1/jobs`의 `diag_capture`는 막는다. dbactl은 둘 다 쓸 수 있다.
 
@@ -360,7 +360,7 @@ agent (mTLS)
 
 - D6에서 `web_diag.go`의 SVG 그래프·요약·보기 탭과 `diagcapture.html`의 해당 부분을 지우고, `web_diag_test.go`를 파일·검색 탭 기준으로 고친다. 아래는 v1.1 기준이다.
 
-- 코드: `internal/controller/server/web_diag.go`(목록·상세·정책 화면, SVG 그래프, 서버 카드), 템플릿 `diag.html`·`diagcapture.html`·`diagpolicy.html`·`server.html`("진단" 카드), `app.js`(수집·삭제·정책 저장), `app.css`(그래프 색 `ln0`~`ln7`).
+- 코드: `internal/controller/server/web_diag.go`(목록·상세·정책 화면, SVG 그래프, 서버 카드), 템플릿 `diag.html`·`diagcapture.html`·`diagpolicy.html`·`server.html`("진단" 카드), `static/monitor.js`(수집·삭제·정책 저장), `app.css`(그래프 색 `ln0`~`ln7`).
 - `web_diag_test.go`(샘플 묶음 두 개로 모든 탭을 그려 보고 오류 없음, prod viewer는 내용·삭제 없음, operator는 prod 삭제 없음·admin은 있음, 정책 수정 읽기 전용, 서버 카드), `web_perm_test.go`(진단 API: 웹과 소켓이 같은 답, 웹 `POST /v1/jobs` diag_capture는 403), 스크린샷(두 역할 × 두 테마, 정책 저장·지금 수집 흐름, CSP·스크립트 오류 없음).
 
 ### 9.6 분석 방법 (v2.0에서 지움)
