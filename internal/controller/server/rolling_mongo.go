@@ -122,7 +122,7 @@ func (s *Server) mongoRollingPlan(ctx context.Context, o operator, req api.Rolli
 		policyChecks(o, &pl, add, policy.JobMajorUpgrade, a)
 	}
 	policyChecks(o, &pl, add, policy.JobRSStepDown, pri)
-	add("fcv", checkOK, "featureCompatibilityVersion은 그대로 둡니다: 섞인 메이저로 돌고, 실패한 멤버는 혼자 옛 빌드로 돌아갑니다. 다 끝나고 잘 돌면 mongodb_fcv로 올리세요")
+	add("fcv", checkOK, "featureCompatibilityVersion은 그대로 둡니다: 섞인 메이저로 돌고, 실패한 멤버는 혼자 과거 빌드로 돌아갑니다. 다 끝나고 잘 돌면 mongodb_fcv로 올리세요")
 	add("vote", checkWarn, "%s 에 투표권이 없으면 전환 Job에서 agent가 거절합니다(그 전까지 올린 SECONDARY는 새 메이저로 남음)", target)
 	add("check", checkWarn, "Job의 사전 확인이 업그레이드 검사를 다시 하지만, 막히는 항목은 먼저 dbactl upgrade check --host 로 멤버마다 확인하세요")
 	add("window", checkWarn, "변경 시간대(window)를 보지 않고 바로 시작합니다. 전환 동안 몇 초 쓰기가 실패할 수 있고, 끝나면 %s 이(가) PRIMARY로 남습니다", target)

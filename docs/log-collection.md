@@ -1,6 +1,6 @@
 # 로그 수집·저장 설계
 
-- 상태: 설계 v2.1 (2026-12-24, v2.1: 진단 수집 표, fingerprint·digest를 Percona 용어로 6.4, D6). **범위를 로그 수집·저장으로 좁혔다**(LA43). 패턴 묶기·이상 탐지·원인 분석 같은 정밀 분석은 따로 만들 로그 분석 시스템의 몫으로 넘기고 추후 과제로 남긴다(16장). 옛 이름은 "로그 분석 (2차) 설계"(`log-analysis.md`, v1.6까지)다.
+- 상태: 설계 v2.1 (2026-12-24, v2.1: 진단 수집 표, fingerprint·digest를 Percona 용어로 6.4, D6). **범위를 로그 수집·저장으로 좁혔다**(LA43). 패턴 묶기·이상 탐지·원인 분석 같은 정밀 분석은 따로 만들 로그 분석 시스템의 몫으로 넘기고 추후 과제로 남긴다(16장). 과거 이름은 "로그 분석 (2차) 설계"(`log-analysis.md`, v1.6까지)다.
 - 구현: L0~L5는 구현함(스키마 `deploy/clickhouse/`, 파서 `internal/logparse/`, agent `internal/agent/logship/`, 중계·정책·원격 출처 API, `dbactl log`). 범위를 바꾸며 더한 C1(fingerprint·digest를 모든 행에)·C2(웹 '로그수집' 메뉴)·C3(분석 기능 정리)와 서버진단 저장 D6도 구현함(2026-12-24, 14장). L2·L3·L4에서 정한 구현 세부는 7.5·7.6·7.7에, L5는 10.1에 모았다. 판마다 바뀐 내용은 DESIGN 변경 이력 v0.5.44~v0.5.67에 있다.
 - 관련: DESIGN D22(로그 분석 방향)·D24·11.2-1(로드맵)·11.2-8(Windows)·3.4(IAM)·3.5(비밀)·7.4·7.8(binlog·oplog 전송)·9.6(controller 알림), [diag.md](diag.md)(정책·agent 루프·보고 패턴), [conf-backup-redesign.md](conf-backup-redesign.md)(서버별 정책), [webui.md](webui.md)
 - 바꾸는 결정: D22의 "수집기 배포를 agent가 관리"를 **dba-agent가 직접 수집**으로 바꾼다(LA1, DESIGN D24). D22의 나머지 중 ClickHouse·마스킹 없음은 그대로이고, AI 모델과 첫 기능(알림 요약)은 따로 만들 분석 시스템으로 넘긴다(LA43, 16장).
@@ -61,14 +61,14 @@ DB 서버의 로그를 빠짐없이 모아 ClickHouse 한 곳에 **원문, finge
 | LA42 | (기본 꺼짐: LA47) **로그인 실패 급증 알림**을 MySQL·MongoDB·PostgreSQL·MSSQL에 둔다. 엔진마다 다른 실패 줄을 `query_events`의 `op = FAILED_CONNECT`로 맞추고, controller가 1분마다 ClickHouse를 세어 알린다. 기준: 서버당 5분에 20건 warning·100건 critical, 한 접속 주소가 5분에 서로 다른 사용자 5개 이상 실패하면 warning(11.4, 2026-12-23 제안대로) | 무차별 대입·계정 돌려 막기는 해킹의 흔한 첫 단계. MongoDB·PostgreSQL·MSSQL은 실패를 기본으로 남김. MySQL은 audit이 켜지기 전까지 건수만 본다(11.4) |
 | LA43 | **범위는 수집·저장과 원문 조회까지다.** 패턴 묶기, 이상 탐지, 원인 분석, AI 요약 같은 해석은 따로 만들 로그 분석 시스템이 같은 ClickHouse를 읽어 한다(16장, 2026-12-24 결정) | 수집은 정확·안정이, 분석은 실험·반복이 중요해 수명과 바꾸는 속도가 다름. dba-agent는 빠짐없이 모아 깨끗하게 저장하는 데 집중 |
 | LA44 | **모든 행에 원문, fingerprint, digest를 함께 저장한다.** 쿼리(slow·general·audit·DDL·보안 사건·진단 세션)와 메시지(error·mongod·journal·ERRORLOG·이벤트 로그) 모두. 용어는 Percona Toolkit을 따른다: fingerprint는 값을 `?`로 바꾼 추상화 문장(pt-fingerprint), digest는 그 해시로 pt-query-digest의 query ID와 같은 값(6.4) | 같은 종류의 줄을 `GROUP BY digest` 한 번으로 묶을 수 있음. pt-query-digest 보고서와 ID로 이어짐. 분석 시스템이 해석을 다시 하지 않음 |
-| LA45 | fingerprint와 digest는 **agent가 넣을 때** 계산한다. 규칙은 `internal/logparse`에 두고, MySQL은 pt-fingerprint 출력과, 메시지는 실측 표본으로 골든 시험을 한다. 규칙이 바뀌면 판(`norm_ver`)을 올리고, 이미 쌓인 행은 다시 계산하지 않는다 | 형식 지식이 한 곳에 있음. 판으로 옛 값과 새 값을 구별 |
+| LA45 | fingerprint와 digest는 **agent가 넣을 때** 계산한다. 규칙은 `internal/logparse`에 두고, MySQL은 pt-fingerprint 출력과, 메시지는 실측 표본으로 골든 시험을 한다. 규칙이 바뀌면 판(`norm_ver`)을 올리고, 이미 쌓인 행은 다시 계산하지 않는다 | 형식 지식이 한 곳에 있음. 판으로 과거 값과 새 값을 구별 |
 | LA46 | **분석 시스템과의 계약**: 표 구조와 열의 뜻을 이 문서 6.2에 고정하고 `schema_version`으로 판을 알린다. 열은 더하기만 하고 지우거나 뜻을 바꾸지 않는다. 분석 시스템은 읽기 전용 계정 `analyzer`로 읽는다(6.5) | 두 시스템이 따로 바뀌어도 깨지지 않음 |
 | LA47 | **이미 만든 분석 기능 정리**: 웹의 집계(slow digest별 p95, 테이블별 쓰기 그래프, 로그인 실패 묶음)는 빼고 원문 조회로 바꾼다. 로그인 실패 급증 알림(11.4)과 AI 알림 요약(10장)은 코드를 남기되 **기본 꺼짐**으로 바꾸고, 분석 시스템이 생기면 그쪽으로 넘긴다(C3) | 범위(LA43)를 지키되 만들어 둔 것을 버리지 않음. 켜면 지금처럼 동작 |
 | LA48 | 웹 메뉴 이름은 **'로그수집'**이다. 탭은 수집 현황·수집 정책·로그 조회·저장소 넷(9장). 수집 정책과 원격 출처 등록은 웹에서도 한다(비밀이 들어가지 않는 일) | 수집이 멈추지 않았는지를 가장 먼저 봄. dbactl로만 하던 설정을 화면에서도 |
 
 ### 1.1 버린 방식
 
-- **전용 수집기를 agent가 배포(옛 D22)**: 로컬 tail은 잘하지만 S3·CloudWatch 읽기를 서버마다 따로 설계해야 하고, ClickHouse 비밀번호가 수집기 설정 파일에 남는다. 패키지를 하나 더 따라가야 한다.
+- **전용 수집기를 agent가 배포(과거 D22)**: 로컬 tail은 잘하지만 S3·CloudWatch 읽기를 서버마다 따로 설계해야 하고, ClickHouse 비밀번호가 수집기 설정 파일에 남는다. 패키지를 하나 더 따라가야 한다.
 - **exporter에 로그 위치를 알려 주어 읽게 함**: exporter에 그런 기능이 없다(3.1). 로그를 지표로 바꾸는 도구(mtail, grok_exporter)도 건수만 만들고 줄을 넘기지 않아 목적에 맞지 않는다.
 - **모든 서버가 S3·CloudWatch를 읽음**: 같은 로그를 여러 번 읽어 비용·중복이 늘고, 모든 DB 서버 Instance Role에 읽기 권한이 필요하다.
 - **controller 프로세스가 S3·CloudWatch를 읽음**: 양이 많은 데이터가 controller의 Job·웹 처리와 같은 프로세스를 지난다. 그래서 같은 controller 서버에 두되 별도의 dba-agent(수집 agent)가 읽고 ClickHouse에 바로 넣는다(LA21, LA33).
@@ -259,7 +259,7 @@ dba-agent가 없는 EC2 서버(PostgreSQL, Windows의 MSSQL, dba-agent를 깔지
 | `/aws/ec2/instance/{host}/{type}` | 아무것(권장 `{instance_id}`). 그룹 안의 stream을 모두 읽는다 | `/aws/ec2/instance/db-prod-05/slowquery`, `/aws/ec2/instance/tup1-gamedb-02/error` |
 
 - `{host}`는 서버 hostname을 **소문자**로 적는다. dba-agent·S3 경로(3.5.2)의 이름과 같아야 env·엔진을 찾는다(아래 순서).
-- 다른 그룹 이름으로 올리고 있는 서버(예: 그룹 이름이 hostname인 Windows 서버)는 CloudWatch agent 설정을 이 규칙으로 바꾼다(LQ25 답, 예와 순서는 15.2). 바꾼 뒤 옛 그룹은 읽지 않는다(그 사이의 로그는 옛 그룹에 남음).
+- 다른 그룹 이름으로 올리고 있는 서버(예: 그룹 이름이 hostname인 Windows 서버)는 CloudWatch agent 설정을 이 규칙으로 바꾼다(LQ25 답, 예와 순서는 15.2). 바꾼 뒤 과거 그룹은 읽지 않는다(그 사이의 로그는 과거 그룹에 남음).
 - 발견: 수집 agent가 10분마다 `DescribeLogGroups`(접두어 `/aws/ec2/instance/`)로 그룹 목록을 받아 `{host}`·`{type}`을 나눈다. 새 그룹은 다음 발견부터 읽고, 90일 동안 이벤트가 없는 그룹은 쉬게 둔다(7.2).
 - 읽기는 그룹 단위다(`FilterLogEvents` 한 번이 그룹의 모든 stream을 돌려줌, 7.2).
 
@@ -311,7 +311,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 - 다 쓴(회전된) 파일을 한 번만 올리는 것을 권한다. 같은 키로 덮어 올리면 처음부터 다시 읽는다(위 읽는 규칙).
 - 보존: 백업 보존 주기는 manifest가 있는 백업만 지우므로 로그 객체는 건드리지 않는다. 로그 객체는 controller의 보존 실행이 `log.s3_keep_days`(기본 30일)가 지났고 수집 위치가 지난 것만 지운다(controller 서버 Role의 기존 `s3:DeleteObject`).
 - 권한: DB 서버 Role은 이미 백업 버킷에 `PutObject`가 있다(Delete 없음). dba-agent가 없는 서버(PostgreSQL, Windows 등)는 그 서버 Role에 `backups/<env>/<hostname>/logs/*`의 `PutObject`만 더한다. 읽기는 controller 서버 Role에 이미 있다.
-- **S3 업로드는 지금 이 배치로 바꾼다**(2026-12-23 답). 옛 경로는 읽지 않는다(옛 파일을 ClickHouse로 옮기지 않음). 꼭 필요한 옛 경로가 생기면 kind `s3` 출처와 `host_from`으로 따로 등록할 수 있다(3.6).
+- **S3 업로드는 지금 이 배치로 바꾼다**(2026-12-23 답). 과거 경로는 읽지 않는다(과거 파일을 ClickHouse로 옮기지 않음). 꼭 필요한 과거 경로가 생기면 kind `s3` 출처와 `host_from`으로 따로 등록할 수 있다(3.6).
 
 ### 3.6 원격 출처 정의
 
@@ -326,7 +326,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 | `upload` | 백업 버킷(기본 `backup.bucket`), region | 서버·종류마다 `backups/<env>/<hostname>/logs/<type>/` (3.5.2) | 키의 `<hostname>`(자동) |
 
 - 형식(`format`): `mysql_error`, `mysql_slow`, `mysql_general`, `mysql_audit`(server_audit·MariaDB·Aurora 변형), `mysql_binlog`, `mongod`, `postgresql`(`log_line_prefix`를 받음, 3.4.2), `mssql_agent`, `mssql_error`, `syslog`(messages), `windows_event_xml`·`windows_event_json`, `json`(필드 이름을 정해 줌), `text`(줄마다 그대로, 시각은 수집 시각). RDS·Aurora 형식은 같은 이름에 `variant: rds`를 붙인다(시각 UTC, 머리 차이).
-- 보통은 `rds`·`ec2`·`upload` 셋을 하나씩 등록하면 된다. `s3`·`cloudwatch`는 이 규칙 밖의 경로(옛 업로드 경로 등)를 따로 읽을 때 쓴다.
+- 보통은 `rds`·`ec2`·`upload` 셋을 하나씩 등록하면 된다. `s3`·`cloudwatch`는 이 규칙 밖의 경로(과거 업로드 경로 등)를 따로 읽을 때 쓴다.
 - 출처의 env는 등록할 때 정한다(`ec2`·`upload`·`rds`는 서버·인스턴스마다 정해짐). 수집 agent의 env와 같을 필요는 없다(LA3).
 - `host_from`으로 찾은 이름이 dba-agent에 등록된 서버가 아니면 `managed = false`로 넣는다. 등록된 서버면 기본으로 건너뛴다(`skip_managed`, LA13).
 
@@ -342,7 +342,7 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 1. 위치를 상태 디렉터리의 `logship.db`(bbolt, 버킷 `logship`. Job 상태 DB와 파일을 나눔: bbolt는 한 파일을 한 곳에서만 연다)에서 읽는다. 파일은 `(dev, inode, offset)`, journal은 커서, binlog는 `(파일 이름, offset)`, oplog는 `ts`. 처음 켤 때는 **끝**에서 시작한다(시작할 때 없던 파일이 나중에 생기면 그 파일은 처음부터). 정책 `backfill_hours`를 주면 파일은 처음부터 읽되 그보다 오래된 건은 버리고, journal은 `--since`로 그만큼 앞에서 시작한다.
 2. 새 줄을 읽어 한 건으로 묶는다. slow log는 다음 `# Time:`(또는 `# User@Host:`)이 나올 때까지, general log는 다음 줄 머리(시각·연결ID)가 나올 때까지가 한 건이다. 마지막 건은 5초 동안 이어지는 줄이 없으면 끝난 것으로 본다.
 3. 묶음이 1,000건 또는 압축 전 4MiB가 되거나 5초가 지나면 보낸다(4.4). 성공하면 위치를 저장한다(LA5). binlog·oplog 요약은 1분 단위로 모아 보낸다.
-4. **로그 회전**: inode가 바뀌거나 크기가 위치보다 작아지면, 열어 둔 옛 파일 핸들로 끝까지 읽고 보낸 뒤 새 파일의 처음부터 읽는다(`server_audit`의 번호 회전, logrotate의 이름 바꾸기·copytruncate 모두). agent가 멈춘 사이에 회전됐으면 같은 디렉터리에서 옛 inode의 파일(`error.log.1` 등)을 찾아 남은 부분을 먼저 읽는다. 찾지 못하면 그 사실을 상태에 남긴다(`gap`). binlog는 index 파일 순서로 다음 파일로 넘어간다.
+4. **로그 회전**: inode가 바뀌거나 크기가 위치보다 작아지면, 열어 둔 과거 파일 핸들로 끝까지 읽고 보낸 뒤 새 파일의 처음부터 읽는다(`server_audit`의 번호 회전, logrotate의 이름 바꾸기·copytruncate 모두). agent가 멈춘 사이에 회전됐으면 같은 디렉터리에서 과거 inode의 파일(`error.log.1` 등)을 찾아 남은 부분을 먼저 읽는다. 찾지 못하면 그 사실을 상태에 남긴다(`gap`). binlog는 index 파일 순서로 다음 파일로 넘어간다.
 5. 파일이 없으면(엔진 정지, general·audit 꺼짐) 30초마다 다시 본다.
 
 ### 4.3 원격 출처 루프
@@ -408,7 +408,7 @@ log:
 ```
 
 - 계정 비밀번호는 vault(`global_secrets`)에 둔다: `clickhouse.relay`(중계 넣기용), `clickhouse.events`(controller 이벤트 넣기용), `clickhouse.reader`(웹·요약 읽기용), `clickhouse.ingest.collector`(수집 agent 넣기용), `direct`를 쓰는 env만 `clickhouse.ingest.<env>`(DB 서버 agent 넣기용). `dbactl log secret set <이름>`으로 넣는다(Datadog API 키와 같은 방식).
-- `sink`를 바꾸면 agent가 다음 계획(1분 안)부터 새 곳으로 보낸다. 보내던 묶음은 끝까지 옛 곳으로 보낸다.
+- `sink`를 바꾸면 agent가 다음 계획(1분 안)부터 새 곳으로 보낸다. 보내던 묶음은 끝까지 과거 곳으로 보낸다.
 
 ### 5.2 메타DB (마이그레이션 `00xx_log.sql`)
 
@@ -520,14 +520,14 @@ agent가 보낸 묶음을 받아 ClickHouse에 넣는 기능이다. 기본 보�
 | 표 | 넣는 것 | 고유 열 | 정렬 키 · 파티션 · 보존(기본) |
 |---|---|---|---|
 | `logs` | error log, mongod log, OS·journal, MSSQL ERRORLOG, Windows 이벤트 | `level`, `component`(MySQL `[Server]`·`[InnoDB]`, mongod `c`), `code`(MY-010116, mongod `id`, 이벤트 ID), `message`(원문), `fingerprint`(C1), `digest String`(C1), `attrs Map(String,String)` | `(env, host, source, ts, row_id)` · 일 · 30일 |
-| `slow_queries` | MySQL·RDS slow log, mongod Slow query, MSSQL XE | `user`, `client`, `db`, `ns`, `op`, `duration_ms`, `lock_ms`, `rows_sent`, `rows_examined`, `keys_examined`, `plan`, `fingerprint`, `digest String`(C1에서 `fp_text`를 `fingerprint`로, 옛 xxhash `fingerprint`를 `fp_xxhash`로 이름을 바꿈, 6.4), `query`(원문), `truncated` | `(env, host, ts, row_id)` · 일 · 90일 |
+| `slow_queries` | MySQL·RDS slow log, mongod Slow query, MSSQL XE | `user`, `client`, `db`, `ns`, `op`, `duration_ms`, `lock_ms`, `rows_sent`, `rows_examined`, `keys_examined`, `plan`, `fingerprint`, `digest String`(C1에서 `fp_text`를 `fingerprint`로, 과거 xxhash `fingerprint`를 `fp_xxhash`로 이름을 바꿈, 6.4), `query`(원문), `truncated` | `(env, host, ts, row_id)` · 일 · 90일 |
 | `query_events` | general log, audit log(MySQL server_audit, RDS·Aurora audit, MSSQL audit, MongoDB audit), 엔진마다의 로그인 실패(`op = FAILED_CONNECT`, 11.4) | `kind`(`general`·`audit`), `user`, `client`, `conn_id`, `query_id`, `op`(CONNECT·QUERY·Query·Connect …), `db`, `object`, `retcode Int32`, `fingerprint`·`digest String`(C1), `query`(원문), `truncated` | `(env, host, kind, ts, row_id)` · 일 · general 7일, audit 400일(LQ13) |
 | `change_events` | binlog·oplog 요약(LA12)과 보안 사건(LA39) | `kind`(`summary`·`ddl`·`big_txn`·`security`), `category`(security만: `dcl`·`system_table`·`destroy`·`routine`·`user_admin`), `db`, `object`(테이블·컬렉션), `op`(insert·update·delete·ddl·command), `events`, `rows`, `bytes`, `pos`(GTID·binlog 위치 또는 oplog `ts`), `conn_id`(MySQL thread_id), `session`(MongoDB `lsid`), `statement`(DDL·명령·보안 사건 원문, 비밀번호는 지움), `fingerprint`·`digest String`(statement가 있는 행만, C1) | `(env, host, ts, row_id)` · 일 · 90일 |
 | `events` | controller 이벤트(8장) | `kind`(job·audit·conf_change·alert·diag·controller_log), `ref`, `actor`, `action`, `state`, `text`, `attrs` | `(env, host, ts, row_id)` · 월 · 400일 |
 
 - `change_events`의 `summary`는 1분마다 `(db, object, op)` 한 행: 그 분의 이벤트 수·행 수·크기. `big_txn`은 한 트랜잭션이 1만 행 또는 64MiB를 넘을 때 건별. `ddl`은 DDL·oplog `c` 명령 건별. `security`는 11.1의 사건 건별(`ddl`과 겹치는 DDL은 `security` 한 행만).
 - general log는 양이 가장 크므로 보존을 짧게 둔다. audit은 감사 목적으로 길게 둔다(LQ13).
-- 실제 `CREATE TABLE` 문은 L0에서 `deploy/clickhouse/schema.sql`로 썼다. C1의 열은 변경 파일 `deploy/clickhouse/0002_normalize.sql`(`ALTER TABLE … ADD COLUMN IF NOT EXISTS`, `schema_version` 2)로 더한다. 더한 열의 옛 행 값은 빈 문자열·0이다(다시 계산하지 않음, LA45).
+- 실제 `CREATE TABLE` 문은 L0에서 `deploy/clickhouse/schema.sql`로 썼다. C1의 열은 변경 파일 `deploy/clickhouse/0002_normalize.sql`(`ALTER TABLE … ADD COLUMN IF NOT EXISTS`, `schema_version` 2)로 더한다. 더한 열의 과거 행 값은 빈 문자열·0이다(다시 계산하지 않음, LA45).
 - 모든 표에 `norm_ver UInt8`(fingerprint 규칙 판, C1)을 더한다. 0은 C1 전에 들어온 행이다.
 - **진단 수집 표**(`diag_captures`·`diag_bundles`·`diag_sessions`·`diag_status`·`diag_os`)도 같은 env 데이터베이스에 둔다. 열과 보존은 [diag.md](diag.md) 6장(v2.0). `diag_sessions.query`에도 아래 6.4의 fingerprint·digest를 붙인다.
 
@@ -553,7 +553,7 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 용어는 Percona Toolkit을 따른다.
 
 - **fingerprint**: 쿼리를 추상화한 문장. 리터럴 값을 `?`로 바꾸고 공백·대소문자·주석을 정리해, 값만 다른 쿼리가 같은 문장이 되게 한 것이다([pt-fingerprint](https://docs.percona.com/percona-toolkit/pt-fingerprint.html)). 예: `SELECT name, password FROM user WHERE id='12823';`와 `select name,   password from user where id=5;`는 둘 다 `select name, password from user where id=?`.
-- **digest**: fingerprint의 해시. [pt-query-digest](https://docs.percona.com/percona-toolkit/pt-query-digest.html)가 같은 fingerprint의 쿼리를 한 클래스로 묶고 보고서에 `ID 0xFDEA8D2993C9CAF3`로 보여 주는 query ID(checksum)와 같은 값이다. 계산은 `MD5(fingerprint)`의 **16진 32자 전부**(대문자)다. Percona Toolkit 3.7의 `make_checksum`이 그렇게 하며, 문서의 예(`0xFDEA8D2993C9CAF3`, 16자)는 옛 판의 마지막 64비트다(C1 구현 때 3.7 코드와 출력으로 확인). ClickHouse에는 `String`으로 두고, 화면·dbactl은 `0x` + 32자로 보인다.
+- **digest**: fingerprint의 해시. [pt-query-digest](https://docs.percona.com/percona-toolkit/pt-query-digest.html)가 같은 fingerprint의 쿼리를 한 클래스로 묶고 보고서에 `ID 0xFDEA8D2993C9CAF3`로 보여 주는 query ID(checksum)와 같은 값이다. 계산은 `MD5(fingerprint)`의 **16진 32자 전부**(대문자)다. Percona Toolkit 3.7의 `make_checksum`이 그렇게 하며, 문서의 예(`0xFDEA8D2993C9CAF3`, 16자)는 과거 판의 마지막 64비트다(C1 구현 때 3.7 코드와 출력으로 확인). ClickHouse에는 `String`으로 두고, 화면·dbactl은 `0x` + 32자로 보인다.
 
 모든 행에 세 칸을 둔다: **원문**(그대로, 비밀번호만 지움), **fingerprint**(`String`), **digest**(`String`, 32자). 같은 종류의 줄은 fingerprint와 digest가 같다. 열 이름은 모든 표에서 같다.
 
@@ -565,7 +565,7 @@ ReplacingMergeTree는 병합 때 중복을 지운다. 병합 전의 짧은 창�
 | `logs` (메시지) | `message` | `fingerprint` | `digest` |
 | `diag_sessions` (진단 세션) | `query` | `fingerprint` | `digest` |
 
-- **C1에서 바꾸는 열 이름**: L1~L5의 `slow_queries`는 `fp_text`(추상화 문장)와 `fingerprint UInt64`(xxhash64)였다. 이름이 Percona의 뜻과 반대라서 C1의 스키마 변경(`0002_normalize.sql`)이 `fingerprint` → `fp_xxhash`, `fp_text` → `fingerprint`로 바꾸고(`RENAME COLUMN`, 열 형이 달라 `digest String`은 새로 더함), 새 행부터 digest를 MD5 방식으로 계산한다. 옛 행(`norm_ver = 0`)은 `digest`가 비어 있고 옛 값은 `fp_xxhash`에 남는다(LA45: 다시 계산하지 않음). `query_events`의 옛 `fingerprint`도 같은 이유로 `fp_xxhash`가 된다. 그 밖의 표는 C1에서 처음 더한다.
+- **C1에서 바꾸는 열 이름**: L1~L5의 `slow_queries`는 `fp_text`(추상화 문장)와 `fingerprint UInt64`(xxhash64)였다. 이름이 Percona의 뜻과 반대라서 C1의 스키마 변경(`0002_normalize.sql`)이 `fingerprint` → `fp_xxhash`, `fp_text` → `fingerprint`로 바꾸고(`RENAME COLUMN`, 열 형이 달라 `digest String`은 새로 더함), 새 행부터 digest를 MD5 방식으로 계산한다. 과거 행(`norm_ver = 0`)은 `digest`가 비어 있고 과거 값은 `fp_xxhash`에 남는다(LA45: 다시 계산하지 않음). `query_events`의 과거 `fingerprint`도 같은 이유로 `fp_xxhash`가 된다. 그 밖의 표는 C1에서 처음 더한다.
 - MySQL `performance_schema`의 `DIGEST`(서버가 자기 규칙으로 계산한 SHA-256)와는 다른 값이다. `DIGEST`와 견줄 일이 생기면 열을 따로 더한다.
 - digest를 pt-query-digest와 같게 두면, 운영자가 서버에서 pt-query-digest로 만든 보고서의 query ID로 ClickHouse를 바로 찾을 수 있다(fingerprint가 같을 때. 아래 규칙을 pt-fingerprint와 맞추는 이유).
 
@@ -697,7 +697,7 @@ pt-fingerprint(Percona Toolkit 3.7)의 기본 동작과 같게 만든다. pt-que
 **위치 (`log_cursors`)**
 - 수집 agent가 상태 보고에 stream마다 위치를 싣고, controller는 **그 agent가 담당인 출처의 stream만** `log_cursors`에 쓴다. 계획(4.1)은 맡은 출처의 위치를 함께 내려준다.
 - 위치 JSON에는 저장 시각(`at`, unix ns)이 있다. agent는 `logship.db`의 것과 계획의 것 중 `at`이 새것을 쓴다.
-- **담당 교체 때 다시 읽는 양**: 새 담당은 옛 담당의 마지막 보고(최대 약 1분 전) 위치에서 시작하고, CloudWatch는 거기서 5분을 더 앞에서 읽는다(7.2). 다시 읽은 줄은 `row_id`가 같아 ClickHouse가 합친다(6.3). 합치기 전에는 `SELECT … FINAL`로 세야 정확하다.
+- **담당 교체 때 다시 읽는 양**: 새 담당은 과거 담당의 마지막 보고(최대 약 1분 전) 위치에서 시작하고, CloudWatch는 거기서 5분을 더 앞에서 읽는다(7.2). 다시 읽은 줄은 `row_id`가 같아 ClickHouse가 합친다(6.3). 합치기 전에는 `SELECT … FINAL`로 세야 정확하다.
 - 출처를 지우면 그 위치도 지운다.
 
 **읽기**
@@ -1016,8 +1016,8 @@ dbactl alert summary 1234 [--prompt]                   # 알림 요약과 모델
 | L3 | binlog·oplog 변경 요약(로컬, S3에 올린 binlog)과 보안 사건(11.1) | 실습에서 일부러 낸 대량 쓰기·DDL·계정 추가·DROP이 `change_events`에 보이고 비밀번호가 지워짐, agent 메모리 한도 안. **됨**(2026-12-23, 7.6): 실습 MySQL·MongoDB에서 확인, 대량 쓰기(1만 2천 행)·압축 binlog·파일 넘어가기·잘린 이벤트·다시 띄우기·S3 업로드 binlog는 시험으로 확인 |
 | L4 | controller 이벤트 내보내기, 웹 '로그' 화면, dbactl, 권한·감사, 로그인 실패 급증 알림(11.4) | 화면에서 서버 하나의 1시간 로그·slow fingerprint·쿼리 기록·변경량을 봄. **됨**(2026-12-23, 7.7): 웹 '로그' 화면 4개 탭과 서버 상세 카드, API·dbactl, 이벤트 내보내기, 로그인 실패 급증 알림·예외, `DBAMySQLAbortedConnects`, `status --audit` |
 | L5 | 알림 요약(10장) | 실습에서 일부러 낸 장애 알림에 요약이 스레드로 붙음. **됨**(2026-12-23, 10.1): bot token 전송·스레드 답글, ClickHouse 읽기·64KiB 입력, 모델 호출·기록, API·dbactl·웹. 실습은 가짜 모델 API로 요약까지 확인, 스레드는 시험으로 확인. **실제 Slack·모델 API 확인은 token·키를 넣은 뒤 남음** |
-| C1 | fingerprint·digest를 모든 행에(6.4): `slow_queries`의 열 이름 바꾸기(`fingerprint`→`digest`, `fp_text`→`fingerprint`)와 digest를 MD5 방식으로, `logs`·`query_events`·`change_events`에 `fingerprint`·`digest`, 모든 표 `norm_ver`. MySQL 규칙을 pt-fingerprint와 맞춤(골든은 pt-fingerprint 출력). 스키마 변경 `0002_normalize.sql`(`schema_version` 2), 계정 `analyzer`. 메시지 정규화 규칙과 골든 시험 | MySQL fingerprint가 pt-fingerprint 출력과 같고 digest가 pt-query-digest의 query ID와 같음. 메시지는 실측 표본에서 같은 종류가 같은 fingerprint, 다른 종류는 다름. 실습에서 새 줄에 세 칸이 모두 채워짐. 옛 행은 그대로. **구현함**(2026-12-24, 시험 통과, 실습에서 새 행의 fingerprint·digest·norm_ver 저장과 웹 표시 확인): 골든은 pt-fingerprint 3.7 출력, digest는 MD5 32자 전부(6.4). 조회 기간은 최대 7일, prod viewer에게는 prod의 fingerprint·원문을 가림 |
-| C2 | 웹 '로그수집' 메뉴 4탭(9장): 수집 현황·수집 정책·로그 조회·저장소. API `GET /v1/logs/volume`·`/v1/logs/storage`, 조회 API의 `digest` 거르기 | 실습에서 출처 하나를 멈추면 수집 현황에 지연·오류로 보임. 웹에서 서버 정책을 바꾸면 다음 계획에 반영. 원문·fingerprint·digest가 보이고 "같은 digest만 보기"가 동작. 저장소 탭의 크기가 `system.parts`와 맞음. **구현함**(2026-12-24, 시험 통과). 실습 확인(2026-12-24): 4탭이 뜨고, 정책 표·원격 출처, 로그·slow 조회의 fingerprint·digest 펼치기, "같은 digest만 보기" 거르기, 저장소 탭의 행 수·크기가 `system.parts`와 맞음. 출처를 멈춰 지연·오류로 바뀌는 것과 웹에서 정책을 바꾸는 것은 실습에서 하지 않음. 확인 중 고친 것: 빈 오류 칸이 빨간 상자로 칠해지던 것, "최근 1시간" 열이 실제로는 정시부터 센 값이라 이름을 "이번 시간"으로 바꿈. 옛 `/logs?tab=` 주소는 로그 조회로 넘김. 원격 출처 등록·수정은 dbactl에 남기고 웹은 읽기만. dbactl `log` 조회에 `--digest`·`--q`·`--before` |
+| C1 | fingerprint·digest를 모든 행에(6.4): `slow_queries`의 열 이름 바꾸기(`fingerprint`→`digest`, `fp_text`→`fingerprint`)와 digest를 MD5 방식으로, `logs`·`query_events`·`change_events`에 `fingerprint`·`digest`, 모든 표 `norm_ver`. MySQL 규칙을 pt-fingerprint와 맞춤(골든은 pt-fingerprint 출력). 스키마 변경 `0002_normalize.sql`(`schema_version` 2), 계정 `analyzer`. 메시지 정규화 규칙과 골든 시험 | MySQL fingerprint가 pt-fingerprint 출력과 같고 digest가 pt-query-digest의 query ID와 같음. 메시지는 실측 표본에서 같은 종류가 같은 fingerprint, 다른 종류는 다름. 실습에서 새 줄에 세 칸이 모두 채워짐. 과거 행은 그대로. **구현함**(2026-12-24, 시험 통과, 실습에서 새 행의 fingerprint·digest·norm_ver 저장과 웹 표시 확인): 골든은 pt-fingerprint 3.7 출력, digest는 MD5 32자 전부(6.4). 조회 기간은 최대 7일, prod viewer에게는 prod의 fingerprint·원문을 가림 |
+| C2 | 웹 '로그수집' 메뉴 4탭(9장): 수집 현황·수집 정책·로그 조회·저장소. API `GET /v1/logs/volume`·`/v1/logs/storage`, 조회 API의 `digest` 거르기 | 실습에서 출처 하나를 멈추면 수집 현황에 지연·오류로 보임. 웹에서 서버 정책을 바꾸면 다음 계획에 반영. 원문·fingerprint·digest가 보이고 "같은 digest만 보기"가 동작. 저장소 탭의 크기가 `system.parts`와 맞음. **구현함**(2026-12-24, 시험 통과). 실습 확인(2026-12-24): 4탭이 뜨고, 정책 표·원격 출처, 로그·slow 조회의 fingerprint·digest 펼치기, "같은 digest만 보기" 거르기, 저장소 탭의 행 수·크기가 `system.parts`와 맞음. 출처를 멈춰 지연·오류로 바뀌는 것과 웹에서 정책을 바꾸는 것은 실습에서 하지 않음. 확인 중 고친 것: 빈 오류 칸이 빨간 상자로 칠해지던 것, "최근 1시간" 열이 실제로는 정시부터 센 값이라 이름을 "이번 시간"으로 바꿈. 과거 `/logs?tab=` 주소는 로그 조회로 넘김. 원격 출처 등록·수정은 dbactl에 남기고 웹은 읽기만. dbactl `log` 조회에 `--digest`·`--q`·`--before` |
 | C3 | 분석 기능 정리(LA47): 웹의 slow digest별 p95, 변경 그래프, 쿼리 기록 묶음을 빼고 조회 API의 `group`·`view=graph`를 지움. 로그인 실패 급증 알림·알림 요약은 기본 꺼짐(`enabled: false`). 웹 '얼럿로그'의 요약 펼치기는 요약이 있을 때만 | 기본 설정으로 띄우면 두 기능이 돌지 않음(지표·로그로 확인), 켜면 지금처럼 동작. 문서·dbactl 도움말에서 분석 기능을 "기본 꺼짐"으로 적음. **구현함**(2026-12-24, 시험 통과, 실습에서 웹의 분석 화면이 빠진 것 확인): `log.summary.enabled`·`log.auth_fail.enabled` 기본 false, dbactl의 `--top`·`--group`·`--per-table` 지움 |
 | D6 | 진단 수집 저장을 ClickHouse로, 진단 화면의 해석 기능 지움([diag.md](diag.md) 14장) | diag.md D6의 기준. **구현함**(2026-12-24, diag.md 14장) |
 | L6 | Windows 로컬(MSSQL·OS 이벤트 로그). **구현(v0.5.70, [windows-mssql.md](windows-mssql.md) 7·15장)**: 출처 `mssql_error`·`mssql_agent`·`mssql_slow`(XE)·`mssql_audit`·`eventlog` | Windows 시험 서버의 ERRORLOG·XE slow·audit·이벤트 로그 수집 |
@@ -1069,7 +1069,7 @@ dbactl alert summary 1234 [--prompt]                   # 알림 요약과 모델
 ```
 
   - `encoding: utf-16le`로 원본을 바로 올리면 변환 파일(`ERRORLOG-utf8.log`)과 변환 스크립트가 필요 없다. 그 agent 버전에서 한글이 깨지지 않는지 먼저 한 대에서 확인한다. 안 되면 지금처럼 변환 파일을 올리되 그룹 이름만 바꾼다.
-  - 옛 그룹(`tup1-gamedb-02`)을 Datadog 등 다른 도구가 읽고 있으면 그쪽 설정도 새 그룹으로 바꾼다.
+  - 과거 그룹(`tup1-gamedb-02`)을 Datadog 등 다른 도구가 읽고 있으면 그쪽 설정도 새 그룹으로 바꾼다.
 - **CloudWatch agent 설정 (권장, 3.5.1)**: 새로 올리는 서버도 같은 그룹 규칙으로, `timestamp_format`과 여러 줄 로그의 `multi_line_start_pattern`을 넣는다. Security 로그온이 필요하면 `event_name: Security`를 더한다.
 - **env·엔진 지정**: S3 업로드가 없는 EC2 서버는 `dbactl log ec2 map`으로 env·엔진을 정해 준다(EC2에 `env` 태그가 없음).
 - **IAM (7.4)**: controller 서버 Role에 CloudWatch(접두어 둘)·RDS·EC2 읽기를 더한다.
@@ -1167,7 +1167,7 @@ AL2023 서버의 OS 로그는 systemd journal에 있다(`/var/log/messages` 없�
 - 읽는 곳: ClickHouse `dba_logs_{prod,stg,dev}`·`dba_logs_global`·`dba_logs_all`(6.1), 계정 `analyzer`(읽기 전용, 6.5).
 - 표와 열의 뜻: 6.2. fingerprint·digest 규칙: 6.4, digest는 `(norm_ver, digest)`로 비교한다.
 - 진단 수집 표도 같은 계약을 따른다([diag.md](diag.md) 6.2).
-- 판: `dba_logs_global.schema_version`. 열은 더하기만 하고, 지우거나 뜻을 바꿀 때는 판을 올리고 한 판 동안 옛 열을 함께 둔다.
+- 판: `dba_logs_global.schema_version`. 열은 더하기만 하고, 지우거나 뜻을 바꿀 때는 판을 올리고 한 판 동안 과거 열을 함께 둔다.
 - 보존: 6.2의 TTL. 분석 시스템이 더 오래 둘 것(집계 결과 등)은 자기 저장소에 둔다.
 - 원문의 권한(prod 쿼리 원문은 operator 이상, LA7)을 분석 시스템도 지킨다. 외부 모델에 보낼 때의 규칙(LA38)은 그 시스템 설계에서 다시 정한다.
 - 분석 시스템은 ClickHouse에 쓰지 않는다(쓸 것이 있으면 자기 데이터베이스).

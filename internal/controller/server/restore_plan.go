@@ -239,7 +239,7 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 	case p.Mode == api.RestoreNewHost && !req.Test:
 		add("mode", checkWarn, "new-host: 대상에 애플리케이션 스키마가 있으면 agent가 거절합니다")
 	case p.Mode == api.RestoreInPlace:
-		add("mode", checkWarn, "in-place: 대상의 데이터 디렉터리를 옆으로 옮기고 교체합니다 (옛 디렉터리는 남음)")
+		add("mode", checkWarn, "in-place: 대상의 데이터 디렉터리를 옆으로 옮기고 교체합니다 (과거 디렉터리는 남음)")
 	}
 
 	// PITR

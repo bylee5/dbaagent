@@ -125,7 +125,7 @@ dbactl conf apply db-dev-01 --engine postgresql --set max_connections=300 --rest
   - `systemLog.verbosity`: `setParameter logLevel`.
   - `operationProfiling.slowOpThresholdMs`: `profile: -1, slowms`.
   - 그 밖의 키: 재시작 필요.
-- 순서와 되돌림은 MySQL과 같다(3장): 파일을 쓰고 실행 중 반영, 오류면 바꾼 값을 되돌리고 파일 원복, 재시작 필요인데 `restart`가 없으면 되돌리고 실패, 재시작해 뜨지 않으면 옛 파일로 다시 띄움. 끝에 실행 중인 값(`getParameter`, `profile`, `getCmdLineOpts`)을 비교한다.
+- 순서와 되돌림은 MySQL과 같다(3장): 파일을 쓰고 실행 중 반영, 오류면 바꾼 값을 되돌리고 파일 원복, 재시작 필요인데 `restart`가 없으면 되돌리고 실패, 재시작해 뜨지 않으면 과거 파일로 다시 띄움. 끝에 실행 중인 값(`getParameter`, `profile`, `getCmdLineOpts`)을 비교한다.
 
 시험(2026-12-25, 실습 db-dev-01):
 

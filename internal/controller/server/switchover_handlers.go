@@ -210,7 +210,7 @@ func (s *Server) switchoverPlan(ctx context.Context, o operator, req api.Switcho
 	case pi.Replication == nil || pi.Replication.Role != api.RolePrimary:
 		add("primary", checkError, "%s 은(는) 원본(primary)이 아닙니다", pri.Hostname)
 	case len(pi.Replication.Replicas) != 1:
-		add("primary", checkError, "%s 의 replica가 %d개입니다: replica가 하나일 때만 전환합니다 (다른 replica가 옛 원본에 남지 않게)", pri.Hostname, len(pi.Replication.Replicas))
+		add("primary", checkError, "%s 의 replica가 %d개입니다: replica가 하나일 때만 전환합니다 (다른 replica가 과거 원본에 남지 않게)", pri.Hostname, len(pi.Replication.Replicas))
 	default:
 		add("primary", checkOK, "%s: 쓰기를 멈추고 replica가 따라잡으면 새 원본의 replica가 됩니다", pri.Hostname)
 	}

@@ -170,9 +170,9 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 | --- | --- | --- | --- |
 | 복제 상태 보기·알림(서버 목록 칩, 서버 상세 카드, 멈춤·지연 Slack) | 됨 | 됨 | 됨 |
 | replica 만들기·멤버 추가(`replica setup`) | DB백업 → DB복구 → 복제 시작 | 새 멤버를 initial sync | `pg_basebackup` → streaming standby |
-| 계획된 전환(`replica switchover`) | 쓰기 멈춤 → 따라잡기 → 승격, 실패하면 되돌림 | 대상 priority를 올리고 stepDown | 깨끗이 멈춤 → WAL 확인 → 승격, 옛 원본은 복사 없이 standby로 |
+| 계획된 전환(`replica switchover`) | 쓰기 멈춤 → 따라잡기 → 승격, 실패하면 되돌림 | 대상 priority를 올리고 stepDown | 깨끗이 멈춤 → WAL 확인 → 승격, 과거 원본은 복사 없이 standby로 |
 | 멤버 제거(`replica remove`) | — | PRIMARY·과반 잃는 제거는 거절 | — |
-| 순차 메이저 업그레이드(`replica upgrade`) | replica → 전환 → 옛 원본 → 복제 다시 | SECONDARY 모두 → 전환 → 옛 PRIMARY | 없음(같은 서버 `pg_upgrade`) |
+| 순차 메이저 업그레이드(`replica upgrade`) | replica → 전환 → 과거 원본 → 복제 다시 | SECONDARY 모두 → 전환 → 과거 PRIMARY | 없음(같은 서버 `pg_upgrade`) |
 
 - 여러 서버에 걸친 작업은 실행(Job)을 앞 실행이 끝나야 시작하도록 묶어서 만들고, 하나가 실패하면 뒤는 취소됩니다.
 - 복제 계정 비밀번호는 controller vault에 두고, 실행마다 그 서버의 키로 암호화해 넘깁니다.

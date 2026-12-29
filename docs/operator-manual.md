@@ -75,7 +75,7 @@ dbactl role set alice dev admin
 
 4. exporter는 서버 수정에서 windows_exporter·sql_exporter를 설치합니다. sql_exporter용 로그인 `dba_exporter`는 agent가 만들고 비밀번호를 vault(`mssql.dba_exporter`)에 맡깁니다.
 5. PITR을 켜기 전에, 다른 도구(유지관리 계획, 백업 솔루션)가 로그 백업을 받고 있으면 끕니다. 받고 있으면 그 DB는 `DBAMSSQLLogChainBroken` 알림이 가고 dba-agent의 로그 백업이 멈춥니다.
-6. agent 업데이트는 Linux와 같이 controller에서 합니다(`dba-agent:update`). 새 exe가 5분 안에 뜨지 않으면 옛 exe로 되돌립니다.
+6. agent 업데이트는 Linux와 같이 controller에서 합니다(`dba-agent:update`). 새 exe가 5분 안에 뜨지 않으면 과거 exe로 되돌립니다.
 
 dba-agent 업데이트는 서버에 접속하지 않고 controller에서 합니다.
 
@@ -156,7 +156,7 @@ dbactl change apply --host db-dev-01 --at maintenance --item postgresql:major@po
 - MongoDB는 FCV를 올리기 전까지만 이전 메이저로 돌아갈 수 있습니다.
 - 새 기본 설정은 `my.cnf.rpmnew`·`mongod.conf.rpmnew`로 남습니다. 필요한 것만 옮깁니다.
 - `--db-backup`(화면의 `변경 전 수동 DB백업`)은 엔진 단계 바로 앞에 그 엔진의 수동 DB백업을 받습니다. 백업 정책의 방식·저장 위치를 쓰고, 실패하면 뒤 단계는 취소됩니다. 데이터가 크면 유지보수 시간을 넘길 수 있으니 미리 따로 받는 편이 낫습니다.
-- PostgreSQL 메이저 업그레이드(v0.5.78)는 같은 서버에서 `pg_upgrade --link`로 하고, `--db-backup`이 없으면 계획이 막습니다. 확장(`plpgsql` 말고)이 있거나 복제 중이면 점검에서 막힙니다. 옛 클러스터는 `<datadir>.old-<시각>`에 남으니 새 메이저가 잘 돌면 지웁니다. PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 됩니다([postgresql.md](postgresql.md) 15장).
+- PostgreSQL 메이저 업그레이드(v0.5.78)는 같은 서버에서 `pg_upgrade --link`로 하고, `--db-backup`이 없으면 계획이 막습니다. 확장(`plpgsql` 말고)이 있거나 복제 중이면 점검에서 막힙니다. 과거 클러스터는 `<datadir>.old-<시각>`에 남으니 새 메이저가 잘 돌면 지웁니다. PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 됩니다([postgresql.md](postgresql.md) 15장).
 - dba-agent 메이저 교체(`dba-agent:major@dba-agent2`)는 컨트롤 서버를 먼저 올린 뒤 합니다. 저장소를 바꾸고 설치한 뒤 새 agent가 이어서 끝냅니다. 설치가 실패하면 원래 저장소로 돌아갑니다.
 - 복제 중인 서버의 메이저 업그레이드는 3.6의 순차 메이저 업그레이드로 합니다.
 
@@ -166,15 +166,15 @@ dbactl change apply --host db-dev-01 --at maintenance --item postgresql:major@po
 
 - 복제 상태(이중화 1단계, [ha.md](ha.md)): 서버 목록·상세에 역할·지연·멤버가 보이고, 복제가 멈추거나 지연이 300초를 넘으면 알림이 갑니다. `dbactl agent get <host> --json`의 `inventory.instances[].replication`으로도 봅니다. 자동 failover는 하지 않습니다.
 - MySQL replica 만들기(v0.5.80, [ha.md](ha.md) 6장): 새로 설치한 같은 env·같은 메이저의 서버를 원본의 replica로 만듭니다. 먼저 `dbactl replica setup --source db-stg-01 --replica db-stg-02 --plan`으로 점검하고, `--plan` 없이 실행하면 원본에 복제 계정 → replica에 원본 DB백업 DB복구 → 복제 시작의 Job 3개가 차례로 돕니다(`--wait`로 끝까지 기다림). prod는 admin과 `--confirm <replica>`가 필요합니다. 원본에는 DB백업 이후의 binlog가 남아 있어야 합니다. 복제 계정 비밀번호는 vault(원본의 `mysql.dba_repl`)에 있고 사람이 다룰 일은 없습니다.
-- MongoDB 멤버 추가(v0.5.80): `dbactl replica setup --engine mongodb --source <PRIMARY> --replica <새 서버> --plan`으로 점검하고 실행합니다. 새 서버는 데이터를 비우고(옛 디렉터리는 옆에 남음) initial sync로 채워집니다. 투표 멤버가 짝수가 되지 않도록 두 번째 멤버는 투표 없이 두고 세 번째를 더할 때 함께 올립니다.
-- MySQL 전환(v0.5.80): `dbactl replica switchover --primary <원본> --replica <replica> --plan`으로 점검하고 실행합니다(prod는 admin과 `--confirm <원본>`). 원본이 쓰기를 멈추고 replica가 따라잡으면 replica가 새 원본이 되고 옛 원본은 그 replica가 됩니다. replica가 60초 안에 따라잡지 못하면 원본이 스스로 쓰기를 다시 엽니다. 응용 접속(DNS·프록시)은 끝난 뒤 직접 바꿉니다.
+- MongoDB 멤버 추가(v0.5.80): `dbactl replica setup --engine mongodb --source <PRIMARY> --replica <새 서버> --plan`으로 점검하고 실행합니다. 새 서버는 데이터를 비우고(과거 디렉터리는 옆에 남음) initial sync로 채워집니다. 투표 멤버가 짝수가 되지 않도록 두 번째 멤버는 투표 없이 두고 세 번째를 더할 때 함께 올립니다.
+- MySQL 전환(v0.5.80): `dbactl replica switchover --primary <원본> --replica <replica> --plan`으로 점검하고 실행합니다(prod는 admin과 `--confirm <원본>`). 원본이 쓰기를 멈추고 replica가 따라잡으면 replica가 새 원본이 되고 과거 원본은 그 replica가 됩니다. replica가 60초 안에 따라잡지 못하면 원본이 스스로 쓰기를 다시 엽니다. 응용 접속(DNS·프록시)은 끝난 뒤 직접 바꿉니다.
 - MongoDB 전환(v0.5.81): `dbactl replica switchover --engine mongodb --primary <PRIMARY> --replica <SECONDARY> --plan`으로 점검하고 실행합니다. 대상의 priority를 가장 높게 올린 뒤 PRIMARY가 물러나, 몇 초 안에 대상이 PRIMARY가 됩니다. 투표권 없는 멤버(두 번째로 더한 멤버)는 PRIMARY가 될 수 없어 거절됩니다. replica set 연결 문자열을 쓰는 응용은 따로 바꿀 것이 없습니다.
 - MongoDB 멤버 제거(v0.5.81): `dbactl replica remove --primary <PRIMARY> --member <host:port> --plan`. PRIMARY는 뺄 수 없습니다(먼저 전환). 빠진 서버의 mongod는 REMOVED 상태로 남고, 다시 넣을 때는 멤버 추가와 같은 명령을 씁니다.
 - MySQL replica에서 DB백업(v0.5.81): replica 서버에 DB백업 정책을 두거나 `dbactl backup run --host <replica>`로 돌리면, 논리 DB백업은 replica의 SQL 스레드를 잠깐 멈추고 원본에 부담 없이 잠금 없는 덤프를 받은 뒤 다시 켭니다. 그동안과 따라잡는 동안 복제 알림은 오지 않습니다. 이 DB백업으로 PITR을 하려면 replica에도 binlog 수집을 켭니다.
-- MySQL 순차 메이저 업그레이드(v0.5.81): `dbactl replica upgrade --primary <원본> --replica <replica> --repo mysql2610 --plan`으로 점검하고(먼저 두 서버 모두 `dbactl upgrade check`), `--confirm <원본>`과 함께 실행합니다. replica를 먼저 올리고, 전환해 새 원본으로 만든 뒤, 옛 원본을 올려 새 원본의 replica로 붙입니다. 쓰기는 전환하는 몇 초만 멈춥니다. 응용 접속은 전환이 끝나면 새 원본으로 옮깁니다.
-- MongoDB replica set 순차 메이저 업그레이드(v0.5.82): `dbactl replica upgrade --engine mongodb --primary <PRIMARY> --replica <먼저 PRIMARY가 될 SECONDARY> --repo mongodb90 --plan`으로 점검하고 `--confirm <PRIMARY>`와 함께 실행합니다. SECONDARY를 모두 먼저 올리고, `--replica`로 PRIMARY를 넘긴 뒤, 옛 PRIMARY를 올립니다. 모든 멤버를 agent가 관리해야 하고 `--replica`에 투표권이 있어야 합니다. featureCompatibilityVersion은 그대로이니 다 잘 돌면 `mongodb_fcv`로 올립니다.
+- MySQL 순차 메이저 업그레이드(v0.5.81): `dbactl replica upgrade --primary <원본> --replica <replica> --repo mysql2610 --plan`으로 점검하고(먼저 두 서버 모두 `dbactl upgrade check`), `--confirm <원본>`과 함께 실행합니다. replica를 먼저 올리고, 전환해 새 원본으로 만든 뒤, 과거 원본을 올려 새 원본의 replica로 붙입니다. 쓰기는 전환하는 몇 초만 멈춥니다. 응용 접속은 전환이 끝나면 새 원본으로 옮깁니다.
+- MongoDB replica set 순차 메이저 업그레이드(v0.5.82): `dbactl replica upgrade --engine mongodb --primary <PRIMARY> --replica <먼저 PRIMARY가 될 SECONDARY> --repo mongodb90 --plan`으로 점검하고 `--confirm <PRIMARY>`와 함께 실행합니다. SECONDARY를 모두 먼저 올리고, `--replica`로 PRIMARY를 넘긴 뒤, 과거 PRIMARY를 올립니다. 모든 멤버를 agent가 관리해야 하고 `--replica`에 투표권이 있어야 합니다. featureCompatibilityVersion은 그대로이니 다 잘 돌면 `mongodb_fcv`로 올립니다.
 - PostgreSQL standby 만들기(v0.5.83, [ha.md](ha.md) 6.4): 같은 env·같은 메이저로 새로 설치한 서버에서 `dbactl replica setup --engine postgresql --source <원본> --replica <새 서버> --plan`으로 점검하고 실행합니다. DB백업 대신 `pg_basebackup`으로 원본을 바로 복사합니다. 원본의 `listen_addresses`가 기본값(localhost)이면 원본을 한 번 재시작해야 하므로 `--restart`를 붙여야 진행됩니다(없으면 아무것도 바꾸지 않고 멈춤). standby는 원본과 같은 DB 계정·비밀번호를 씁니다. 비밀번호 교체는 원본에서만 하면 되고(standby에 요청하면 거절됨), 끝나면 컨트롤 서버가 standby에 새 값을 넣는 `secret_restore`를 자동으로 만듭니다. standby를 버릴 때는 원본의 replication slot(`dba_<서버 이름>`)을 지웁니다(남으면 WAL이 최대 20GB 쌓임).
-- PostgreSQL 전환(v0.5.83, [ha.md](ha.md) 7.7): `dbactl replica switchover --engine postgresql --primary <원본> --replica <standby> --plan`으로 점검하고 실행합니다. 원본을 깨끗이 멈추고 standby가 마지막 WAL까지 받았는지 확인한 뒤 standby를 승격하고, 옛 원본은 데이터 복사 없이 새 원본의 standby로 붙습니다(실습 약 10초 쓰기 멈춤). 마지막 단계가 실패하면 옛 원본은 일부러 멈춘 채로 남으니 `replica setup --engine postgresql`로 다시 만듭니다. 응용 접속은 끝난 뒤 직접 바꿉니다.
+- PostgreSQL 전환(v0.5.83, [ha.md](ha.md) 7.7): `dbactl replica switchover --engine postgresql --primary <원본> --replica <standby> --plan`으로 점검하고 실행합니다. 원본을 깨끗이 멈추고 standby가 마지막 WAL까지 받았는지 확인한 뒤 standby를 승격하고, 과거 원본은 데이터 복사 없이 새 원본의 standby로 붙습니다(실습 약 10초 쓰기 멈춤). 마지막 단계가 실패하면 과거 원본은 일부러 멈춘 채로 남으니 `replica setup --engine postgresql`로 다시 만듭니다. 응용 접속은 끝난 뒤 직접 바꿉니다.
 - 새 서버로 옮겨 올리는 방식은 기능이 없습니다. 새 서버 설치 → new-host DB복구 → 전환 순서로 수동으로 합니다([major-upgrade.md](major-upgrade.md) 11.3).
 
 ## 4. DB백업
@@ -224,9 +224,9 @@ dbactl restore run --host db-stg-02 --backup <id> --mode new-host --until 2026-1
 ```
 
 - **먼저 `--plan`으로 사전 확인을 봅니다.** 오류가 있으면 실행되지 않습니다.
-- in-place는 기존 데이터를 `*.before-restore-<시각>`로 옮겨 둡니다. 확인 후 웹 DB복구 화면의 옛 데이터 디렉터리에서 지웁니다.
+- in-place는 기존 데이터를 `*.before-restore-<시각>`로 옮겨 둡니다. 확인 후 웹 DB복구 화면의 과거 데이터 디렉터리에서 지웁니다.
 - prod → stg/dev DB복구는 admin만, dev/stg → prod는 금지입니다.
-- PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다. physical 복구가 기동 단계에서 실패하면 옛 데이터를 되돌려 기동하고, 복구하던 데이터는 `*.failed-restore-<시각>`에 남깁니다. 로그 수집은 정책에 소스 `postgresql`을 더해야 켜집니다(`dbactl log policy set <host> --add postgresql`).
+- PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다. physical 복구가 기동 단계에서 실패하면 과거 데이터를 되돌려 기동하고, 복구하던 데이터는 `*.failed-restore-<시각>`에 남깁니다. 로그 수집은 정책에 소스 `postgresql`을 더해야 켜집니다(`dbactl log policy set <host> --add postgresql`).
 - 다른 서버로 DB복구할 때는 `dbactl conf show --host <원본> --engine mysql --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 먼저 확인합니다.
 
 #### 5.1.1 다른 환경으로 복구할 때 마스킹
@@ -290,7 +290,7 @@ dbactl diag download <capture-id>
 
 - PostgreSQL(v0.5.78)은 값 `pg_stat`(var `connections`·`active`·`idle_in_xact`·`lock_waits`·`longest_xact`, 누적이라 `/s`로 쓰는 `xact_commit`·`xact_rollback`·`deadlocks`·`temp_bytes`·`tup_returned`)과 `replica_lag`·`cpu`를 씁니다. 수집 파일은 `pgstat`·`pg-activity`·`pg-lock-waits`(1초마다), `pg-settings`·`pg-stat-database`·`pg-replication`입니다([postgresql.md](postgresql.md) 13장).
 - 정책이 꺼져 있어도 수동 수집은 됩니다. 보존은 정책의 `keep_days`(기본 30일, failed는 7일)이고 ClickHouse TTL이 지웁니다. 전체 상한은 `diag.max_total_gib`(기본 100GiB)이며 넘으면 오래된 수집부터 지우고 Slack에 경고합니다.
-- 옛 메타DB 수집(v1.1)은 옮기지 않습니다. 메타DB 마이그레이션 `0030`이 지우므로 필요한 것은 올리기 전에 `dbactl diag download`로 받아 둡니다.
+- 과거 메타DB 수집(v1.1)은 옮기지 않습니다. 메타DB 마이그레이션 `0030`이 지우므로 필요한 것은 올리기 전에 `dbactl diag download`로 받아 둡니다.
 - prod 수집 내용은 operator 이상만 보고, 처음 열 때 감사 `diag.view`가 남습니다.
 
 ## 8. 로그 수집

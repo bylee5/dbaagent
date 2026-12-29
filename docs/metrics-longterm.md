@@ -45,7 +45,7 @@ Grafana(3000) ──> thanos query(10904 HTTP) ──────────┤
 ## 5. 서비스
 
 - 플래그: `deploy/monitoring/thanos/thanos.env` → `/etc/thanos/thanos.env`. 단위 파일 하나(`thanos@.service`)로 `thanos@sidecar`, `thanos@store`, `thanos@query`, `thanos@compact`를 띄운다. sidecar가 Prometheus 데이터 디렉터리를 읽으므로 모두 `prometheus` 사용자로 돈다(`/data/thanos`도 prometheus 소유).
-- compactor는 한 버킷에 하나만 돌아야 한다(겹치면 블록이 깨짐). 서버를 다시 만들 때 옛 서버의 `thanos@compact`를 먼저 멈춘다.
+- compactor는 한 버킷에 하나만 돌아야 한다(겹치면 블록이 깨짐). 서버를 다시 만들 때 과거 서버의 `thanos@compact`를 먼저 멈춘다.
 - store gateway는 버킷의 블록 색인을 `/data/thanos/store`에 받아 둔다. 디스크는 버킷 크기의 1~2%면 된다.
 
 ## 6. 수집

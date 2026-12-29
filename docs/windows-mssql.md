@@ -135,7 +135,7 @@ backups/<env>/<hostname>/mssql/log/<db>/<YYYYMMDD>/<first_lsn>-<last_lsn>.trn
 | 방식 | 하는 일 |
 | --- | --- |
 | new-host | 다른 Windows 서버(같은 메이저 이상)에 `RESTORE DATABASE … WITH MOVE …, NORECOVERY` → 로그들 `RESTORE LOG … NORECOVERY` → 마지막에 `STOPAT='<시각>'`, `RECOVERY` |
-| in-place | 같은 서버, 같은 이름. 먼저 꼬리 로그 백업(`BACKUP LOG … WITH NORECOVERY`)을 받아 둘지 고름(기본 받음), `ALTER DATABASE … SET SINGLE_USER WITH ROLLBACK IMMEDIATE` 후 복구. 옛 파일은 `…\old\<시각>\`로 옮겨 둠(MySQL in-place의 옛 데이터 디렉터리와 같음) |
+| in-place | 같은 서버, 같은 이름. 먼저 꼬리 로그 백업(`BACKUP LOG … WITH NORECOVERY`)을 받아 둘지 고름(기본 받음), `ALTER DATABASE … SET SINGLE_USER WITH ROLLBACK IMMEDIATE` 후 복구. 과거 파일은 `…\old\<시각>\`로 옮겨 둠(MySQL in-place의 과거 데이터 디렉터리와 같음) |
 | 다른 이름으로 | 같은 서버에 `<db>_restored_<시각>`으로 |
 | restore_test | 예약으로 다른 이름 복구 → `DBCC CHECKDB … WITH NO_INFOMSGS` → 지움. 결과를 DB백업 목록의 "DB복구 시험"에 보임(D21 조건) |
 
@@ -160,7 +160,7 @@ backups/<env>/<hostname>/mssql/log/<db>/<YYYYMMDD>/<first_lsn>-<last_lsn>.trn
 
 - 위치는 `SERVERPROPERTY('ErrorLogFileName')`에서 얻는다. 원본은 **UTF-16LE(BOM)**이라 읽으며 UTF-8로 바꾼다.
 - 줄 머리 `2026-12-23 07:58:39.12 spid51 ` 또는 `Server`·`Logon`이 시각·출처다. 머리가 없는 줄은 앞 건에 이어 붙인다. `Error: 18456, Severity: 14, State: 8.` 같은 줄은 다음 줄과 한 건으로 묶어 `code=18456`을 꺼낸다.
-- 회전(`sp_cycle_errorlog`, 재시작)은 `ERRORLOG`가 `ERRORLOG.1`로 이름이 바뀌는 것이다. inode 대신 Windows 파일 ID(`GetFileInformationByHandle`의 볼륨 번호 + 파일 번호)로 같은 파일을 알아보고, 옛 파일의 남은 부분을 마저 읽는다(Linux 파일 읽기와 같은 규칙).
+- 회전(`sp_cycle_errorlog`, 재시작)은 `ERRORLOG`가 `ERRORLOG.1`로 이름이 바뀌는 것이다. inode 대신 Windows 파일 ID(`GetFileInformationByHandle`의 볼륨 번호 + 파일 번호)로 같은 파일을 알아보고, 과거 파일의 남은 부분을 마저 읽는다(Linux 파일 읽기와 같은 규칙).
 - 로그인 실패(`Login failed for user …`, 18456)는 `FAILED_CONNECT`로 맞춘다(log-collection 12장). 급증 알림은 Linux와 같이 기본 꺼짐.
 - SQL Agent 로그 `SQLAGENT.OUT`도 같은 방법(인코딩은 BOM으로 판단).
 
@@ -182,7 +182,7 @@ backups/<env>/<hostname>/mssql/log/<db>/<YYYYMMDD>/<first_lsn>-<last_lsn>.trn
 
 ### 7.5 업로드와 겹침
 
-- dba-agent가 로컬로 읽기 시작한 서버는 CloudWatch·S3 업로드 출처(L2)를 같은 종류에서 끈다(LA13). 수집 현황 화면에 "로컬로 바뀜"으로 보이고, 옛 업로드 설정(CloudWatch agent)은 운영자가 지운다.
+- dba-agent가 로컬로 읽기 시작한 서버는 CloudWatch·S3 업로드 출처(L2)를 같은 종류에서 끈다(LA13). 수집 현황 화면에 "로컬로 바뀜"으로 보이고, 과거 업로드 설정(CloudWatch agent)은 운영자가 지운다.
 
 ## 8. controller·dbactl·웹
 
@@ -258,7 +258,7 @@ WQ6·WQ11·WQ12는 답, 나머지는 추천대로 정했다.
 | W0 | Windows 서비스(`svc`), 경로·ACL(`secfile`), 로그 파일 회전, `install-dba-agent.ps1`, `dist.sh`의 zip, 인벤토리(OS·인스턴스), `agent_update`(exe 바꿔치기, 5분·3번 시작 안에 안 뜨면 되돌림) | 단위 시험, 이 PC 콘솔 실행, zip 해시 확인 |
 | W1 | `mssql_adopt`(관리자 로그인은 agent 공개키로 봉인), `dba_agent` sysadmin, escrow 먼저 | 컨테이너 lab 시험, e2e `TestMSSQLAdopt` |
 | W2 | 전체·로그·수동(COPY_ONLY) DB백업, S3, manifest의 DB별 LSN, 로그 사슬 검사, 보존 | lab 시험, e2e `TestMSSQLBackupPITR` |
-| W3 | new-host·in-place·rename(다른 이름)·시점 복구, restore_test, 옛 DB(`<db>_before_restore_<시각>`) 정리 | 컨테이너에서 STOPAT 시각 행 수 확인 |
+| W3 | new-host·in-place·rename(다른 이름)·시점 복구, restore_test, 과거 DB(`<db>_before_restore_<시각>`) 정리 | 컨테이너에서 STOPAT 시각 행 수 확인 |
 | W4 | WindowsProvider(`winpkg`): `LATEST`·`SHA256SUMS`, MSI·zip 설치, Uninstall 레지스트리 버전, 서비스 제어 | 가짜 저장소 시험, 이 PC 읽기 전용 시험 |
 | W5 | L6: ERRORLOG·SQLAGENT.OUT(UTF-16LE, 파일 ID 회전), XE `dba_agent_slow`, audit(있을 때만), 이벤트 로그(wevtapi) | 컨테이너 XE·audit, 이 PC 이벤트 로그 |
 | W6 | 웹(네이티브 DB백업, rename 복구, DB별 PITR 막대, 정책), 가상 파일 `mssql-config.txt`, 알림 4개, Grafana Windows 행 | 화면 그림, promtool |
@@ -301,7 +301,7 @@ WQ6·WQ11·WQ12는 답, 나머지는 추천대로 정했다.
 
 | 문제 | 영향 | 고침 |
 | --- | --- | --- |
-| 로그 사슬(`mssqllog.Chain`)이 전체 DB백업이 **끝난** 뒤에 끝난 로그 백업만 셌다 | 전체 DB백업이 도는 동안 받은 로그 백업이 그 백업의 마지막 LSN을 담고 먼저 끝나면 사슬의 첫 고리가 빠져, PITR 범위가 없고 DB복구 사전 확인이 거절했다. 큰 DB(몇 시간짜리 전체 백업)에서는 늘 생긴다 | 전체 DB백업이 **시작한** 뒤에 끝난 로그 백업을 센다(같은 이름으로 다시 만든 DB의 옛 로그는 그 전에 끝나므로 여전히 빠짐). 컨트롤 서버 PITR 범위와 agent DB복구 둘 다. 단위 `TestKeyParseChain`에 경우 추가 |
+| 로그 사슬(`mssqllog.Chain`)이 전체 DB백업이 **끝난** 뒤에 끝난 로그 백업만 셌다 | 전체 DB백업이 도는 동안 받은 로그 백업이 그 백업의 마지막 LSN을 담고 먼저 끝나면 사슬의 첫 고리가 빠져, PITR 범위가 없고 DB복구 사전 확인이 거절했다. 큰 DB(몇 시간짜리 전체 백업)에서는 늘 생긴다 | 전체 DB백업이 **시작한** 뒤에 끝난 로그 백업을 센다(같은 이름으로 다시 만든 DB의 과거 로그는 그 전에 끝나므로 여전히 빠짐). 컨트롤 서버 PITR 범위와 agent DB복구 둘 다. 단위 `TestKeyParseChain`에 경우 추가 |
 | DB복구 postcheck가 서버의 **모든** DB가 ONLINE인지 봤다 | 다른 DB가 RESTORING(로그 전달 대기 서버, 다른 복구)이면 성공한 DB복구가 실패로 남았다 | 이 Job이 복구한 DB만 Run 끝에서 확인 |
 | 가상 파일 `mssql-config.txt`의 기록을 컨트롤 서버가 `unknown engine`으로 거절했다 | MSSQL 설정 이력이 남지 않았고, 사본 키가 `config//`(이름 없음)였다 | `configfile.Name("mssql") = "mssql-config.txt"`. 복원 요청은 "파일이 아님(sp_configure)"으로 거절 |
 

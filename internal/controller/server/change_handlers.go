@@ -80,7 +80,7 @@ func (s *Server) planChange(ctx context.Context, a api.Agent, req api.ChangeRequ
 		for _, st := range p.Steps {
 			if st.Type == policy.JobMajorUpgrade && st.Program == api.EnginePostgreSQL {
 				// pg_upgrade --link: once the new server starts only a backup brings the old major back
-				p.Blocks = append(p.Blocks, "PostgreSQL 메이저 업그레이드는 변경 전 DB백업이 필요합니다(--db-backup, 화면의 '변경 전 DB백업'). 새 서버가 뜬 뒤에는 옛 클러스터로 돌아갈 수 없습니다")
+				p.Blocks = append(p.Blocks, "PostgreSQL 메이저 업그레이드는 변경 전 DB백업이 필요합니다(--db-backup, 화면의 '변경 전 DB백업'). 새 서버가 뜬 뒤에는 과거 클러스터로 돌아갈 수 없습니다")
 				break
 			}
 		}

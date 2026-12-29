@@ -40,7 +40,7 @@
 | PG4 | agent 설정은 `conf.d/dba-agent.conf` 한 파일에 쓴다. `postgresql.conf`는 고치지 않는다 | 패키지 파일과 섞이지 않고, 파일백업·설정 비교가 쉽다 |
 | PG5 | PITR은 `archive_command`로 WAL을 `/data/postgresql/wal_archive`에 복사하고, agent가 30초마다 S3로 올린 뒤 지운다. `archive_timeout = 300` | 별도 프로세스(`pg_receivewal`)를 감시하지 않아도 되고, S3가 잠시 끊겨도 서버는 계속 돈다. 5분마다 세그먼트를 끊어 RPO 5분(DESIGN 8.1) |
 | PG6 | 자동 DB백업 기본 방식은 **물리**. 수동 DB백업 기본은 논리 | PITR은 물리 DB백업에서만 된다. 논리는 DB 하나만 되돌리기(partial)용 |
-| PG7 | 물리 DB복구는 항상 복구 모드(`recovery.signal`)로 시작해 새 타임라인으로 승격한다. 시점이 없으면 `recovery_target = 'immediate'` | 같은 서버 in-place로 복구한 뒤 옛 타임라인과 같은 이름의 WAL이 S3의 옛 파일을 덮어쓰지 않게 |
+| PG7 | 물리 DB복구는 항상 복구 모드(`recovery.signal`)로 시작해 새 타임라인으로 승격한다. 시점이 없으면 `recovery_target = 'immediate'` | 같은 서버 in-place로 복구한 뒤 과거 타임라인과 같은 이름의 WAL이 S3의 과거 파일을 덮어쓰지 않게 |
 | PG8 | 같은 메이저 버전으로만 DB복구한다 | 물리 DB백업은 메이저가 달라지면 열리지 않는다 |
 
 ## 4. 계정
@@ -109,7 +109,7 @@
 
 논리 DB복구는 서버를 바꾸지 않는다: globals를 `psql`로 넣되(이미 있는 역할 오류는 무시, agent 계정 줄은 빼고), DB마다 `pg_restore --create`.
 
-Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`. 옛 데이터 디렉터리는 `restore_cleanup`(기존)으로 지운다.
+Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`. 과거 데이터 디렉터리는 `restore_cleanup`(기존)으로 지운다.
 
 ## 9. 비밀번호 교체
 
@@ -119,7 +119,7 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 ## 10. 로그 수집
 
 - 로컬 소스 `postgresql`: `log_directory`에서 `log_filename`의 `%` 앞부분으로 시작하는 `.log` 중 가장 최근에 바뀐 파일. `logging_collector`가 꺼져 있으면 대기(waiting)로 보고한다.
-- 서버는 날짜가 바뀌면 새 이름의 파일에 쓴다. reader는 10초마다 파일 이름을 다시 묻고, 새 이름이 생기면 옛 파일이 조용해질 때까지 읽은 뒤 새 파일을 처음부터 읽는다. agent가 멈춘 사이 바뀌었으면 옛 파일의 남은 부분을 먼저 읽는다. rpmbuilder 패키지 기본은 요일 이름 파일(`postgresql-%a.log`, `log_truncate_on_rotation = on`)이라 일주일 뒤 같은 파일을 비우고 다시 쓴다. agent는 파일 이름을 바꾸지 않는다.
+- 서버는 날짜가 바뀌면 새 이름의 파일에 쓴다. reader는 10초마다 파일 이름을 다시 묻고, 새 이름이 생기면 과거 파일이 조용해질 때까지 읽은 뒤 새 파일을 처음부터 읽는다. agent가 멈춘 사이 바뀌었으면 과거 파일의 남은 부분을 먼저 읽는다. rpmbuilder 패키지 기본은 요일 이름 파일(`postgresql-%a.log`, `log_truncate_on_rotation = on`)이라 일주일 뒤 같은 파일을 비우고 다시 쓴다. agent는 파일 이름을 바꾸지 않는다.
 - 줄 앞부분은 서버의 `log_line_prefix`(소스를 시작할 때 읽음, 설정이 없으면 서버 기본 `%m [%p] `)로 해석한다. 시각·클라이언트·사용자·DB·PID를 읽고, 여러 줄 문장(`STATEMENT:`, `DETAIL:`)은 앞 줄에 붙인다. 접두어가 시각으로 시작하지 않으면 여러 줄 묶기가 맞지 않는다. `log_line_prefix`를 바꾸면 agent를 다시 시작해야 반영된다.
 - 느린 문장은 `log_min_duration_statement`(기본 1초)의 `duration: … ms  statement: …` 줄을 slow로 분류하고 fingerprint를 만든다.
 
@@ -143,13 +143,13 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 | --- | --- |
 | 단위(`internal/agent/engine/postgresql`, `internal/pgwal`, retention `TestWALs`, pitr `TestWALRanges`, policy, restore plan) | 통과 |
 | logship `TestFileFollow`(날짜별 새 파일, 멈춘 사이 바뀐 파일) | 통과 |
-| lab `TestLab`(`postgres:17` 컨테이너, PostgreSQL 17.12, `DBA_TEST_PG_LAB=/usr/lib/postgresql/17/bin`) | 통과(약 210초). 설치 → exporter `pg_up 1` → 서버 로그의 slow 행(`pg_sleep(1.2)`, 사용자·DB) → physical DB백업 → 데이터 바꿈 → WAL 4개 전송 → in-place 시점 복구(150행, timeline 2) → 시점 없는 복구(100행) → logical DB백업 → partial 복구(`shop` 100행, 옛 DB 남음) → 비밀번호 교체(두 계정 1→2, 옛 비밀번호 거부, escrow와 파일 일치, 서버 로그에 비밀번호 없음) |
-| 실습 환경 db-dev-01 (rpmbuilder `postgresql-19.0-3`, `postgres-exporter-0.21.1-2`, `postgresqltop-0.3.0`) | 통과. `dbactl change`로 설치(약 2분, `pg_up 1`) → 백업정책 physical·PITR → 수동 physical DB백업 3.5MiB → 데이터 바꿈 → in-place 시점 복구(150행, timeline 2, WAL 3개) → logical DB백업 → partial 복구(`shop`, 옛 DB `shop_before_restore_…`) → 비밀번호 교체(두 계정 1→2, `pg_up 1`) → 로그 소스 `postgresql`(slow `pg_sleep`, 로그인 실패 `FAILED_CONNECT`) → 복구 뒤 새 timeline WAL 전송 |
+| lab `TestLab`(`postgres:17` 컨테이너, PostgreSQL 17.12, `DBA_TEST_PG_LAB=/usr/lib/postgresql/17/bin`) | 통과(약 210초). 설치 → exporter `pg_up 1` → 서버 로그의 slow 행(`pg_sleep(1.2)`, 사용자·DB) → physical DB백업 → 데이터 바꿈 → WAL 4개 전송 → in-place 시점 복구(150행, timeline 2) → 시점 없는 복구(100행) → logical DB백업 → partial 복구(`shop` 100행, 과거 DB 남음) → 비밀번호 교체(두 계정 1→2, 과거 비밀번호 거부, escrow와 파일 일치, 서버 로그에 비밀번호 없음) |
+| 실습 환경 db-dev-01 (rpmbuilder `postgresql-19.0-3`, `postgres-exporter-0.21.1-2`, `postgresqltop-0.3.0`) | 통과. `dbactl change`로 설치(약 2분, `pg_up 1`) → 백업정책 physical·PITR → 수동 physical DB백업 3.5MiB → 데이터 바꿈 → in-place 시점 복구(150행, timeline 2, WAL 3개) → logical DB백업 → partial 복구(`shop`, 과거 DB `shop_before_restore_…`) → 비밀번호 교체(두 계정 1→2, `pg_up 1`) → 로그 소스 `postgresql`(slow `pg_sleep`, 로그인 실패 `FAILED_CONNECT`) → 복구 뒤 새 timeline WAL 전송 |
 
 실습에서 찾아 고친 것:
 
 - 시점 복구가 계획 때 정한 WAL 목록으로 받고 그 뒤에 현재 WAL을 올려(Flush), 목표 시각이 든 WAL이 빠졌다(`recovery ended before configured recovery target was reached`). 이제 Flush를 먼저 하고 WAL 목록을 다시 정한다. 같은 서버의 DB백업이면 계획 단계에서 "업로드가 목표 시각까지 닿았나"는 보지 않고 실행 때 본다. lab 시험도 복구 전에 Flush를 부르지 않게 바꿨다.
-- physical 복구가 기동 단계에서 실패하면 서버가 재시작을 되풀이하고 옛 데이터는 옆에 남았다. 이제 실패한 디렉터리를 `<datadir>.failed-restore-<시각>`으로 옮기고 옛 데이터를 되돌려 기동한다.
+- physical 복구가 기동 단계에서 실패하면 서버가 재시작을 되풀이하고 과거 데이터는 옆에 남았다. 이제 실패한 디렉터리를 `<datadir>.failed-restore-<시각>`으로 옮기고 과거 데이터를 되돌려 기동한다.
 - 서버 로그 시각 `… KST`(`log_timezone = 'Asia/Seoul'`)를 Go가 오프셋 0으로 읽어 9시간 뒤로 저장했다. 이제 소스의 위치(`log_timezone`)나 알려진 약어 표(KST·JST·UTC 등)로 읽는다. 고치기 전 실습에서 넣은 4행은 시각이 9시간 뒤로 남아 있다.
 - 패키지 기본 로그 파일 이름(`postgresql-%a.log`)을 agent 설정이 덮지 않게 했다.
 
@@ -205,7 +205,7 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 - 복제 role `dba_repl`(`REPLICATION`, superuser 아님), 비밀번호는 vault `postgresql.dba_repl`을 두 서버에 같이 둔다. 접속 비밀번호는 `/etc/postgresql/dba-agent-repl.pgpass`(postgres 소유 0600)에 두고 `primary_conninfo`에는 `passfile`만 쓴다.
 - 설정은 `conf.d/dba-agent-replication.conf`(`listen_addresses`, `max_slot_wal_keep_size`, standby의 `primary_conninfo`·`primary_slot_name`). `pg_hba.conf`는 맨 위 표시 줄(`# BEGIN dba-agent replication …`·`# END dba-agent replication`) 사이만 agent가 다시 쓴다.
 - standby는 원본과 같은 role·비밀번호다(물리 복제). standby agent는 원본의 `dba_agent`·`dba_exporter` 비밀번호를 받아 쓴다. 교체는 원본에서만 하고, 끝나면 컨트롤 서버가 standby에 `secret_restore`를 만든다([credential-rotate.md](credential-rotate.md) 4.4.1).
-- 전환은 깨끗한 멈춤(shutdown checkpoint) 뒤 standby가 그 checkpoint를 받았는지 확인하므로 `pg_rewind` 없이 옛 원본이 standby로 붙는다.
+- 전환은 깨끗한 멈춤(shutdown checkpoint) 뒤 standby가 그 checkpoint를 받았는지 확인하므로 `pg_rewind` 없이 과거 원본이 standby로 붙는다.
 
 ## 15. 메이저 업그레이드 (v0.5.78)
 
@@ -217,24 +217,24 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 | --- | --- | --- |
 | PU1 | 같은 서버에서 `pg_upgrade`. 새 서버로 옮기는 방식은 MySQL처럼 절차로 둔다([major-upgrade.md](major-upgrade.md) 11.3) | 다른 엔진과 같은 `major_upgrade` 작업·변경 단계로 다룬다 |
 | PU2 | `--link`(하드링크). 새 데이터 디렉터리는 같은 파일시스템의 `<datadir>.new` | 3TB도 몇 분 안에 끝나고 디스크가 두 배로 들지 않는다 |
-| PU3 | 새 메이저 rpm을 `pkgmgr.Extract`로 `<datadir 부모>/.dba-major`에 풀어(설치하지 않음) 그 `initdb`·`pg_upgrade`를 쓴다. 패키지 교체는 `pg_upgrade`가 끝난 뒤 | `pg_upgrade`는 옛 바이너리와 새 바이너리가 함께 있어야 하는데, 두 메이저 패키지는 같은 `/opt/postgresql`이라 함께 설치할 수 없다 |
-| PU4 | 변경에 "변경 전 DB백업"(`--db-backup`)이 없으면 계획이 막는다 | `--link` 뒤 새 서버를 한 번 띄우면 옛 클러스터로 돌아갈 수 없다 |
-| PU5 | 새 클러스터는 새 시스템 식별자로 시작하므로 WAL은 새 S3 경로로 간다(옛 WAL을 덮어쓰지 않음). PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 된다 | WAL 경로가 시스템 식별자로 나뉜다(7.3) |
-| PU6 | 새 서버가 뜨지 못하면 되돌리지 않고 실패 + "DB복구 필요"(`restore: true`) | 새 서버가 공유 파일에 쓴 뒤에는 옛 클러스터가 안전하지 않다(PostgreSQL 문서) |
+| PU3 | 새 메이저 rpm을 `pkgmgr.Extract`로 `<datadir 부모>/.dba-major`에 풀어(설치하지 않음) 그 `initdb`·`pg_upgrade`를 쓴다. 패키지 교체는 `pg_upgrade`가 끝난 뒤 | `pg_upgrade`는 과거 바이너리와 새 바이너리가 함께 있어야 하는데, 두 메이저 패키지는 같은 `/opt/postgresql`이라 함께 설치할 수 없다 |
+| PU4 | 변경에 "변경 전 DB백업"(`--db-backup`)이 없으면 계획이 막는다 | `--link` 뒤 새 서버를 한 번 띄우면 과거 클러스터로 돌아갈 수 없다 |
+| PU5 | 새 클러스터는 새 시스템 식별자로 시작하므로 WAL은 새 S3 경로로 간다(과거 WAL을 덮어쓰지 않음). PITR은 업그레이드 뒤 첫 physical DB백업부터 다시 된다 | WAL 경로가 시스템 식별자로 나뉜다(7.3) |
+| PU6 | 새 서버가 뜨지 못하면 되돌리지 않고 실패 + "DB복구 필요"(`restore: true`) | 새 서버가 공유 파일에 쓴 뒤에는 과거 클러스터가 안전하지 않다(PostgreSQL 문서) |
 
 ### 15.2 절차 (`engine/postgresql/major.go`, `MajorUp`)
 
 | 단계 | 내용 | 실패하면 |
 | --- | --- | --- |
 | 0 | 점검(`MajorCheck`): 관리 중, 서버가 돔, 복제가 `standalone`(아니면 block: 이중화 3단계), 모든 DB에 `plpgsql` 말고 확장이 없음(rpmbuilder 패키지에 확장이 없음), `<datadir>.new`가 없음, 패키지 관리자가 풀 수 있음. DB백업 경고 | 변경 없음 |
-| 1 | 새 메이저 rpm 풀기(PU3), 옛 클러스터와 같은 encoding·collate·ctype·locale provider·checksums·WAL 세그먼트 크기로 `initdb <datadir>.new`(`template1`에서 읽음) | 지움, 변경 없음 |
-| 2 | WAL 전송 멈춤, `CHECKPOINT`, 서비스 중지 | 새 디렉터리 지우고 옛 서버 시작 |
-| 3 | `pg_upgrade --check`, 이어서 `pg_upgrade --link`(postgres 사용자, 포트 50432·50433, 소켓은 작업 디렉터리) | `global/pg_control.old`를 되돌리고 새 디렉터리 지운 뒤 옛 서버 시작 |
-| 4 | 패키지 교체(`major.Replace`): `postgresql.conf`·`pg_hba.conf`·`pg_ident.conf`·`conf.d/dba-agent.conf`·`conf.d/zz-config-apply.conf`(설정 적용, [config-apply.md](config-apply.md) 7장)를 옆에 두고 → 옛 패키지 제거 → 저장소 교체 → 새 패키지 설치 → 설정 복원 | 3과 같음(Replace가 옛 패키지를 다시 설치) |
+| 1 | 새 메이저 rpm 풀기(PU3), 과거 클러스터와 같은 encoding·collate·ctype·locale provider·checksums·WAL 세그먼트 크기로 `initdb <datadir>.new`(`template1`에서 읽음) | 지움, 변경 없음 |
+| 2 | WAL 전송 멈춤, `CHECKPOINT`, 서비스 중지 | 새 디렉터리 지우고 과거 서버 시작 |
+| 3 | `pg_upgrade --check`, 이어서 `pg_upgrade --link`(postgres 사용자, 포트 50432·50433, 소켓은 작업 디렉터리) | `global/pg_control.old`를 되돌리고 새 디렉터리 지운 뒤 과거 서버 시작 |
+| 4 | 패키지 교체(`major.Replace`): `postgresql.conf`·`pg_hba.conf`·`pg_ident.conf`·`conf.d/dba-agent.conf`·`conf.d/zz-config-apply.conf`(설정 적용, [config-apply.md](config-apply.md) 7장)를 옆에 두고 → 과거 패키지 제거 → 저장소 교체 → 새 패키지 설치 → 설정 복원 | 3과 같음(Replace가 과거 패키지를 다시 설치) |
 | 5 | `<datadir>` → `<datadir>.old-<UTC 시각>`, `<datadir>.new` → `<datadir>`, WAL 전송의 시스템 식별자 잊기, 서비스 시작, 버전 확인 | 이름 바꾸기 실패는 되돌림. 서버가 뜨지 않으면 PU6 |
 | 6 | `vacuumdb --all --analyze-in-stages`를 백그라운드로(통계는 `pg_upgrade`가 옮기지 않음), exporter 재시작·`pg_up` 확인, WAL 전송 재개 | 경고만 |
 
-- 옛 클러스터 `<datadir>.old-<시각>`은 하드링크라 공간을 거의 쓰지 않는다. agent는 지우지 않는다. 새 메이저가 잘 돌면 운영자가 지운다(`rm -rf`, 새 클러스터 파일은 하드링크의 다른 이름이라 영향 없음).
+- 과거 클러스터 `<datadir>.old-<시각>`은 하드링크라 공간을 거의 쓰지 않는다. agent는 지우지 않는다. 새 메이저가 잘 돌면 운영자가 지운다(`rm -rf`, 새 클러스터 파일은 하드링크의 다른 이름이라 영향 없음).
 - 결과 메시지가 "다음 physical DB백업부터 PITR"을 알린다. 백업정책이 physical이면 다음 자동 DB백업이 그 역할을 한다.
 
 ### 15.3 시험
@@ -242,7 +242,7 @@ Postcheck: `dba_agent`로 접속, 애플리케이션 DB 수, exporter `pg_up 1`.
 | 시험 | 결과 |
 | --- | --- |
 | 단위 `TestInitArgs`(libc·builtin·icu, checksums, WAL 크기, 잘못된 값), `TestUnlink` | 통과 |
-| lab `TestLabMajor`(`postgres:17` 이미지에 16 바이너리를 넣고 실제 `pg_upgrade`, 2026-12-25) | 통과(약 150초). 16.16 설치 → `pg_trgm`이 있으면 block, 지우면 통과 → **패키지 설치를 일부러 실패**시켜 `pg_upgrade --link` 뒤 되돌림(옛 서버 16 그대로, 5000행, 시스템 식별자 같음, `.new` 없음) → 다시 실행해 17.12로(5000행 값 일치, 새 시스템 식별자, checksums on, `.old-*` 하나, 작업 디렉터리 지워짐) |
+| lab `TestLabMajor`(`postgres:17` 이미지에 16 바이너리를 넣고 실제 `pg_upgrade`, 2026-12-25) | 통과(약 150초). 16.16 설치 → `pg_trgm`이 있으면 block, 지우면 통과 → **패키지 설치를 일부러 실패**시켜 `pg_upgrade --link` 뒤 되돌림(과거 서버 16 그대로, 5000행, 시스템 식별자 같음, `.new` 없음) → 다시 실행해 17.12로(5000행 값 일치, 새 시스템 식별자, checksums on, `.old-*` 하나, 작업 디렉터리 지워짐) |
 | e2e `TestMajorUpgrade` "postgresql major needs the db backup" | 통과. `--db-backup` 없으면 계획 block, 있으면 DB백업 → major_upgrade 두 단계 |
 | 실습(rpmbuilder) | 하지 않음. rpmbuilder에 `postgresql19` 하나뿐이다. `postgresql20`이 생기면 db-dev-01에서 19 → 20 |
 

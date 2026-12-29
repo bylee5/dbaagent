@@ -660,7 +660,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $$('[data-old-clean]').forEach(function (b) {
     b.addEventListener('click', function () {
       var host = b.dataset.host, path = b.dataset.oldClean;
-      confirmBox({ title: host + '의 옛 데이터 디렉터리를 지웁니다', go: '삭제', danger: true, host: b.dataset.confirm ? host : '',
+      confirmBox({ title: host + '의 과거 데이터 디렉터리를 지웁니다', go: '삭제', danger: true, host: b.dataset.confirm ? host : '',
         items: [path, '되돌릴 수 없습니다'] }).then(function (typed) {
         if (typed === null) return;
         b.disabled = true;

@@ -236,10 +236,10 @@ amtool alert add DBATestAlert env=dev severity=warning --annotation=summary="모
 
 ## 10. 다시 만들 때
 
-- 지표는 30일 보존용이고 DB백업하지 않는다. 새 서버는 빈 상태에서 다시 수집한다. Thanos를 쓰면 그 앞의 지표는 버킷에 남아 있다. 옛 서버의 `thanos@compact`를 먼저 멈춘 뒤 새 서버에서 12장을 다시 한다(compactor는 버킷에 하나만).
+- 지표는 30일 보존용이고 DB백업하지 않는다. 새 서버는 빈 상태에서 다시 수집한다. Thanos를 쓰면 그 앞의 지표는 버킷에 남아 있다. 과거 서버의 `thanos@compact`를 먼저 멈춘 뒤 새 서버에서 12장을 다시 한다(compactor는 버킷에 하나만).
 - 보존할 것은 설정뿐이고 모두 이 저장소와 controller에 있다: `deploy/monitoring/`, controller의 `ca.crt`와 `prometheus.token`, Slack webhook URL.
 - Alertmanager의 silence 기록(`/data/alertmanager`)은 사라진다. 진행 중인 silence가 있으면 다시 만든다.
-- 이 서버의 dba-agent는 새로 등록한다. 옛 agent는 `dbactl agent list`에서 OFFLINE으로 남는다.
+- 이 서버의 dba-agent는 새로 등록한다. 과거 agent는 `dbactl agent list`에서 OFFLINE으로 남는다.
 
 ## 11. 문제 해결
 

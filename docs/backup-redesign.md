@@ -257,14 +257,14 @@ PITR은 DB백업 설정 안의 스위치다(따로 표를 두지 않았다).
 ### 10.2 DB복구 이력
 
 - DB복구 화면 아래에 restore와 restore_test Job을 모아 보인다(따로 API를 두지 않고 Job 목록으로 만든다).
-- in-place·new-host가 옮겨 둔 옛 데이터 디렉터리는 인벤토리 `old_dirs`로 보고되고, `restore_cleanup` Job으로 지운다. agent는 그 목록에 있는 경로만 지운다(operator, prod는 confirm).
+- in-place·new-host가 옮겨 둔 과거 데이터 디렉터리는 인벤토리 `old_dirs`로 보고되고, `restore_cleanup` Job으로 지운다. agent는 그 목록에 있는 경로만 지운다(operator, prod는 confirm).
 - restore_test 결과는 DB백업의 `verified_at`에 남는다.
 
 ## 11. 스토리지 화면
 
 - 요약 카드, 저장소 표(이름, 위치, 리전·암호화, DB백업 수, 크기, 30일 추세, 접근 확인, admin 추가·수정·삭제).
 - 서버별 표: 서버, 엔진, 설정(위치·로컬 보존·상한), DB백업 수(`로컬만 N`), S3, 로컬, 마지막 DB백업.
-- 정리할 만한 것: 90일 넘은 수동 DB백업, 실패한 DB백업, DB복구가 남긴 옛 데이터 디렉터리.
+- 정리할 만한 것: 90일 넘은 수동 DB백업, 실패한 DB백업, DB복구가 남긴 과거 데이터 디렉터리.
 - 추세는 보존 작업이 하루 한 번 `storage_usage`에 남긴다. API `GET /v1/storages/usage?days=30`.
 
 ## 12. 데이터·API

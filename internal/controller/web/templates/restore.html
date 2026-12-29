@@ -84,7 +84,7 @@
   </section>
 
   <section class="table-card scroll" aria-labelledby="old-h">
-    <div class="table-bar"><h2 id="old-h">옛 데이터 디렉터리</h2><span class="muted small">전체 DB복구가 옆으로 옮겨 둔 디렉터리 · 합계 {{bytes .OldBytes}} · 확인이 끝나면 정리하세요</span></div>
+    <div class="table-bar"><h2 id="old-h">과거 데이터 디렉터리</h2><span class="muted small">전체 DB복구가 옆으로 옮겨 둔 디렉터리 · 합계 {{bytes .OldBytes}} · 확인이 끝나면 정리하세요</span></div>
     <table class="t">
       <thead><tr><th scope="col">서버</th><th scope="col">엔진</th><th scope="col">경로</th><th scope="col">크기</th><th scope="col">옮긴 때</th><th scope="col"><span class="hidden">정리</span></th></tr></thead>
       <tbody>
@@ -98,7 +98,7 @@
           <td>{{if .CanClean}}<button type="button" class="btn sm" data-old-clean="{{.Path}}" data-host="{{.Host}}" data-confirm="{{if .Confirm}}1{{end}}">정리…</button>{{end}}</td>
         </tr>
       {{else}}
-        <tr><td colspan="6" class="empty">남아 있는 옛 디렉터리가 없습니다.</td></tr>
+        <tr><td colspan="6" class="empty">남아 있는 과거 디렉터리가 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>

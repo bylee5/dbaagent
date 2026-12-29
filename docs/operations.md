@@ -141,7 +141,7 @@ dbactl conf history --host db-prod-01 --path /etc/mysqld-exporter/my.cnf     # �
 켜져 있으면 agent가 대상 파일을 정책 주기(`--every`, 기본 5분)마다 비교해, 바뀌면 사본을 저장 위치에 남기고 controller에 알린다. S3에서는 엔진 파일이 `backups/<env>/<host>/<engine>/config/<파일>/`, 그 밖의 파일은 `conf/<패키지>/<경로>/` 아래다. 비밀 값은 `***`로 가린 뒤 올린다: 엔진 파일은 이름에 `password`가 든 옵션, 그 밖의 파일은 패키지별 키(기본 `password`·`secret`·`token`·`api_key`)와 정책의 추가 키. 비밀 값만 바뀐 것은 변경으로 치지 않는다.
 
 ```bash
-dbactl conf history --host db-prod-01 --engine mysql   # 옛 이름 config도 된다
+dbactl conf history --host db-prod-01 --engine mysql   # 과거 이름 config도 된다
 # DETECTED          KIND  CHANGE    BY                  SHA256
 # 20261201T031500Z  auto  initial   j-20261201T031012-…  3fed65ee
 # 20261210T020500Z  auto  modified  hand                9a1c0b77
@@ -298,9 +298,9 @@ dbactl upgrade fcv --host db-dev-01 --confirm db-dev-01                     # �
 
 **agent가 업그레이드 도중 재시작되어 Job이 FAILED("agent restarted while the job was in RUNNING")가 되면** 수동으로 정리한다. 자동으로 이어 가지 않는다.
 
-1. `rpm -q mysql`(또는 `mongodb`)로 어느 메이저가 설치되어 있는지, `ls /etc/yum.repos.d/`로 저장소 파일을 본다. `<옛 저장소>.repo.major`가 남아 있으면 교체 도중이었다.
-2. 패키지가 없거나 옛 메이저면: 새 저장소 파일을 지우고 `<옛 저장소>.repo.major`를 `<옛 저장소>.repo`로 되돌린 뒤 옛 패키지를 설치하고 `systemctl enable --now mysqld`. 설정 파일이 `.rpmsave`로 남았으면 되돌린다.
-3. 새 메이저가 설치되어 있으면: `<옛 저장소>.repo.major`를 지우고 서버를 시작해 본다. 오류 로그에 데이터 사전 업그레이드가 시작된 흔적이 있으면 옛 메이저로 돌아가지 말고 DB복구한다.
+1. `rpm -q mysql`(또는 `mongodb`)로 어느 메이저가 설치되어 있는지, `ls /etc/yum.repos.d/`로 저장소 파일을 본다. `<과거 저장소>.repo.major`가 남아 있으면 교체 도중이었다.
+2. 패키지가 없거나 과거 메이저면: 새 저장소 파일을 지우고 `<과거 저장소>.repo.major`를 `<과거 저장소>.repo`로 되돌린 뒤 과거 패키지를 설치하고 `systemctl enable --now mysqld`. 설정 파일이 `.rpmsave`로 남았으면 되돌린다.
+3. 새 메이저가 설치되어 있으면: `<과거 저장소>.repo.major`를 지우고 서버를 시작해 본다. 오류 로그에 데이터 사전 업그레이드가 시작된 흔적이 있으면 과거 메이저로 돌아가지 말고 DB복구한다.
 4. 정리한 뒤 `dbactl upgrade check`로 다시 점검한다.
 
 ### 권장 버전과 자동 마이너 업그레이드
@@ -340,7 +340,7 @@ dbactl rollout cancel <id>                         # 끝나지 않은 서버를 
 - 유지관리 시간에 건 롤아웃은 서버마다 자기 시간에 시작한다. env 순서는 그대로 지켜지므로, dev가 끝나지 않으면 stg는 그날 시간을 놓쳐 만료될 수 있고, 만료도 실패로 보아 나머지를 멈춘다.
 - 끝나지 않은 변경이 있는 서버, 권한이 없는 서버, 할 일이 없거나 막힌 서버는 빠지고 이유가 남는다.
 - 엔진 설치·삭제·중지는 롤아웃으로 하지 않는다. 서버 수정에서 한 대씩 한다.
-- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 옛 `새 Job` 화면(`/jobs/new`)은 없어졌다. 수동 DB백업은 `/backups/new`, DB복구·restore_test는 `/restore`에서 만든다(옛 주소는 그리로 넘긴다). 반복 업데이트는 예약(백업정책)으로 한다.
+- 웹 서버 목록의 여러 대 `agent 업데이트`·`엔진 업데이트`도 롤아웃 확인 화면으로 간다. 과거 `새 Job` 화면(`/jobs/new`)은 없어졌다. 수동 DB백업은 `/backups/new`, DB복구·restore_test는 `/restore`에서 만든다(과거 주소는 그리로 넘긴다). 반복 업데이트는 예약(백업정책)으로 한다.
 - 감사: `rollout.create`, `rollout.cancel`, `rollout.succeeded`·`rollout.failed`(실패면 알림), 서버마다 `change.create`.
 
 ### datadog-agent

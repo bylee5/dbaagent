@@ -121,7 +121,7 @@ func (s *Server) rollingPlan(ctx context.Context, o operator, req api.RollingUpg
 	for _, a := range []api.Agent{rep, pri} {
 		policyChecks(o, &pl, add, policy.JobMajorUpgrade, a)
 	}
-	add("order", checkOK, "옛 원본은 새 메이저로 올린 뒤에 새 원본의 replica가 됩니다 (옛 메이저 replica는 MySQL이 지원하지 않음)")
+	add("order", checkOK, "과거 원본은 새 메이저로 올린 뒤에 새 원본의 replica가 됩니다 (과거 메이저 replica는 MySQL이 지원하지 않음)")
 	add("check", checkWarn, "Job의 사전 확인이 업그레이드 검사(upgrade check)를 다시 하지만, 막히는 항목은 먼저 dbactl upgrade check --host 로 두 서버 모두 확인하세요")
 	add("window", checkWarn, "변경 시간대(window)를 보지 않고 바로 시작합니다. 원본 업그레이드 동안 응용은 새 원본(%s)으로 옮겨 두어야 합니다", rep.Hostname)
 	ok := true

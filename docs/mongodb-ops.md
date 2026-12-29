@@ -79,7 +79,7 @@ dbactl restore run --host db1 --backup <id> --mode in-place \
 dbactl restore run --host db1 --backup <id> --mode partial --include app.orders --wait
 ```
 
-- `new-host`와 `in-place`는 서버를 새로 초기화한다: mongod를 멈추고 `/data/mongodb/data`를 `/data/mongodb/data.before-restore-<시각>`으로 옮긴 뒤 빈 디렉터리로 기동하고 `rs0`을 다시 만든다. **확인이 끝나면 옛 디렉터리를 직접 지운다.**
+- `new-host`와 `in-place`는 서버를 새로 초기화한다: mongod를 멈추고 `/data/mongodb/data`를 `/data/mongodb/data.before-restore-<시각>`으로 옮긴 뒤 빈 디렉터리로 기동하고 `rs0`을 다시 만든다. **확인이 끝나면 과거 디렉터리를 직접 지운다.**
 - 덤프의 사용자(애플리케이션 계정)는 그대로 DB복구된다. agent 계정(`dba_admin`, `dba_backup`, `dba_exporter`)은 대상 서버의 escrow 비밀번호로 다시 맞춘다. DB복구는 덤프에 없는 임시 사용자 `dba_restore_<6자>`로 실행하고 끝나면 지운다.
 - PITR은 DB백업 시작 직전의 oplog 위치부터 목표 시각 직전까지 올라간 oplog를 `mongorestore --oplogReplay --oplogLimit`로 적용한다. 목표 시각은 **DB백업이 끝난 시각 이후**여야 한다(덤프에 담긴 oplog가 끝까지 적용되기 때문).
 - DB복구된 서버는 새 replicaSetId를 가지므로 oplog가 새 경로로 올라간다. DB복구 직후 새 기준 DB백업을 받는다.

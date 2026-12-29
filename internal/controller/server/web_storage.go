@@ -172,7 +172,7 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 		for _, d := range a.Inventory.OldDirs {
 			oldN++
 			oldBytes += d.Bytes
-			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "옛 데이터 디렉터리", What: a.Hostname + " " + d.Path,
+			v.Cleanup = append(v.Cleanup, cleanupRow{Kind: "과거 데이터 디렉터리", What: a.Hostname + " " + d.Path,
 				Detail: "DB복구가 " + d.MovedAt.In(kstZone).Format("2006-01-02 15:04") + "에 옮겨 둠", Bytes: d.Bytes, Href: "/restore#old-h"})
 		}
 		eng := ""
@@ -188,7 +188,7 @@ func (s *Server) handleStoragePage(w http.ResponseWriter, r *http.Request) {
 		{Label: "DB백업이 쓰는 공간", Value: humanBytes(total), Note: fmt.Sprintf("S3 %s · 로컬 %s", humanBytes(s3), humanBytes(local))},
 		{Label: "남아 있는 DB백업", Value: strconv.Itoa(ok), Note: fmt.Sprintf("실패 %d", failed)},
 		{Label: "로컬에만 있는 DB백업", Value: strconv.Itoa(localOnly), Note: "서버를 잃으면 함께 잃습니다", Class: map[bool]string{true: "t-warn"}[localOnly > 0]},
-		{Label: "옛 데이터 디렉터리", Value: humanBytes(oldBytes), Note: fmt.Sprintf("%d개 · DB복구 화면에서 정리", oldN)},
+		{Label: "과거 데이터 디렉터리", Value: humanBytes(oldBytes), Note: fmt.Sprintf("%d개 · DB복구 화면에서 정리", oldN)},
 	}
 
 	// storages: default, named, then local

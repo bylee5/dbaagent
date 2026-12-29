@@ -1,7 +1,7 @@
 # 파일백업 재설계 (설정 이력 → conf 백업 → 파일백업)
 
 - 상태: v0.2 결정 확정 (2026-12-15, 15장, D1은 **기본 꺼짐**). 1단계 DESIGN v0.5.29, 2단계 v0.5.31, 파일별 정책 v0.5.32, 3단계(저장 위치)·4단계(파일 복원)·변경 전 파일백업 v0.5.35, 로컬 용량 상한 v0.5.42. **본문은 지금 만든 대로 적는다.** 단계별 기록과 아직 없는 것은 14장.
-- 용어: 기능 이름은 **파일백업**이다(D9). 옛 이름 "conf 백업"은 화면·문서·dbactl 도움말에서 바꿨고, 코드 식별자·dbactl 명령(`dbactl conf ...`)·API 경로(`/v1/conf/*`, `/v1/conf-policies`)·Job 이름(`conf_backup`)·지표(`dba_config_*`)는 그대로 둔다. 이 문서의 파일 이름도 그대로다(링크 유지).
+- 용어: 기능 이름은 **파일백업**이다(D9). 과거 이름 "conf 백업"은 화면·문서·dbactl 도움말에서 바꿨고, 코드 식별자·dbactl 명령(`dbactl conf ...`)·API 경로(`/v1/conf/*`, `/v1/conf-policies`)·Job 이름(`conf_backup`)·지표(`dba_config_*`)는 그대로 둔다. 이 문서의 파일 이름도 그대로다(링크 유지).
 - 관련: DESIGN 8.2(엔진 설정 파일 이력, M6), [backup-redesign.md](backup-redesign.md)(DB백업 종류·서버별 설정·저장 위치를 같은 틀로 맞춘다), [webui.md](webui.md) 6.5, [server-edit.md](server-edit.md)(change), [package-view.md](package-view.md)
 
 ## 1. 지금 문제
@@ -51,7 +51,7 @@
 | grafana (모니터링 서버) | `/etc/grafana/grafana.ini`, `/etc/grafana/provisioning/**/*.yml` | ini·yaml | `password`, `secret_key`, `client_secret` |
 
 - 경로는 rpmbuilder spec의 `%config` 파일(`conf_dir` = `/etc/<제품>`)과 이 저장소 `deploy/monitoring`의 배치를 기준으로 했다(D2). datadog.yaml은 패키지에 없고 사람이 만든다.
-- 엔진 파일(my.cnf·mongod.conf)은 `password`만 가린다(옛 sha가 그대로 이어지게). 그 밖의 항목은 자기 비밀 조각을 둔다.
+- 엔진 파일(my.cnf·mongod.conf)은 `password`만 가린다(과거 sha가 그대로 이어지게). 그 밖의 항목은 자기 비밀 조각을 둔다.
 - Grafana 대시보드 JSON(`/etc/grafana/dashboards/`)은 이 저장소에서 배포하므로 대상이 아니다.
 - 시스템 설정 파일이 **없는** 프로그램(mysql-shell·mongosh의 사용자 홈 설정, mongodb-tools, mysqltop·mongodbtop)은 대상이 아니다. percona-xtrabackup은 `my.cnf`의 `[xtrabackup]`을 읽으므로 mysql 대상에 포함된다. 필요하면 추가 경로(3.2)로 넣는다.
 - **절대 대상이 아닌 것**: `/etc/dba-agent/secrets/*`, mongodb keyFile, TLS 개인 키(`.key`·`.pem`·`.p12`), vault 파일, 비밀 값만 담은 파일(`/etc/alertmanager/*.url`, `*.token`). 추가 경로로도 넣을 수 없다(agent가 거부한다).
@@ -152,7 +152,7 @@ agent와 controller가 같은 파서를 쓴다.
 | 파일마다 최소 개수 | 서버 설정 | 1~1000 |
 
 - **규칙은 절대 경로로 묶는다**(`conf_policies.file_rules`, JSON 배열 `{path, off, notify, keep_days, keep_min}`, 마이그레이션 0020). 바꾸는 것이 없는 규칙은 저장하지 않는다. 서버당 500개까지.
-- 보존은 파일에 규칙이 있으면 그 파일의 경로(엔진 파일은 옛 경로, 그 밖은 `conf/<package>/<file id>/`)에 그 기간·개수를 쓴다.
+- 보존은 파일에 규칙이 있으면 그 파일의 경로(엔진 파일은 과거 경로, 그 밖은 `conf/<package>/<file id>/`)에 그 기간·개수를 쓴다.
 - 알림은 Slack을 보낼지 고를 때 파일의 수준을 먼저 본다. 감사 로그 `config.changed`는 알림을 꺼도 남는다.
 - **후보 파일 목록은 agent가 보고한다.** 인벤토리 `conf_files`에 관리하는 엔진의 파일, 설치된 패키지의 카탈로그 파일(glob은 펼침), 추가 경로를 담는다. 정책이 끈 파일도, 아직 사본이 없는 파일도 들어가고, 디스크에 없는 카탈로그 경로는 `missing`이다. 그래서 정책이 꺼진 서버에서도 미리 파일을 고를 수 있다.
 - 패키지 빼기(`off`)는 glob처럼 나중에 생기는 파일까지 한꺼번에 빼는 데 쓴다. 패키지를 뺀 파일은 파일별 화면에서 체크를 바꿀 수 없다.
@@ -166,12 +166,12 @@ agent와 controller가 같은 파서를 쓴다.
 ### 6.1 S3
 
 ```
-backups/<env>/<host>/<engine>/config/<my.cnf|mongod.conf>/history/<ts>-<sha8>.json   # 엔진 파일 (옛 경로 그대로)
+backups/<env>/<host>/<engine>/config/<my.cnf|mongod.conf>/history/<ts>-<sha8>.json   # 엔진 파일 (과거 경로 그대로)
 backups/<env>/<host>/conf/<package>/<file-id>/history/<ts>-<sha8>.json                # 그 밖의 파일
 <위 두 경로의 파일 디렉터리>/current.json
 ```
 
-- 엔진 파일은 옛 경로를 그대로 써서 옛 사본·`current.json`·감시 상태를 옮기지 않았다(D3).
+- 엔진 파일은 과거 경로를 그대로 써서 과거 사본·`current.json`·감시 상태를 옮기지 않았다(D3).
 - `<file-id>`는 절대 경로의 앞 `/`를 떼고 `/`를 `%2F`로 바꾼 것이다(`etc%2Fmysqld-exporter%2Fmy.cnf`). 같은 파일 이름이 겹치지 않는다. 추가 경로는 `<package>` 자리에 `_extra`를 쓴다.
 - 사본에는 `package`, `format`, `kind`(auto·manual·backup), `set_id`가 들어간다.
 
@@ -186,7 +186,7 @@ backups/<env>/<host>/conf/<package>/<file-id>/history/<ts>-<sha8>.json          
 agent가 사본을 남길 때마다 outbox로 controller에 보고하고(`POST /v1/agents/{id}/config-changes`), controller가 `conf_copies`에 기록한다. 화면과 dbactl은 S3 목록이 아닌 이 표를 읽는다.
 
 - 내용은 S3 사본이면 controller가 S3에서 읽는다. **로컬에만 있는 사본은 agent가 변경 보고에 사본 내용(가린 것)을 함께 보내고**, controller가 `conf_copies.local_copy`에 두고 거기서 읽는다. S3 보존이 "로컬 + S3" 사본의 S3 쪽을 지울 때도 먼저 내용을 옮겨 둔다.
-- 1단계 전의 옛 사본은 `conf_copies`에 적재하지 않았다. 행이 없는 옛 사본은 보존에서 자동 사본으로 다룬다.
+- 1단계 전의 과거 사본은 `conf_copies`에 적재하지 않았다. 행이 없는 과거 사본은 보존에서 자동 사본으로 다룬다.
 
 ## 7. 변경 알림
 
@@ -265,7 +265,7 @@ agent가 사본을 남길 때마다 outbox로 controller에 보고하고(`POST /
 | API | `GET/PUT /v1/conf-policies`, `POST /v1/conf-policies/apply`, `GET /v1/conf/files?host=`, `GET /v1/config/history|show|diff`(`host`+`engine` 또는 `path`), `GET/POST /v1/conf/backups`, `GET/DELETE /v1/conf/backups/{id}`, `POST /v1/conf/restores` |
 | agent → controller | `GET /v1/agents/{id}/conf-policy`, `POST /v1/agents/{id}/config-changes`(`package`·`format`·`kind`·`set_id`·위치·`bytes`, 로컬 전용 사본은 내용). 인벤토리 `conf_files` |
 | Job | `conf_backup`(수동), `conf_delete`(로컬 사본 삭제), `conf_restore`(13장). 셋 다 `POST /v1/jobs`로는 만들 수 없다 |
-| dbactl | `conf history|show|diff|files`(옛 이름 `config`는 별칭), `conf backup run|list|show|delete`, `conf policy show|set|apply|file`, `conf restore` |
+| dbactl | `conf history|show|diff|files`(과거 이름 `config`는 별칭), `conf backup run|list|show|delete`, `conf policy show|set|apply|file`, `conf restore` |
 
 ## 13. 파일 복원 (4단계)
 
@@ -289,15 +289,15 @@ DESIGN의 2차 `config_apply`를 파일 복원으로 당겼다(D6).
 이전(1단계 배포 때, 마이그레이션 0018)
 
 - 엔진을 관리하던 서버(설정 이력이 돌던 서버)는 정책을 켜짐으로 만들었다(D1, DB백업 재설계 D3과 같은 규칙). 새 서버는 꺼짐이다.
-- `config_every`는 지우지 않았다. 옛 S3 사본은 옮기지도 `conf_copies`에 적재하지도 않았다(6.3, D3).
+- `config_every`는 지우지 않았다. 과거 S3 사본은 옮기지도 `conf_copies`에 적재하지도 않았다(6.3, D3).
 
 ### 14.1 1단계 구현 메모 (설계와 다른 점)
 
-2026-12-16, DESIGN v0.5.29. 수동 사본은 늘 새 객체(4.2), 옛 사본 적재 안 함(6.3), `config_every`는 덮어쓰기용으로 남김(5.1). 본문에 넣었다.
+2026-12-16, DESIGN v0.5.29. 수동 사본은 늘 새 객체(4.2), 과거 사본 적재 안 함(6.3), `config_every`는 덮어쓰기용으로 남김(5.1). 본문에 넣었다.
 
 ### 14.2 2단계 구현 메모 (설계와 다른 점)
 
-2026-12-16, DESIGN v0.5.31. 파일 식별은 절대 경로(`--path`, `?path=`), 엔진 파일은 옛 S3 경로와 `password`만 가리기, 추가 경로는 `/etc/` 아래만·각 목록 50개, Job 귀속은 jobrunner가 패키지를 묶어서. 본문 3장, 4.1, 5.1, 6.1에 넣었다.
+2026-12-16, DESIGN v0.5.31. 파일 식별은 절대 경로(`--path`, `?path=`), 엔진 파일은 과거 S3 경로와 `password`만 가리기, 추가 경로는 `/etc/` 아래만·각 목록 50개, Job 귀속은 jobrunner가 패키지를 묶어서. 본문 3장, 4.1, 5.1, 6.1에 넣었다.
 
 ### 14.3 파일별 정책 구현 메모 (2026-12-16, DESIGN v0.5.32)
 
@@ -339,11 +339,11 @@ DESIGN의 2차 `config_apply`를 파일 복원으로 당겼다(D6).
 |---|---|---|
 | D1 | 새 서버의 파일백업 기본값 | **꺼짐.** DB백업·PITR과 같게, 필요한 서버에서 켠다. 기존에 돌던 서버는 이전 때 켜짐으로 옮긴다(14장). 꺼진 서버도 수동 파일백업과 DB백업 때의 엔진 파일 사본(4.3)은 남는다 |
 | D2 | 패키지별 conf 경로 | rpmbuilder spec의 `%config` 파일과 `deploy/monitoring` 배치로 확인했다(3.1). alertmanager를 대상에 더하고, Slack webhook·SD 토큰 파일은 금지 목록에 넣었다 |
-| D3 | 지금 S3 경로(`<engine>/config/<file>/`)의 사본 | **옮기지 않고 그대로 읽는다.** 엔진 파일은 그 경로를 계속 쓴다(6.1). 옛 사본은 보존 기간이 지나면 지금처럼 지워진다 |
+| D3 | 지금 S3 경로(`<engine>/config/<file>/`)의 사본 | **옮기지 않고 그대로 읽는다.** 엔진 파일은 그 경로를 계속 쓴다(6.1). 과거 사본은 보존 기간이 지나면 지금처럼 지워진다 |
 | D4 | 수동 파일백업 삭제 권한 | 수동 DB백업과 같다(dev·stg operator, prod admin) |
 | D5 | 추가 경로 범위 | `/etc/` 아래만 받는다. 데이터 경로·홈 디렉터리는 넣지 않는다 |
 | D6 | 파일 복원(13장) | **1차 4단계에 넣는다.** 가린 값은 지금 파일 값으로 채우고, 못 채우면 거부한다. DESIGN 11.2의 2차 `config_apply`는 이것으로 대신한다 |
 | D7 | 정책 단위 | **서버 하나에 정책 하나**(패키지별 끄기만) → 2026-12-16 서버 정책 안에 파일별 규칙을 더했다(D10, 5.5) |
-| D8 | 옛 이름의 dbactl·API(`config ...`, `/v1/config/*`) | 별칭으로 남기고 도움말에 "conf로 바뀜"을 보인다. 없애는 시점은 정하지 않는다 |
+| D8 | 과거 이름의 dbactl·API(`config ...`, `/v1/config/*`) | 별칭으로 남기고 도움말에 "conf로 바뀜"을 보인다. 없애는 시점은 정하지 않는다 |
 | D9 | 기능 이름 (2026-12-16) | **파일백업.** 메뉴 이름도 "파일백업"이다(잠시 "파일"이었다). Job 없이 사람이 바꾼 것은 "손 수정" 대신 **직접 수정**이라 부른다. 코드 식별자·명령·API 경로는 그대로 둔다 |
 | D10 | 파일별로 정하는 것 (2026-12-16) | **백업 켜기/끄기, 직접 수정 알림, 보존(기간·최소 개수).** 주기·위치·가릴 키는 서버 단위 그대로 |

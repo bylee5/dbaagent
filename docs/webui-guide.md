@@ -147,7 +147,7 @@ prod 위험 작업(in-place DB복구, 메이저 업그레이드, 파일 복원 �
 
 - 물리 DB백업은 partial을 고를 수 없고, 사슬(전체 + 증분)이 보입니다. 로컬 사본은 그 서버로만 DB복구합니다.
 - MySQL partial에서 시점까지 고르면 그 테이블만 그 시점으로 되살립니다(테이블 시점 DB복구). 서버에 pt-binlog-backfill이 있어야 합니다(서버 편집 → 도구 설치). 같은 이름의 테이블이 있으면 먼저 이름을 바꿔 둡니다.
-- 아래쪽: 최근 DB복구 이력, **옛 데이터 디렉터리**(in-place가 옮겨 둔 것) `지우기…`.
+- 아래쪽: 최근 DB복구 이력, **과거 데이터 디렉터리**(in-place가 옮겨 둔 것) `지우기…`.
 - **prod DB백업을 stg·dev 서버로** 복구할 때는 `마스킹 규칙`에서 규칙 묶음을 고르거나 `마스킹 없이 복구`를 켜야 합니다(마스킹 없이 복구는 감사로그에 남습니다). 규칙 묶음은 그 옆의 `규칙 묶음 보기·고치기`(`/masks`)에서 봅니다. 한 줄에 `db.table.column=방법[:값]`이고, 저장·삭제는 prod admin만 합니다.
 - DB복구 예약은 화면에 없습니다(dbactl `job create --not-before`).
 
@@ -155,9 +155,9 @@ prod 위험 작업(in-place DB복구, 메이저 업그레이드, 파일 복원 �
 
 ![스토리지: 저장소별 사용량과 정리할 것](webui/screens/guide/10-storage.png)
 
-- 요약: DB백업이 쓰는 공간(S3·로컬), 남은 DB백업 수, 로컬에만 있는 DB백업 수, 옛 데이터 디렉터리 크기.
+- 요약: DB백업이 쓰는 공간(S3·로컬), 남은 DB백업 수, 로컬에만 있는 DB백업 수, 과거 데이터 디렉터리 크기.
 - 저장소 표: 기본 버킷, 이름 붙인 S3 저장소, 로컬. 30일 추세, `접근 확인…`(서버를 골라 실제로 읽고 쓰는지 확인).
-- 정리할 만한 것: 90일 넘은 수동 DB백업, 실패한 DB백업, 큰 옛 데이터 디렉터리.
+- 정리할 만한 것: 90일 넘은 수동 DB백업, 실패한 DB백업, 큰 과거 데이터 디렉터리.
 - S3 저장소 추가·수정·삭제는 모든 env의 admin.
 
 ## 8. 파일백업
@@ -277,7 +277,7 @@ Windows 서버(엔진 `mssql`, 화면에서는 sqlserver로 보입니다)도 같
 - **서버**: OS 칸에 Windows 판이 보이고, 검색식 `os:windows`로 고릅니다. 서버 수정의 sqlserver 줄은 보기만 합니다. 검색식은 `engine:sqlserver`와 `engine:mssql` 둘 다 됩니다. sqlserver 패치(CU·GDR)는 서버 상세의 **sqlserver 패치** 카드에서, sqlserver가 없는 Windows 서버의 설치는 **sqlserver 설치** 카드에서 합니다(`점검 → 적용`, operator 이상, prod는 admin과 서버 이름 입력). 패키지 화면의 "sqlserver 패치" 표에 서버마다 빌드와 추천 패치가 있고, 패키지 목록에 엔진 `mssql`과 도구 `mssqltop` 줄이 있습니다. 다루는 패키지는 windows_exporter·sql_exporter·mssqltop이고 메이저 업그레이드는 없습니다.
 - **DB백업**: 도구는 "네이티브 · BACKUP DATABASE" 하나입니다. 수동 DB백업은 로그 백업 사슬을 끊지 않습니다(COPY_ONLY. 전체 백업이 한 번도 없던 DB는 일반 전체로 받아 사슬을 시작). 목록의 "DB n개"를 펼치면 DB마다 복구 모델·크기가 보입니다.
 - **PITR 막대**: 서버 막대 아래에 FULL 복구 모델 DB마다 막대가 있습니다. "로그 사슬 없음"은 그 DB의 전체 DB백업 뒤 로그 백업이 아직 없다는 뜻입니다.
-- **DB복구**: 방식에 **rename**(원래 DB 옆에 `<DB>_restored_<시각>`으로, 서비스 중단 없음)이 더 있고 partial은 없습니다. "대상 DB"에 쉼표로 적으면 그 DB만, 비우면 전부 복구합니다. in-place가 옆으로 옮긴 옛 DB(`<DB>_before_restore_<시각>`)는 스토리지 화면의 정리 목록에 나옵니다.
+- **DB복구**: 방식에 **rename**(원래 DB 옆에 `<DB>_restored_<시각>`으로, 서비스 중단 없음)이 더 있고 partial은 없습니다. "대상 DB"에 쉼표로 적으면 그 DB만, 비우면 전부 복구합니다. in-place가 옆으로 옮긴 과거 DB(`<DB>_before_restore_<시각>`)는 스토리지 화면의 정리 목록에 나옵니다.
 - **백업정책**: PITR을 켜면 FULL 복구 모델 DB의 로그를 5분마다 받습니다(주기는 agent.yaml `mssql.log_every`). 다른 도구가 로그 백업을 받으면 그 DB는 "사슬 끊김" 알림이 가고 로그 백업을 멈춥니다.
 - **파일백업**: sqlserver 설정(`sp_configure`, DB 옵션, 트레이스 플래그)이 가상 파일 `mssql-config.txt`로 이력에 쌓입니다. 옵션별 비교는 되고 복원은 없습니다(화면에서 보고 서버에서 직접 바꿈).
 - **로그수집**: 출처 `mssql_error`(ERRORLOG), `mssql_agent`(SQLAGENT.OUT), `mssql_slow`(XE 세션 `dba_agent_slow`, 1초 이상), `mssql_audit`(서버에 Audit이 있을 때만), `eventlog`(System·Application 경고 이상, Security 로그온 실패 4625).

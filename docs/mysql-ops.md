@@ -140,7 +140,7 @@ dbactl restore run --host db1 --backup <id> --mode partial --include app.orders 
 
 - `in-place`는 confirm이 필요하고, prod에서는 admin만 할 수 있다. dev·stg DB백업을 prod에 DB복구하는 것은 금지된다.
 - 로컬 사본은 그 서버에서만 읽는다(`--location local`). 기본은 S3 사본이 있으면 S3다.
-- `new-host`와 `in-place`는 서버를 새로 초기화한다. 이전 데이터는 지우지 않고 `/data/mysql/data.before-restore-<시각>`, `/data/mysql/binlog.before-restore-<시각>`으로 남긴다. **확인이 끝나면 지운다**(DB복구 화면의 옛 데이터 디렉터리 `지우기`, 디스크를 두 배로 쓴다).
+- `new-host`와 `in-place`는 서버를 새로 초기화한다. 이전 데이터는 지우지 않고 `/data/mysql/data.before-restore-<시각>`, `/data/mysql/binlog.before-restore-<시각>`으로 남긴다. **확인이 끝나면 지운다**(DB복구 화면의 과거 데이터 디렉터리 `지우기`, 디스크를 두 배로 쓴다).
 - 계정: `root`, `dba_agent`, `exporter`는 대상 서버의 비밀번호를 그대로 쓴다. 애플리케이션 계정은 덤프에서 온다.
 - `--until`이 binlog 업로드보다 앞서야 한다. 늦으면 Job이 아무것도 바꾸지 않고 실패한다. 이때는 5분 기다리거나 더 이른 시각을 고른다.
 - DB복구된 서버는 새 server_uuid를 가지므로 binlog가 새 경로로 올라간다. DB복구 직후 `dbactl backup run --note ...`으로 새 기준 DB백업을 받는다.
