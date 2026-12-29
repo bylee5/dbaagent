@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: dba-agent v0.5.83 (2026-12-26)
+> 대상: DBA 운영자 · 기준: 설계 문서 v0.5.92 · dba-agent v1.6.0 (2026-12-29)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
@@ -192,7 +192,7 @@ dbactl backup policy set --env stg --host db-stg-restore --disabled       # 끄�
 | --- | --- | --- |
 | `--cron`, `--tz` | `0 3 * * *`, Asia/Seoul | 실행 시각 |
 | `--pitr`, `--binlog-days` | 꺼짐, 7 | binlog·oplog·WAL 수집과 보관 일수 |
-| `--method` | 엔진 기본 | MySQL·MongoDB logical, PostgreSQL physical(`pg_basebackup`), MSSQL native. MySQL `physical`은 XtraBackup(MySQL 8.4) |
+| `--method` | 엔진 기본 | MySQL·MongoDB logical, PostgreSQL physical(`pg_basebackup`), MSSQL native. MySQL `physical`은 XtraBackup(서버 MySQL 메이저와 같은 저장소 `xtrabackup84`·`xtrabackup97`의 `percona-xtrabackup`, 서버 수정에서 설치) |
 | `--mode` | full | `incremental`은 MySQL physical만 (`--incr-cron`, `--incr-max`) |
 | `--location` | s3 | `s3`, `local`, `both` |
 | `--local-keep`, `--local-max-gb` | 2, 0 | 로컬에 남길 전체 사슬 수, 로컬 용량 상한(0은 없음) |
@@ -222,12 +222,14 @@ dbactl restore run --host db-stg-02 --backup <id> --mode new-host --wait
 dbactl restore run --host db-stg-01 --backup <id> --mode in-place --confirm db-stg-01 --wait
 dbactl restore run --host db-stg-02 --backup <id> --mode partial --include shop,crm.orders --wait
 dbactl restore run --host db-stg-02 --backup <id> --mode new-host --until 2026-12-20T14:30:00+09:00 --wait   # PITR
+dbactl restore run --host db-stg-01 --backup <id> --mode partial --include app.orders --until 2026-12-20T14:30:00+09:00 --wait   # MySQL 테이블 시점 DB복구
 ```
 
 - **먼저 `--plan`으로 사전 확인을 봅니다.** 오류가 있으면 실행되지 않습니다.
 - in-place는 기존 데이터를 `*.before-restore-<시각>`로 옮겨 둡니다. 확인 후 웹 DB복구 화면의 과거 데이터 디렉터리에서 지웁니다.
 - prod → stg/dev DB복구는 admin만, dev/stg → prod는 금지입니다.
 - PostgreSQL([postgresql.md](postgresql.md) 8장): physical DB백업은 new-host·in-place(`--until` 가능, 항상 새 timeline), logical DB백업은 new-host·in-place·partial(`--include`는 DB 이름, 기존 DB는 `<db>_before_restore_<시각>`로 남김). 같은 메이저 판으로만 복구합니다. physical 복구가 기동 단계에서 실패하면 과거 데이터를 되돌려 기동하고, 복구하던 데이터는 `*.failed-restore-<시각>`에 남깁니다. 로그 수집은 정책에 소스 `postgresql`을 더해야 켜집니다(`dbactl log policy set <host> --add postgresql`).
+- MySQL 테이블 시점 DB복구(v0.5.91, [mysql-ops.md](mysql-ops.md) 4): partial에 `--until`을 주면 논리 DB백업에서 `--include` 테이블만 불러온 뒤, S3의 binlog에서 그 테이블 행 변경만 DB백업 위치부터 `--until` 직전까지 다시 적용하고 `verify`로 확인합니다. 다른 테이블은 그대로입니다. 대상에 같은 이름이 없어야 하므로 잘못 바뀐 테이블은 먼저 이름을 바꿔 둡니다(`RENAME TABLE app.orders TO app.orders_bad`). 서버에 `pt-binlog-backfill`(저장소 `pt-binlog-backfill0`)이 있어야 하고, 없으면 `--plan`에서 거절됩니다. DDL과 statement 형식 변경은 다시 적용하지 않습니다. 결과(테이블, 다시 적용한 행 변경 수, binlog 수, 검증)는 `dbactl job get <id>`와 웹 실행 상세에 나옵니다. MongoDB·PostgreSQL의 partial + until은 거절됩니다.
 - 다른 서버로 DB복구할 때는 `dbactl conf show --host <원본> --engine mysql --backup <id>`로 그때의 설정(버퍼 풀, 문자셋, `lower_case_table_names` 등)을 먼저 확인합니다.
 
 #### 5.1.1 다른 환경으로 복구할 때 마스킹
@@ -262,7 +264,7 @@ dbactl schedule create weekly-restore-test-db-stg-01 --type restore_test --env s
 dbactl conf policy show
 dbactl conf policy set db-prod-01 --on --every 5 --keep-days 400 --keep-min 10
 dbactl conf policy set db-prod-01 --location both --local-max-mb 200
-dbactl conf backup run db-prod-01 --note "my.cnf 손보기 전"         # 수동 파일백업
+dbactl conf backup run db-prod-01 --note "my.cnf 고치기 전"         # 수동 파일백업
 dbactl conf files --host db-prod-01                                  # 대상 파일
 dbactl conf history --host db-prod-01 --engine mysql                 # 이력 (BY가 hand면 직접 수정)
 dbactl conf diff --host db-prod-01 --engine mysql 20261201T031500Z   # 그때 → 지금
@@ -399,6 +401,8 @@ dbactl audit list --before <id>          # 더 오래된 쪽으로
 | 설정 파일 변경 | `config.changed` |
 | 패키지 설치·업그레이드·삭제 (Job이 한 것과 수동 변경 모두. `by: manual`이면 수동) | `package.changed` |
 | 원문 조회 | `diag.view`, `log.view` |
+| MySQL 수동 승격 뒤 정리 | `replica.failover_backfill` |
+| SQL Server 패치·설치 | `mssql.patch`, `mssql.install` |
 
 ## 11.1 DB 계정 비밀번호 교체
 
