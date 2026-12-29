@@ -143,6 +143,9 @@ type Tool struct {
 	// 8.4, xtrabackup97 for 9.7): every major ships the same package name, and a build backs up
 	// only its own major (rpmbuilder packages/percona).
 	EngineMajor bool
+	// TablePITR replays the shipped binlogs onto restored tables (pt-binlog-backfill,
+	// docs/mysql-ops.md): needed only by partial restores with a point in time.
+	TablePITR bool
 }
 
 // Tools are the tools tool_update knows (DESIGN 6.3, 7.2, 7.6).
@@ -152,6 +155,8 @@ var Tools = []Tool{
 	{Package: "mongosh", Repo: "mongosh2", Engine: "mongodb"},
 	// Percona XtraBackup (rpmbuilder percona-xtrabackup: xtrabackup84 for MySQL 8.4, xtrabackup97 for 9.7)
 	{Package: "percona-xtrabackup", Repo: "xtrabackup84", Engine: "mysql", Physical: true, EngineMajor: true},
+	// table point-in-time restores (rpmbuilder pt-binlog-backfill0)
+	{Package: "pt-binlog-backfill", Repo: "pt-binlog-backfill0", Engine: "mysql", TablePITR: true},
 	// the TUI monitors (rpmbuilder mysqltop0, mongodbtop0): no service, no data
 	{Package: "mysqltop", Repo: "mysqltop0", Engine: "mysql"},
 	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
@@ -200,7 +205,7 @@ func ToolByPackage(name string) (Tool, bool) {
 
 // TrackedPackages are reported in the agent inventory when installed.
 var TrackedPackages = []string{
-	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
+	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup", "pt-binlog-backfill", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
 	"postgresql", "postgres-exporter", "postgresqltop", // docs/postgresql.md
 	"prometheus", "alertmanager", "grafana", "dba-controller",
@@ -216,6 +221,16 @@ var BackedUp = map[string]bool{"mysql": true, "mongodb": true}
 func PhysicalTool(engine string) (Tool, bool) {
 	for _, t := range Tools {
 		if t.Engine == engine && t.Physical {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
+// TablePITRTool replays binlogs onto restored tables (pt-binlog-backfill for mysql).
+func TablePITRTool(engine string) (Tool, bool) {
+	for _, t := range Tools {
+		if t.Engine == engine && t.TablePITR {
 			return t, true
 		}
 	}

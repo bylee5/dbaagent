@@ -31,7 +31,7 @@
 #   엔진은 작은 메모리로 설치한다(MySQL 버퍼 풀·redo 256M, MongoDB 캐시 0.25GB, PostgreSQL shared_buffers 128MB).
 #   컨테이너 메모리 상한: ctl 3g, DB 서버 2g (LAB_CTL_MEM, LAB_DB_MEM).
 #   rpmbuilder 결과(../rpmbuilder/dist/al2023, RB_DIST)에서 복사만 한다: clickhouse268, postgresql19,
-#   postgres-exporter0, postgresqltop0, xtrabackup84, xtrabackup97 (없으면 그 부분만 빠진다). rpmbuilder 빌드는 돌리지 않는다.
+#   postgres-exporter0, postgresqltop0, xtrabackup84, xtrabackup97, pt-binlog-backfill0 (없으면 그 부분만 빠진다). rpmbuilder 빌드는 돌리지 않는다.
 #   SLACK_CHANNEL 을 주면 controller.yaml 에 slack.bot_channels.default 로 넣는다. 토큰은 만든 뒤 직접:
 #     read -rs T && printf %s "$T" | dbactl log secret set slack.bot_token
 #
@@ -147,7 +147,7 @@ up() {
   docker cp "$id:/usr/bin/weed" "$dout/weed"; docker rm "$id" >/dev/null
   docker cp "$dout/weed" "$CTL:/usr/local/bin/weed"
   rbcopy clickhouse268 'clickhouse-[0-9]*.rpm' /root/ch
-  for r in postgresql19:postgresql-[0-9]*.rpm postgres-exporter0:postgres-exporter-[0-9]*.rpm postgresqltop0:postgresqltop-[0-9]*.rpm xtrabackup84:percona-xtrabackup-*.rpm xtrabackup97:percona-xtrabackup-*.rpm; do
+  for r in postgresql19:postgresql-[0-9]*.rpm postgres-exporter0:postgres-exporter-[0-9]*.rpm postgresqltop0:postgresqltop-[0-9]*.rpm xtrabackup84:percona-xtrabackup-*.rpm xtrabackup97:percona-xtrabackup-*.rpm pt-binlog-backfill0:pt-binlog-backfill-*.rpm; do
     rbcopy "${r%%:*}" "${r#*:}" "/root/rb/${r%%:*}"
   done
   local f; for f in "$ROOT"/deploy/clickhouse/*; do put "$CTL" "$f" "/root/chschema/$(basename "$f")"; done

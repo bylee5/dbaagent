@@ -58,6 +58,7 @@ type Paths struct {
 	Mysqlsh     string // MySQL Shell
 	Xtrabackup  string // Percona XtraBackup (physical backups)
 	Xbstream    string
+	Backfill    string // pt-binlog-backfill (table point-in-time restores)
 }
 
 // DefaultPaths are the rpmbuilder package paths.
@@ -69,6 +70,7 @@ var DefaultPaths = Paths{
 	Mysqlsh:     "/usr/local/bin/mysqlsh",
 	Xtrabackup:  "/usr/local/bin/xtrabackup", // rpmbuilder percona-xtrabackup links /opt/percona-xtrabackup/bin
 	Xbstream:    "/usr/local/bin/xbstream",
+	Backfill:    "/usr/local/bin/pt-binlog-backfill", // rpmbuilder pt-binlog-backfill links /opt/pt-binlog-backfill/bin
 }
 
 // Escrow stores secrets on the controller (implemented by *client.Client).

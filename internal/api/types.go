@@ -1410,18 +1410,20 @@ type RestoreParams struct {
 
 // RestoreResult is the result of a restore job.
 type RestoreResult struct {
-	Engine       string     `json:"engine"`
-	Mode         string     `json:"mode"`
-	BackupID     string     `json:"backup_id"`
-	Source       string     `json:"source"`               // s3://bucket/prefix
-	DataBytes    int64      `json:"data_bytes,omitempty"` // the backup's data size (manifest)
-	Until        *time.Time `json:"until,omitempty"`
-	Binlogs      int        `json:"binlogs,omitempty"`     // binary log files replayed
-	Oplogs       int        `json:"oplogs,omitempty"`      // oplog chunks replayed (MongoDB)
-	OldDatadir   string     `json:"old_datadir,omitempty"` // the replaced data, to delete when no longer needed
-	OldDirs      []string   `json:"old_dirs,omitempty"`    // every directory moved aside (data, binlog)
-	GTIDExecuted string     `json:"gtid_executed,omitempty"`
-	Schemas      int        `json:"schemas"` // application schemas after the restore
+	Engine    string     `json:"engine"`
+	Mode      string     `json:"mode"`
+	BackupID  string     `json:"backup_id"`
+	Source    string     `json:"source"`               // s3://bucket/prefix
+	DataBytes int64      `json:"data_bytes,omitempty"` // the backup's data size (manifest)
+	Until     *time.Time `json:"until,omitempty"`
+	Binlogs   int        `json:"binlogs,omitempty"` // binary log files replayed
+	Oplogs    int        `json:"oplogs,omitempty"`  // oplog chunks replayed (MongoDB)
+	// Backfill is the table point-in-time replay of a partial restore (MySQL, pt-binlog-backfill).
+	Backfill     *BackfillResult `json:"backfill,omitempty"`
+	OldDatadir   string          `json:"old_datadir,omitempty"` // the replaced data, to delete when no longer needed
+	OldDirs      []string        `json:"old_dirs,omitempty"`    // every directory moved aside (data, binlog)
+	GTIDExecuted string          `json:"gtid_executed,omitempty"`
+	Schemas      int             `json:"schemas"` // application schemas after the restore
 	// SQL Server (docs/windows-mssql.md 5.3): the databases restored (target names), the log
 	// backups applied, the databases in-place renamed aside, and users without a login.
 	Databases    []string `json:"databases,omitempty"`
@@ -1430,6 +1432,13 @@ type RestoreResult struct {
 	OrphanUsers  []string `json:"orphan_users,omitempty"`
 	// Masked is what the masking after the restore changed (docs/masking.md 4).
 	Masked *MaskResult `json:"masked,omitempty"`
+}
+
+// BackfillResult is what a table point-in-time restore replayed (docs/mysql-ops.md 4).
+type BackfillResult struct {
+	Tables     string `json:"tables"`           // pt-binlog-backfill --include
+	Statements int    `json:"statements"`       // row changes applied
+	Verify     string `json:"verify,omitempty"` // verify's last line
 }
 
 // SourceObject is an object of another env's backup, listed for a restore job (DESIGN 3.4).

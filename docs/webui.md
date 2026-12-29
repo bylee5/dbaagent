@@ -488,6 +488,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 - 3단계: ① 원본 서버와 DB백업 하나 또는 시점(PITR), ② 대상 서버와 방식(new-host·in-place·partial, DB복구 시험), ③ `사전 확인` → controller의 확인 목록(오류가 있으면 실행 불가), 필요한 역할, in-place·prod는 서버 이름 입력 → `DB복구 시작`은 Job 상세로 간다.
 - 물리 DB백업이면 partial을 끄고 사슬(전체 + 증분)을 보인다. 로컬 사본은 그 서버로만 DB복구한다.
+- MySQL partial에서 시점을 고르면 테이블 시점 DB복구다: 확인 목록에 pt-binlog-backfill 설치 여부와 로그 범위가 나온다([mysql-ops.md](mysql-ops.md) 4).
 - DB복구 이력: 최근 restore·restore_test Job(시작, 종류, 원본 → 대상, DB백업, 결과, 요청자).
 - 옛 데이터 디렉터리: 인벤토리의 `old_dirs`(서버, 경로, 크기, 옮긴 시각)와 `지우기…`(restore_cleanup, operator, prod는 confirm).
 

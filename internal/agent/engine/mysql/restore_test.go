@@ -2,8 +2,11 @@ package mysql
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bylee5/dbaagent/internal/api"
 )
@@ -22,7 +25,6 @@ func TestParseRestore(t *testing.T) {
 		{`{"mode":"in-place","backup_id":"20261208T223327Z-4420dd","source_env":"../x"}`, "source_env"},
 		{`{"mode":"partial","backup_id":"20261208T223327Z-4420dd"}`, "include"},
 		{`{"mode":"partial","backup_id":"20261208T223327Z-4420dd","include":["a.b.c"]}`, "include"},
-		{`{"mode":"partial","backup_id":"20261208T223327Z-4420dd","include":["a"],"until":"2026-12-08T00:00:00Z"}`, "partial"},
 		{`{"mode":"in-place","backup_id":"20261208T223327Z-4420dd","include":["a"]}`, "only for partial"},
 	} {
 		if _, err := parseRestore(job(c.params), api.EnvDev, "db1"); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -31,6 +33,31 @@ func TestParseRestore(t *testing.T) {
 	}
 	if _, err := parseRestore(job(`{"mode":"partial","backup_id":"20261208T223327Z-4420dd","include":["app","app.t"]}`), api.EnvDev, "db1"); err != nil {
 		t.Error(err)
+	}
+	// table point-in-time restore (pt-binlog-backfill)
+	p, err = parseRestore(job(`{"mode":"partial","backup_id":"20261208T223327Z-4420dd","include":["a.t"],"until":"2026-12-08T00:00:00Z"}`), api.EnvDev, "db1")
+	if err != nil || p.Until == nil {
+		t.Error(p, err)
+	}
+}
+
+func TestBackfillArgs(t *testing.T) {
+	if got := backfillTables([]string{"app", "shop.orders"}); got != "app.*,shop.orders" {
+		t.Error(got)
+	}
+	until := time.Date(2026, 12, 8, 14, 5, 0, 0, time.FixedZone("KST", 9*3600))
+	got := strings.Join(backfillRange([]string{"/w/mysql-bin.000007", "/w/mysql-bin.000008"}, 1234, until), " ")
+	if got != "--start-file mysql-bin.000007 --start-position 1234 --stop-datetime 2026-12-08 05:05:00" {
+		t.Error(got)
+	}
+	f := filepath.Join(t.TempDir(), "x.sql")
+	sql := "-- pt-binlog-backfill to-sql\nBEGIN/*!*/;\nINSERT INTO `a`.`t` (`id`) VALUES (1)/*!*/;\n" +
+		"UPDATE `a`.`t` SET `v` = 2 WHERE `id` = 1 LIMIT 1/*!*/;\nDELETE FROM `a`.`t` WHERE `id` = 1 LIMIT 1/*!*/;\nCOMMIT/*!*/;\n"
+	if err := os.WriteFile(f, []byte(sql), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := countStatements(f); err != nil || n != 3 {
+		t.Error(n, err)
 	}
 }
 

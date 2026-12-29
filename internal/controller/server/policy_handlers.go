@@ -288,6 +288,21 @@ func missingPhysicalTool(a api.Agent, engine string) string {
 	return t.Package
 }
 
+// missingTablePITRTool is pt-binlog-backfill when the host's inventory lacks it ("" when it is
+// there or the inventory says nothing): MySQL table point-in-time restores need it.
+func missingTablePITRTool(a api.Agent) string {
+	t, ok := catalog.TablePITRTool(api.EngineMySQL)
+	if !ok || a.Inventory == nil {
+		return ""
+	}
+	for _, pk := range a.Inventory.Packages {
+		if pk.Name == t.Package {
+			return ""
+		}
+	}
+	return t.Package
+}
+
 // missingBackupTool is the engine's backup tool when the host's inventory shows the engine
 // without it ("" when it is there or the inventory says nothing). Installing an engine does
 // not install its tools.

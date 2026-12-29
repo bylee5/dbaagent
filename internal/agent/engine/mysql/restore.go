@@ -102,9 +102,6 @@ func parseRestore(j api.Job, env api.Env, host string) (api.RestoreParams, error
 		if len(p.Include) == 0 {
 			return p, errors.New("partial needs params.include (schemas or schema.table)")
 		}
-		if p.Until != nil {
-			return p, errors.New("PITR (until) restores the whole server; it cannot be combined with partial")
-		}
 		for _, s := range p.Include {
 			if !includeRE.MatchString(s) {
 				return p, fmt.Errorf("params.include %q: want schema or schema.table", s)
@@ -165,6 +162,11 @@ func (h Restore) plan(ctx context.Context, j api.Job) (restorePlan, error) {
 		}
 	} else if err := h.needBackupTool(ctx); err != nil {
 		return pl, err
+	}
+	if pl.p.Mode == api.RestorePartial && pl.p.Until != nil {
+		if err := h.needBackfill(ctx); err != nil {
+			return pl, err
+		}
 	}
 	srv, err := h.Pkg.Installed(ctx, ServerPackage)
 	if err != nil || srv == nil {
@@ -414,7 +416,14 @@ func (h Restore) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 		}
 	}
 
-	if len(files) > 0 {
+	if len(files) > 0 && pl.p.Mode == api.RestorePartial {
+		prog(fmt.Sprintf("replaying the changes of %s from %d binlog file(s) from %s:%d until %s", strings.Join(pl.p.Include, ", "),
+			len(files), pl.m.Position.BinlogFile, pl.m.Position.BinlogPos, pl.p.Until.UTC().Format(time.RFC3339)), 0.85)
+		if res.Backfill, err = h.backfill(ctx, work, files, pl); err != nil {
+			return nil, err
+		}
+		res.Binlogs = len(files)
+	} else if len(files) > 0 {
 		prog(fmt.Sprintf("replaying %d binlog file(s) from %s:%d until %s", len(files), pl.m.Position.BinlogFile,
 			pl.m.Position.BinlogPos, pl.p.Until.UTC().Format(time.RFC3339)), 0.85)
 		if err := h.replay(ctx, files, pl.m.Position.BinlogPos, pl.p.Until.UTC()); err != nil {

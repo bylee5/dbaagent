@@ -118,7 +118,25 @@ dbactl restore run --host db1 --backup <id> --mode in-place \
 
 # 일부만: 지워진 테이블을 DB백업 시점으로 되살림 (논리 DB백업만, 대상에 같은 이름이 없어야 함)
 dbactl restore run --host db1 --backup <id> --mode partial --include app.orders --wait
+
+# 테이블 시점 DB복구: 지워진 테이블을 14:05 KST 직전 상태로 (다른 테이블은 그대로)
+dbactl restore run --host db1 --backup <id> --mode partial --include app.orders \
+  --until 2026-12-08T14:05:00+09:00 --wait
 ```
+
+### 테이블 시점 DB복구 (partial + until)
+
+서버 전체를 되돌리지 않고 몇 개 테이블만 어느 시각의 상태로 되살린다. 예를 들어 `DROP TABLE`이나 잘못된 `DELETE` 직전으로 되돌릴 때 쓴다.
+
+1. 논리 DB백업에서 `--include` 테이블(또는 스키마)만 DB백업 시점 상태로 불러온다. 대상에 같은 이름이 없어야 하므로, 잘못 바뀐 테이블은 먼저 이름을 바꿔 둔다(`RENAME TABLE app.orders TO app.orders_bad`).
+2. agent가 S3에 올라간 binlog에서 DB백업 위치부터 `--until` 직전까지의 그 테이블 행 변경만 골라, 평범한 `INSERT`·`UPDATE`·`DELETE` 문으로 다시 적용한다. 원래 트랜잭션 순서를 지킨다. 도구는 pt-binlog-backfill의 `to-sql`과 `apply`다.
+3. `verify`로 범위 안에서 바뀐 모든 행이 binlog의 최종 상태와 같은지 확인한다. 다르면 Job이 실패하고, 불러온 테이블은 그대로 남는다.
+
+- 서버에 `pt-binlog-backfill`(저장소 pt-binlog-backfill0)이 있어야 한다. 서버 편집 → 도구 설치에서 설치한다. controller의 확인(`--plan`)에서 도구가 없으면 거절한다.
+- 같은 서버에도 DB복구할 수 있다. 다시 적용한 변경은 대상에서 새 GTID를 받고, 대상의 binlog에도 남는다.
+- DDL(`ALTER`, `DROP` 등)과 statement 형식 변경은 다시 적용하지 않는다. DB백업 뒤에 열 개수가 바뀌었으면 변경 SQL을 만드는 단계에서 멈춘다.
+- 행 이미지에 키 열이 있어야 한다(`binlog_format=ROW`, `binlog_row_image=FULL` 기본값).
+- 로그 범위와 확인은 서버 전체 시점 DB복구와 같다. `--until`이 binlog 업로드보다 앞서야 한다.
 
 - `in-place`는 confirm이 필요하고, prod에서는 admin만 할 수 있다. dev·stg DB백업을 prod에 DB복구하는 것은 금지된다.
 - 로컬 사본은 그 서버에서만 읽는다(`--location local`). 기본은 S3 사본이 있으면 S3다.

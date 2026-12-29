@@ -248,6 +248,10 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 		switch {
 		case m.Engine == api.EnginePostgreSQL && m.MethodOf() != api.MethodPhysical:
 			add("pitr", checkError, "PostgreSQL 시점 DB복구는 물리 DB백업에서만 됩니다")
+		case p.Mode == api.RestorePartial && m.Engine != api.EngineMySQL && m.Engine != api.EngineMSSQL:
+			add("pitr", checkError, "%s 시점 DB복구는 서버 전체만 됩니다: partial과 함께 쓸 수 없습니다", m.Engine)
+		case p.Mode == api.RestorePartial && m.Engine == api.EngineMySQL && missingTablePITRTool(a) != "":
+			add("pitr", checkError, "테이블 시점 DB복구에는 %s 가 필요합니다 (서버 편집 → 도구 설치)", missingTablePITRTool(a))
 		case !until.After(m.FinishedAt):
 			add("pitr", checkError, "DB복구 시점 %s 은(는) DB백업이 끝난 %s 이후여야 합니다", until.Format(time.RFC3339), m.FinishedAt.Format(time.RFC3339))
 		default:
@@ -285,6 +289,9 @@ func (s *Server) restorePlan(ctx context.Context, o operator, a api.Agent, req a
 			}
 			if covered {
 				add("pitr", checkOK, "DB백업 시점부터 %s 까지 로그가 이어집니다", until.In(kstZone).Format("2006-01-02 15:04:05"))
+				if p.Mode == api.RestorePartial && m.Engine == api.EngineMySQL {
+					add("pitr", checkOK, "include의 테이블만 binlog에서 골라 다시 적용하고(pt-binlog-backfill) 결과를 검증합니다")
+				}
 			} else {
 				add("pitr", checkError, "DB백업 시점부터 %s 까지 로그가 끊김 없이 있지 않습니다", until.In(kstZone).Format("2006-01-02 15:04:05"))
 			}

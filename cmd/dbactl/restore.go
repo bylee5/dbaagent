@@ -32,7 +32,9 @@ func restoreCmd() *cobra.Command {
 
 --until replays the source's shipped binary logs (MongoDB: oplog) up to that time (RFC 3339,
 e.g. 2026-12-08T14:05:00+09:00). Events at or after it are not applied. MongoDB needs a
-time after the backup finished.
+time after the backup finished. MySQL partial + --until is a table point-in-time restore: the
+--include tables are loaded as of the backup, then only their row changes are replayed from the
+binlogs with pt-binlog-backfill (tool_install) and verified; other tables are not touched.
 
 The controller checks the restore first (copy, chain, target, tool, PITR coverage) and refuses
 to create it when a check fails; --plan prints the checks without creating the job. A physical
@@ -108,6 +110,9 @@ backup (XtraBackup) restores its whole chain and cannot be restored partially.`,
 				fmt.Printf("replayed %d WAL file(s) until %s\n", r.Binlogs, r.Until.Format(time.RFC3339))
 			} else if r.Until != nil {
 				fmt.Printf("replayed %d binlog file(s) until %s\n", r.Binlogs, r.Until.Format(time.RFC3339))
+			}
+			if r.Backfill != nil {
+				fmt.Printf("tables %s: %d row change(s) applied; verify: %s\n", r.Backfill.Tables, r.Backfill.Statements, r.Backfill.Verify)
 			}
 			if r.OldDatadir != "" {
 				fmt.Printf("the old data is in %s on %s: delete it when no longer needed\n", r.OldDatadir, host)
