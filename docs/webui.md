@@ -350,6 +350,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   - 상태 머신(DESIGN 5.2)의 단계와 현재 단계, 진행률, 로그(`job_events`)
   - 실패하면 실패 단계와 메시지를 맨 위에 보여 준다
   - `restore`·`restore_test`는 원본 DB백업과 DB복구 시점도 보여 준다
+  - MySQL 테이블 시점 DB복구(partial + until)는 테이블, 다시 적용한 행 변경 수, binlog 수, 검증 결과를 따로 보여 준다
 - **실행 중인 Job은 2초마다** `GET /v1/jobs/{id}?after=<seq>`로 새 로그만 받아 붙인다.
 - 취소 버튼은 대기(PENDING)·수락됨(ACCEPTED)일 때만 켜진다(DESIGN 5.2).
 

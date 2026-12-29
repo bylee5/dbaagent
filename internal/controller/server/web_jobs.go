@@ -84,6 +84,8 @@ type jobDetailView struct {
 	ScheduleID string
 	// Major is the result of upgrade_check and major_upgrade (docs/major-upgrade.md 4.1).
 	Major *api.MajorResult
+	// Restore is a restore's result when it replayed tables to a point in time (docs/mysql-ops.md 4).
+	Restore *api.RestoreResult
 }
 
 var findingKo = map[string]struct{ Text, Class string }{
@@ -322,6 +324,12 @@ func jobDetail(d api.JobDetail, operator bool) *jobDetailView {
 	v.Context = jobContext(j)
 	v.Params = prettyJSON(j.Params)
 	v.Result = prettyJSON(j.Result)
+	if j.Type == policy.JobRestore && len(j.Result) > 0 {
+		var r api.RestoreResult
+		if json.Unmarshal(j.Result, &r) == nil && r.Backfill != nil {
+			v.Restore = &r
+		}
+	}
 	if (j.Type == policy.JobUpgradeCheck || j.Type == policy.JobMajorUpgrade) && len(j.Result) > 0 {
 		var m api.MajorResult
 		if json.Unmarshal(j.Result, &m) == nil && len(m.Findings) > 0 {

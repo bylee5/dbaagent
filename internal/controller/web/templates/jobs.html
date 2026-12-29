@@ -78,6 +78,10 @@
       <div class="table-card"><table class="t"><thead><tr><th scope="col">결과</th><th scope="col">항목</th><th scope="col">내용</th></tr></thead><tbody>
         {{range .Findings}}<tr><td><span class="chip {{(findingKo .Level).Class}}">{{(findingKo .Level).Text}}</span></td><td class="mono">{{.Code}}</td><td class="pre-wrap">{{.Message}}</td></tr>{{end}}
       </tbody></table></div>{{end}}
+      {{with .Restore}}<h3 class="card-h">테이블 시점 DB복구{{if .Until}} · <span title="{{utc .Until.UTC}}">{{kst .Until.UTC}} KST</span> 직전까지{{end}}</h3>
+      <dl class="kv small"><dt>테이블</dt><dd class="mono">{{.Backfill.Tables}}</dd>
+        <dt>다시 적용한 행 변경</dt><dd>{{.Backfill.Statements}}건 (binlog {{.Binlogs}}개)</dd>
+        <dt>검증</dt><dd class="pre-wrap">{{.Backfill.Verify}}</dd></dl>{{end}}
       {{if .Params}}<details><summary class="small">params</summary><pre class="log">{{.Params}}</pre></details>{{end}}
       {{if .Result}}<details><summary class="small">result</summary><pre class="log">{{.Result}}</pre></details>{{end}}
     </aside>
