@@ -351,11 +351,47 @@ dbactl alert summary <id> --prompt      # 모델에 보낸 로그까지 (prod는
 | `dropped` | 큐(1000건)가 차서 버림 | 알림이 몰림. controller 로그 확인 |
 | `no_channel` | 그 env와 default 채널이 모두 없음 | `slack.webhooks_file` 또는 `slack.bot_channels`에 추가 |
 | `off` | Slack 설정 없이 기록만 | Slack 설정 |
+| `muted` | 최소 등급보다 낮거나 꺼 둔 종류라 보내지 않음 | 얼럿설정(9.2) 확인 |
+| `grouped` | 반복 묶기 시간 안의 같은 알림이라 보내지 않음 | 얼럿설정(9.2) 확인. 마지막 것은 묶기가 끝나면 감 |
 | `queued` | 보내기 전에 controller가 멈춤 | 재시작 시각과 비교 |
 
 - Prometheus(Alertmanager) 알림은 여기에 없습니다. Alertmanager에서 봅니다.
 
-### 9.2 얼럿 요약 켜기
+### 9.2 알림 줄이기 (종류별 켜기·끄기, 최소 등급, 반복 묶기)
+
+env마다 정합니다. 웹 `관리 › 얼럿설정`이나 dbactl로 바꿉니다(그 env의 operator 이상). 정하지 않으면 모든 종류를 보내고, 같은 대상의 같은 알림은 30분에 한 번 보냅니다.
+
+```bash
+dbactl alert kinds                                                   # 종류와 키
+dbactl alert rule list
+dbactl alert rule set --env dev --kind '*' --min-severity warning    # dev는 warning 이상만
+dbactl alert rule set --env prod --kind replica.lag --repeat 6h      # 6시간에 한 번 (0, 30m, 6h, 1d, 1w)
+dbactl alert rule set --env stg --kind config.hand_edit --off
+dbactl alert rule reset --env stg --kind config.hand_edit            # 기본값으로
+```
+
+- prod critical도 끌 수 있습니다. 바꾼 기록은 감사로그 `alert_rule.put`·`alert_rule.delete`에 남습니다.
+- 묶인 알림 중 마지막 것은 묶기가 끝나면 건수와 함께 보냅니다. 그 전에 controller를 다시 시작하면 Slack으로 가지 않고 얼럿로그에만 남습니다.
+- Alertmanager 알림은 대상이 아닙니다(silence·route로 조절).
+
+### 9.3 Slack 메시지에서 바로 바꾸기 (Socket Mode)
+
+알림마다 `반복 묶기` 목록(30분·6시간·1일·1주일·이 종류 끄기)을 붙입니다. controller가 Slack으로 나가는 연결만 열므로 인바운드 포트는 필요 없습니다. **채널의 누구나 바꿀 수 있으니** 알림 채널의 구성원을 확인하고 켭니다.
+
+1. Slack 앱 설정(api.slack.com/apps)에서 **Socket Mode**와 **Interactivity & Shortcuts**를 켭니다.
+2. Basic Information의 **App-Level Tokens**에서 `connections:write` scope로 토큰(`xapp-…`)을 만들어 vault에 넣습니다.
+
+   ```bash
+   read -rs T && printf %s "$T" | dbactl log secret set slack.app_token
+   ```
+
+3. `controller.yaml`의 `slack:` 아래에 `socket_mode: true`를 넣고 controller를 다시 시작합니다. bot token 방식(9.4)을 권합니다. 답이 알림의 스레드에 붙습니다. webhook 방식은 같은 앱의 webhook이어야 하고, 실제 Slack에서 확인하지 않았습니다.
+4. controller 로그에 `slack socket mode connected`가 나오는지 봅니다. `not connected`면 같은 줄의 이유를 봅니다(토큰 없음, `invalid_auth`, 프록시). 컨트롤 서버에서 `slack.com`과 `wss-primary.slack.com` 등 `*.slack.com`의 443으로 나갈 수 있어야 하며, 프록시는 `HTTPS_PROXY`를 따릅니다(http 프록시만).
+
+- 고르면 그 env의 그 종류 전체에 적용되고, 무엇을 누가 바꿨는지 스레드에 답이 붙습니다. 감사로그의 행위자는 `slack:<사용자 ID>`입니다.
+- 끈 종류는 웹 얼럿설정이나 `dbactl alert rule`로 다시 켭니다.
+
+### 9.4 얼럿 요약 켜기
 
 1. Slack bot에 `chat:write` 권한을 주고 알림 채널에 초대합니다.
    - `chat:write`는 Bot Token Scopes에 넣고 **Reinstall to Workspace**를 눌러야 토큰에 반영됩니다. 빠지면 얼럿로그에 `failed (slack: missing_scope (needed chat:write:bot, token has …))`가 남습니다.

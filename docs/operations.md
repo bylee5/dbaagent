@@ -253,6 +253,7 @@ read -rs T && printf %s "$T" | dbactl log secret set slack.bot_token
 | `dropped` | 큐(1000건)가 차서 버림 | 짧은 시간에 알림이 몰렸다. controller 로그 확인 |
 | `no_channel` | 그 env의 webhook(또는 채널)도 `default`도 없음 | `slack.webhooks_file`이나 `slack.bot_channels`에 키 추가 |
 | `off` | Slack 설정 없이 기록만 함 | `slack.webhooks_file` 또는 `slack.bot_channels` 설정 |
+| `muted`·`grouped` | 얼럿설정으로 보내지 않음(꺼 둠·최소 등급, 반복 묶기) | `dbactl alert rule list`, [operator-manual.md](operator-manual.md) 9.2 |
 | `queued` | 보내기 전에 controller가 멈춤 | 재시작 시각과 비교 |
 
 Prometheus(Alertmanager) 알림은 여기에 없다.

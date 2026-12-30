@@ -5,10 +5,12 @@
 //	go run ./test/slack -dry [-case agent-offline]     # print the messages, send nothing
 //	read -rs DBA_SLACK_BOT_TOKEN && export DBA_SLACK_BOT_TOKEN
 //	go run ./test/slack -channel U0123ABCD             # bot token: to a channel ID, or a user ID for a DM
+//	read -rs DBA_SLACK_APP_TOKEN && export DBA_SLACK_APP_TOKEN
+//	go run ./test/slack -channel C0123ABCD -case repl-lag -socket 5m   # with the "반복 묶기" list; prints what is chosen
 //	read -rs DBA_SLACK_WEBHOOK && export DBA_SLACK_WEBHOOK
 //	go run ./test/slack -webhook                       # incoming webhook: its own channel
 //
-// The token and the webhook URL are read from the environment only and never printed. The
+// The tokens and the webhook URL are read from the environment only and never printed. The
 // messages go through the controller's own delivery code (notify), one a second.
 package main
 
@@ -33,6 +35,7 @@ func main() {
 	only := flag.String("case", "", "comma-separated case names (default: all)")
 	channel := flag.String("channel", "", "send with the bot token in DBA_SLACK_BOT_TOKEN to this channel or user ID")
 	webhook := flag.Bool("webhook", false, "send to the incoming webhook in DBA_SLACK_WEBHOOK")
+	socket := flag.Duration("socket", 0, "put the list under each message (Socket Mode, app-level token in DBA_SLACK_APP_TOKEN) and wait this long for choices; no rule is changed")
 	flag.Parse()
 
 	picked, err := pick(*only)
@@ -48,7 +51,11 @@ func main() {
 	}
 	if *dry {
 		for _, c := range picked {
-			b, _ := json.MarshalIndent(notify.Payload(c.Event()), "", "  ")
+			m := notify.Payload(c.Event())
+			if *socket > 0 {
+				m = notify.InteractivePayload(c.Event())
+			}
+			b, _ := json.MarshalIndent(m, "", "  ")
 			fmt.Printf("# %s\n%s\n", c.Name, b)
 		}
 		return
@@ -82,6 +89,24 @@ func main() {
 	results := make(chan notify.Result, len(picked))
 	s.SetOnResult(func(r notify.Result) { results <- r })
 	ctx, cancel := context.WithCancel(context.Background())
+	if *socket > 0 {
+		app := strings.TrimSpace(os.Getenv("DBA_SLACK_APP_TOKEN"))
+		if app == "" {
+			fail(fmt.Errorf("DBA_SLACK_APP_TOKEN must hold the Slack app-level token"))
+		}
+		s.Interactive = true
+		k := &notify.Socket{Token: func(context.Context) (string, error) { return app, nil }, Slack: s,
+			Log: slog.New(slog.NewTextHandler(os.Stdout, nil)), On: func(_ context.Context, c notify.Choice) string {
+				what := "반복 묶기 " + c.Repeat.String()
+				if c.Off {
+					what = "이 종류 끄기"
+				}
+				fmt.Printf("choice: %s %s %s by %s (%s)\n", c.Env, c.Kind, what, c.User, c.UserID)
+				_, body := notify.Sprintf("시험입니다. 설정은 바뀌지 않았습니다.\n종류: %s\n고른 것: %s\n고른 사람: %s", c.Kind, what, c.User)
+				return body
+			}}
+		go k.Run(ctx)
+	}
 	go s.Run(ctx)
 	for i, c := range picked {
 		e := c.Event()
@@ -102,6 +127,10 @@ func main() {
 		case <-time.After(2 * time.Minute):
 			fail(fmt.Errorf("no answer from Slack in 2m"))
 		}
+	}
+	if *socket > 0 && failed < len(picked) {
+		fmt.Printf("waiting %s for choices\n", *socket)
+		time.Sleep(*socket)
 	}
 	cancel()
 	<-s.Done()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -9,6 +10,10 @@ import (
 
 // Every case renders as a bar, a title and a body with chips, and none has emoji.
 func TestCases(t *testing.T) {
+	kinds, err := os.ReadFile("../../internal/controller/server/alert_kinds.go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]bool{}
 	sevs := map[notify.Severity]bool{}
 	for _, c := range cases {
@@ -16,6 +21,9 @@ func TestCases(t *testing.T) {
 			t.Fatalf("case %s twice", c.Name)
 		}
 		seen[c.Name] = true
+		if !strings.Contains(string(kinds), `alertKind{"`+c.Kind+`", "`+c.Title+`"`) {
+			t.Fatalf("%s: the controller has no kind %q titled %q", c.Name, c.Kind, c.Title)
+		}
 		e := c.Event()
 		sevs[e.Severity] = true
 		att := notify.Payload(e)["attachments"].([]map[string]any)[0]
