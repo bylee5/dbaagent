@@ -764,7 +764,7 @@ pt-fingerprint(Percona Toolkit 3.7)의 기본 동작과 같게 만든다. pt-que
 
 **로그인 실패 급증 (11.4)**
 - `log.auth_fail`(`every` 1m, `window` 5m, `warning` 20, `critical` 100, `spray_users` 5, `repeat_after` 30m). env마다 `query_events`에서 `op = FAILED_CONNECT`를 (서버, 사용자, 주소)로 세고(최대 2만 묶음) 예외를 뺀 뒤 판정한다. prod의 warning은 다른 알림처럼 critical로 올라간다.
-- 알림 글: `login failures on <host> (<engine>): <N> failures in the last 5m. top clients: … top users: …`(글자만).
+- 알림 글: 제목 `로그인 실패 급증`, 본문 `<host>(<engine>) 최근 5m 로그인 실패 <N>건. 많은 접속 주소: … 많은 사용자: …`(이모지 없음, 값은 칩).
 - 예외 `log_auth_exceptions`: 사용자나 주소 중 하나는 꼭 있어야 하고(전체를 빼는 예외 금지), 만료는 90일 안. 쓰기는 그 env operator, 감사 `log.auth_exception`(add·delete).
 - Prometheus `DBAMySQLAbortedConnects`: `increase(mysql_global_status_aborted_connects{job="mysqld"}[5m])`가 100 이상 critical, 20 이상 env에 따라(prod critical, 그 밖 warning). `deploy/monitoring/rules/dba.yml`, promtool 시험 포함.
 

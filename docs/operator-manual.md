@@ -330,7 +330,7 @@ dbactl log search --host db-prod-01 --q 'Access denied' --before <시각>    # �
 
 ## 9. 얼럿 (Slack 알림)
 
-**수동 패키지 변경**: 서버에서 dba-agent를 거치지 않고 rpm을 설치·업그레이드·삭제하면, 다음 인벤토리(5분 안)에 `packages changed manually (no dba-agent job): mysql 8.4.3 -> 8.4.4`처럼 알립니다(prod warning, 그 밖 info). 웹·dbactl의 Job이 바꾼 것은 알리지 않고 감사로그 `package.changed`에만 남습니다. 수동 변경이 의도한 것이면 둡니다. 아니면 누가 바꿨는지 확인하고, 웹 서버 수정이나 `dbactl change`로 원하는 버전에 맞춥니다.
+**수동 패키지 변경**: 서버에서 dba-agent를 거치지 않고 rpm을 설치·업그레이드·삭제하면, 다음 인벤토리(5분 안)에 `db-prod-01: dba-agent 실행 없이 패키지가 바뀌었습니다: mysql 8.4.3 -> 8.4.4`처럼 알립니다(prod warning, 그 밖 info). 웹·dbactl의 Job이 바꾼 것은 알리지 않고 감사로그 `package.changed`에만 남습니다. 수동 변경이 의도한 것이면 둡니다. 아니면 누가 바꿨는지 확인하고, 웹 서버 수정이나 `dbactl change`로 원하는 버전에 맞춥니다.
 
 ### 9.1 얼럿로그 확인
 
