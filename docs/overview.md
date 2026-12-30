@@ -259,19 +259,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 
 **2차 (순서)**: 비밀번호·vault(v0.5.71·v0.5.73) → 설정 적용(v0.5.74~v0.5.82) → 메이저 업그레이드 2차(v0.5.75) → 이중화 연동(v0.5.76~v0.5.83) → 다른 환경 DB복구 마스킹(v0.5.77·v0.5.79) → 지표 장기 보관(v0.5.78, Thanos 패키지 대기). Windows(MSSQL)는 v0.5.70, PostgreSQL은 v0.5.72에 구현했습니다. **모두 구현됨.** 남은 것: rpmbuilder 패키지(thanos0, PostgreSQL 다음 메이저). 로그분석·진단분석은 분석 서버로 따로 만듭니다.
 
-## 8. DBA 팀에 확인받고 싶은 것
-
-- [ ] 유지관리 시간 기본값(매일 03:00–06:00 KST)이 서비스별로 맞는지
-- [ ] 자동 DB백업 기본 보존(일 7 · 주 4 · 월 12)과 PITR 7일
-- [ ] 1TB 넘는 DB의 RTO 합의 대상 서비스
-- [ ] prod에서 admin을 받을 사람
-- [ ] 직접 수정 알림 수준(prod warning, 그 밖 info)과 Slack 채널
-- [ ] 로그 수집: EC2 서버의 CloudWatch agent 그룹 이름을 /aws/ec2/instance/{hostname}/{type}으로 맞추기
-- [ ] 로그 수집: RDS MSSQL audit을 읽을 읽기 전용 로그인과, 수집 agent 서버의 RDS CA 신뢰 설정
-- [ ] 로그 수집: 컨트롤 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가 (DMS 로그 그룹 포함, 화면 "출처 추가"의 IAM 정책 참고)
-- [ ] 얼럿 요약: Slack bot(chat:write)과 env별 채널 ID, 모델 API 키 발급
-
-## 9. 자세한 문서
+## 8. 자세한 문서
 
 - [webui-guide.md](webui-guide.md), [operator-manual.md](operator-manual.md): 웹 UI 사용 가이드, 운영자 매뉴얼
 - [DESIGN.md](DESIGN.md): 전체 설계와 변경 이력
