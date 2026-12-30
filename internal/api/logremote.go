@@ -22,6 +22,9 @@ const (
 )
 
 // LogKinds lists the kinds in display order.
+// LogDefaultRegion is the region the web form and dbactl fill in when none is given.
+const LogDefaultRegion = "ap-northeast-2"
+
 var LogKinds = []string{LogKindRDS, LogKindEC2, LogKindUpload, LogKindS3, LogKindCloudWatch}
 
 // logKindPrefix is the prefix of the status and row source names of a kind.

@@ -33,7 +33,7 @@ func (sf *sourceFlags) add(c *cobra.Command, withKind bool) {
 	if withKind {
 		f.StringVar(&sf.kind, "kind", "", "rds, ec2, upload, s3 or cloudwatch")
 	}
-	f.StringVar(&sf.region, "region", "", "AWS region")
+	f.StringVar(&sf.region, "region", "", "AWS region (add: "+api.LogDefaultRegion+" when not given)")
 	f.StringVar(&sf.endpoint, "endpoint", "", "S3-compatible or AWS API endpoint (https unless loopback)")
 	f.StringVar(&sf.bucket, "bucket", "", "bucket (s3; upload: empty means the collector's backup.bucket)")
 	f.StringVar(&sf.prefix, "prefix", "", "key prefix (s3)")
@@ -215,6 +215,9 @@ func logSourceCmd() *cobra.Command {
 			if err := addF.apply(cmd, &src); err != nil {
 				return err
 			}
+			if src.Location.Region == "" && src.Kind != api.LogKindUpload {
+				src.Location.Region = api.LogDefaultRegion
+			}
 			if err := checkBeforeSave(cmd, src, addNoCheck); err != nil {
 				return err
 			}
@@ -344,7 +347,7 @@ func logSourceCmd() *cobra.Command {
 	bfl := browse.Flags()
 	bfl.StringVar(&bf.env, "env", "", "env of the source to make (its admin may browse)")
 	bfl.StringVar(&bf.kind, "kind", "", "cloudwatch or s3")
-	bfl.StringVar(&bf.region, "region", "", "AWS region")
+	bfl.StringVar(&bf.region, "region", api.LogDefaultRegion, "AWS region")
 	bfl.StringVar(&bf.endpoint, "endpoint", "", "S3-compatible or AWS API endpoint (https unless loopback)")
 	bfl.StringVar(&bf.bucket, "bucket", "", "s3: bucket (bucket lists are not read)")
 	bfl.StringVar(&bf.prefix, "prefix", "", "s3: list under this prefix")

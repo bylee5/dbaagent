@@ -339,6 +339,7 @@ func (s *Server) handleLogSourcePage(w http.ResponseWriter, r *http.Request) {
 		} else if len(v.Envs) > 0 {
 			v.Src.Env = v.Envs[len(v.Envs)-1] // dev first: the least to lose while trying a source
 		}
+		v.Src.Location.Region = api.LogDefaultRegion
 	} else {
 		if err := s.apiGet(r, "/v1/log-sources/"+url.PathEscape(name), &v.Src); err != nil {
 			v.Error = err.Error()
