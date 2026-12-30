@@ -61,7 +61,7 @@ func TestConfFiles(t *testing.T) {
 		envKeys = append(envKeys, put("mysqld-exporter", envFile, catalog.FormatEnv,
 			configfile.RedactAs(catalog.FormatEnv, catalog.DefaultSecrets, "DATA_SOURCE_PASSWORD=pw2\nOPTS=--collect.b\n"), api.ConfigModified, envKeys[0], t0.Add(time.Minute)))
 		ev := e.alerts.wait(t, envFile)
-		if !strings.Contains(ev.Text, "db-f: "+envFile+" 수정(직접, ") || !strings.Contains(ev.Text, "1 option: ~ OPTS=--collect.a→--collect.b") ||
+		if !strings.Contains(ev.Text, "서버: db-f\n파일: "+envFile+" (수정, 직접, ") || !strings.Contains(ev.Text, "1 option: ~ OPTS=--collect.a→--collect.b") ||
 			strings.Contains(ev.Text, "pw2") {
 			t.Fatalf("%+v", ev)
 		}
@@ -120,7 +120,7 @@ func TestConfFiles(t *testing.T) {
 		k := put("mysqld-exporter", envFile, catalog.FormatEnv, "OPTS=--collect.c\n", api.ConfigModified, envKeys[1], t0.Add(3*time.Minute))
 		envKeys = append(envKeys, k)
 		put(catalog.ExtraPackage, textFile, catalog.FormatText, "x\n", api.ConfigModified, "", t0.Add(3*time.Minute))
-		ev := e.alerts.wait(t, "설정 파일 2개 직접 수정")
+		ev := e.alerts.wait(t, "설정 파일 2개를 직접 수정했습니다")
 		if !strings.Contains(ev.Text, envFile) || !strings.Contains(ev.Text, textFile) || len(e.alerts.all()) != before+1 {
 			t.Fatalf("%+v (%d alerts before, %d now)", ev, before, len(e.alerts.all()))
 		}

@@ -84,7 +84,7 @@ func TestPackageAlerts(t *testing.T) {
 		t.Fatalf("events: %+v", ev)
 	}
 	if ev[0].Severity != notify.Warning || ev[0].Host != "db-prod-01" ||
-		ev[0].Text != "db-prod-01: dba-agent 실행 없이 패키지가 바뀌었습니다: mysql 8.4.3 -> 8.4.4" {
+		ev[0].Text != "dba-agent 실행 없이 패키지가 바뀌었습니다.\n서버: db-prod-01\n패키지: mysql 8.4.3 -> 8.4.4" {
 		t.Errorf("prod: %+v", ev[0])
 	}
 	if ev[1].Severity != notify.Info || !strings.Contains(ev[1].Text, "mongosh 삭제(이전 2.14.0)") {

@@ -53,7 +53,7 @@ func TestLogWatch(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("after 15 min: %q", got)
 	}
-	for _, want := range []string{"critical 로그 출처 db-prod-01 mysql_slow: failing", "critical 로그 출처 db-prod-01 cw:c1/g: ok", "info 로그 출처 db-prod-01 mysql_error: 교체된 파일 2개"} {
+	for _, want := range []string{"critical 로그 출처에 이상이 있습니다.\n출처: db-prod-01 mysql_slow\n상태: failing", "critical 로그 출처에 이상이 있습니다.\n출처: db-prod-01 cw:c1/g\n상태: ok", "info 교체된 로그 파일을 끝까지 읽지 못했습니다(빈 구간).\n출처: db-prod-01 mysql_error\n파일: 2개"} {
 		found := false
 		for _, g := range got {
 			found = found || strings.HasPrefix(g, want)
@@ -66,7 +66,7 @@ func TestLogWatch(t *testing.T) {
 	slow.State, slow.Error = api.LogStateOK, ""
 	step(time.Minute, slow, lag, um, gap)
 	got = texts()
-	if len(got) != 5 || !strings.HasPrefix(got[4], "info 로그 출처 db-prod-01 mysql_slow 회복") {
+	if len(got) != 5 || !strings.HasPrefix(got[4], "info 로그 출처가 회복됐습니다.\n출처: db-prod-01 mysql_slow") {
 		t.Fatalf("recovery: %q", got)
 	}
 	step(24*time.Hour, slow, lag, um, gap)

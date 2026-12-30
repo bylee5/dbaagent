@@ -384,7 +384,7 @@ func TestDiagTotalNotifyRetention(t *testing.T) {
 	}
 	var gathered notify.Event
 	for _, ev := range slack {
-		if strings.Contains(ev.Text, "진단 수집 3건") {
+		if strings.Contains(ev.Text, "수집: 3건") {
 			gathered = ev
 		}
 	}

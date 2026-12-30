@@ -162,7 +162,7 @@ func (s *Server) fire(ctx context.Context, sc api.Schedule, now time.Time) error
 		s.notify.notify(j.AgentID)
 	}
 	if run.Status == api.RunDenied || run.Status == api.RunSkipped {
-		s.alert(sc.Target.Env, notify.Warning, "예약 실행 거부·건너뜀", "예약 %s 실행 결과 %s: %s", sc.Name, run.Status, run.Message)
+		s.alert(sc.Target.Env, notify.Warning, "예약 실행 거부·건너뜀", "예약 실행이 거부되거나 건너뛰었습니다.\n예약: %s\n결과: %s\n내용: %s", sc.Name, run.Status, run.Message)
 	}
 	s.audit(ctx, "scheduler", "schedule.fire", run.ID, sc.Target.Env,
 		map[string]any{"schedule": sc.Name, "status": run.Status, "jobs": len(jobs), "message": run.Message})

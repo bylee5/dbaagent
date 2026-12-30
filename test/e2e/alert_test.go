@@ -91,12 +91,12 @@ func TestAlerts(t *testing.T) {
 	t.Run("failed job", func(t *testing.T) {
 		at := time.Now().Add(-time.Second)
 		e.wait(t, e.job(t, "db-al1", "noop", `{"fail":"run"}`, func(r *api.CreateJobRequest) { r.NotBefore = &at }).ID)
-		ev := e.alerts.wait(t, "db-al1에서 실행이 실패했습니다")
+		ev := e.alerts.wait(t, "실행이 실패했습니다.\n서버: db-al1")
 		if ev.Env != api.EnvProd || ev.Severity != notify.Critical {
 			t.Fatalf("prod failure must be critical in the prod channel: %+v", ev)
 		}
 		// the alert log has the same alert (DESIGN 9.6)
-		as, err := e.op.ListAlerts(e.ctx, opclient.AlertQuery{Env: "prod", Text: "db-al1에서 실행이 실패했습니다"})
+		as, err := e.op.ListAlerts(e.ctx, opclient.AlertQuery{Env: "prod", Text: "실행이 실패했습니다.\n서버: db-al1"})
 		if err != nil || len(as) != 1 || as[0].ID != ev.ID || as[0].Severity != string(notify.Critical) || as[0].Status != notify.StatusQueued {
 			t.Fatalf("alert log: %+v %v", as, err)
 		}
@@ -113,12 +113,12 @@ func TestAlerts(t *testing.T) {
 		if _, err := e.op.ReadSecret(e.ctx, "db-al1", "mysql.root", 0); err != nil {
 			t.Fatal(err)
 		}
-		e.alerts.wait(t, "비밀을 조회했습니다: db-al1/mysql.root")
+		e.alerts.wait(t, "비밀: db-al1/mysql.root")
 	})
 
 	t.Run("offline, expired job, back online", func(t *testing.T) {
 		stop()
-		e.alerts.wait(t, "db-al1의 agent 연결이 끊겼습니다")
+		e.alerts.wait(t, "agent 연결이 끊겼습니다.\n서버: db-al1")
 		if a := e.agentRecord(t, "db-al1"); a.OfflineSince == nil {
 			t.Fatal("offline_since not set")
 		}
@@ -129,13 +129,13 @@ func TestAlerts(t *testing.T) {
 
 		na := time.Now().Add(300 * time.Millisecond)
 		j := e.job(t, "db-al1", "noop", "", func(r *api.CreateJobRequest) { r.NotAfter = &na; r.Confirm = "db-al1" })
-		e.alerts.wait(t, "실행이 만료됐습니다. db-al1의 실행 "+j.ID+"(noop)")
+		e.alerts.wait(t, "서버: db-al1\n실행: "+j.ID+" (noop)")
 		if got, _ := e.op.GetJob(e.ctx, j.ID); got.Job.State != api.JobExpired {
 			t.Fatalf("job %s", got.Job.State)
 		}
 
 		runAgent(t, e.ctx, cfg) // same identity: no token needed
-		e.alerts.wait(t, "db-al1의 agent가 다시 연결됐습니다")
+		e.alerts.wait(t, "agent가 다시 연결됐습니다.\n서버: db-al1")
 		if a := e.agentRecord(t, "db-al1"); a.OfflineSince != nil {
 			t.Fatal("offline_since not cleared")
 		}

@@ -320,14 +320,15 @@ func Header(e Event) string {
 	return fmt.Sprintf("[%s][%s]", strings.ToUpper(string(e.Severity)), env)
 }
 
-// Format renders an event as one plain line, no emoji or images (DESIGN 9.6), e.g.
-// "[CRITICAL][prod] agent offline: agent db-prod-01 is offline". It is the notification
-// preview of the Slack message and what the alert summary reads.
+// Format renders an event as one plain line (its lines joined with " / "), no emoji or images
+// (DESIGN 9.6), e.g. "[CRITICAL][prod] agent 연결 끊김: agent 연결이 끊겼습니다. / 서버: db-prod-01".
+// It is the notification preview of the Slack message and what the alert summary reads.
 func Format(e Event) string {
+	text := strings.ReplaceAll(e.Text, "\n", " / ")
 	if e.Title != "" {
-		return Header(e) + " " + e.Title + ": " + e.Text
+		return Header(e) + " " + e.Title + ": " + text
 	}
-	return Header(e) + " " + e.Text
+	return Header(e) + " " + text
 }
 
 // Colors of the Slack bar by severity (the web UI's red, amber and blue).

@@ -231,10 +231,10 @@ func (s *Server) mssqlPatchEnded(ctx context.Context, j api.Job) {
 	}
 	switch {
 	case r.RebootRequired:
-		s.alertHost(j.Env, j.Hostname, notify.Warning, "SQL Server 패치, 재시작 필요", "%s: SQL Server %s 적용(%s -> %s). 마치려면 Windows 재시작이 필요합니다(%s)",
+		s.alertHost(j.Env, j.Hostname, notify.Warning, "SQL Server 패치, 재시작 필요", "SQL Server 패치를 적용했습니다. 마치려면 Windows 재시작이 필요합니다.\n서버: %s\n패치: %s (%s -> %s)\n재시작 이유: %s",
 			j.Hostname, r.KB, r.From, r.To, strings.Join(r.RebootReasons, ", "))
 	case r.Rebooted:
-		s.alertHost(j.Env, j.Hostname, notify.Info, "SQL Server 패치 완료", "%s: SQL Server %s 적용(%s -> %s), 실행 %s에서 Windows를 재시작했습니다", j.Hostname, r.KB, r.From, r.To, j.ID)
+		s.alertHost(j.Env, j.Hostname, notify.Info, "SQL Server 패치 완료", "SQL Server 패치를 적용하고 Windows를 재시작했습니다.\n서버: %s\n패치: %s (%s -> %s)\n실행: %s", j.Hostname, r.KB, r.From, r.To, j.ID)
 	}
 	s.audit(ctx, "controller", "mssql.patch.done", j.Hostname, j.Env, map[string]any{"job": j.ID, "kb": r.KB, "from": r.From, "to": r.To,
 		"reboot_required": r.RebootRequired, "rebooted": r.Rebooted})
@@ -262,6 +262,6 @@ func (s *Server) mssqlPatchTick(ctx context.Context, now time.Time) {
 			}
 			continue
 		}
-		s.alertHost(j.Env, j.Hostname, notify.Critical, "SQL Server 패치 실패", "%s의 SQL Server 패치가 실패했습니다. 실행 %s: %s", j.Hostname, j.ID, msg)
+		s.alertHost(j.Env, j.Hostname, notify.Critical, "SQL Server 패치 실패", "SQL Server 패치가 실패했습니다.\n서버: %s\n실행: %s\n원인: %s", j.Hostname, j.ID, msg)
 	}
 }

@@ -368,7 +368,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	s.notify.notify(a.ID)
 	s.audit(ctx, o.User, "job.create", j.ID, a.Env, map[string]any{"type": j.Type, "host": a.Hostname, "params": j.Params})
 	if strings.HasPrefix(need.Reason, "prod data") {
-		s.alert(a.Env, notify.Warning, "prod 데이터 작업 생성", "%s 사용자가 %s에 %s 실행을 만들었습니다: %s(실행 %s)", o.User, a.Hostname, j.Type, need.Reason, j.ID)
+		s.alert(a.Env, notify.Warning, "prod 데이터 작업 생성", "prod 데이터를 다루는 실행이 만들어졌습니다.\n사용자: %s\n서버: %s\n실행: %s (%s)\n이유: %s", o.User, a.Hostname, j.ID, j.Type, need.Reason)
 	}
 	writeJSON(w, http.StatusCreated, j)
 }

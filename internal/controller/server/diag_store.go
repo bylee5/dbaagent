@@ -118,7 +118,7 @@ func (s *Server) diagEnforceTotal(ctx context.Context) {
 	day := s.now().Format("2006-01-02")
 	if deleted > 0 && s.diag.warnedDay != day {
 		s.diag.warnedDay = day
-		text, body := notify.Sprintf("진단 수집이 전체 상한 %dGiB를 넘어 오래된 수집 %d건을 지웠습니다(오늘 처음 알림). 수집 정책이나 %s를 확인하세요.",
+		text, body := notify.Sprintf("서버진단 수집이 전체 상한을 넘어 오래된 수집을 지웠습니다(오늘 처음 알림).\n상한: %dGiB\n지운 수집: %d건\n조치: 수집 정책이나 %s를 확인하세요",
 			s.cfg.Diag.MaxTotalGiB, deleted, "diag.max_total_gib")
 		s.sendAlert(notify.Event{Env: api.EnvProd, Severity: notify.Warning, Title: "서버진단 전체 상한 초과", Text: text, Body: body})
 	}
@@ -194,9 +194,9 @@ func (s *Server) diagFlush(host string) {
 	if pd.env == api.EnvProd {
 		sev = notify.Warning
 	}
-	text, body := notify.Sprintf("%s 진단 수집 %d건: ", host, len(pd.lines))
+	text, body := notify.Sprintf("서버진단을 수집했습니다.\n서버: %s\n수집: %d건", host, len(pd.lines))
 	s.sendAlert(notify.Event{Env: pd.env, Host: host, Severity: sev, Title: "서버진단 수집",
-		Text: text + strings.Join(pd.lines, ", "), Body: body + strings.Join(pd.bodies, ", ")})
+		Text: text + "\n- " + strings.Join(pd.lines, "\n- "), Body: body + "\n- " + strings.Join(pd.bodies, "\n- ")})
 }
 
 // ---------- cache (docs/diag.md 7.3) ----------

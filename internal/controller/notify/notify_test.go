@@ -195,6 +195,9 @@ func TestPayloadAndChips(t *testing.T) {
 		att["fallback"] != "[CRITICAL][prod] agent 연결 끊김: "+text || m["text"] != nil {
 		t.Fatalf("payload %+v", m)
 	}
+	if f := Format(Event{Env: api.EnvDev, Severity: Warning, Title: "t", Text: "a.\n서버: b"}); f != "[WARNING][dev] t: a. / 서버: b" {
+		t.Fatalf("one line: %q", f)
+	}
 	if att := Payload(Event{Severity: Info, Text: "plain"})["attachments"].([]map[string]any)[0]; att["title"] != "[INFO][global]" || att["text"] != "plain" || att["color"] != "#1F5FBF" {
 		t.Fatalf("no title: %+v", att)
 	}
