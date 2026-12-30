@@ -65,11 +65,12 @@ func TestSummaryValidate(t *testing.T) {
 	}
 	off := false
 	for name, mod := range map[string]func(*Config){
-		"model":        func(c *Config) { c.Log.Summary.Model = "gpt-5" },
-		"effort":       func(c *Config) { c.Log.Summary.Effort = "huge" },
-		"min severity": func(c *Config) { c.Log.Summary.MinSeverity = "info" },
-		"input":        func(c *Config) { c.Log.Summary.MaxInput = 2 << 20 },
-		"api url":      func(c *Config) { c.Log.Summary.APIURL = "http://api.example.com" },
+		"model":              func(c *Config) { c.Log.Summary.Model = "gpt-5" },
+		"effort":             func(c *Config) { c.Log.Summary.Effort = "huge" },
+		"min severity":       func(c *Config) { c.Log.Summary.MinSeverity = "info" },
+		"input":              func(c *Config) { c.Log.Summary.MaxInput = 2 << 20 },
+		"api url":            func(c *Config) { c.Log.Summary.APIURL = "http://api.example.com" },
+		"slack socket alone": func(c *Config) { c.Slack.SocketMode = true },
 		"slack both": func(c *Config) {
 			c.Slack.WebhooksFile, c.Slack.BotChannels = "/etc/x.yaml", map[string]string{"default": "C1"}
 		},

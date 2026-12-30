@@ -14,9 +14,6 @@ import (
 // every kind of alert. A change is saved at once with PUT or DELETE /v1/alerts/rules, which
 // check the operator role.
 
-// repeatPresets are the grouping times the page and the Slack list offer.
-var repeatPresets = []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour}
-
 type repeatOption struct {
 	Value    string // seconds, "" follows the default
 	Label    string
@@ -50,7 +47,11 @@ type alertRulesView struct {
 func repeatOptions(cur *int, follow string) []repeatOption {
 	out := []repeatOption{{Value: "", Label: follow, Selected: cur == nil}}
 	found := cur == nil
-	for _, d := range append([]time.Duration{0}, repeatPresets...) {
+	times := []time.Duration{0}
+	for _, c := range notify.RepeatChoices { // the same times as the Slack list
+		times = append(times, c.D)
+	}
+	for _, d := range times {
 		sec := int(d / time.Second)
 		on := cur != nil && *cur == sec
 		found = found || on

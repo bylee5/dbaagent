@@ -180,7 +180,7 @@ func logStatusCmd() *cobra.Command {
 }
 
 func logSecretCmd() *cobra.Command {
-	c := &cobra.Command{Use: "secret", Short: "ClickHouse account passwords, the Slack bot token and the model API key kept in the vault (docs/log-collection.md 5.1, 6.5, 10)"}
+	c := &cobra.Command{Use: "secret", Short: "ClickHouse account passwords, the Slack tokens and the model API key kept in the vault (docs/log-collection.md 5.1, 6.5, 10)"}
 	print := func(list []api.LogSecretStatus) error {
 		w := table()
 		fmt.Fprintln(w, "NAME\tSET\tVERSION\tBY\tAT")
@@ -210,6 +210,7 @@ func logSecretCmd() *cobra.Command {
 		Short: "Store a password, token or key read from standard input (admin; audited)",
 		Long: `Names: clickhouse.relay (the relay), clickhouse.events, clickhouse.reader,
 clickhouse.ingest.collector (the collector agent), clickhouse.ingest.<env> (direct sink of an env).
+slack.bot_token, slack.app_token (Socket Mode), anthropic.api_key (alert summaries).
 mssql.<source>: the password of an rds source's MSSQL audit login (mssql_audit_user).
 clickhouse.ingest.<env> takes an admin of that env, the others an admin of every env.`,
 		Example: `  read -rs P && printf %s "$P" | dbactl log secret set clickhouse.relay`,

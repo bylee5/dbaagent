@@ -57,6 +57,11 @@ offline_after: 5m               # 기본: 5m — 이 시간 동안 heartbeat 가
 #  bot_channels:                  # env(또는 default) → 채널 ID
 #    default: C0123ABCD
 #    prod: C0456EFGH
+# 알림마다 "반복 묶기" 목록(30분·6시간·1일·1주일·이 종류 끄기)을 붙임 (DESIGN 9.7). 컨트롤러가 Slack 으로
+# 나가는 연결만 열고, 채널의 누구나 바꿀 수 있음(감사로그에 남음). 위 두 방식 중 하나와 함께 쓸 것.
+# Slack 앱에서 Socket Mode 와 Interactivity 를 켜고 app-level token(connections:write)을 vault 에 넣을 것:
+#   read -rs T && printf %s "$T" | dbactl log secret set slack.app_token
+#  socket_mode: true              # 기본: false
 
 # ── Prometheus 연동 (DESIGN 9.2, docs/deploy-monitoring.md) ────────────────────
 # 모니터링 EC2 의 Prometheus 가 여기서 scrape 대상(http_sd)과 컨트롤러 자체 /metrics 를 읽습니다.

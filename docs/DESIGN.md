@@ -1024,7 +1024,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 - **Slack 메시지에서 바꾸기**: `slack.socket_mode: true`이고 vault에 app-level token(`slack.app_token`, `xapp-…`, scope `connections:write`)이 있으면, 메시지마다 "반복 묶기" 목록(30분 · 6시간 · 1일 · 1주일 · 이 종류 끄기)이 붙는다. 고르면 그 알림의 env·종류 규칙이 바뀐다.
   - Socket Mode: controller가 `apps.connections.open`으로 받은 wss 주소에 **나가는 연결**을 연다(인바운드 포트 없음, `HTTPS_PROXY`를 따름). Slack이 보내는 봉투마다 3초 안에 `envelope_id`로 응답하고, 끊기면 다시 연결한다. WebSocket은 표준 라이브러리로 구현한다.
   - 채널의 누구나 바꿀 수 있다(사용자 연결 없음). 감사로그 `alert_rule.put`의 행위자는 `slack:<사용자 ID>`, params에 `via: slack`, Slack 사용자 이름, 알림 ID를 남긴다.
-  - 바꾼 뒤 그 메시지의 스레드에(bot token) 또는 `response_url`로(webhook) "`<이름>`님이 이 종류(`replica.lag`, prod)의 반복 묶기를 `6시간`으로 바꿨습니다."를 글자만으로 남긴다.
+  - 바꾼 뒤 그 메시지의 스레드에(bot token) 또는 `response_url`로(webhook) 무엇을 누가 바꿨는지(종류, env, 반복 묶기, 바꾼 사람)를 줄을 나눠 남긴다. 꺼진 종류의 묶기 시간만 바꾸면 꺼진 채로 두고, 꺼져 있다고 적는다.
   - 목록이 붙은 메시지는 attachment 안의 blocks(제목·본문 section + 목록)로 보낸다. 색 막대와 미리보기(`fallback`)는 같다. Socket Mode가 꺼져 있으면 목록 없이 9.6 모양 그대로다.
   - app-level token은 웹·로그에 나오지 않고 `dbactl log secret set slack.app_token`으로만 넣는다.
 

@@ -204,6 +204,8 @@ type Slack struct {
 	dropped     atomic.Int64
 	done        chan struct{}
 	onResult    atomic.Pointer[func(Result)]
+	// Interactive puts the "반복 묶기" list under every alert (Socket Mode). Set it before Run.
+	Interactive bool
 }
 
 // SetOnResult reports how each event's delivery ended (the controller records it).
@@ -365,7 +367,7 @@ type posted struct {
 }
 
 // Reply posts text in the thread of a message posted with the bot token (channel ID and ts
-// from Result), retrying like events. Text must be plain (no emoji or images, DESIGN 9.6).
+// from Result), retrying like events. Text is mrkdwn without emoji or images (DESIGN 9.6).
 func (s *Slack) Reply(ctx context.Context, channel, ts, text string) error {
 	if s.bot == nil {
 		return errors.New("replies need bot token delivery (slack.bot_channels)")
@@ -438,6 +440,13 @@ func (s *Slack) botPost(ctx context.Context, msg map[string]any) (posted, bool, 
 	return out.posted, false, nil
 }
 
+func (s *Slack) payload(e Event) map[string]any {
+	if s.Interactive {
+		return InteractivePayload(e)
+	}
+	return Payload(e)
+}
+
 // post sends e: the channel key it went to ("" none), the attempts made and, with a bot
 // token, the posted message.
 func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int, msg posted, err error) {
@@ -447,7 +456,7 @@ func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int
 	}
 	if s.bot != nil {
 		attempts, err = s.retry(ctx, func() (posted, bool, error) {
-			m := Payload(e)
+			m := s.payload(e)
 			m["channel"] = u
 			p, again, err := s.botPost(ctx, m)
 			msg = p
@@ -455,7 +464,7 @@ func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int
 		})
 		return key, attempts, msg, err
 	}
-	body, _ := json.Marshal(Payload(e))
+	body, _ := json.Marshal(s.payload(e))
 	for attempt := 0; attempt <= s.Retries; attempt++ {
 		if attempt > 0 {
 			select {

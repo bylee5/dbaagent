@@ -252,3 +252,52 @@ func TestAlertRulesPage(t *testing.T) {
 		t.Error("the alert log does not show muted")
 	}
 }
+
+// A choice under a Slack message changes the env's rule of that kind only (DESIGN 9.7).
+func TestSlackChoice(t *testing.T) {
+	e := newDiagEnv(t)
+	ctx := context.Background()
+	pick := func(c notify.Choice) string {
+		t.Helper()
+		c.UserID, c.User, c.AlertID = "U0BEN", "ben", 42
+		return e.s.SlackChoice(ctx, c)
+	}
+	rule := func() *api.AlertRule { return e.s.findAlertRule(ctx, "prod", "replica.lag") }
+
+	if got := pick(notify.Choice{Env: "prod", Kind: "replica.lag", Repeat: 6 * time.Hour}); !strings.Contains(got, "반복 묶기: `6시간`") || !strings.Contains(got, "`ben`") || strings.Contains(got, "꺼져") {
+		t.Fatalf("reply %q", got)
+	}
+	if r := rule(); r == nil || !r.Enabled || r.RepeatSec == nil || *r.RepeatSec != 21600 || r.UpdatedBy != "slack:U0BEN" {
+		t.Fatalf("rule %+v", r)
+	}
+	if got := pick(notify.Choice{Env: "prod", Kind: "replica.lag", Off: true}); !strings.Contains(got, "껐습니다") {
+		t.Fatalf("reply %q", got)
+	}
+	if r := rule(); r.Enabled || r.RepeatSec == nil || *r.RepeatSec != 21600 {
+		t.Fatalf("off lost the grouping time: %+v", r)
+	}
+	// an old message: the time changes, the kind stays off, and the reply says so
+	if got := pick(notify.Choice{Env: "prod", Kind: "replica.lag", Repeat: 7 * 24 * time.Hour}); !strings.Contains(got, "`1주일`") || !strings.Contains(got, "꺼져 있어") {
+		t.Fatalf("reply %q", got)
+	}
+	if r := rule(); r.Enabled || *r.RepeatSec != 604800 {
+		t.Fatalf("rule %+v", r)
+	}
+	for _, bad := range []notify.Choice{{Env: "prod", Kind: "no.such"}, {Env: "qa", Kind: "replica.lag"}, {Env: "prod", Kind: api.AlertRuleDefault, Off: true}} {
+		if got := pick(bad); !strings.Contains(got, "바꾸지 않았습니다") {
+			t.Fatalf("%+v: %q", bad, got)
+		}
+	}
+	if rules, _ := e.st.ListAlertRules(ctx); len(rules) != 1 {
+		t.Fatalf("rules %+v", rules)
+	}
+	recs, err := e.st.ListAudit(ctx, store.AuditFilter{Action: "alert_rule.put", Limit: 10})
+	if err != nil || len(recs) != 3 {
+		t.Fatalf("audit %v %+v", err, recs)
+	}
+	for _, a := range recs {
+		if a.Actor != "slack:U0BEN" || !strings.Contains(string(a.Params), `"via":"slack"`) || !strings.Contains(string(a.Params), `"slack_user":"ben"`) || !strings.Contains(string(a.Params), `"alert_id":42`) {
+			t.Fatalf("audit %+v %s", a, a.Params)
+		}
+	}
+}

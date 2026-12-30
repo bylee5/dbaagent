@@ -32,12 +32,13 @@ const (
 	logSecretCollector = "clickhouse.ingest.collector"
 	logSecretIngest    = "clickhouse.ingest." // + env
 	logSecretSlackBot  = "slack.bot_token"    // Slack bot token, chat.postMessage (10, LA37)
+	logSecretSlackApp  = "slack.app_token"    // Slack app-level token, Socket Mode (DESIGN 9.7)
 	logSecretModel     = "anthropic.api_key"  // the alert summary's model API key (10)
 )
 
 // logSecretNames are every name, in display order.
 func logSecretNames() []string {
-	n := []string{logSecretRelay, logSecretEvents, logSecretReader, logSecretCollector, logSecretSlackBot, logSecretModel}
+	n := []string{logSecretRelay, logSecretEvents, logSecretReader, logSecretCollector, logSecretSlackBot, logSecretSlackApp, logSecretModel}
 	for _, e := range allEnvs {
 		n = append(n, logSecretIngest+string(e))
 	}

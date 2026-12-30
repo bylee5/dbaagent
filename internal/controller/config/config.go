@@ -185,6 +185,10 @@ type SlackConfig struct {
 	// (chat.postMessage). It returns the message's thread, where alert summaries go
 	// (log-collection.md 10). Not with WebhooksFile.
 	BotChannels map[string]string `yaml:"bot_channels"`
+	// SocketMode puts a list under every alert that changes its grouping time or turns its kind
+	// off (DESIGN 9.7). The controller dials out to Slack with the app-level token in the vault
+	// (slack.app_token). It needs WebhooksFile or BotChannels, of the same Slack app.
+	SocketMode bool `yaml:"socket_mode"`
 }
 
 // StoreConfig selects and locates the metadata store (DESIGN 2.1).
@@ -252,6 +256,9 @@ func (c Config) Validate() error {
 	}
 	if c.Slack.WebhooksFile != "" && len(c.Slack.BotChannels) > 0 {
 		return errors.New("slack: webhooks_file or bot_channels, not both")
+	}
+	if c.Slack.SocketMode && c.Slack.WebhooksFile == "" && len(c.Slack.BotChannels) == 0 {
+		return errors.New("slack.socket_mode needs webhooks_file or bot_channels")
 	}
 	if !datadogSite.MatchString(c.Datadog.Site) {
 		return fmt.Errorf("datadog.site %q: a host name such as datadoghq.com or datadoghq.eu", c.Datadog.Site)

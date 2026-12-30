@@ -104,7 +104,7 @@ func run(cfgPath string, log *slog.Logger) error {
 			return fmt.Errorf("slack.bot_channels: %w", err)
 		}
 		sl := notify.NewSlackBot(ch, notify.Bot{Token: srv.SlackBotToken}, log)
-		go sl.Run(ctx)
+		startSlack(ctx, cfg, srv, sl, log)
 		defer func() { <-sl.Done() }()
 		srv.SetNotifier(sl)
 		log.Info("slack notifications enabled (bot token)", "channels", len(ch))
@@ -117,7 +117,7 @@ func run(cfgPath string, log *slog.Logger) error {
 			return err
 		}
 		sl := notify.NewSlack(hooks, log)
-		go sl.Run(ctx)
+		startSlack(ctx, cfg, srv, sl, log)
 		defer func() { <-sl.Done() }() // flush queued notifications on shutdown
 		srv.SetNotifier(sl)
 		log.Info("slack notifications enabled", "channels", len(hooks))
@@ -140,6 +140,16 @@ func run(cfgPath string, log *slog.Logger) error {
 	}
 	log.Info("dba-controller starting", "version", buildinfo.Version, "ca_fingerprint", ca.Fingerprint())
 	return srv.Run(ctx)
+}
+
+// startSlack starts delivery and, with slack.socket_mode, the connection that receives the
+// choices made under the alerts (DESIGN 9.7).
+func startSlack(ctx context.Context, cfg config.Config, srv *server.Server, sl *notify.Slack, log *slog.Logger) {
+	if sl.Interactive = cfg.Slack.SocketMode; sl.Interactive {
+		k := &notify.Socket{Token: srv.SlackAppToken, On: srv.SlackChoice, Slack: sl, Log: log}
+		go k.Run(ctx)
+	}
+	go sl.Run(ctx)
 }
 
 func openStore(ctx context.Context, sc config.StoreConfig, log *slog.Logger) (store.Store, func(), error) {
