@@ -41,3 +41,18 @@ func TestLogBrowsePattern(t *testing.T) {
 		}
 	}
 }
+
+func TestLogReadInterval(t *testing.T) {
+	for _, c := range []struct {
+		kind     string
+		sec, out int
+		def      bool
+	}{
+		{LogKindCloudWatch, 0, 30, true}, {LogKindRDS, 0, 30, true}, {LogKindEC2, 0, 30, true},
+		{LogKindS3, 0, 60, true}, {LogKindUpload, 0, 60, true}, {LogKindS3, 300, 300, false},
+	} {
+		if n, def := LogReadInterval(c.kind, c.sec); n != c.out || def != c.def {
+			t.Errorf("%s %d: %d %v", c.kind, c.sec, n, def)
+		}
+	}
+}

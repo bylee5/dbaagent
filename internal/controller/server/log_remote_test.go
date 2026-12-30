@@ -103,7 +103,7 @@ func TestLogRemoteSources(t *testing.T) {
 			}
 		}
 	}
-	page("admin", "/logs/policy", 200, []string{"CloudWatch 출처 추가", `href="/logs/sources/cw-dev"`, `data-log-source-toggle="cw-dev"`},
+	page("admin", "/logs/policy", 200, []string{">출처 추가</a>", "30초 (기본)", `href="/logs/sources/cw-dev"`, `data-log-source-toggle="cw-dev"`},
 		[]string{`data-log-source-toggle="rds-prod"`, `href="/logs/sources/rds-prod"`})
 	page("devop", "/logs/policy", 200, nil, []string{"출처 추가", `data-log-source-toggle=`})
 	page("admin", "/logs/sources/new?kind=s3&env=dev", 200, []string{`data-log-source`, `value="s3" checked`, `<option value="dev" selected>`, "ctl-01", `name="region" value="ap-northeast-2"`}, nil)

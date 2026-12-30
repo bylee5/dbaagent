@@ -27,8 +27,8 @@ const (
 	remoteParallel  = 4                // remote rounds at a time (7.3)
 	discoverEvery   = 10 * time.Minute // rds, ec2 (7.0)
 	uploadDiscover  = time.Minute      // upload (3.5.2)
-	cwDefaultEvery  = 30 * time.Second
-	s3DefaultEvery  = time.Minute
+	cwDefaultEvery  = api.LogDefaultIntervalCW * time.Second
+	s3DefaultEvery  = api.LogDefaultIntervalS3 * time.Second
 	cwIdleMax       = 5 * time.Minute // idle groups rest up to this (LA30)
 	cwLookback      = 5 * time.Minute // late CloudWatch events (7.2)
 	cwRatePerSecond = 3               // FilterLogEvents calls a second (LA30)

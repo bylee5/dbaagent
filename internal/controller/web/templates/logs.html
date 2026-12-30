@@ -82,19 +82,19 @@
 {{if not .Off}}
 <section class="card pad-card" aria-labelledby="rsrc-h">
   <div class="head-row"><h2 id="rsrc-h" class="card-h">원격 출처 <span class="muted small">S3·CloudWatch·RDS·EC2 · 담당 수집 agent가 읽음</span></h2>
-    {{if .CanAdd}}<span class="bar-right"><a href="/logs/sources/new?kind=cloudwatch{{if .Env}}&env={{.Env}}{{end}}" class="btn sm">CloudWatch 출처 추가</a> <a href="/logs/sources/new?kind=s3{{if .Env}}&env={{.Env}}{{end}}" class="btn sm">S3 출처 추가</a></span>{{end}}</div>
+    {{if .CanAdd}}<span class="bar-right"><a href="/logs/sources/new{{if .Env}}?env={{.Env}}{{end}}" class="btn sm">출처 추가</a></span>{{end}}</div>
   <div class="table-card scroll">
     <table class="t">
-      <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">종류</th><th scope="col">위치</th><th scope="col">담당</th><th scope="col">상태</th><th scope="col">메모</th><th scope="col"><span class="hidden">작업</span></th></tr></thead>
+      <thead><tr><th scope="col">이름</th><th scope="col">env</th><th scope="col">종류</th><th scope="col">위치</th><th scope="col">담당</th><th scope="col" title="0(빈칸)이면 기본값. CloudWatch 계열은 새 줄이 없으면 5분까지 늘림">읽는 주기</th><th scope="col">상태</th><th scope="col">메모</th><th scope="col"><span class="hidden">작업</span></th></tr></thead>
       <tbody>
       {{range .Sources}}
         <tr data-log-source-row="{{.Name}}"><th scope="row" class="mono">{{if .Form}}<a href="/logs/sources/{{.Name}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</th><td><span class="chip env-{{.Env}}">{{.Env}}</span></td><td class="mono small">{{.Kind}}{{if .Format}} · {{.Format}}{{end}}</td>
           <td class="mono small">{{logWhere .Location}}</td>
-          <td class="mono small">{{.Collector}}</td><td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}</td><td class="small">{{.Note}}</td>
+          <td class="mono small">{{.Collector}}</td><td class="nw small">{{logEvery .LogSource}}</td><td>{{if .Enabled}}<span class="chip ok">켬</span>{{else}}<span class="chip off">끔</span>{{end}}</td><td class="small">{{.Note}}</td>
           <td class="nowrap">{{if .CanEdit}}{{if .Form}}<a href="/logs/sources/{{.Name}}" class="btn sm">수정</a> {{end}}<button type="button" class="btn sm" data-log-source-toggle="{{.Name}}" data-on="{{if .Enabled}}1{{end}}">{{if .Enabled}}끄기{{else}}켜기…{{end}}</button>
             <button type="button" class="btn sm" data-log-source-delete="{{.Name}}">삭제…</button> <span class="err small" data-err hidden></span>{{end}}</td></tr>
       {{else}}
-        <tr><td colspan="8" class="empty">원격 출처가 없습니다.</td></tr>
+        <tr><td colspan="9" class="empty">원격 출처가 없습니다.</td></tr>
       {{end}}
       </tbody>
     </table>

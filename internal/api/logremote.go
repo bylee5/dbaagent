@@ -22,6 +22,24 @@ const (
 )
 
 // LogKinds lists the kinds in display order.
+// Default read intervals when interval_sec is 0 (not real time): CloudWatch-based kinds
+// (cloudwatch, rds, ec2) every 30s, S3-based kinds (s3, upload) every 60s.
+const (
+	LogDefaultIntervalCW = 30
+	LogDefaultIntervalS3 = 60
+)
+
+// LogReadInterval is the source's read interval in seconds and whether it is the default.
+func LogReadInterval(kind string, sec int) (int, bool) {
+	if sec > 0 {
+		return sec, false
+	}
+	if kind == LogKindS3 || kind == LogKindUpload {
+		return LogDefaultIntervalS3, true
+	}
+	return LogDefaultIntervalCW, true
+}
+
 // LogDefaultRegion is the region the web form and dbactl fill in when none is given.
 const LogDefaultRegion = "ap-northeast-2"
 

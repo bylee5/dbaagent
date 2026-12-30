@@ -568,6 +568,19 @@ func dailyRows(d []api.LogDaily) []uint64 {
 }
 
 // logWhere is where a remote source reads, for display.
+// logEvery is the remote source table's read interval: "30초 (기본)" when interval_sec is 0.
+func logEvery(src api.LogSource) string {
+	n, def := api.LogReadInterval(src.Kind, src.Location.IntervalSec)
+	s := fmt.Sprintf("%d초", n)
+	if n%60 == 0 {
+		s = fmt.Sprintf("%d분", n/60)
+	}
+	if def {
+		s += " (기본)"
+	}
+	return s
+}
+
 func logWhere(l api.LogLocation) string {
 	switch {
 	case l.Bucket != "":

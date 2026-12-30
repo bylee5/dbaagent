@@ -671,6 +671,7 @@ var templateFuncs = template.FuncMap{
 	"ubytes":     func(n uint64) string { return humanBytes(int64(n)) },
 	"dailyRows":  dailyRows,
 	"logWhere":   logWhere,
+	"logEvery":   logEvery,
 	"pair":       func(a, b any) []any { return []any{a, b} },
 	"list":       func(v ...int) []int { return v },
 	"actionKo":   change.ActionKo,
