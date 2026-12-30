@@ -245,7 +245,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 | 이중화 연동 | 구현(v0.5.76~v0.5.83, v0.5.92): 복제 상태·알림, MySQL replica 만들기·전환, MongoDB 멤버 추가·제거·전환, PostgreSQL standby 만들기·전환, replica에서 DB백업, MySQL·MongoDB 순차 메이저 업그레이드, MySQL 수동 승격 뒤 정리(v0.5.92). 실습 환경에서 모두 확인. 자동 failover는 하지 않음 |
 | 테이블 시점 DB복구 | 구현(v0.5.91, [mysql-ops.md](mysql-ops.md) 4): MySQL partial + 시점, pt-binlog-backfill(rpmbuilder `pt-binlog-backfill0`). 실행 상세에 다시 적용한 행 변경 수와 검증 결과가 보임(v0.5.92) |
 | 다른 환경 DB복구 마스킹 | 구현(v0.5.77, MSSQL·규칙 묶음 화면 v0.5.79). prod → stg/dev 복구는 마스킹 규칙 묶음 또는 `no_mask` 필수 |
-| 얼럿로그 | 구현 완료. 수동 패키지 변경 알림(v0.5.87) |
+| 얼럿로그 | 구현 완료. 수동 패키지 변경 알림(v0.5.87). Slack 알림 형식을 색 막대·제목·줄 나눈 한글 본문으로(v0.5.98) |
 | 웹 UI 개편 | 구현(v0.5.89, [webui.md](webui.md) v0.4): 할 일 묶음 메뉴, 첫 화면 확인할 것, 서버 허브 탭, 오른쪽 상세 패널, 확인 창 하나, 화면 낱말 표 |
 | 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70). 웹에서 S3·CloudWatch 출처 등록과 DMS 태스크 로그(v1.7.0) |
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
