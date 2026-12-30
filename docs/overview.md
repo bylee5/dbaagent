@@ -48,7 +48,7 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 | **(EC2) 컨트롤 서버** | dba-controller: DB 엔진·툴 설치·업그레이드, 백업, 설정 적용 Job, 롤아웃·예약·실행 큐·승인, API·비밀 보관·내부 CA·로그 중계. dbactl(운영자 CLI), 메타DB(MySQL 8.4), 관리 웹 UI :8444(설치·백업·로그수집·서버OS메트릭수집). Slack으로 얼럿(글자만)<br>dba-agent: S3 로그 버킷에서 수집, CloudWatch Logs에서 로그 수집. 읽은 로그를 ClickHouse에 INSERT<br>로그/쿼리 저장(ClickHouse): DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 원문 + 지문(fingerprint)·digest, env별 데이터베이스, 보존 TTL. dba-controller(로그 중계·진단 행)와 dba-agent(S3·CloudWatch 로그)가 INSERT |
 | **(EC2) DB 서버 × N** | dba-agent: 설치·업그레이드·백업·설정 적용·수집(쿼리, 메시지). DB 엔진·관련 툴(MySQL, MongoDB, exporter 등). 로그는 agent → 중계, CloudWatch agent → CloudWatch Logs |
 | **S3** | rpm/msi 레포지토리 버킷(yum · mysql · mongodb 등), DB백업 버킷(SSE-S3 기본, KMS 선택. agent는 PutObject만, 삭제 권한 없음), 로그 버킷(EC2·RDS가 올린 로그. 컨트롤 서버의 dba-agent가 읽음) |
-| **CloudWatch Logs** | `/aws/ec2/instance/{host}/{type}`, RDS·Aurora 로그. 컨트롤 서버의 dba-agent가 읽어 ClickHouse에 INSERT |
+| **CloudWatch Logs** | `/aws/ec2/instance/{host}/{type}`, RDS·Aurora 로그, DMS 태스크 로그(로그 그룹 = DMS 인스턴스 이름). 컨트롤 서버의 dba-agent가 읽어 ClickHouse에 INSERT |
 | **(EC2) 분석 서버** (새로 만들 시스템) | 컨트롤 서버의 ClickHouse를 analyzer 계정으로 읽기만 함. 로그분석 → 이상탐지·진단분석·얼럿 요약, 웹 UI(이상탐지·진단 설정과 보기). Anthropic API(요약 요청, prod 로그 원문 포함)를 부르는 곳은 이 서버뿐. Slack으로 얼럿(글자만) |
 | **인터넷 영역** | Slack: 컨트롤 서버와 분석 서버가 얼럿(글자만)을 보냄. Anthropic API: 분석 서버만 부름 |
 | **다른 AWS 계정·VPC의 DB 서버** | PrivateLink(권장) 또는 TGW·피어링으로 컨트롤 서버 :8443에 연결. 엔드포인트 이름을 `controller.yaml` `server_names`와 그 서버의 `agent.yaml` `controller_url`에 둠. 그 계정의 DB백업 버킷 정책에 컨트롤 서버 역할(목록·읽기·삭제)을 허용. dba-agent 없는 서버의 원격 로그는 지금 같은 계정만 읽음(다른 계정은 assume-role 읽기를 새로 만들어야 함) |
@@ -268,7 +268,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 - [ ] 직접 수정 알림 수준(prod warning, 그 밖 info)과 Slack 채널
 - [ ] 로그 수집: EC2 서버의 CloudWatch agent 그룹 이름을 /aws/ec2/instance/{hostname}/{type}으로 맞추기
 - [ ] 로그 수집: RDS MSSQL audit을 읽을 읽기 전용 로그인과, 수집 agent 서버의 RDS CA 신뢰 설정
-- [ ] 로그 수집: 컨트롤 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가
+- [ ] 로그 수집: 컨트롤 서버 IAM Role에 CloudWatch·RDS 읽기 권한 추가 (DMS 로그 그룹 포함, 화면 "출처 추가"의 IAM 정책 참고)
 - [ ] 얼럿 요약: Slack bot(chat:write)과 env별 채널 ID, 모델 API 키 발급
 
 ## 9. 자세한 문서
