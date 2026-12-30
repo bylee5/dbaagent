@@ -29,7 +29,7 @@ var webMenu = []navGroup{
 	{Label: "백업", Items: []navItem{{Href: "/backups", Label: "DB백업"}, {Href: "/restore", Label: "DB복구"}, {Href: "/config", Label: "파일백업"},
 		{Href: "/policies", Label: "백업정책"}, {Href: "/storage", Label: "스토리지"}}},
 	{Label: "모니터링", Items: []navItem{{Href: "/alerts", Label: "얼럿로그"}, {Href: "/logs", Label: "로그수집"}, {Href: "/diag", Label: "서버진단"}}},
-	{Label: "관리", Items: []navItem{{Href: "/system", Label: "시스템"}, {Href: "/audit", Label: "감사로그"}, {Href: "/masks", Label: "마스킹"}}},
+	{Label: "관리", Items: []navItem{{Href: "/system", Label: "시스템"}, {Href: "/audit", Label: "감사로그"}, {Href: "/masks", Label: "마스킹"}, {Href: "/alerts/rules", Label: "얼럿설정"}}},
 }
 
 // menu is the top row (a group's link is its first page) and the active group's pages.
@@ -184,6 +184,7 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /backups/new", s.handleNewBackupPage)
 	page("GET /config/apply", s.handleConfigApplyPage)
 	page("GET /masks", s.handleMasksPage)
+	page("GET /alerts/rules", s.handleAlertRulesPage)
 	page("GET /jobs/{id}", s.handleJobPage)
 	page("GET /backups", s.handleBackupsPage)
 	page("GET /restore", s.handleRestorePage)

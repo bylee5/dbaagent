@@ -1,0 +1,43 @@
+{{define "title"}}얼럿설정{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main" data-alert-rules data-env="{{.Env}}">
+  <div class="head-row"><h1>얼럿설정</h1><span class="head-actions"><a href="/alerts" class="small">얼럿로그</a></span></div>
+  {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+  <p class="muted small">Slack으로 보낼 알림을 env마다 고릅니다. 보내지 않은 알림도 얼럿로그에는 남습니다. 바꾸면 바로 저장되고 감사로그에 남습니다. 모니터링 서버(Alertmanager)의 알림은 여기서 바꾸지 않습니다.</p>
+  <nav class="bar" aria-label="env">{{range .Envs}}<a class="btn{{if .Active}} primary{{end}}" href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a> {{end}}</nav>
+  {{if not .CanEdit}}<p class="muted small">바꾸려면 이 env의 operator 역할이 필요합니다.</p>{{end}}
+  <p class="err" data-rule-err role="alert" hidden></p>
+  <fieldset class="stack plain-set"{{if not .CanEdit}} disabled{{end}}>
+  <section class="card pad-card" aria-labelledby="rule-def-h" data-rule="*" data-title="모든 종류">
+    <h2 id="rule-def-h" class="card-h">이 env의 기본값</h2>
+    <div class="row2">
+      <label class="field"><span>최소 등급</span><select class="input" data-rule-min>
+        <option value="info"{{if eq .MinSev "info"}} selected{{end}}>info 이상 (모두)</option>
+        <option value="warning"{{if eq .MinSev "warning"}} selected{{end}}>warning 이상</option>
+        <option value="critical"{{if eq .MinSev "critical"}} selected{{end}}>critical만</option></select></label>
+      <label class="field"><span>반복 묶기</span><select class="input" data-rule-repeat>{{range .Default.Repeats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    </div>
+    <p><label><input type="checkbox" data-rule-on{{if .Default.Enabled}} checked{{end}}> 따로 정하지 않은 종류를 보냄</label></p>
+    <p class="muted small">반복 묶기: 같은 대상의 같은 알림은 이 시간에 한 번만 보냅니다. 그 사이의 마지막 알림은 시간이 끝나면 건수와 함께 보냅니다.</p>
+  </section>
+  <div class="table-card scroll">
+    <table class="t">
+      <thead><tr><th scope="col">종류</th><th scope="col">등급</th><th scope="col">보냄</th><th scope="col">반복 묶기</th><th scope="col">최근 7일{{if .Capped}} (최근 500건 중){{end}}</th><th scope="col">바꾼 사람</th><th scope="col"></th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr data-rule="{{.Key}}" data-title="{{.Title}}">
+          <th scope="row">{{.Title}} <span class="muted small mono">{{.Key}}</span></th>
+          <td><span class="chip {{.SevClass}}">{{.Severity}}</span></td>
+          <td><input type="checkbox" data-rule-on aria-label="{{.Title}} 보냄"{{if .Enabled}} checked{{end}}></td>
+          <td><select class="input sm-input" data-rule-repeat aria-label="{{.Title}} 반복 묶기">{{range .Repeats}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></td>
+          <td class="nowrap">{{if .Count}}{{.Count}}건{{if .Held}} <span class="muted small">(보내지 않음 {{.Held}})</span>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="nowrap">{{if .HasRule}}{{.UpdatedBy}} <span class="muted small" title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{else}}<span class="muted">기본값</span>{{end}}</td>
+          <td>{{if .HasRule}}<button type="button" class="btn" data-rule-reset aria-label="{{.Title}} 기본값으로">기본값으로</button>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  </fieldset>
+</main>
+{{end}}{{end}}

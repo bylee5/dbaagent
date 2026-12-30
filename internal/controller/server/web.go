@@ -145,6 +145,10 @@ var webAPI = []string{
 	"GET /v1/audit",
 	"GET /v1/alerts",
 	"GET /v1/alerts/{id}/summaries",
+	"GET /v1/alerts/kinds",
+	"GET /v1/alerts/rules",
+	"PUT /v1/alerts/rules",    // the handler checks the role: operator of the env (DESIGN 9.7)
+	"DELETE /v1/alerts/rules", // same
 	"GET /v1/logs/search",
 	"GET /v1/logs/slow",
 	"GET /v1/logs/queries",

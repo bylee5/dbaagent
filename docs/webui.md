@@ -210,6 +210,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET/POST /v1/diag/captures`, `GET/DELETE /v1/diag/captures/{id}`, `.../files/{name}`, `.../search`, `.../download`, `GET /v1/diag/policies`, `GET/PUT /v1/diag/policies/{host}` | ✅ | 진단 화면([diag.md](diag.md) 9). 수동 수집은 이 `POST`로만 만든다 |
 | `GET /v1/audit` | ✅ | (7) |
 | `GET /v1/alerts` | ✅ | 알림 이력(6.13). 행마다 env의 viewer 이상, 전역 행은 역할이 하나라도 있으면 |
+| `GET /v1/alerts/kinds`, `GET`·`PUT`·`DELETE /v1/alerts/rules` | ✅ | 얼럿설정(6.17). 바꾸기는 처리기가 env의 operator를 확인 |
 | `GET /v1/alerts/{id}/summaries` | ✅ | 알림 요약(6.13). 웹은 응답만 보이고 입력(로그 원문)은 내지 않음 |
 | `GET /v1/logs/search`, `/slow`, `/queries`, `/changes`, `/volume`, `/storage` | ✅ | 로그수집 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
 | `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
@@ -263,7 +264,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
   | 변경 | 패키지(`/packages`) · 배포(`/changes`) · 실행이력(`/jobs`) |
   | 백업 | DB백업 · DB복구 · 파일백업 · 백업정책 · 스토리지 |
   | 모니터링 | 얼럿로그 · 로그수집 · 서버진단 |
-  | 관리 | 시스템 · 감사로그 · 마스킹(`/masks`) |
+  | 관리 | 시스템 · 감사로그 · 마스킹(`/masks`) · 얼럿설정(`/alerts/rules`) |
 
   - 상세·검토 화면은 자기 목록의 하위 메뉴가 켜진다(롤아웃·배포 상세 → 배포, 실행 상세 → 실행이력, 패키지 상세·검토 → 패키지).
   - 상단 오른쪽: 시스템 이상 수, 실행 중인 실행 수, 테마 선택(화이트·어두운), 사용자·역할, 로그아웃.
@@ -509,7 +510,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 ### 6.13 얼럿로그 (`/alerts`, [DESIGN.md](DESIGN.md) 9.6)
 
 - controller가 Slack으로 보낸 알림을 최신순으로 보여 준다. 읽기 전용이고, 90일 보관한다.
-- 열: 시각, env(없으면 전역), 등급, 결과, 채널(webhook 키), 내용. 결과는 보냄·실패·버림(큐 참)·채널 없음·기록만(Slack 꺼짐)·보내는 중이다. 두 번 이상 시도했으면 횟수를, 실패했으면 오류를 함께 보여 준다.
+- 열: 시각, env(없으면 전역), 등급, 결과, 채널(webhook 키), 내용. 결과는 보냄·실패·버림(큐 참)·채널 없음·기록만(Slack 꺼짐)·보내는 중·꺼 둠·묶음(6.17의 설정으로 보내지 않음)이다. 두 번 이상 시도했으면 횟수를, 실패했으면 오류를 함께 보여 준다.
 - 필터: env(전체·prod·stg·dev·전역), 등급, 결과, 내용(포함 검색, 대소문자 무시), 기간(24시간·7일·30일). 100건씩 보이고 `이전 기록 →`으로 넘긴다.
 - viewer도 볼 수 있다. 자기 역할이 있는 env의 행과 전역 행만 보인다.
 - 요약된 알림(서버가 있는 warning·critical, [log-collection.md](log-collection.md) 10.1)은 내용 아래 `요약`을 펼치면 모델의 요약, 상태(done·failed·refused), Slack 스레드에 붙었는지, 모델 이름이 보인다. 모델에 보낸 입력은 웹에 내지 않고 `dbactl alert summary <id> --prompt`로 본다(prod는 prod operator 이상).
@@ -541,6 +542,12 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 - 문제가 있으면 모든 화면의 상단 바에 `시스템 이상 N` 칩. 1분 지난 결과를 쓰고 다시 확인은 뒤에서 한다(화면이 ClickHouse를 기다리지 않음). 이 화면을 열면 그 자리에서 다시 확인한다(최대 10초).
 - controller가 멈추면 이 화면도 없다. 그때는 모니터링 서버의 `DBAControllerDown`.
+
+### 6.17 얼럿설정 (`/alerts/rules`, [DESIGN.md](DESIGN.md) 9.7)
+
+- env(prod·stg·dev·전역)를 하나씩 고른다. 위에는 그 env의 기본값(최소 등급, 반복 묶기, 따로 정하지 않은 종류를 보낼지), 아래에는 모든 알림 종류가 나온다.
+- 종류마다 보냄(켜기·끄기), 반복 묶기(기본값·묶지 않음·30분·6시간·1일·1주일, `dbactl`로 정한 다른 값도 보임), 최근 7일 건수와 그중 보내지 않은 건수, 바꾼 사람이 보인다. `기본값으로`는 그 종류의 규칙을 지운다.
+- 바꾸면 바로 저장한다. prod에서 끌 때만 확인 창으로 묻는다. 그 env의 operator 이상(전역은 아무 env의 operator 이상)이 바꾸고, 나머지는 보기만 한다.
 
 ### 6.16 확인할 것 (`/`, 첫 화면)
 

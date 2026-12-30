@@ -7,7 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
-| v0.5.99 | **알림 조절**(9.7): controller 알림마다 고정 종류 키(`agent.offline` 등)를 붙이고, env마다 종류별 켜기·끄기, 최소 등급, 반복 묶기(같은 종류·서버는 정한 시간에 한 번, 30분·6시간·1일·1주일 등, 기본 30분)를 메타DB `alert_rule`에 둔다. 걸러진 알림은 보내지 않고 알림 이력에 `muted`·`grouped`로 남고, 묶기가 끝난 뒤 보내는 알림에 그동안 건수를 적는다. prod critical도 끌 수 있다. 웹 관리 › 시스템 › 알림 설정, `dbactl alert rule`, `/v1/alerts/rules`. Slack Socket Mode(app-level token `slack.app_token`, 나가는 연결만)를 켜면 메시지마다 "반복 묶기" 목록(30분·6시간·1일·1주일·이 종류 끄기)이 붙어 채널의 누구나 바꾸고, 감사로그 `alert_rule.put`(`via: slack`)에 남는다 |
+| v0.5.99 | **알림 조절**(9.7): controller 알림마다 고정 종류 키(`agent.offline` 등)를 붙이고, env마다 종류별 켜기·끄기, 최소 등급, 반복 묶기(같은 종류·서버는 정한 시간에 한 번, 30분·6시간·1일·1주일 등, 기본 30분)를 메타DB `alert_rule`에 둔다. 걸러진 알림은 보내지 않고 알림 이력에 `muted`·`grouped`로 남고, 묶기가 끝난 뒤 보내는 알림에 그동안 건수를 적는다. prod critical도 끌 수 있다. 웹 관리 › 얼럿설정(`/alerts/rules`), `dbactl alert rule`, `/v1/alerts/rules`. Slack Socket Mode(app-level token `slack.app_token`, 나가는 연결만)를 켜면 메시지마다 "반복 묶기" 목록(30분·6시간·1일·1주일·이 종류 끄기)이 붙어 채널의 누구나 바꾸고, 감사로그 `alert_rule.put`(`via: slack`)에 남는다 |
 | v0.5.98 | **Slack 알림 모양**(9.3, 9.6): 메시지를 등급 색 막대(critical 빨강, warning 주황, info 파랑, Alertmanager 해결은 초록) + 제목 `[등급][env] <무슨 일>` + 본문으로 보낸다. 본문의 값(서버 이름, 일시, 버전, 검사 결과, 명령어, 경로, ID)은 칩(Slack 인라인 코드)으로 보인다. 알림마다 짧은 한글 제목을 붙이고(`notify.Event.Title`), 값은 `notify.Sprintf`가 형식 문자열의 자리마다 칩으로 감싼다. 알림 이력과 알림 미리보기는 칩 없는 글을 그대로 쓴다. 명령어가 든 알림 4곳은 명령어 전체를 칩 하나로. 본문도 한글로 바꾸고 줄을 나눴다(첫 줄 한 문장, `항목: 값` 줄, `조치:`). 복제 이상 내용·설정 비교 요약처럼 다른 곳에서 만든 값은 그대로. 이모지·아이콘·이미지는 계속 쓰지 않는다. 케이스별 시험 스크립트 `go run ./test/slack`(`-list`, `-dry`, `-channel <ID>`는 bot token, `-webhook`) |
 | v0.5.97 | **로그 그룹 고르기를 검색 목록으로**([log-collection.md](log-collection.md) 9 ②): 출처 양식의 로그 그룹 입력칸을 누르면 수집 agent가 읽은 그룹 목록(1,000개까지)이 펼쳐지고 글자를 넣으면 좁혀지며, 눌러서 여러 개를 고르고 칩으로 보인다(↻ 다시 읽기, 칩마다 스트림 보기). 목록이 끊겼으면 입력한 글자로 CloudWatch 검색(`log_source_browse`의 `pattern` = `logGroupNamePattern`). 리전 기본값 `ap-northeast-2`(웹 새 출처, dbactl add·browse). 추가 버튼은 "출처 추가" 하나, 원격 출처 표에 읽는 주기 칸(0 = 기본값 표시, 기본값은 `api.LogReadInterval` 한 곳) |
 | v0.5.96 | **원격 출처 찾아보기**([log-collection.md](log-collection.md) 9 ②): Job `log_source_browse`(`POST /v1/log-sources/browse`, 그 env admin)로 담당 수집 agent가 자기 Role로 CloudWatch 로그 그룹(접두어, 200개까지)과 한 그룹의 최근 스트림, S3 버킷의 접두사 아래 "디렉터리"·객체 이름을 읽어 온다(로그 줄은 읽지 않음, 버킷 목록은 읽지 않음). 웹 양식의 "로그 그룹 찾아보기"(누르면 그룹 목록에 넣고 빼기, 그룹마다 스트림 보기)와 "접두사 찾아보기"(눌러서 들어가기), `dbactl log source browse`. 읽어 보기·찾아보기 Job은 prod인 수집 agent에서 돌므로 보낸 사람은 prod 권한이 없어도 그 결과를 읽는다(`GET /v1/jobs/{id}`). 목록 읽기 거부면 IAM 정책 안내(그룹 목록은 `DescribeLogGroups`) |
@@ -1012,7 +1012,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 - 반복 묶기 시간은 0(묶지 않음) 또는 1분~30일. 화면과 Slack은 30분·6시간·1일·1주일을 고르게 하고, `dbactl`은 `90m`·`2d`처럼 아무 값이나 받는다. 종류별 값이 없으면 env 기본값(`*`), 그것도 없으면 30분이다.
 - 묶기 상태(마지막으로 보낸 시각·등급, 그 뒤 건수, 기다리는 마지막 알림)는 controller 메모리에 둔다. controller를 다시 시작하면 처음부터 센다: 알림이 한 번 더 갈 수 있고, 기다리던 알림은 Slack으로 가지 않고 알림 이력에만 남는다.
 - `muted`·`grouped` 알림은 Slack으로 가지 않고 요약(L5)도 하지 않지만 알림 이력에는 남는다. 웹 알림 이력과 `dbactl alert list --status muted|grouped`로 본다.
-- **바꾸는 곳**: 웹 관리 › 시스템 › 알림 설정, `dbactl alert rule list|set|reset`, `GET·PUT /v1/alerts/rules`. 그 env의 operator 이상(global은 아무 env의 operator 이상)이 바꾸고, 바꿀 때마다 감사로그 `alert_rule.put`(이전 값·새 값)이 남는다.
+- **바꾸는 곳**: 웹 관리 › 얼럿설정(`/alerts/rules`), `dbactl alert rule list|set|reset`, `GET·PUT /v1/alerts/rules`. 그 env의 operator 이상(global은 아무 env의 operator 이상)이 바꾸고, 바꿀 때마다 감사로그 `alert_rule.put`(이전 값·새 값)이 남는다.
 
   ```
   dbactl alert rule set --env dev --kind '*' --min-severity warning   # dev는 warning 이상만

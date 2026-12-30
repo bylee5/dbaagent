@@ -19,7 +19,7 @@
   <main class="main">
     <div class="head-row">
       <h1>얼럿로그</h1>
-      <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}건</span><span class="muted small">controller가 Slack으로 보낸 알림 · {{.KeepDays}}일 보관</span></span>
+      <span class="head-actions"><span class="muted small">{{.Shown}} / {{.Total}}건</span><span class="muted small">controller가 Slack으로 보낸 알림 · {{.KeepDays}}일 보관</span> <a class="small" href="/alerts/rules">얼럿설정</a></span>
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
     <div class="panes{{if .Detail}} with-detail{{end}}">
@@ -63,6 +63,7 @@
       <div class="pre-wrap">{{.Text}}</div>
       <dl class="kv">
         <dt>시각</dt><dd><span title="{{utc .At}}">{{at .At}}</span></dd>
+        {{if .Kind}}<dt>종류</dt><dd><span class="mono">{{.Kind}}</span> · <a href="/alerts/rules?env={{if .Env}}{{.Env}}{{else}}global{{end}}">얼럿설정</a></dd>{{end}}
         {{if .Host}}<dt>서버</dt><dd><a class="mono" href="/servers/{{.Host}}">{{.Host}}</a> · <a href="/alerts?q={{.Host}}">이 서버의 알림</a> · <a href="/logs/search?host={{.Host}}">로그</a> · <a href="/jobs?host={{.Host}}">실행이력</a></dd>{{end}}
         <dt>결과</dt><dd><span class="chip {{.StatusClass}}">{{.StatusText}}</span> {{.Attempts}}회{{if .DoneAt}} · <span title="{{utc (ptime .DoneAt)}}">{{at (ptime .DoneAt)}}</span> 끝남{{end}}</dd>
         {{if .Channel}}<dt>채널</dt><dd class="mono">{{.Channel}}{{if .SlackChannel}} · {{.SlackChannel}}{{end}}</dd>{{end}}

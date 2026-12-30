@@ -510,3 +510,38 @@ document.addEventListener('DOMContentLoaded', function () {
   // a new place to read from: the list read before no longer holds
   ['env', 'region', 'endpoint', 'collector'].forEach(function (n) { e[n].addEventListener('change', function () { cache.key = ''; }); });
 });
+
+// ---------- 얼럿설정 (docs/webui.md 6.17): every change is saved at once ----------
+document.addEventListener('DOMContentLoaded', function () {
+  var page = $('[data-alert-rules]');
+  if (!page) return;
+  var env = page.dataset.env, err = $('[data-rule-err]', page);
+  function reload() { // core.js scrolls back to where the list was
+    sessionStorage.setItem('scroll:alerts', String(window.scrollY));
+    location.reload();
+  }
+  $$('[data-rule]', page).forEach(function (row) {
+    var kind = row.dataset.rule, on = $('[data-rule-on]', row), rep = $('[data-rule-repeat]', row), min = $('[data-rule-min]', row);
+    function save() {
+      showErr(err, '');
+      var body = { env: env, kind: kind, enabled: on.checked, repeat_sec: rep.value === '' ? null : parseInt(rep.value, 10) };
+      if (min) body.min_severity = min.value;
+      api('PUT', '/v1/alerts/rules', body).then(reload).catch(function (x) { showErr(err, x.message); });
+    }
+    on.addEventListener('change', function () {
+      if (on.checked || env !== 'prod') { save(); return; }
+      confirmBox({ title: 'prod에서 "' + row.dataset.title + '" 알림을 끕니다', go: '끄기', danger: true,
+        items: ['critical이어도 Slack으로 가지 않습니다', '얼럿로그에는 계속 남습니다'] }).then(function (ok) {
+        if (ok === null) { on.checked = true; return; }
+        save();
+      });
+    });
+    rep.addEventListener('change', save);
+    if (min) min.addEventListener('change', save);
+    var reset = $('[data-rule-reset]', row);
+    if (reset) reset.addEventListener('click', function () {
+      showErr(err, '');
+      api('DELETE', '/v1/alerts/rules?env=' + env + '&kind=' + encodeURIComponent(kind)).then(reload).catch(function (x) { showErr(err, x.message); });
+    });
+  });
+});

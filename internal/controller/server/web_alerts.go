@@ -56,6 +56,10 @@ func alertStatusText(st string) (string, string) {
 		return "기록만(Slack 꺼짐)", "off"
 	case notify.StatusQueued:
 		return "보내는 중", "run"
+	case notify.StatusMuted:
+		return "꺼 둠", "off"
+	case notify.StatusGrouped:
+		return "묶음", "off"
 	}
 	return st, ""
 }
@@ -94,7 +98,7 @@ func (s *Server) handleAlertsPage(w http.ResponseWriter, r *http.Request) {
 	for _, sv := range []notify.Severity{notify.Critical, notify.Warning, notify.Info} {
 		sevs = append(sevs, facetValue{Value: string(sv), Label: string(sv)})
 	}
-	for _, st := range []string{notify.StatusSent, notify.StatusFailed, notify.StatusDropped, notify.StatusNoChannel, notify.StatusOff, notify.StatusQueued} {
+	for _, st := range []string{notify.StatusSent, notify.StatusFailed, notify.StatusDropped, notify.StatusNoChannel, notify.StatusOff, notify.StatusQueued, notify.StatusMuted, notify.StatusGrouped} {
 		text, class := alertStatusText(st)
 		sts = append(sts, facetValue{Value: st, Label: text, Class: "t-" + class})
 	}

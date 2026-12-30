@@ -208,3 +208,47 @@ func TestPolicyOfAndDurations(t *testing.T) {
 		t.Error("repeatLabel")
 	}
 }
+
+func TestAlertRulesPage(t *testing.T) {
+	e := newDiagEnv(t)
+	h, err := e.s.WebHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, u := range []string{"viewer", "devop"} {
+		if err := e.st.CreateWebUser(ctx, store.WebUser{User: u, PasswordHash: "x", CreatedAt: e.clock, UpdatedAt: e.clock}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	custom := 5400
+	if err := e.st.PutAlertRule(ctx, api.AlertRule{Env: "dev", Kind: "replica.lag", RepeatSec: &custom, UpdatedBy: "devop", UpdatedAt: e.clock}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.alertHost(api.EnvDev, "db-dev-01", notify.Warning, kReplicaLag, "lag")
+	get := func(user, path string) string {
+		t.Helper()
+		c, _ := e.s.testSessionFor(t, user, "full")
+		w := call(h, "GET", path, c, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d", user, path, w.Code)
+		}
+		return w.Body.String()
+	}
+	b := get("devop", "/alerts/rules?env=dev")
+	for _, want := range []string{`data-env="dev"`, `data-rule="agent.offline"`, `<option value="5400" selected>1시간 30분</option>`,
+		"1건 <span class=\"muted small\">(보내지 않음 1)", "data-rule-reset", `<option value="604800">1주일</option>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("devop: no %q", want)
+		}
+	}
+	if strings.Contains(b, `plain-set" disabled`) {
+		t.Error("devop cannot edit dev")
+	}
+	if !strings.Contains(get("viewer", "/alerts/rules?env=dev"), `plain-set" disabled`) || !strings.Contains(get("devop", "/alerts/rules"), `plain-set" disabled`) {
+		t.Error("a viewer, or devop in prod, can edit")
+	}
+	if !strings.Contains(get("viewer", "/alerts"), "꺼 둠") {
+		t.Error("the alert log does not show muted")
+	}
+}
