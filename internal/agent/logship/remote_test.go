@@ -659,6 +659,32 @@ func TestLogSourceCheck(t *testing.T) {
 		t.Errorf("a line the format did not understand is shown as failed: %+v", sm)
 	}
 
+	// a DMS replication instance: the log group is the instance, a stream per task (host_by group)
+	cw.add("dms-prod-01", "dms-task-AAA", at,
+		"2026-12-23T00:30:01 [TASK_MANAGER    ]I:  Task 'AAA' running  (replicationtask.c:1)",
+		"2026-12-23T00:30:02 [SOURCE_CAPTURE  ]E:  boom [1020403]  (x.c:2)")
+	cw.add("dms-prod-01", "dms-task-BBB", at, "2026-12-23T00:30:03 [TARGET_APPLY    ]W:  slow")
+	dms := api.LogSource{Name: "dms", Env: api.EnvProd, Kind: api.LogKindCloudWatch, Format: logparse.FormatDMSTask,
+		HostFrom: `^(?P<host>.+)$`, HostBy: api.LogHostByGroup,
+		Location: api.LogLocation{Region: "r", Endpoint: url, Groups: []string{"dms-prod-01"}, StreamPrefix: "dms-task-"}}
+	r = co.m.CheckSource(context.Background(), api.LogSourceCheckParams{Source: dms})
+	if !r.OK || len(r.Streams) != 1 || r.Streams[0].Rows != 3 || r.Streams[0].ParseFailed != 0 {
+		t.Fatalf("dms check: %+v", r)
+	}
+	streams := map[string]bool{}
+	for _, sm := range r.Streams[0].Sample {
+		if sm.Host != "dms-prod-01" {
+			t.Errorf("dms host %+v", sm)
+		}
+		streams[sm.Attrs["log_stream"]] = true
+		if sm.Attrs["log_stream"] == "dms-task-AAA" && sm.Level == "error" && sm.Text != "boom" {
+			t.Errorf("dms error row %+v", sm)
+		}
+	}
+	if !streams["dms-task-AAA"] || !streams["dms-task-BBB"] {
+		t.Errorf("dms streams %+v", r.Streams[0].Sample)
+	}
+
 	gone := api.LogSource{Name: "gone", Env: api.EnvProd, Kind: api.LogKindCloudWatch, Format: logparse.FormatText, HostFrom: `(?P<host>.+)`,
 		Location: api.LogLocation{Region: "r", Endpoint: "http://127.0.0.1:1", GroupPrefix: "/x/"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

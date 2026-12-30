@@ -28,6 +28,9 @@ var LogKinds = []string{LogKindRDS, LogKindEC2, LogKindUpload, LogKindS3, LogKin
 var logKindPrefix = map[string]string{LogKindS3: "s3", LogKindCloudWatch: "cw", LogKindRDS: "rds", LogKindEC2: "ec2",
 	LogKindUpload: "upload"}
 
+// LogHostByGroup: host_from reads the log group name of a cloudwatch source.
+const LogHostByGroup = "group"
+
 // More states of remote sources (4.7).
 const (
 	LogStateAbsent   = "absent"   // the export is off: nothing to read, no alert (LA18)
@@ -37,7 +40,7 @@ const (
 
 // Remote formats a source may name (3.6). The remote parsers are in internal/logparse.
 var LogRemoteFormats = []string{"mysql_error", "mysql_slow", "mysql_general", "mysql_audit", "mongod", "postgresql",
-	"mssql_error", "mssql_agent", "mssql_audit", "syslog", "windows_event_xml", "text"}
+	"mssql_error", "mssql_agent", "mssql_audit", "syslog", "windows_event_xml", "text", "dms_task"}
 
 // Engines of remote servers.
 const (
@@ -82,7 +85,11 @@ type LogSource struct {
 	Encoding string      `json:"encoding,omitempty"` // S3 files without a BOM; default utf-8
 	// HostFrom is a regexp with a named group host, over the key (s3) or the stream name
 	// (cloudwatch). Other kinds find the host themselves.
-	HostFrom    string     `json:"host_from,omitempty"`
+	HostFrom string `json:"host_from,omitempty"`
+	// HostBy says what host_from reads: empty, the key (s3) or the log stream name (cloudwatch);
+	// "group", the log group name (cloudwatch: one host a group, such as a DMS replication
+	// instance, with the stream name in attrs.log_stream).
+	HostBy      string     `json:"host_by,omitempty"`
 	SkipManaged bool       `json:"skip_managed"`
 	CollectorID string     `json:"collector_id,omitempty"`
 	Collector   string     `json:"collector,omitempty"` // hostname of CollectorID, for display
@@ -135,7 +142,10 @@ func (s LogSource) Validate() error {
 		if err != nil || !slices.Contains(re.SubexpNames(), "host") {
 			return fmt.Errorf("host_from %q: a regexp with (?P<host>…)", s.HostFrom)
 		}
-	} else if s.Format != "" || s.HostFrom != "" {
+		if s.HostBy != "" && (s.Kind != LogKindCloudWatch || s.HostBy != LogHostByGroup) {
+			return fmt.Errorf("host_by %q: empty, or %q for cloudwatch", s.HostBy, LogHostByGroup)
+		}
+	} else if s.Format != "" || s.HostFrom != "" || s.HostBy != "" {
 		return fmt.Errorf("%s: format and host_from are found per server, not set", s.Kind)
 	}
 	for _, e := range l.Engines {

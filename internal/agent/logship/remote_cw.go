@@ -229,7 +229,8 @@ func (cr *cwReader) emit(ctx context.Context, st *stream, logStream string, o *c
 }
 
 // discoverCW makes the streams of a cloudwatch source: its groups, or the groups under its
-// prefix. The host comes from host_from over the log stream name.
+// prefix. The host comes from host_from over the log stream name, or over the group name with
+// host_by group.
 func (r *sourceRunner) discoverCW(ctx context.Context) (map[string]*stream, error) {
 	c, err := r.cwClient(ctx)
 	if err != nil {
@@ -246,35 +247,48 @@ func (r *sourceRunner) discoverCW(ctx context.Context) (map[string]*stream, erro
 		return nil, err
 	}
 	hi := re.SubexpIndex("host")
+	byGroup := r.src.HostBy == api.LogHostByGroup
 	plan := r.rm.remotePlan()
 	out := map[string]*stream{}
 	for _, g := range groups {
 		key := api.LogSourceKey(api.LogKindCloudWatch, r.src.Name, strings.TrimPrefix(g, "/"))
 		name := api.LogSourceKey(api.LogKindCloudWatch, r.src.Name)
+		groupHost := ""
+		if m := re.FindStringSubmatch(g); byGroup && m != nil {
+			groupHost = strings.ToLower(m[hi])
+		}
+		// parsers by host; by log stream when the host is the group's (attrs.log_stream differs)
 		parsers := map[string]logparse.Parser{}
 		cr := newCWReader(r, c, g, r.src.Location.StreamPrefix, r.src.Format, func(ls string) logparse.Parser {
-			m := re.FindStringSubmatch(ls)
-			if m == nil || m[hi] == "" {
+			host, pk := groupHost, ls
+			var attrs map[string]string
+			if byGroup {
+				attrs = map[string]string{"log_stream": ls}
+			} else {
+				if m := re.FindStringSubmatch(ls); m != nil {
+					host = strings.ToLower(m[hi])
+				}
+				pk = host
+			}
+			if host == "" {
 				return nil
 			}
-			host := strings.ToLower(m[hi])
-			if p, ok := parsers[host]; ok {
+			if p, ok := parsers[pk]; ok {
 				return p
 			}
 			managed := false
-			if mh, ok := managedHost(plan, host); ok {
+			if _, ok := managedHost(plan, host); ok {
 				managed = true
 				if r.src.SkipManaged {
-					parsers[host] = nil
+					parsers[pk] = nil
 					return nil
 				}
-				_ = mh
 			}
-			p, err := parserFor(r.src.Env, host, "", name, r.src.Format, "", managed, nil)
+			p, err := parserFor(r.src.Env, host, "", name, r.src.Format, "", managed, attrs)
 			if err != nil {
 				r.rm.log.Warn("log parser", "source", key, "err", err)
 			}
-			parsers[host] = p
+			parsers[pk] = p
 			return p
 		})
 		st := r.newStream(key, r.src.Env, cr.parser, r.interval(cwDefaultEvery), cr.round)

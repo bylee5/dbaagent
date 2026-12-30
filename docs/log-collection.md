@@ -320,12 +320,13 @@ s3://<backup.bucket>/backups/<env>/<hostname>/logs/<type>/<YYYY>/<MM>/<DD>/<원�
 | kind | 위치 | 읽는 단위 | host_from 예 |
 |---|---|---|---|
 | `s3` | bucket, prefix, region (이름 붙인 `storages`를 쓸 수 있음) | 객체 하나(`.gz`·`.zst`는 풀어서) | 키 정규식 `logs/prod/(?P<host>[^/]+)/mysql_slow/.*` |
-| `cloudwatch` | log group(들) 또는 그룹 접두어, stream 접두어, region | 로그 그룹 조회(7.2) | stream 이름, 또는 그룹 이름 정규식 |
+| `cloudwatch` | log group(들) 또는 그룹 접두어, stream 접두어, region | 로그 그룹 조회(7.2) | stream 이름 정규식(기본), 또는 `host_by: group`이면 그룹 이름 정규식(그룹 하나가 서버 하나, stream 이름은 `attrs.log_stream`) |
 | `rds` | env, region, 엔진 범위, 경로 규칙(3.4.1: CloudWatch·S3) | RDS API로 인스턴스를 찾아 인스턴스·로그 종류마다 CloudWatch 또는 S3 경로 하나 | 인스턴스 식별자(자동) |
 | `ec2` | region, 그룹 접두어(`/aws/ec2/instance/`), `{type}` 별칭 표 | 그룹(`{host}/{type}`)마다 (3.5.1) | `{host}` → 등록 서버, S3 업로드 키, `log_host_map` |
 | `upload` | 백업 버킷(기본 `backup.bucket`), region | 서버·종류마다 `backups/<env>/<hostname>/logs/<type>/` (3.5.2) | 키의 `<hostname>`(자동) |
 
-- 형식(`format`): `mysql_error`, `mysql_slow`, `mysql_general`, `mysql_audit`(server_audit·MariaDB·Aurora 변형), `mysql_binlog`, `mongod`, `postgresql`(`log_line_prefix`를 받음, 3.4.2), `mssql_agent`, `mssql_error`, `syslog`(messages), `windows_event_xml`·`windows_event_json`, `json`(필드 이름을 정해 줌), `text`(줄마다 그대로, 시각은 수집 시각). RDS·Aurora 형식은 같은 이름에 `variant: rds`를 붙인다(시각 UTC, 머리 차이).
+- 형식(`format`): `mysql_error`, `mysql_slow`, `mysql_general`, `mysql_audit`(server_audit·MariaDB·Aurora 변형), `mysql_binlog`, `mongod`, `postgresql`(`log_line_prefix`를 받음, 3.4.2), `mssql_agent`, `mssql_error`, `syslog`(messages), `windows_event_xml`·`windows_event_json`, `json`(필드 이름을 정해 줌), `text`(줄마다 그대로, 시각은 수집 시각), `dms_task`(AWS DMS 태스크 로그, 아래). 설계에 적었지만 아직 구현하지 않은 것: `windows_event_json`, `json`. `mysql_binlog`는 형식 이름이 아니라 binlog 객체 읽기(7.1)다. RDS·Aurora 형식은 같은 이름에 `variant: rds`를 붙인다(시각 UTC, 머리 차이).
+- `dms_task`(v0.5.95): AWS DMS 태스크 로그. DMS는 복제 인스턴스 이름을 로그 그룹으로, `dms-task-<태스크 리소스 ID>`를 스트림으로 쓴다. 줄 `2026-12-30T01:02:03 [SOURCE_CAPTURE  ]E:  메시지 [1020403]  (파일.c:123)`에서 시각(UTC, 뒤의 `:마이크로초`도 받음)·구성요소(`component`)·수준(E·W·I·D, T는 debug)·DMS 오류 번호(`code`)·소스 위치(`attrs.at`)를 나눈다. 앞에 스레드 번호가 붙은 줄도 받는다. `engine` 열은 `dms`다. 권장 등록: `cloudwatch`, 그룹 = DMS 인스턴스 이름(들), stream 접두어 `dms-task-`, `host_by: group`(서버 이름 = DMS 인스턴스, 태스크 ID는 `attrs.log_stream`). 실제 DMS 로그로는 아직 확인하지 않았고, 문서에 나온 모양으로 만든 표본으로 시험했다. 모양이 다른 줄은 `parse: failed`로 원문을 남긴다.
 - 보통은 `rds`·`ec2`·`upload` 셋을 하나씩 등록하면 된다. `s3`·`cloudwatch`는 이 규칙 밖의 경로(과거 업로드 경로 등)를 따로 읽을 때 쓴다.
 - 출처의 env는 등록할 때 정한다(`ec2`·`upload`·`rds`는 서버·인스턴스마다 정해짐). 수집 agent의 env와 같을 필요는 없다(LA3).
 - `host_from`으로 찾은 이름이 dba-agent에 등록된 서버가 아니면 `managed = false`로 넣는다. 등록된 서버면 기본으로 건너뛴다(`skip_managed`, LA13).
@@ -683,7 +684,7 @@ pt-fingerprint(Percona Toolkit 3.7)의 기본 동작과 같게 만든다. pt-que
 
 - **controller 서버의 Instance Role**에 더한다(수집 agent가 그 서버에 있음, LA21). **정적 access key는 쓰지 않는다**(DESIGN 3.4). 모든 env의 출처를 읽으므로 env 태그 조건 대신 **읽을 버킷·prefix·로그 그룹을 정책에 나열**한다. 모두 읽기만이다.
   - S3: 백업 버킷은 controller 서버 Role에 이미 읽기가 있다(`backups/*/*/logs/`). 그 밖의 출처 경로에 `s3:GetObject`, `s3:ListBucket`(prefix 조건). 쓰기는 없다.
-  - CloudWatch: `logs:FilterLogEvents`, `logs:DescribeLogStreams`, `logs:DescribeLogGroups`. `FilterLogEvents`·`DescribeLogStreams`의 대상 그룹은 `/aws/rds/*`, `/aws/ec2/instance/*` 둘뿐이다(LA34, LQ25). `DescribeLogGroups`는 그룹 이름 목록만 주는 동작이라 계정 범위(`log-group:*`)로 준다.
+  - CloudWatch: `logs:FilterLogEvents`, `logs:DescribeLogStreams`, `logs:DescribeLogGroups`. `FilterLogEvents`·`DescribeLogStreams`의 기본 대상 그룹은 `/aws/rds/*`, `/aws/ec2/instance/*` 둘이다(LA34, LQ25). 따로 등록한 `cloudwatch` 출처(DMS 인스턴스 그룹 등)는 그 그룹(또는 접두어)을 Role 정책에 하나씩 더한다(2026-12-30 결정). 웹 양식의 "필요한 IAM 정책"이 그 문장을 만든다(9 ②). 웹이나 dbactl 등록은 권한을 주지 않으므로, 읽을 수 있는 범위는 Role 정책이 정한다. `DescribeLogGroups`는 그룹 이름 목록만 주는 동작이라 계정 범위(`log-group:*`)로 준다.
   - EC2 발견(3.5.1): `ec2:DescribeInstances`(태그 읽기만).
   - RDS 발견(3.4): `rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:ListTagsForResource`, `rds:DescribeDBParameters`(PostgreSQL 머리, LA29), `rds:DescribeOptionGroups`(MSSQL audit 버킷).
   - DB 서버 쪽: dba-agent가 없는 서버만 그 서버 Role에 `backups/<env>/<hostname>/logs/*`의 `PutObject`를 더한다(3.5.2).
@@ -809,6 +810,7 @@ pt-fingerprint(Percona Toolkit 3.7)의 기본 동작과 같게 만든다. pt-que
   - **읽어 보기**: 저장하지 않은 양식 그대로 `log_source_check`를 보내고(`POST /v1/log-sources/{name}/check`), 결과를 양식 아래에 보인다. 스트림마다 상태·줄 수·해석 못 한 수·오류와 **처음 5줄**(시각·서버·수준·내용 300자·attrs)이다. 줄이 어떻게 나뉘는지 보고 형식과 서버 이름 규칙을 고친다. 결과 표본은 agent가 `LogSourceCheckStream.sample`로 돌려준다(ClickHouse에는 보내지 않음).
   - **저장**: 켬이면 먼저 읽어 보기를 하고 통과할 때만 확인 창을 띄운 뒤 `PUT /v1/log-sources/{name}`으로 저장한다(`dbactl log source add|set`이 켜기 전에 확인하는 것과 같음). 끈 채로는 확인 없이 저장할 수 있다.
   - **필요한 IAM 정책**: 양식의 위치로 수집 agent Role에 더할 읽기 정책 JSON을 만든다(S3 `ListBucket`(접두사 조건)·`GetObject`, CloudWatch `FilterLogEvents`·`DescribeLogStreams`(그룹마다), 접두어면 `DescribeLogGroups`). 읽어 보기가 AWS 거부(AccessDenied 등)로 실패하면 저절로 보인다. 웹 등록이 권한을 주지는 않는다. 읽을 수 있는 범위는 Role이 정한다(7.4).
+  - **서버 이름**(v0.5.95): 정규식 대신 고른다. CloudWatch는 "로그 그룹 이름 그대로"(`host_by: group`, 규칙 `^(?P<host>.+)$`, DMS 인스턴스처럼 그룹 하나가 서버 하나)와 "로그 스트림 이름에서 접두어를 뺀 나머지"(규칙 `^<스트림 접두어>(?P<host>.+)$`), S3는 "객체 키의 n번째 경로"(접두사 포함, 규칙 `^(?:[^/]+/){n-1}(?P<host>[^/]+)/`). 그 밖은 "정규식 직접 입력". 고른 것은 `host_from`(과 `host_by`)으로 저장하고, 다시 열면 저장된 규칙에서 고른 것을 찾는다. 양식은 만들어지는 규칙을 아래에 보인다.
   - RDS·EC2·업로드 출처는 서버마다 env가 정해지므로 양식에 넣지 않고 dbactl로 바꾼다(목록의 켜기·끄기·삭제는 된다).
 - 권한: 서버 정책은 그 env의 operator 이상. S3·CloudWatch 출처는 그 env의 admin, RDS·EC2·업로드 출처와 담당 지정은 모든 env의 admin이다(수집 agent가 env를 넘나들기 때문, LA21). 웹 API는 허용 목록에 `GET·PUT·DELETE /v1/log-sources/{name}`, `POST …/check`를 더했고 역할 판단은 API가 한다. 바꾼 것은 감사 로그 `log.policy`·`log.source`·`log.source_delete`로 남는다. 비밀이 필요한 출처(MSSQL audit 비밀번호)는 화면에서 받지 않고 `dbactl log secret`으로만 넣는다.
 
@@ -970,6 +972,8 @@ dbactl log source add rds-prod --env prod --kind rds --region ap-northeast-2 \
        --collector dba-controller-01                      # RDS·Aurora 인스턴스를 찾아 있는 로그만 읽음(3.4)
 dbactl log source add ec2-cw --env prod --kind ec2 --region ap-northeast-2 --collector dba-controller-01   # 3.5.1
 dbactl log source add ec2-s3 --env prod --kind upload --collector dba-controller-01                        # 3.5.2
+dbactl log source add dms-prod --env prod --kind cloudwatch --region ap-northeast-2 --group dms-prod-01 \
+       --stream-prefix dms-task- --format dms_task --host-by group --host-from '^(?P<host>.+)$'   # DMS 태스크 로그(3.6)
 dbactl log source check rds-prod                        # log_source_check: 보내지 않고 읽어 봄(7.5). add·set은 켜기 전에 저절로 함
 dbactl log rds list --source rds-prod                   # 인스턴스·로그 종류마다 상태(ok·absent·waiting)
 dbactl log ec2 map tup1-gamedb-02 --env prod --engine mssql   # env·엔진을 모르는 EC2 서버(3.5.1)
@@ -1112,7 +1116,7 @@ dbactl alert summary 1234 [--prompt]                   # 알림 요약과 모델
 | LQ27 | 보안 점검: binlog·oplog 보안 사건 건별 저장, MySQL audit 켜기, MongoDB 한계 받아들이기, 로그인 실패 급증 알림(기준 제안대로) | LA39~LA42, 11장 |
 | LQ17 | Windows dba-agent는 로그 분석(L0~L5)을 구현한 뒤에 만든다. 그때까지 Windows 로그는 CloudWatch·S3 업로드로 모으고, L6과 MSSQL 권한은 Windows dba-agent 때 정함 | LA14, 14장 L6 |
 | LQ26 | MySQL audit은 설치 기본값(꺼짐) 그대로. `config_apply`가 생기면 `CONNECT,QUERY_DDL,QUERY_DCL`로 켜고, 읽기는 그때 서버마다 정함 | LA40, 11.2 |
-| LQ25 | EC2 CloudWatch는 `/aws/ec2/instance/{host}/{type}`만 씀. 다른 그룹 이름(hostname 그룹 등)은 CloudWatch agent 설정을 바꿈. IAM은 접두어 둘(`/aws/rds/*`, `/aws/ec2/instance/*`)만 | LA34, 3.5.1, 7.4, 15.2 |
+| LQ25 | EC2 CloudWatch는 `/aws/ec2/instance/{host}/{type}`만 씀. 다른 그룹 이름(hostname 그룹 등)은 CloudWatch agent 설정을 바꿈. IAM은 접두어 둘(`/aws/rds/*`, `/aws/ec2/instance/*`)이 기본이고, 따로 등록한 `cloudwatch` 출처(DMS 인스턴스 그룹 등)의 그룹은 하나씩 더함(2026-12-30) | LA34, 3.5.1, 7.4, 15.2 |
 | (보내는 곳) | DB 서버 agent는 controller 프로세스 안의 중계(기본), 수집 agent는 ClickHouse 직접. env마다 바꿀 수 있음 | LA4, LA33, 5.5 |
 
 ### 15.4 근거: env 격리 수준 (LQ9 → B, LA19)

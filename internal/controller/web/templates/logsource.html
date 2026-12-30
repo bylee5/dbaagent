@@ -11,7 +11,7 @@
   {{else if not .Error}}{{with .Src}}
   {{if not $.Data.CanEdit}}<p class="note-warn">이 출처를 바꾸려면 {{.Env}}의 admin 권한이 필요합니다. 보기만 할 수 있습니다.</p>{{end}}
   <section class="card pad-card">
-    <form class="stack" data-log-source data-new="{{if $.Data.New}}1{{end}}">
+    <form class="stack" data-log-source data-new="{{if $.Data.New}}1{{end}}" data-host-by="{{.HostBy}}">
       <fieldset class="stack"{{if not $.Data.CanEdit}} disabled{{end}}>
       <div class="row2">
         <label class="field"><span>이름 (영소문자·숫자·. _ -)</span><input class="input mono" name="name" value="{{.Name}}" required pattern="[a-z0-9][a-z0-9._\-]{0,62}"{{if not $.Data.New}} readonly{{end}} autocomplete="off" placeholder="dms-prod"></label>
@@ -54,8 +54,18 @@
       <div class="row2">
         <label class="field"><span>형식</span>
           <select class="input mono" name="format" required>{{range $.Data.Formats}}<option value="{{.}}"{{if eq . $.Data.Src.Format}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-        <label class="field"><span>서버 이름 규칙 (정규식, (?P&lt;host&gt;…) 필수)</span><input class="input mono" name="host_from" value="{{.HostFrom}}" required placeholder="^dms-task-(?P&lt;host&gt;.+)$" autocomplete="off">
-          <span class="muted small" data-host-help>CloudWatch는 로그 스트림 이름, S3는 객체 키에 적용합니다.</span></label>
+        <label class="field"><span>서버 이름 (로그 줄의 host)</span>
+          <select class="input" name="host_mode">
+            <option value="group" data-for="cloudwatch">로그 그룹 이름 그대로 (예: DMS 인스턴스)</option>
+            <option value="stream_rest" data-for="cloudwatch">로그 스트림 이름에서 접두어를 뺀 나머지</option>
+            <option value="key_part" data-for="s3">객체 키의 n번째 경로</option>
+            <option value="regex">정규식 직접 입력</option>
+          </select></label>
+      </div>
+      <div class="row2">
+        <label class="field" data-host-part><span>몇 번째 경로 (접두사 포함, 1부터)</span><input class="input mono" type="number" name="host_part" min="1" max="20" value="1"></label>
+        <label class="field" data-host-regex><span>정규식 ((?P&lt;host&gt;…) 필수)</span><input class="input mono" name="host_from" value="{{.HostFrom}}" placeholder="^dms-task-(?P&lt;host&gt;.+)$" autocomplete="off"></label>
+        <p class="small muted" data-host-help></p>
       </div>
       <div class="row2">
         <label class="field"><span>담당 수집 agent</span>

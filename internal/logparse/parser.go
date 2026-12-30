@@ -136,6 +136,8 @@ func newParser(src Source) (Parser, error) {
 		return &windowsXML{src: src}, nil
 	case FormatText:
 		return &text{src: src}, nil
+	case FormatDMSTask:
+		return &dmsTask{src: src}, nil
 	}
 	return nil, fmt.Errorf("logparse: unknown format %q", src.Format)
 }
@@ -191,6 +193,8 @@ func NewFramer(format string) *Framer {
 		f.starts = func(_, l string) bool { return isISOStart(l) || reSyslogStart.MatchString(l) }
 	case FormatWindowsXML:
 		f.starts = func(_, l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "<Event ") }
+	case FormatDMSTask:
+		f.starts = func(_, l string) bool { return isDMSStart(l) }
 	case FormatMySQLSlow:
 		f.starts = func(prev, l string) bool {
 			switch {

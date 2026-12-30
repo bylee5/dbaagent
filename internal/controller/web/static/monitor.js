@@ -91,7 +91,8 @@ document.addEventListener('DOMContentLoaded', function () {
 function logSourceBody(f) {
   var e = f.elements, v = function (n) { return e[n] ? e[n].value.trim() : ''; };
   var kind = ($('[name=kind]:checked', f) || {}).value || 'cloudwatch';
-  var src = { name: v('name'), env: v('env'), kind: kind, format: v('format'), host_from: v('host_from'),
+  var hr = logHostRule(f, kind);
+  var src = { name: v('name'), env: v('env'), kind: kind, format: v('format'), host_from: hr.host_from,
     skip_managed: e.skip_managed.checked, enabled: e.enabled.checked, collector: v('collector'), note: v('note'),
     location: { region: v('region') } };
   if (v('endpoint')) src.location.endpoint = v('endpoint');
@@ -108,7 +109,35 @@ function logSourceBody(f) {
     if (v('stream_prefix')) src.location.stream_prefix = v('stream_prefix');
   }
   if (v('start_at')) src.start_at = v('start_at');
+  if (hr.host_by) src.host_by = hr.host_by;
   return src;
+}
+
+function reEsc(s) { return s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&'); }
+
+// logHostRule turns the form's 서버 이름 choice into host_from and host_by (docs/log-collection.md 3.6):
+// group = the log group name (host_by group), stream_rest = the stream name after the stream
+// prefix, key_part = the n-th path part of the S3 key, regex = what the person typed.
+function logHostRule(f, kind) {
+  var e = f.elements, mode = e.host_mode.value;
+  if (kind === 'cloudwatch' && mode === 'group') return { host_from: '^(?P<host>.+)$', host_by: 'group' };
+  if (kind === 'cloudwatch' && mode === 'stream_rest') return { host_from: '^' + reEsc(e.stream_prefix.value.trim()) + '(?P<host>.+)$' };
+  if (kind === 's3' && mode === 'key_part') {
+    var n = Math.max(1, parseInt(e.host_part.value || '1', 10));
+    return { host_from: '^' + (n > 1 ? '(?:[^/]+/){' + (n - 1) + '}' : '') + '(?P<host>[^/]+)/' };
+  }
+  return { host_from: e.host_from.value.trim() };
+}
+
+// logHostMode finds the choice a saved source was made with; anything else is a regex.
+function logHostMode(f, kind) {
+  var e = f.elements, re = e.host_from.value.trim();
+  if (f.dataset['new']) return kind === 's3' ? 'key_part' : 'group';
+  if (kind === 'cloudwatch' && f.dataset.hostBy === 'group' && re === '^(?P<host>.+)$') return 'group';
+  if (kind === 'cloudwatch' && !f.dataset.hostBy && re === '^' + reEsc(e.stream_prefix.value.trim()) + '(?P<host>.+)$') return 'stream_rest';
+  var m = kind === 's3' && /^\^(?:\(\?:\[\^\/\]\+\/\)\{(\d+)\})?\(\?P<host>\[\^\/\]\+\)\/$/.exec(re);
+  if (m) { e.host_part.value = m[1] ? parseInt(m[1], 10) + 1 : 1; return 'key_part'; }
+  return 'regex';
 }
 
 // logSourceIAM is the read-only policy the collector's Instance Role needs for src (7.4).
@@ -187,14 +216,30 @@ document.addEventListener('DOMContentLoaded', function () {
   var f = $('form[data-log-source]');
   if (f) {
     var out = $('[data-check-out]'), err = $('[data-err]', f);
-    var kindFields = function () {
-      var kind = ($('[name=kind]:checked', f) || {}).value;
+    var hostHelp = function () {
+      var kind = ($('[name=kind]:checked', f) || {}).value, mode = f.elements.host_mode.value, hr = logHostRule(f, kind);
+      $('[data-host-part]', f).hidden = mode !== 'key_part';
+      $('[data-host-regex]', f).hidden = mode !== 'regex';
+      var what = { group: '로그 그룹 이름이 서버 이름이 됩니다. 스트림 이름(예: DMS 태스크 ID)은 attrs.log_stream에 남습니다.',
+        stream_rest: '로그 스트림 이름에서 접두어를 뺀 나머지가 서버 이름이 됩니다.',
+        key_part: '객체 키를 /로 나눈 n번째 부분이 서버 이름이 됩니다(접두사도 셈).',
+        regex: kind === 's3' ? '객체 키에 적용합니다.' : '로그 스트림 이름에 적용합니다.' }[mode] || '';
+      $('[data-host-help]', f).textContent = what + (mode !== 'regex' ? ' 규칙: ' + hr.host_from : '');
+    };
+    var kindFields = function (first) {
+      var kind = ($('[name=kind]:checked', f) || {}).value, sel = f.elements.host_mode;
       $$('fieldset[data-kind]', f).forEach(function (fs) { var on = fs.dataset.kind === kind; fs.hidden = !on; fs.disabled = !on; });
-      $('[data-host-help]', f).textContent = kind === 's3' ? 'S3 객체 키에 적용합니다. 예: ^logs/(?P<host>[^/]+)/'
-        : '로그 스트림 이름에 적용합니다. 예: ^dms-task-(?P<host>.+)$';
+      $$('option[data-for]', sel).forEach(function (o) { o.hidden = o.disabled = o.dataset['for'] !== kind; });
+      if (first === true) sel.value = logHostMode(f, kind);
+      else if (sel.selectedOptions[0].disabled) sel.value = kind === 's3' ? 'key_part' : 'group';
+      hostHelp();
     };
     $$('[name=kind]', f).forEach(function (r) { r.addEventListener('change', kindFields); });
-    kindFields();
+    ['host_mode', 'host_part', 'stream_prefix', 'host_from'].forEach(function (n) {
+      f.elements[n].addEventListener('input', hostHelp);
+      f.elements[n].addEventListener('change', hostHelp);
+    });
+    kindFields(true);
     var chk = $('[data-log-source-check]', f);
     if (chk) chk.addEventListener('click', function () {
       if (!f.reportValidity()) return;

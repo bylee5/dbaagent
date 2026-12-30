@@ -192,6 +192,48 @@ func TestSyslogAndWindows(t *testing.T) {
 	}
 }
 
+// TestDMSTask: AWS DMS task log lines (synthesized in the documented shape): the time, component,
+// level letter, an error code in brackets and the source location; a line in another shape is
+// kept whole.
+func TestDMSTask(t *testing.T) {
+	in := "2026-12-30T01:02:03 [TASK_MANAGER    ]I:  Task 'ABCDEF' running full load and CDC in fresh start mode  (replicationtask.c:1234)\n" +
+		"2026-12-30T01:02:04:123456 [SOURCE_CAPTURE  ]E:  Read next binary log event failed; mariadb_rpl_fetch error 1236 [1020403]  (mysql_endpoint_capture.c:3029)\n" +
+		"2026-12-30T01:02:05 [TARGET_APPLY    ]W:  Some changes from the source database had no impact when applied to the target database.\n" +
+		"2026-12-30T01:02:06 [SORTER          ]T:  trace line\n" +
+		"not a dms line\n"
+	rows, failed := parseText(t, in, rsrc("cw:dms", FormatDMSTask, ""))
+	if len(rows) != 4 || failed != 0 {
+		// the last line has no start of its own: it continues the trace record
+		t.Fatalf("rows %d failed %d: %+v", len(rows), failed, rows)
+	}
+	a := rows[0].(*LogRow)
+	if a.Level != "info" || a.Component != "TASK_MANAGER" || a.Attrs["at"] != "replicationtask.c:1234" ||
+		a.Message != "Task 'ABCDEF' running full load and CDC in fresh start mode" || !a.TS.Equal(time.Date(2026, 12, 30, 1, 2, 3, 0, time.UTC)) {
+		t.Errorf("info row %+v", a)
+	}
+	e := rows[1].(*LogRow)
+	if e.Level != "error" || e.Code != "1020403" || e.Component != "SOURCE_CAPTURE" || e.TS.Nanosecond() != 123456000 ||
+		!strings.HasSuffix(e.Message, "error 1236") {
+		t.Errorf("error row %+v", e)
+	}
+	if w := rows[2].(*LogRow); w.Level != "warning" || w.Attrs["at"] != "" || !strings.HasSuffix(w.Message, "target database.") {
+		t.Errorf("warning row %+v", w)
+	}
+	if d := rows[3].(*LogRow); d.Level != "debug" || !strings.HasSuffix(d.Message, "not a dms line") {
+		t.Errorf("trace row %+v", d)
+	}
+	p, _ := NewParser(rsrc("cw:dms", FormatDMSTask, ""))
+	rs, ok := p.Parse(Record{Key: "k", Text: "garbage"})
+	if ok || rs[0].(*LogRow).Attrs["parse"] != "failed" {
+		t.Errorf("garbage %+v", rs)
+	}
+	// a thread id in front
+	rs, ok = p.Parse(Record{Key: "k", Text: "00012345: 2026-12-30T01:02:07 [IO              ]D:  x"})
+	if !ok || rs[0].(*LogRow).Level != "debug" || rs[0].(*LogRow).Component != "IO" {
+		t.Errorf("thread id %+v", rs)
+	}
+}
+
 // TestRDSCloudWatch reads the synthesized CloudWatch events with the local parsers (3.4.2).
 func TestRDSCloudWatch(t *testing.T) {
 	type ev struct {

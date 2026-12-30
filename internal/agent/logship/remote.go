@@ -555,7 +555,10 @@ func engineFormat(typ, engine string) string {
 
 // parserFor builds the parser of a remote stream.
 func parserFor(env api.Env, host, engine, name, format, pgPrefix string, managed bool, attrs map[string]string) (logparse.Parser, error) {
-	if engine == "" {
+	switch {
+	case engine == "" && format == logparse.FormatDMSTask:
+		engine = "dms" // an AWS DMS task: no DB server of its own
+	case engine == "":
 		engine = "os"
 	}
 	return logparse.NewParser(logparse.Source{Env: string(env), Host: host, Engine: engine, Name: name, Format: format,

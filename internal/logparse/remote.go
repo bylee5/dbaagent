@@ -21,12 +21,14 @@ const (
 	FormatSyslog      = "syslog"
 	FormatWindowsXML  = "windows_event_xml"
 	FormatText        = "text"
+	FormatDMSTask     = "dms_task"     // AWS DMS task log (CloudWatch dms-task-<id> streams)
 	FormatMySQLBinlog = "mysql_binlog" // binary: read by L3, not by a Parser
 )
 
 // RemoteFormats are the formats a remote source may name.
 var RemoteFormats = []string{FormatMySQLError, FormatMySQLSlow, FormatMySQLGeneral, FormatMySQLAudit, FormatMongod,
-	FormatPostgreSQL, FormatMSSQLError, FormatMSSQLAgent, FormatMSSQLAudit, FormatSyslog, FormatWindowsXML, FormatText}
+	FormatPostgreSQL, FormatMSSQLError, FormatMSSQLAgent, FormatMSSQLAudit, FormatSyslog, FormatWindowsXML, FormatText,
+	FormatDMSTask}
 
 // DecodeText turns file bytes into UTF-8 (3.5): a BOM decides, else enc ("utf-16le", "utf-16be",
 // "" or "utf-8").
@@ -511,6 +513,62 @@ func (p *windowsXML) Parse(rec Record) ([]Row, bool) {
 }
 
 // ---------- text: each record as it is, at the read time ----------
+
+// ---------- AWS DMS task log ----------
+//
+// A DMS task writes lines like
+//
+//	2026-12-30T01:02:03 [SOURCE_CAPTURE  ]I:  Read next binary log event failed [1020403]  (mysql_endpoint_capture.c:3029)
+//
+// newer versions with microseconds after a colon (2026-12-30T01:02:03:123456), some with a thread
+// id in front. The time is UTC. The letter is the level: E error, W warning, I info, D debug,
+// T trace (kept as debug). A DMS error code in brackets goes to code, the source location to
+// attrs.at. A line in another shape is kept whole (parse: failed).
+
+var reDMS = regexp.MustCompile(`^(?:\[?\d+\]?:?\s+)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:[.:](\d{1,9}))?Z?\s+\[([A-Za-z0-9_]+)\s*\]\s*([EWIDTF])\s*:\s?(.*)$`)
+
+// reDMSTail is the end of a DMS message: an optional error code and the source location.
+var reDMSTail = regexp.MustCompile(`\s*(?:\[(\d{5,8})\])?\s*\(([A-Za-z0-9_./-]+\.[a-z]+:\d+)\)\s*$`)
+
+// isDMSStart says whether line begins a DMS record.
+func isDMSStart(l string) bool { return reDMS.MatchString(l) }
+
+type dmsTask struct{ src Source }
+
+func (p *dmsTask) Parse(rec Record) ([]Row, bool) {
+	first, rest, _ := strings.Cut(rec.Text, "\n")
+	m := reDMS.FindStringSubmatch(strings.TrimRight(first, "\r"))
+	if m == nil {
+		return p.src.raw(rec), false
+	}
+	ts, err := time.ParseInLocation("2006-01-02T15:04:05", m[1], time.UTC)
+	if err != nil {
+		return p.src.raw(rec), false
+	}
+	if f := m[2]; f != "" {
+		ns, _ := strconv.Atoi((f + "000000000")[:9])
+		ts = ts.Add(time.Duration(ns))
+	}
+	lv := level(m[4])
+	if m[4] == "T" {
+		lv = "debug"
+	}
+	msg, code := strings.TrimSpace(m[5]), ""
+	var attrs map[string]string
+	if t := reDMSTail.FindStringSubmatchIndex(msg); t != nil {
+		if t[2] >= 0 {
+			code = msg[t[2]:t[3]]
+		}
+		attrs = map[string]string{"at": msg[t[4]:t[5]]}
+		msg = strings.TrimSpace(msg[:t[0]])
+	}
+	if rest != "" {
+		msg += "\n" + rest
+	}
+	msg, cut := Clip(msg, MaxLine)
+	return []Row{&LogRow{Meta: p.src.meta(ts, rec.Key, TableLogs), Level: lv, Component: m[3], Code: code, Message: msg,
+		Attrs: p.src.attrs(attrs), Truncated: cut || rec.Truncated}}, true
+}
 
 type text struct{ src Source }
 

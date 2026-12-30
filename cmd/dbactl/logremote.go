@@ -23,7 +23,7 @@ type sourceFlags struct {
 	interval                                                               int
 	mssqlUser, format, variant, encoding, hostFrom, collector, startAt     string
 	noSkipManaged, enable, disable                                         bool
-	note                                                                   string
+	note, hostBy                                                           string
 }
 
 func (sf *sourceFlags) add(c *cobra.Command, withKind bool) {
@@ -47,6 +47,7 @@ func (sf *sourceFlags) add(c *cobra.Command, withKind bool) {
 	f.StringVar(&sf.variant, "variant", "", "rds: RDS times and headers")
 	f.StringVar(&sf.encoding, "encoding", "", "S3 files without a BOM: utf-8 (default), utf-16le, utf-16be")
 	f.StringVar(&sf.hostFrom, "host-from", "", "s3, cloudwatch: regexp with (?P<host>…) over the key or the log stream name")
+	f.StringVar(&sf.hostBy, "host-by", "", "cloudwatch: group reads --host-from over the log group name (one host a group, e.g. a DMS instance; the stream goes to attrs.log_stream); empty: the stream name")
 	f.BoolVar(&sf.noSkipManaged, "no-skip-managed", false, "also read servers whose dba-agent reads the same log locally")
 	f.StringVar(&sf.collector, "collector", "", "collector agent hostname (default: the only collector)")
 	f.StringVar(&sf.startAt, "start-at", "", "read nothing older than this (RFC 3339)")
@@ -101,6 +102,7 @@ func (sf *sourceFlags) apply(cmd *cobra.Command, src *api.LogSource) error {
 	set("variant", &src.Variant, sf.variant)
 	set("encoding", &src.Encoding, sf.encoding)
 	set("host-from", &src.HostFrom, sf.hostFrom)
+	set("host-by", &src.HostBy, sf.hostBy)
 	set("note", &src.Note, sf.note)
 	if ch("collector") {
 		src.Collector, src.CollectorID = sf.collector, ""
@@ -199,7 +201,9 @@ func logSourceCmd() *cobra.Command {
   dbactl log source add ec2-cw --env prod --kind ec2 --region ap-northeast-2
   dbactl log source add ec2-s3 --env prod --kind upload
   dbactl log source add old-slow --env prod --kind s3 --bucket logs --region ap-northeast-2 --prefix old/ \
-         --format mysql_slow --host-from 'old/(?P<host>[^/]+)/'`,
+         --format mysql_slow --host-from 'old/(?P<host>[^/]+)/'
+  dbactl log source add dms-prod --env prod --kind cloudwatch --region ap-northeast-2 --group dms-prod-01 \
+         --stream-prefix dms-task- --format dms_task --host-by group --host-from '^(?P<host>.+)$'`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
