@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -598,5 +599,29 @@ func printSourceCheck(r api.LogSourceCheckResult) {
 	if r.More > 0 {
 		fmt.Printf("%d more streams found, not sampled\n", r.More)
 	}
+	// the first rows of each stream: how the lines were split
+	for _, s := range r.Streams {
+		if len(s.Sample) == 0 {
+			continue
+		}
+		fmt.Printf("\n%s sample:\n", s.Source)
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		for _, x := range s.Sample {
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", x.TS, x.Host, x.Level, strings.ReplaceAll(x.Text, "\n", " "), sampleAttrs(x.Attrs))
+		}
+		_ = w.Flush()
+	}
 	fmt.Println("ok:", yesNo(r.OK))
+}
+
+func sampleAttrs(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for i, k := range keys {
+		keys[i] = k + "=" + m[k]
+	}
+	return strings.Join(keys, " ")
 }
