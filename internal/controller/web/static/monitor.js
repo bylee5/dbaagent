@@ -338,48 +338,6 @@ document.addEventListener('DOMContentLoaded', function () {
   };
   var groupsOf = function () { return e.groups.value.split(/\s+/).filter(Boolean); };
 
-  function showStreams(out, li, group) {
-    var box = el('div', { class: 'small muted', text: '스트림을 읽는 중…' });
-    li.after(box);
-    var req = base('cloudwatch');
-    req.group = group;
-    if (e.stream_prefix.value.trim()) req.location.stream_prefix = e.stream_prefix.value.trim();
-    runLogBrowse(req).then(function (res) {
-      clearNode(box);
-      if (res.error) { box.appendChild(el('span', { class: 'err', text: res.error })); return; }
-      var ss = res.streams || [];
-      box.appendChild(el('div', { text: group + '의 스트림 ' + ss.length + '개' + (res.more ? ' 이상' : '') + ' (최근 것부터):' }));
-      var ul = el('ul');
-      ss.slice(0, 20).forEach(function (s) {
-        ul.appendChild(el('li', {}, [el('span', { class: 'mono', text: s.name }), el('span', { text: s.last ? (s.last + '').slice(0, 19).replace('T', ' ') + ' UTC' : '' })]));
-      });
-      box.appendChild(ul);
-    }).catch(function (x) { clearNode(box); box.appendChild(el('span', { class: 'err', text: x.message })); });
-  }
-
-  function drawGroups(out, res) {
-    clearNode(out);
-    var gs = res.groups || [];
-    out.appendChild(el('p', { class: 'small', text: '로그 그룹 ' + gs.length + '개' + (res.more ? ' (200개에서 끊음: 접두어를 좁히세요)' : '') }));
-    var ul = el('ul');
-    gs.forEach(function (g) {
-      var on = groupsOf().indexOf(g.name) >= 0;
-      var pick = el('button', { type: 'button', class: 'pick mono', text: g.name });
-      var li = el('li', { class: on ? 'on' : '' }, [pick, el('span', { class: 'muted', text: fmtBytes(g.bytes) })]);
-      var st = el('button', { type: 'button', class: 'btn sm', text: '스트림' });
-      li.appendChild(st);
-      pick.addEventListener('click', function () {
-        var cur = groupsOf(), i = cur.indexOf(g.name);
-        if (i >= 0) cur.splice(i, 1); else cur.push(g.name);
-        e.groups.value = cur.join('\n');
-        li.classList.toggle('on', i < 0);
-      });
-      st.addEventListener('click', function () { st.disabled = true; showStreams(out, li, g.name); });
-      ul.appendChild(li);
-    });
-    out.appendChild(ul);
-  }
-
   function browseS3(out, prefix) {
     var req = base('s3');
     req.location.bucket = e.bucket.value.trim();
@@ -412,23 +370,143 @@ document.addEventListener('DOMContentLoaded', function () {
 
   $$('[data-browse]', f).forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var kind = btn.dataset.browse, out = $('[data-browse-out="' + kind + '"]', f);
+      var out = $('[data-browse-out="s3"]', f);
       showErr(err, '');
       if (!e.region.value.trim()) { showErr(err, '리전을 먼저 넣으세요'); return; }
-      if (kind === 's3') {
-        if (!e.bucket.value.trim()) { showErr(err, '버킷 이름을 넣으세요 (버킷 목록은 읽지 않습니다)'); return; }
-        browseS3(out, e.prefix.value.trim());
-        return;
-      }
-      var req = base('cloudwatch');
-      if (e.group_prefix.value.trim()) req.location.group_prefix = e.group_prefix.value.trim();
-      btn.disabled = true;
-      busy(out, '담당 수집 agent가 로그 그룹을 읽는 중…');
-      runLogBrowse(req).then(function (res) {
-        if (res.error) failed(out, res.error, { kind: 'cloudwatch', location: req.location });
-        else drawGroups(out, res);
-      }).catch(function (x) { failed(out, x.message, { kind: 'cloudwatch', location: req.location }); })
-        .then(function () { btn.disabled = false; });
+      if (!e.bucket.value.trim()) { showErr(err, '버킷 이름을 넣으세요 (버킷 목록은 읽지 않습니다)'); return; }
+      browseS3(out, e.prefix.value.trim());
     });
   });
+
+  // a group's newest streams, under the chips (helps pick the stream prefix)
+  function showStreams(group) {
+    var box = $('[data-stream-out]', f);
+    busy(box, group + '의 스트림을 읽는 중…');
+    var req = base('cloudwatch');
+    req.group = group;
+    if (e.stream_prefix.value.trim()) req.location.stream_prefix = e.stream_prefix.value.trim();
+    runLogBrowse(req).then(function (res) {
+      if (res.error) { failed(box, res.error, { kind: 'cloudwatch', location: { region: req.location.region, groups: [group] } }); return; }
+      clearNode(box);
+      var ss = res.streams || [];
+      box.appendChild(el('p', { class: 'small', text: group + '의 스트림 ' + ss.length + '개' + (res.more ? ' 이상' : '') + ' (최근 것부터)' }));
+      var ul = el('ul');
+      ss.slice(0, 20).forEach(function (s) {
+        ul.appendChild(el('li', {}, [el('span', { class: 'mono', text: s.name }), el('span', { class: 'muted', text: s.last ? (s.last + '').slice(0, 19).replace('T', ' ') + ' UTC' : '' })]));
+      });
+      box.appendChild(ul);
+    }).catch(function (x) { failed(box, x.message, {}); });
+  }
+
+  // ---- 로그 그룹 고르기: a search box whose list opens on focus and narrows as one types ----
+  var combo = $('[data-group-combo]', f), chips = $('[data-group-chips]', f);
+  var setGroups = function (gs) { e.groups.value = gs.join('\n'); drawChips(); };
+  function drawChips() {
+    clearNode(chips);
+    groupsOf().forEach(function (g) {
+      var kids = [el('span', { class: 'mono', text: g })];
+      if (combo) {
+        var st = el('button', { type: 'button', class: 'chip-btn', text: '스트림', 'aria-label': g + ' 스트림 보기' });
+        st.addEventListener('click', function () { showStreams(g); });
+        var x = el('button', { type: 'button', class: 'chip-btn', text: '×', 'aria-label': g + ' 빼기' });
+        x.addEventListener('click', function () { setGroups(groupsOf().filter(function (n) { return n !== g; })); if (list && !list.hidden) drawList(); });
+        kids.push(st, x);
+      }
+      chips.appendChild(el('li', { class: 'chip' }, kids));
+    });
+  }
+  drawChips();
+  if (!combo) return;
+  var search = $('[data-group-search]', combo), list = $('.combo-list', combo), reload = $('[data-group-reload]', combo);
+  // the list read from the collector, by where it was read (env, region, endpoint, collector)
+  var cache = { key: '', groups: null, more: false, loading: null, error: '' }, extra = {}, active = -1, timer = null;
+  var keyOf = function () { return [e.env.value, e.region.value.trim(), e.endpoint.value.trim(), e.collector.value].join('|'); };
+  function load(force) {
+    var k = keyOf();
+    if (!force && cache.key === k && (cache.groups || cache.loading)) return cache.loading || Promise.resolve();
+    if (!e.region.value.trim()) { cache = { key: '', groups: null, error: '리전을 먼저 넣으세요' }; drawList(); return Promise.resolve(); }
+    cache = { key: k, groups: null, more: false, error: '' };
+    extra = {};
+    drawList();
+    cache.loading = runLogBrowse(base('cloudwatch')).then(function (res) {
+      if (keyOf() !== k) return;
+      cache.loading = null;
+      if (res.error) {
+        cache.error = res.error;
+        if (logCheckDeny(res.error)) showLogIAM({ kind: 'cloudwatch', location: { region: e.region.value.trim() } }, 'AWS가 로그 그룹 목록 읽기를 거부했습니다. controller 서버 Role에 아래 정책을 더하세요.');
+      } else {
+        cache.groups = res.groups || [];
+        cache.more = !!res.more;
+      }
+      drawList();
+    }).catch(function (x) { cache.loading = null; cache.error = x.message; drawList(); });
+    return cache.loading;
+  }
+  // more names from CloudWatch's own search, when the first list was cut at 1,000
+  function searchMore(q) {
+    if (!cache.more || !q || extra[q]) return;
+    extra[q] = { loading: true };
+    var req = base('cloudwatch');
+    req.pattern = q;
+    runLogBrowse(req).then(function (res) { extra[q] = { groups: res.groups || [], error: res.error }; drawList(); })
+      .catch(function (x) { extra[q] = { groups: [], error: x.message }; drawList(); });
+  }
+  function matches() {
+    var q = search.value.trim(), ql = q.toLowerCase(), seen = {}, out = [];
+    var add = function (g) { if (!seen[g.name] && g.name.toLowerCase().indexOf(ql) >= 0) { seen[g.name] = true; out.push(g); } };
+    (cache.groups || []).forEach(add);
+    if (extra[q] && extra[q].groups) extra[q].groups.forEach(add);
+    return out;
+  }
+  function open() { list.hidden = false; search.setAttribute('aria-expanded', 'true'); load(false); drawList(); }
+  function close() { list.hidden = true; search.setAttribute('aria-expanded', 'false'); active = -1; }
+  function toggle(name) {
+    var cur = groupsOf(), i = cur.indexOf(name);
+    if (i >= 0) cur.splice(i, 1); else cur.push(name);
+    setGroups(cur);
+    drawList();
+  }
+  function drawList() {
+    if (list.hidden) return;
+    clearNode(list);
+    var note = function (t, cls) { list.appendChild(el('li', { class: 'combo-note ' + (cls || 'muted'), role: 'presentation', text: t })); };
+    if (cache.error) { note(cache.error, 'err'); return; }
+    if (!cache.groups) { note('담당 수집 agent가 로그 그룹을 읽는 중입니다…'); return; }
+    var q = search.value.trim(), ms = matches(), on = groupsOf();
+    ms.slice(0, 300).forEach(function (g, i) {
+      var sel = on.indexOf(g.name) >= 0;
+      var li = el('li', { class: 'combo-item' + (sel ? ' on' : '') + (i === active ? ' active' : ''), role: 'option', id: 'grp-opt-' + i,
+        'aria-selected': sel ? 'true' : 'false' }, [el('span', { class: 'mono', text: (sel ? '✓ ' : '') + g.name }), el('span', { class: 'muted small', text: fmtBytes(g.bytes) })]);
+      li.addEventListener('mousedown', function (ev) { ev.preventDefault(); toggle(g.name); });
+      list.appendChild(li);
+    });
+    if (ms.length > 300) note('앞의 300개만 보입니다. 글자를 더 넣어 좁히세요.');
+    if (!ms.length) note(q ? '"' + q + '"가 든 로그 그룹이 없습니다' : '로그 그룹이 없습니다');
+    if (cache.more) {
+      var x = extra[q];
+      note(!q ? '목록이 1,000개에서 끊겼습니다. 글자를 넣으면 CloudWatch에서 더 찾습니다(대소문자 구분).'
+        : x && x.loading ? 'CloudWatch에서 "' + q + '"를 더 찾는 중…' : x && x.error ? x.error : '');
+    }
+    search.setAttribute('aria-activedescendant', active >= 0 ? 'grp-opt-' + active : '');
+  }
+  search.addEventListener('focus', open);
+  search.addEventListener('click', open);
+  search.addEventListener('blur', function () { setTimeout(close, 150); });
+  search.addEventListener('input', function () {
+    active = -1;
+    if (list.hidden) open(); else drawList();
+    clearTimeout(timer);
+    var q = search.value.trim();
+    timer = setTimeout(function () { searchMore(q); drawList(); }, 600);
+  });
+  search.addEventListener('keydown', function (ev) {
+    var n = Math.min(matches().length, 300);
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); if (list.hidden) open(); active = Math.min(active + 1, n - 1); drawList(); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); active = Math.max(active - 1, 0); drawList(); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); if (active >= 0 && active < n) toggle(matches()[active].name); }
+    else if (ev.key === 'Escape') { close(); }
+  });
+  reload.addEventListener('click', function () { load(true); search.focus(); });
+  // a new place to read from: the list read before no longer holds
+  ['env', 'region', 'endpoint', 'collector'].forEach(function (n) { e[n].addEventListener('change', function () { cache.key = ''; }); });
 });

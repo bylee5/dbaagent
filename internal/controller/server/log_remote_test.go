@@ -107,8 +107,8 @@ func TestLogRemoteSources(t *testing.T) {
 		[]string{`data-log-source-toggle="rds-prod"`, `href="/logs/sources/rds-prod"`})
 	page("devop", "/logs/policy", 200, nil, []string{"출처 추가", `data-log-source-toggle=`})
 	page("admin", "/logs/sources/new?kind=s3&env=dev", 200, []string{`data-log-source`, `value="s3" checked`, `<option value="dev" selected>`, "ctl-01"}, nil)
-	page("admin", "/logs/sources/cw-dev", 200, []string{`value="cw-dev"`, "readonly", ">/x</textarea>", "읽어 보기"}, []string{"보기만"})
-	page("devop", "/logs/sources/cw-dev", 200, []string{"보기만 할 수 있습니다"}, []string{"data-log-source-check"})
+	page("admin", "/logs/sources/cw-dev", 200, []string{`value="cw-dev"`, "readonly", ">/x</textarea>", "읽어 보기", "data-group-combo"}, []string{"보기만"})
+	page("devop", "/logs/sources/cw-dev", 200, []string{"보기만 할 수 있습니다", ">/x</textarea>"}, []string{"data-log-source-check", "data-group-combo"})
 	if w := call(hd, "GET", "/logs/sources/rds-prod", cookies["admin"], nil); w.Code != http.StatusFound {
 		t.Fatalf("rds form: %d", w.Code) // changed with dbactl
 	}

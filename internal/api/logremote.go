@@ -340,7 +340,10 @@ type LogBrowseRequest struct {
 	Kind     string      `json:"kind"`     // s3 or cloudwatch
 	Location LogLocation `json:"location"` // region, endpoint; s3 bucket, prefix; cloudwatch group_prefix, stream_prefix
 	// Group: cloudwatch, list this group's streams instead of the groups.
-	Group     string `json:"group,omitempty"`
+	Group string `json:"group,omitempty"`
+	// Pattern: cloudwatch groups whose name holds this text (case-sensitive, CloudWatch's
+	// logGroupNamePattern); not with location.group_prefix.
+	Pattern   string `json:"pattern,omitempty"`
 	Collector string `json:"collector,omitempty"` // hostname; empty means the only collector
 }
 
@@ -365,8 +368,14 @@ func (b LogBrowseRequest) Validate() error {
 			return errors.New("group: cloudwatch only")
 		}
 	case LogKindCloudWatch:
+		if b.Pattern != "" && l.GroupPrefix != "" {
+			return errors.New("pattern or group_prefix, not both")
+		}
 	default:
 		return fmt.Errorf("kind %q: s3 or cloudwatch", b.Kind)
+	}
+	if b.Pattern != "" && (b.Kind != LogKindCloudWatch || b.Group != "") {
+		return errors.New("pattern: cloudwatch log groups only")
 	}
 	return nil
 }

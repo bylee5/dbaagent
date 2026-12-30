@@ -24,3 +24,20 @@ func TestLogSourceHostBy(t *testing.T) {
 		t.Error("upload with host_by passed")
 	}
 }
+
+func TestLogBrowsePattern(t *testing.T) {
+	ok := LogBrowseRequest{Env: EnvProd, Kind: LogKindCloudWatch, Pattern: "dms", Location: LogLocation{Region: "r"}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	both := ok
+	both.Location.GroupPrefix = "/aws/"
+	s3 := LogBrowseRequest{Env: EnvProd, Kind: LogKindS3, Pattern: "x", Location: LogLocation{Region: "r", Bucket: "b"}}
+	streams := ok
+	streams.Group = "g"
+	for name, b := range map[string]LogBrowseRequest{"prefix and pattern": both, "s3": s3, "streams": streams} {
+		if b.Validate() == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+}

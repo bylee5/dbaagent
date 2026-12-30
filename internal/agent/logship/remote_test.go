@@ -81,7 +81,7 @@ func (f *fakeCW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "DescribeLogGroups":
 		var names []string
 		for g := range f.groups {
-			if strings.HasPrefix(g, str("logGroupNamePrefix")) {
+			if strings.HasPrefix(g, str("logGroupNamePrefix")) && strings.Contains(g, str("logGroupNamePattern")) {
 				names = append(names, g)
 			}
 		}
@@ -764,6 +764,11 @@ func TestLogSourceBrowse(t *testing.T) {
 		Location: api.LogLocation{Region: "r", Endpoint: url, GroupPrefix: "dms-"}})
 	if g.Error != "" || len(g.Groups) != 2 || g.Groups[0].Name != "dms-prod-01" || g.Groups[1].Name != "dms-prod-02" {
 		t.Fatalf("groups %+v", g) // two pages of the fake: the browse follows nextToken
+	}
+	pt := co.m.Browse(ctx, api.LogBrowseRequest{Env: api.EnvProd, Kind: api.LogKindCloudWatch, Pattern: "prod-02",
+		Location: api.LogLocation{Region: "r", Endpoint: url}})
+	if pt.Error != "" || len(pt.Groups) != 1 || pt.Groups[0].Name != "dms-prod-02" {
+		t.Fatalf("groups by pattern %+v", pt) // the form searches as one types when the list was cut
 	}
 	st := co.m.Browse(ctx, api.LogBrowseRequest{Env: api.EnvProd, Kind: api.LogKindCloudWatch, Group: "dms-prod-01",
 		Location: api.LogLocation{Region: "r", Endpoint: url, StreamPrefix: "dms-task-"}})

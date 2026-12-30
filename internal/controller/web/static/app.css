@@ -356,3 +356,10 @@ tr:target>*{background:var(--chip-bg)}
 .browse-out ul{list-style:none;margin:4px 0;padding:0}.browse-out li{display:flex;gap:8px;align-items:baseline;padding:1px 0}
 .browse-out li .pick{cursor:pointer;color:var(--link,inherit);text-decoration:underline;background:none;border:0;padding:0;font:inherit}
 .browse-out li.on .pick{font-weight:600}
+.combo{position:relative;max-width:720px}.combo-row{display:flex;gap:6px;align-items:center}.combo-row input{flex:1}
+.combo-list{position:absolute;z-index:20;left:0;right:40px;top:calc(100% + 2px);max-height:420px;overflow:auto;margin:0;padding:2px 0;list-style:none;background:var(--surface2);border:1px solid var(--border);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.combo-item{display:flex;justify-content:space-between;gap:10px;padding:5px 10px;cursor:pointer;border-bottom:1px solid var(--line)}
+.combo-item:hover,.combo-item.active{background:var(--row-hover)}.combo-item.on{background:var(--sel);font-weight:600}
+.combo-note{padding:6px 10px;font-size:11.5px}
+.group-chips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:4px 0 0;padding:0}.group-chips .chip{display:inline-flex;gap:6px;align-items:center}
+.chip-btn{background:none;border:0;padding:0 2px;cursor:pointer;color:var(--link);font:inherit;font-size:11px}

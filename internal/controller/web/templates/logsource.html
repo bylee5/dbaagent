@@ -31,14 +31,24 @@
 
       <fieldset class="stack" data-kind="cloudwatch">
         <legend class="small b">CloudWatch 위치</legend>
-        <div class="row2">
-          <label class="field"><span>로그 그룹 (한 줄에 하나)</span><textarea class="input mono" name="groups" rows="3" placeholder="dms-prod-instance-01" autocomplete="off">{{$.Data.Groups}}</textarea></label>
-          <label class="field"><span>또는 로그 그룹 접두어 (10분마다 새 그룹을 찾음)</span><input class="input mono" name="group_prefix" value="{{.Location.GroupPrefix}}" placeholder="dms-prod-" autocomplete="off"></label>
+        <div class="field"><span>로그 그룹</span>
+          <span class="muted small">입력칸을 누르면 담당 수집 agent가 읽은 로그 그룹 목록이 펼쳐집니다. 글자를 넣으면 좁혀지고, 누르면 넣거나 뺍니다(여러 개).</span>
+          {{if $.Data.CanEdit}}<div class="combo" data-group-combo>
+            <div class="combo-row">
+              <input class="input mono" type="search" data-group-search placeholder="로그 그룹 검색" autocomplete="off"
+                role="combobox" aria-expanded="false" aria-controls="group-list" aria-autocomplete="list" aria-label="로그 그룹 검색">
+              <button type="button" class="btn sm" data-group-reload aria-label="로그 그룹 목록 다시 읽기" title="다시 읽기">↻</button>
+            </div>
+            <ul class="combo-list" id="group-list" role="listbox" aria-multiselectable="true" hidden></ul>
+          </div>{{end}}
+          <ul class="group-chips" data-group-chips aria-label="고른 로그 그룹"></ul>
+          <textarea name="groups" hidden>{{$.Data.Groups}}</textarea>
+          <div class="browse-out" data-stream-out hidden aria-live="polite"></div>
         </div>
-        <label class="field"><span>로그 스트림 접두어 (선택)</span><input class="input mono" name="stream_prefix" value="{{.Location.StreamPrefix}}" placeholder="dms-task-" autocomplete="off"></label>
-        {{if $.Data.CanEdit}}<div class="head-row"><button type="button" class="btn sm" data-browse="cloudwatch">로그 그룹 찾아보기</button>
-          <span class="muted small">그룹 접두어 칸의 값으로 찾습니다(비우면 전체). 이름을 누르면 위 목록에 넣거나 뺍니다.</span></div>
-        <div class="browse-out" data-browse-out="cloudwatch" hidden aria-live="polite"></div>{{end}}
+        <div class="row2">
+          <label class="field"><span>또는 로그 그룹 접두어 (새 그룹을 10분마다 저절로 찾음)</span><input class="input mono" name="group_prefix" value="{{.Location.GroupPrefix}}" placeholder="dms-prod-" autocomplete="off"></label>
+          <label class="field"><span>로그 스트림 접두어 (선택)</span><input class="input mono" name="stream_prefix" value="{{.Location.StreamPrefix}}" placeholder="dms-task-" autocomplete="off"></label>
+        </div>
       </fieldset>
 
       <fieldset class="stack" data-kind="s3">

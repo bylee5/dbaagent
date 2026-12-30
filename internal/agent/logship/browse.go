@@ -23,8 +23,9 @@ import (
 // typed: s3:ListAllMyBuckets is not asked for).
 
 const (
-	browseMax  = 200              // items a list keeps
-	browseTime = 60 * time.Second // the whole browse
+	browseGroups = 1000             // log groups a list keeps: the web form filters them as one types
+	browseMax    = 200              // other items a list keeps
+	browseTime   = 60 * time.Second // the whole browse
 )
 
 // Browse runs a log_source_browse.
@@ -41,7 +42,7 @@ func (m *Manager) Browse(ctx context.Context, p api.LogBrowseRequest) api.LogBro
 	case p.Group != "":
 		err = r.browseStreams(ctx, p.Group, &res)
 	default:
-		err = r.browseGroups(ctx, &res)
+		err = r.browseGroups(ctx, p.Pattern, &res)
 	}
 	if err != nil {
 		res.Error = err.Error()
@@ -49,7 +50,7 @@ func (m *Manager) Browse(ctx context.Context, p api.LogBrowseRequest) api.LogBro
 	return res
 }
 
-func (r *sourceRunner) browseGroups(ctx context.Context, res *api.LogBrowseResult) error {
+func (r *sourceRunner) browseGroups(ctx context.Context, pattern string, res *api.LogBrowseResult) error {
 	c, err := r.cwClient(ctx)
 	if err != nil {
 		return err
@@ -57,6 +58,8 @@ func (r *sourceRunner) browseGroups(ctx context.Context, res *api.LogBrowseResul
 	in := &cloudwatchlogs.DescribeLogGroupsInput{}
 	if pre := r.src.Location.GroupPrefix; pre != "" {
 		in.LogGroupNamePrefix = aws.String(pre)
+	} else if pattern != "" {
+		in.LogGroupNamePattern = aws.String(pattern)
 	}
 	for {
 		page, err := c.DescribeLogGroups(ctx, in)
@@ -64,7 +67,7 @@ func (r *sourceRunner) browseGroups(ctx context.Context, res *api.LogBrowseResul
 			return err
 		}
 		for _, g := range page.LogGroups {
-			if len(res.Groups) == browseMax {
+			if len(res.Groups) == browseGroups {
 				res.More = true
 				return nil
 			}
