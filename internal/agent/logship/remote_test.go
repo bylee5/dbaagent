@@ -628,6 +628,11 @@ func TestLogSourceCheck(t *testing.T) {
 			if s.State != api.LogStateOK || s.Rows < 2 || s.ParseFailed != 0 {
 				t.Errorf("pg stream %+v", s)
 			}
+			// the sample shows how the lines were split (the web form shows it)
+			if len(s.Sample) < 2 || s.Sample[0].Host != "pg-ec2-01" || s.Sample[0].Level != "error" ||
+				!strings.Contains(s.Sample[0].Text, `relation "x" does not exist`) || s.Sample[0].TS == "" {
+				t.Errorf("pg sample %+v", s.Sample)
+			}
 		case "ec2:ec2-cw/unknown-01/error":
 			if s.State != api.LogStateUnmapped {
 				t.Errorf("unknown stream %+v", s)
@@ -650,6 +655,8 @@ func TestLogSourceCheck(t *testing.T) {
 	t.Logf("%+v", r)
 	if r.OK || len(r.Streams) != 1 || r.Streams[0].ParseFailed == 0 {
 		t.Errorf("wrong format passed: %+v", r)
+	} else if sm := r.Streams[0].Sample; len(sm) == 0 || sm[0].Attrs["parse"] != "failed" {
+		t.Errorf("a line the format did not understand is shown as failed: %+v", sm)
 	}
 
 	gone := api.LogSource{Name: "gone", Env: api.EnvProd, Kind: api.LogKindCloudWatch, Format: logparse.FormatText, HostFrom: `(?P<host>.+)`,

@@ -197,6 +197,8 @@ func (s *Server) webPages(mux *http.ServeMux) {
 	page("GET /alerts", s.handleAlertsPage)
 	page("GET /logs", s.handleLogsPage)
 	page("GET /logs/policy", s.handleLogsPolicyPage)
+	page("GET /logs/sources/new", s.handleLogSourcePage)
+	page("GET /logs/sources/{name}", s.handleLogSourcePage)
 	page("GET /logs/search", s.handleLogsSearchPage)
 	page("GET /logs/storage", s.handleLogsStoragePage)
 	page("GET /audit", s.handleAuditPage)

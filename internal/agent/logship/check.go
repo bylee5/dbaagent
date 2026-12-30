@@ -29,12 +29,15 @@ const (
 	checkRows    = 2000             // rows a stream; the sample stops there
 	checkStreams = 20               // streams sampled; the rest are only counted
 	checkStream  = 30 * time.Second // time a stream may take
+	checkSample  = 5                // rows a stream keeps for the person who runs the check
+	checkText    = 300              // characters of a sample row's text
 )
 
 // dryCount is the sink of a check: it counts rows and stops the stream at checkRows.
 type dryCount struct {
 	mu     sync.Mutex
 	rows   int64
+	sample []api.LogSampleRow
 	cancel context.CancelFunc
 }
 
@@ -42,14 +45,22 @@ var errEnough = errors.New("sample complete")
 
 func (*dryCount) Kind() string { return "check" }
 
-func (d *dryCount) Send(_ context.Context, _ string, gz []byte) error {
+func (d *dryCount) Send(_ context.Context, table string, gz []byte) error {
 	n := int64(0)
+	var b []byte
 	if zr, err := gzip.NewReader(bytes.NewReader(gz)); err == nil {
-		b, _ := io.ReadAll(zr)
+		b, _ = io.ReadAll(zr)
 		n = int64(bytes.Count(b, []byte{'\n'}))
 	}
 	d.mu.Lock()
 	d.rows += n
+	for len(d.sample) < checkSample && len(b) > 0 {
+		var line []byte
+		line, b, _ = bytes.Cut(b, []byte{'\n'})
+		if r, ok := sampleRow(table, line); ok {
+			d.sample = append(d.sample, r)
+		}
+	}
 	full := d.rows >= checkRows
 	cancel := d.cancel
 	d.mu.Unlock()
@@ -57,6 +68,38 @@ func (d *dryCount) Send(_ context.Context, _ string, gz []byte) error {
 		cancel()
 	}
 	return nil
+}
+
+// sampleRow takes the columns a person needs from one JSON row of table.
+func sampleRow(table string, line []byte) (api.LogSampleRow, bool) {
+	var m struct {
+		TS        string            `json:"ts"`
+		Host      string            `json:"host"`
+		Level     string            `json:"level"`
+		Message   string            `json:"message"`
+		Query     string            `json:"query"`
+		Statement string            `json:"statement"`
+		Attrs     map[string]string `json:"attrs"`
+	}
+	if len(bytes.TrimSpace(line)) == 0 || json.Unmarshal(line, &m) != nil {
+		return api.LogSampleRow{}, false
+	}
+	text := m.Message
+	for _, t := range []string{m.Query, m.Statement} {
+		if text == "" {
+			text = t
+		}
+	}
+	if r := []rune(text); len(r) > checkText {
+		text = string(r[:checkText]) + "…"
+	}
+	return api.LogSampleRow{Table: table, TS: m.TS, Host: m.Host, Level: m.Level, Text: text, Attrs: m.Attrs}, true
+}
+
+func (d *dryCount) samples() []api.LogSampleRow {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]api.LogSampleRow(nil), d.sample...)
 }
 
 func (d *dryCount) count() int64 {
@@ -130,6 +173,7 @@ func sampleStream(ctx context.Context, rm *remoteManager, st *stream) api.LogSou
 		out.State, out.Error = api.LogStateFailing, err.Error()
 	}
 	out.Rows = st.dry.count()
+	out.Sample = st.dry.samples()
 	out.ParseFailed = counterValue(rm.met.lines.WithLabelValues(st.key, "parse_failed"))
 	return out
 }

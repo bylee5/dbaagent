@@ -268,7 +268,7 @@ func TestLogSearchAPI(t *testing.T) {
 	page("pview", "/logs/search?table=queries&op=FAILED_CONNECT"+hq, "10.9.9.9", "FAILED_CONNECT")
 	page("pview", "/logs/search?table=changes"+hq, "shop.orders", "dcl")
 	page("pop", "/logs/search?table=changes&kind=security"+hq, "CREATE USER")
-	page("pview", "/logs/policy", "서버 정책", "원격 출처", "dbactl log-source")
+	page("pview", "/logs/policy", "서버 정책", "원격 출처", "dbactl log source")
 	page("pview", "/logs/storage", "dba_logs_prod", "slow_queries", "TTL")
 
 	vol := okDecode[[]api.LogVolume](t, e.as("pview", "GET", "/v1/logs/volume", nil))

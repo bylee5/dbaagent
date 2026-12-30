@@ -84,3 +84,179 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+// ---------- 로그수집: 원격 출처 S3·CloudWatch (docs/log-collection.md 9 ②) ----------
+// The form builds an api.LogSource. Saving an enabled source runs a log_source_check first and
+// saves only when it passes (dbactl log source add|set does the same).
+function logSourceBody(f) {
+  var e = f.elements, v = function (n) { return e[n] ? e[n].value.trim() : ''; };
+  var kind = ($('[name=kind]:checked', f) || {}).value || 'cloudwatch';
+  var src = { name: v('name'), env: v('env'), kind: kind, format: v('format'), host_from: v('host_from'),
+    skip_managed: e.skip_managed.checked, enabled: e.enabled.checked, collector: v('collector'), note: v('note'),
+    location: { region: v('region') } };
+  if (v('endpoint')) src.location.endpoint = v('endpoint');
+  var iv = parseInt(v('interval_sec') || '0', 10);
+  if (iv) src.location.interval_sec = iv;
+  if (kind === 's3') {
+    src.location.bucket = v('bucket');
+    if (v('prefix')) src.location.prefix = v('prefix');
+    if (v('encoding')) src.encoding = v('encoding');
+  } else {
+    var groups = v('groups').split(/\s+/).filter(Boolean);
+    if (groups.length) src.location.groups = groups;
+    if (v('group_prefix')) src.location.group_prefix = v('group_prefix');
+    if (v('stream_prefix')) src.location.stream_prefix = v('stream_prefix');
+  }
+  if (v('start_at')) src.start_at = v('start_at');
+  return src;
+}
+
+// logSourceIAM is the read-only policy the collector's Instance Role needs for src (7.4).
+function logSourceIAM(src) {
+  var l = src.location || {}, st = [];
+  if (src.kind === 's3') {
+    var p = l.prefix || '';
+    var list = { Effect: 'Allow', Action: 's3:ListBucket', Resource: 'arn:aws:s3:::' + l.bucket };
+    if (p) list.Condition = { StringLike: { 's3:prefix': [p + '*'] } };
+    st.push(list, { Effect: 'Allow', Action: 's3:GetObject', Resource: 'arn:aws:s3:::' + l.bucket + '/' + p + '*' });
+  } else {
+    var arn = function (g) { return 'arn:aws:logs:' + (l.region || '<리전>') + ':<계정ID>:log-group:' + g + ':*'; };
+    var res = (l.groups || []).map(arn);
+    if (l.group_prefix) res.push(arn(l.group_prefix + '*'));
+    st.push({ Effect: 'Allow', Action: ['logs:FilterLogEvents', 'logs:DescribeLogStreams'], Resource: res.length === 1 ? res[0] : res });
+    if (l.group_prefix) st.push({ Effect: 'Allow', Action: 'logs:DescribeLogGroups', Resource: '*' });
+  }
+  return JSON.stringify({ Version: '2012-10-17', Statement: st }, null, 2);
+}
+
+var logStateKo = { ok: '정상', failing: '실패', absent: '없음', unmapped: '대응 없음', skipped: '건너뜀', waiting: '기다림' };
+
+// logCheckDeny says whether a check error is AWS refusing the Role (the usual first failure).
+function logCheckDeny(s) { return /AccessDenied|not authorized|UnauthorizedOperation|status code: 403|StatusCode: 403/i.test(s || ''); }
+
+function renderLogCheck(out, res, src) {
+  clearNode(out);
+  out.hidden = false;
+  var deny = logCheckDeny(res.error);
+  out.appendChild(el('h2', { class: 'card-h' }, [res.ok ? '읽어 보기: 통과' : '읽어 보기: 실패',
+    el('span', { class: 'muted small', text: ' · 보내거나 저장한 것 없음' })]));
+  if (res.error) out.appendChild(el('p', { class: 'err', text: res.error }));
+  var streams = res.streams || [];
+  if (!streams.length && !res.error) out.appendChild(el('p', { class: 'muted', text: '읽을 스트림이 없습니다. 위치(그룹·접두어·버킷)와 지난 하루 사이에 로그가 있는지 확인하세요.' }));
+  streams.forEach(function (s) {
+    if (logCheckDeny(s.error)) deny = true;
+    var bad = s.state === 'failing' || (s.parse_failed > 0 && s.parse_failed * 10 > s.rows + s.parse_failed);
+    var head = el('p', { class: 'small' }, [el('span', { class: 'mono b', text: s.source }), ' ',
+      el('span', { class: 'chip ' + (bad ? 'bad' : s.state === 'ok' ? 'ok' : 'off'), text: logStateKo[s.state] || s.state }),
+      ' 줄 ' + (s.rows || 0) + (s.parse_failed ? ' · 해석 못 함 ' + s.parse_failed : '')]);
+    out.appendChild(head);
+    if (s.error) out.appendChild(el('p', { class: 'err small', text: s.error }));
+    if (s.sample && s.sample.length) {
+      var tb = el('tbody');
+      s.sample.forEach(function (r) {
+        var a = r.attrs || {}, extra = Object.keys(a).sort().map(function (k) { return k + '=' + a[k]; }).join(' ');
+        tb.appendChild(el('tr', { class: a.parse === 'failed' ? 't-warn' : '' }, [el('td', { class: 'mono small nowrap', text: (r.ts || '').slice(0, 19) }),
+          el('td', { class: 'mono small', text: r.host || '' }), el('td', { class: 'small', text: r.level || '' }),
+          el('td', { class: 'mono small', text: r.text || '' }), el('td', { class: 'mono small muted', text: extra })]));
+      });
+      out.appendChild(el('div', { class: 'table-card scroll' }, [el('table', { class: 't' }, [
+        el('thead', {}, [el('tr', {}, ['시각 (UTC)', '서버', '수준', '내용', 'attrs'].map(function (h) { return el('th', { scope: 'col', text: h }); }))]), tb])]));
+    }
+  });
+  if (res.more) out.appendChild(el('p', { class: 'small muted', text: '스트림 ' + res.more + '개는 읽어 보지 않고 세기만 했습니다.' }));
+  if (deny) showLogIAM(src, 'AWS가 읽기를 거부했습니다. controller 서버 Role에 아래 정책을 더한 뒤 다시 읽어 보세요.');
+}
+
+function showLogIAM(src, why) {
+  var box = $('[data-iam]');
+  if (!box) return;
+  box.hidden = false;
+  $('[data-iam-json]', box).textContent = (why ? '// ' + why + '\n' : '') +
+    (src.location && src.location.endpoint ? '// 엔드포인트를 지정한 출처입니다. S3 호환 저장소라면 그 저장소의 권한을 확인하세요.\n' : '') + logSourceIAM(src);
+}
+
+// runLogCheck sends a log_source_check for src and waits for it (a stream may take 30s).
+function runLogCheck(src, out) {
+  if (out) { clearNode(out); out.hidden = false; out.appendChild(el('p', { class: 'muted', text: '담당 수집 agent가 읽어 보는 중입니다 (스트림마다 최대 30초)…' })); }
+  return api('POST', '/v1/log-sources/' + encodeURIComponent(src.name) + '/check', src)
+    .then(function (j) { return waitJob(j.id, 900); })
+    .then(function (res) { res = res || {}; if (out) renderLogCheck(out, res, src); return res; });
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  var f = $('form[data-log-source]');
+  if (f) {
+    var out = $('[data-check-out]'), err = $('[data-err]', f);
+    var kindFields = function () {
+      var kind = ($('[name=kind]:checked', f) || {}).value;
+      $$('fieldset[data-kind]', f).forEach(function (fs) { var on = fs.dataset.kind === kind; fs.hidden = !on; fs.disabled = !on; });
+      $('[data-host-help]', f).textContent = kind === 's3' ? 'S3 객체 키에 적용합니다. 예: ^logs/(?P<host>[^/]+)/'
+        : '로그 스트림 이름에 적용합니다. 예: ^dms-task-(?P<host>.+)$';
+    };
+    $$('[name=kind]', f).forEach(function (r) { r.addEventListener('change', kindFields); });
+    kindFields();
+    var chk = $('[data-log-source-check]', f);
+    if (chk) chk.addEventListener('click', function () {
+      if (!f.reportValidity()) return;
+      chk.disabled = true; showErr(err, '');
+      runLogCheck(logSourceBody(f), out).catch(function (x) { showErr(err, x.message); clearNode(out); out.hidden = true; })
+        .then(function () { chk.disabled = false; });
+    });
+    var iam = $('[data-log-source-iam]', f);
+    if (iam) iam.addEventListener('click', function () { showLogIAM(logSourceBody(f)); });
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var src = logSourceBody(f), btn = $('button[type=submit]', f), isNew = !!f.dataset['new'];
+      if (isNew && src.name === 'new') { showErr(err, '"new"는 출처 이름으로 쓸 수 없습니다'); return; }
+      btn.disabled = true; showErr(err, '');
+      var checked = src.enabled ? runLogCheck(src, out).then(function (res) {
+        if (!res.ok) throw new Error('읽어 보기가 실패해 저장하지 않았습니다. 원인을 고치거나 "켬"을 끄고 저장하세요.');
+      }) : Promise.resolve();
+      checked.then(function () {
+        var where = src.kind === 's3' ? 's3://' + src.location.bucket + '/' + (src.location.prefix || '')
+          : (src.location.groups || []).concat(src.location.group_prefix ? [src.location.group_prefix + '*'] : []).join(', ');
+        return confirmBox({ title: '원격 출처 ' + src.name + '을(를) ' + (isNew ? '등록' : '저장') + '합니다', go: '저장',
+          items: [src.env + ' · ' + src.kind + ' · ' + src.format, '위치: ' + where, '담당: ' + (src.collector || '없음'),
+            src.enabled ? '저장하면 담당 수집 agent가 다음 계획(1분 안)부터 읽습니다' : '꺼진 채로 저장합니다'] });
+      }).then(function (typed) {
+        if (typed === null || typed === undefined) { btn.disabled = false; return; }
+        return api('PUT', '/v1/log-sources/' + encodeURIComponent(src.name), src).then(function () {
+          location.href = '/logs/policy?env=' + encodeURIComponent(src.env);
+        });
+      }).catch(function (x) { showErr(err, x.message); btn.disabled = false; });
+    });
+  }
+  // the policy tab's list: turn a source on (after a check) or off, delete it
+  $$('[data-log-source-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var name = b.dataset.logSourceToggle, on = !b.dataset.on, err = $('[data-err]', b.closest('tr'));
+      b.disabled = true; showErr(err, '');
+      api('GET', '/v1/log-sources/' + encodeURIComponent(name)).then(function (src) {
+        src.enabled = on;
+        if (!on) return src;
+        return runLogCheck(src).then(function (res) {
+          if (!res.ok) throw new Error('읽어 보기 실패: ' + (res.error || (res.streams || []).map(function (s) { return s.error; }).filter(Boolean)[0] || '해석하지 못한 줄이 많음') +
+            ' (출처 이름을 눌러 읽어 보기 결과를 보세요)');
+          return confirmBox({ title: '원격 출처 ' + name + '을(를) 켭니다', go: '켜기',
+            items: ['읽어 보기 통과: 스트림 ' + (res.streams || []).length + '개', '담당 수집 agent가 다음 계획(1분 안)부터 읽습니다'] })
+            .then(function (typed) { return typed === null ? null : src; });
+        });
+      }).then(function (src) {
+        if (!src) { b.disabled = false; return; }
+        return api('PUT', '/v1/log-sources/' + encodeURIComponent(name), src).then(function () { location.reload(); });
+      }).catch(function (x) { showErr(err, x.message); b.disabled = false; });
+    });
+  });
+  $$('[data-log-source-delete]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var name = b.dataset.logSourceDelete, err = $('[data-err]', b.closest('tr'));
+      confirmBox({ title: '원격 출처 ' + name + '을(를) 지웁니다', go: '삭제', danger: true,
+        items: ['읽은 위치도 함께 지웁니다. 다시 등록하면 처음 읽을 범위부터 다시 읽습니다', 'ClickHouse에 이미 들어간 로그는 그대로 남습니다'] }).then(function (typed) {
+        if (typed === null) return;
+        b.disabled = true;
+        api('DELETE', '/v1/log-sources/' + encodeURIComponent(name)).then(function () { location.reload(); })
+          .catch(function (x) { showErr(err, x.message); b.disabled = false; });
+      });
+    });
+  });
+});

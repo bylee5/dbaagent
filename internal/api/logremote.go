@@ -291,6 +291,20 @@ type LogSourceCheckStream struct {
 	Error       string `json:"error,omitempty"`
 	Rows        int64  `json:"rows"`         // rows the sample made
 	ParseFailed int64  `json:"parse_failed"` // records the parser did not understand
+	// Sample is the first rows the sample made, cut short, so a person sees how lines are split
+	// (the web form shows them before the source is saved).
+	Sample []LogSampleRow `json:"sample,omitempty"`
+}
+
+// LogSampleRow is one row of a check's sample: the columns a person needs to judge the format.
+type LogSampleRow struct {
+	Table string `json:"table"`
+	TS    string `json:"ts,omitempty"`
+	Host  string `json:"host,omitempty"`
+	Level string `json:"level,omitempty"`
+	Text  string `json:"text,omitempty"` // message, query or statement, at most 300 characters
+	// Attrs are the row's attrs (log_stream, parse: failed …).
+	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
 // LogSourceCheckResult is the result of a log_source_check job.

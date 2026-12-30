@@ -57,7 +57,7 @@ agent  ────mTLS────────▶ controller  agent API (기존
 
 - 페이지는 서버가 HTML로 만든다. 템플릿은 `internal/controller/web/templates/`에 두고 embed한다.
 - JS는 아래 일만 한다. 화면 묶음별로 `static/`의 파일 7개에 나눠 둔다(2026-12-29 개편 E, 그 전에는 `app.js` 한 파일). CSS는 `static/app.css` 하나다.
-  - `core.js`(공용: `$`, `api`, `confirmBox`, 표 선택·열·보기, 테마, `data-live` 새로고침, `engName`), `jobs.js`(실행 상세의 진행 로그, 배포 진행·취소), `backup.js`(DB백업·DB복구·파일백업·백업정책·스토리지·마스킹), `servers.js`(서버 목록 보기 전환, 서버 수정·검토, DB 계정 비밀번호 교체), `packages.js`(패키지 화면, 롤아웃 만들기·취소, 추천 버전), `monitor.js`(서버진단, 로그수집 정책), `mssql.js`(sqlserver 패치·설치).
+  - `core.js`(공용: `$`, `api`, `confirmBox`, 표 선택·열·보기, 테마, `data-live` 새로고침, `engName`), `jobs.js`(실행 상세의 진행 로그, 배포 진행·취소), `backup.js`(DB백업·DB복구·파일백업·백업정책·스토리지·마스킹), `servers.js`(서버 목록 보기 전환, 서버 수정·검토, DB 계정 비밀번호 교체), `packages.js`(패키지 화면, 롤아웃 만들기·취소, 추천 버전), `monitor.js`(서버진단, 로그수집 정책·원격 출처 양식), `mssql.js`(sqlserver 패치·설치).
   - 순서는 `web.Scripts` 한 곳에서 정한다. 레이아웃이 이 순서대로 모두 싣고(`core.js`가 먼저), 로그인 화면은 `core.js`만 싣는다. 파일을 더하면 `web.Scripts`에 넣는다. 시험(`TestWebJSJobTypes`·`TestWebJSRoutesAllowed`)은 `static/*.js`를 모두 읽는다.
   - 실행 중인 Job의 진행률·로그 갱신(polling, 10장)
   - 목록 자동 새로고침
@@ -212,7 +212,8 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/alerts` | ✅ | 알림 이력(6.13). 행마다 env의 viewer 이상, 전역 행은 역할이 하나라도 있으면 |
 | `GET /v1/alerts/{id}/summaries` | ✅ | 알림 요약(6.13). 웹은 응답만 보이고 입력(로그 원문)은 내지 않음 |
 | `GET /v1/logs/search`, `/slow`, `/queries`, `/changes`, `/volume`, `/storage` | ✅ | 로그수집 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
-| `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. 원격 출처·EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
+| `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
+| `GET·PUT·DELETE /v1/log-sources/{name}`, `POST /v1/log-sources/{name}/check` | ✅ | 원격 출처 양식과 목록 단추. 역할은 핸들러가 판단(S3·CloudWatch 그 env admin, 그 밖 종류 모든 env admin) |
 | `GET /v1/compat` | ✅ | 조회만. 패키지 상세(mysql·mongodb)의 DB백업 도구 호환표(6.9) |
 | `GET /v1/system` | ✅ | 시스템 상태(6.15). 모든 운영자가 본다 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |
@@ -518,7 +519,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 
 - ClickHouse에 모은 로그를 운영자 API로 읽어 보여 준다. 탭 네 개(C2·C3, [log-collection.md](log-collection.md) 9장):
   - **수집 현황**(기본, `/v1/log-status`): env별 요약과 서버·출처마다 상태(문제가 위로), 마지막 보냄, 빠진 구간, 24시간 시간별 막대. 원격 출처 담당 수집기와 매핑되지 않은 EC2 그룹.
-  - **수집 정책**(`/v1/log-policies`): 서버마다 모을 로그 종류를 켜고 끔(operator 이상). 원격 출처는 보기만 하고 바꾸기는 `dbactl log source`·`log ec2`·`log collector`.
+  - **수집 정책**(`/v1/log-policies`): 서버마다 모을 로그 종류를 켜고 끔(operator 이상). 원격 출처 목록에서 켜기(읽어 보기 뒤)·끄기·삭제. S3·CloudWatch 출처는 양식(`/logs/sources/new`, `/logs/sources/{name}`)에서 등록·수정하고 저장 전에 "읽어 보기"로 처음 5줄을 확인한다(그 env admin, v0.5.94). RDS·EC2·업로드 출처, EC2 대응, 수집기 지정은 `dbactl log source`·`log ec2`·`log collector`.
   - **로그 조회**(`/v1/logs/search`·`/slow`·`/queries`·`/changes`): 표를 골라 서버·출처·등급·사용자·DB·digest·검색어로 거름. 최대 7일, 최신순 100건. 줄을 펼치면 fingerprint·digest.
   - **저장소**(`/v1/logs/storage`·`/volume`): 표마다 크기·행 수·보존(TTL)·가장 오래된 행, 최근 30일 일별 크기.
 - 공통 필터: env(볼 수 있는 전체·prod·stg·dev), 서버, 기간(15분~31일) 또는 시작·끝(KST). 100건이 넘으면 `이전 기록 →`.

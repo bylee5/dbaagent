@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,7 +15,8 @@ import (
 
 // The log collection page (docs/log-collection.md 9, LA48): four tabs.
 //   /logs          수집 현황: is every server and source being collected
-//   /logs/policy   수집 정책: what each server sends; the remote sources (read only here)
+//   /logs/policy   수집 정책: what each server sends; the remote sources
+//   /logs/sources/new, /logs/sources/{name}: add or change an S3 or CloudWatch source
 //   /logs/search   로그 조회: the rows of one table with their fingerprint and digest
 //   /logs/storage  저장소: how big each table is and how long it keeps rows
 // No counting by pattern, no graphs of the data itself (LA43, LA47): that is the analysis
@@ -230,10 +232,19 @@ func logSearchQuery(src string, p url.Values) string {
 type logsPolicyView struct {
 	logsBase
 	Policies   []logPolicyRow
-	Sources    []api.LogSource
+	Sources    []logSourceRow
+	CanAdd     bool // admin of some env: may add an S3 or CloudWatch source
 	HostMap    []api.LogHostMap
 	Collectors []api.LogCollector
 	AllSources []string
+}
+
+// logSourceRow is a remote source in the policy tab. Form: an S3 or CloudWatch source, changed
+// on its own page; the other kinds are changed with dbactl (their env is found per server).
+type logSourceRow struct {
+	api.LogSource
+	CanEdit bool
+	Form    bool
 }
 
 type logPolicyRow struct {
@@ -251,7 +262,15 @@ func (s *Server) handleLogsPolicyPage(w http.ResponseWriter, r *http.Request) {
 		errs = append(errs, err.Error())
 	}
 	if !v.Off {
-		_ = s.apiGet(r, "/v1/log-sources", &v.Sources)
+		var srcs []api.LogSource
+		_ = s.apiGet(r, "/v1/log-sources", &srcs)
+		for _, src := range srcs {
+			if v.Env != "" && string(src.Env) != v.Env {
+				continue
+			}
+			v.Sources = append(v.Sources, logSourceRow{LogSource: src, CanEdit: o.canWriteSource(src), Form: logSourceForm(src.Kind)})
+		}
+		v.CanAdd = len(adminEnvs(o)) > 0
 		_ = s.apiGet(r, "/v1/log-host-map", &v.HostMap)
 		_ = s.apiGet(r, "/v1/log-collector", &v.Collectors)
 	}
@@ -267,6 +286,76 @@ func (s *Server) handleLogsPolicyPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Error = strings.Join(errs, " · ")
 	s.render(w, http.StatusOK, "layout", "logs", s.appPage(r, "/logs", v))
+}
+
+// ---------- ② 원격 출처 등록·수정 (S3·CloudWatch) ----------
+
+// logSourceForm says whether the web form changes sources of kind: S3 and CloudWatch, whose
+// rows take the env of the source. rds, ec2 and upload find the env per server and need an admin
+// of every env; they stay with dbactl.
+func logSourceForm(kind string) bool { return kind == api.LogKindS3 || kind == api.LogKindCloudWatch }
+
+func adminEnvs(o operator) []api.Env {
+	var out []api.Env
+	for _, e := range allEnvs {
+		if o.can(e, api.RoleAdmin) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+type logSourceView struct {
+	logsBase
+	New        bool
+	CanEdit    bool
+	Src        api.LogSource
+	Groups     string // one log group a line
+	StartAt    string // RFC 3339 UTC
+	Formats    []string
+	Collectors []api.LogCollector
+	Envs       []api.Env // envs the person may save a source in
+}
+
+// handleLogSourcePage: GET /logs/sources/new[?kind=s3|cloudwatch], GET /logs/sources/{name}.
+// The form saves through PUT /v1/log-sources/{name} after a log_source_check (monitor.js), like
+// dbactl log source add|set.
+func (s *Server) handleLogSourcePage(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	o := opFrom(r)
+	v := logSourceView{logsBase: s.logsBase(r, "policy"), New: name == "", Formats: api.LogRemoteFormats, Envs: adminEnvs(o)}
+	if v.Off {
+		s.render(w, http.StatusOK, "layout", "logsource", s.appPage(r, "/logs", v))
+		return
+	}
+	_ = s.apiGet(r, "/v1/log-collector", &v.Collectors)
+	if v.New {
+		v.Src = api.LogSource{Kind: api.LogKindCloudWatch, Enabled: true, SkipManaged: true}
+		if r.URL.Query().Get("kind") == api.LogKindS3 {
+			v.Src.Kind = api.LogKindS3
+		}
+		if e := api.Env(v.Env); slices.Contains(v.Envs, e) {
+			v.Src.Env = e
+		} else if len(v.Envs) > 0 {
+			v.Src.Env = v.Envs[len(v.Envs)-1] // dev first: the least to lose while trying a source
+		}
+	} else {
+		if err := s.apiGet(r, "/v1/log-sources/"+url.PathEscape(name), &v.Src); err != nil {
+			v.Error = err.Error()
+			s.render(w, http.StatusNotFound, "layout", "logsource", s.appPage(r, "/logs", v))
+			return
+		}
+		if !logSourceForm(v.Src.Kind) {
+			http.Redirect(w, r, "/logs/policy", http.StatusFound)
+			return
+		}
+	}
+	v.CanEdit = len(v.Envs) > 0 && (v.New || o.canWriteSource(v.Src))
+	v.Groups = strings.Join(v.Src.Location.Groups, "\n")
+	if v.Src.StartAt != nil {
+		v.StartAt = v.Src.StartAt.UTC().Format(time.RFC3339)
+	}
+	s.render(w, http.StatusOK, "layout", "logsource", s.appPage(r, "/logs", v))
 }
 
 // ---------- ③ 로그 조회 ----------

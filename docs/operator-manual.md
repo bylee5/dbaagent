@@ -310,6 +310,7 @@ dbactl log status                      # 출처마다 상태·지연·오류
 ```
 
 - 원격 출처(RDS·Aurora, agent 없는 EC2)는 모든 env의 admin이 `dbactl log source add`, `dbactl log ec2 map`으로 등록합니다.
+- S3 버킷이나 CloudWatch 로그 그룹을 따로 읽는 출처는 그 env의 admin이 웹 로그수집 › 수집 정책의 "CloudWatch 출처 추가"·"S3 출처 추가"로 등록합니다. "읽어 보기"로 처음 몇 줄이 어떻게 나뉘는지 확인한 뒤 저장하고, AWS가 거부하면 화면에 나온 IAM 정책을 controller 서버 Role에 더합니다.
 
 ### 8.2 조회
 

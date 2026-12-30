@@ -1,0 +1,91 @@
+{{define "title"}}{{if .Data.New}}원격 출처 추가{{else}}원격 출처 {{.Data.Src.Name}}{{end}}{{end}}
+{{define "content"}}{{with .Data}}
+<main class="main">
+  <div class="head-row">
+    <h1>{{if .New}}원격 출처 추가{{else}}원격 출처 <span class="mono">{{.Src.Name}}</span>{{end}}</h1>
+    <span class="muted small">S3 버킷이나 CloudWatch 로그 그룹을 담당 수집 agent가 읽어 ClickHouse에 넣습니다</span>
+    <span class="bar-right"><a href="/logs/policy" class="btn sm">← 수집 정책</a></span>
+  </div>
+  {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+  {{if .Off}}<p class="muted">로그 수집이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>
+  {{else if not .Error}}{{with .Src}}
+  {{if not $.Data.CanEdit}}<p class="note-warn">이 출처를 바꾸려면 {{.Env}}의 admin 권한이 필요합니다. 보기만 할 수 있습니다.</p>{{end}}
+  <section class="card pad-card">
+    <form class="stack" data-log-source data-new="{{if $.Data.New}}1{{end}}">
+      <fieldset class="stack"{{if not $.Data.CanEdit}} disabled{{end}}>
+      <div class="row2">
+        <label class="field"><span>이름 (영소문자·숫자·. _ -)</span><input class="input mono" name="name" value="{{.Name}}" required pattern="[a-z0-9][a-z0-9._\-]{0,62}"{{if not $.Data.New}} readonly{{end}} autocomplete="off" placeholder="dms-prod"></label>
+        <label class="field"><span>env (이 출처에서 들어오는 줄의 env)</span>
+          <select class="input" name="env">{{range $.Data.Envs}}<option value="{{.}}"{{if eq . $.Data.Src.Env}} selected{{end}}>{{.}}</option>{{end}}{{if not $.Data.Envs}}<option>{{.Env}}</option>{{end}}</select></label>
+      </div>
+      <div class="field"><span>종류</span>
+        <div class="seg" role="radiogroup" aria-label="종류">
+          <label class="btn sm"><input type="radio" name="kind" value="cloudwatch"{{if eq .Kind "cloudwatch"}} checked{{end}}{{if not $.Data.New}} disabled{{end}}> CloudWatch Logs</label>
+          <label class="btn sm"><input type="radio" name="kind" value="s3"{{if eq .Kind "s3"}} checked{{end}}{{if not $.Data.New}} disabled{{end}}> S3</label>
+        </div>
+      </div>
+      <div class="row2">
+        <label class="field"><span>리전</span><input class="input mono" name="region" value="{{.Location.Region}}" required placeholder="ap-northeast-2" autocomplete="off"></label>
+        <label class="field"><span>엔드포인트 (S3 호환 저장소·시험용일 때만, https)</span><input class="input mono" name="endpoint" value="{{.Location.Endpoint}}" placeholder="비우면 AWS" autocomplete="off"></label>
+      </div>
+
+      <fieldset class="stack" data-kind="cloudwatch">
+        <legend class="small b">CloudWatch 위치</legend>
+        <div class="row2">
+          <label class="field"><span>로그 그룹 (한 줄에 하나)</span><textarea class="input mono" name="groups" rows="3" placeholder="dms-prod-instance-01" autocomplete="off">{{$.Data.Groups}}</textarea></label>
+          <label class="field"><span>또는 로그 그룹 접두어 (10분마다 새 그룹을 찾음)</span><input class="input mono" name="group_prefix" value="{{.Location.GroupPrefix}}" placeholder="dms-prod-" autocomplete="off"></label>
+        </div>
+        <label class="field"><span>로그 스트림 접두어 (선택)</span><input class="input mono" name="stream_prefix" value="{{.Location.StreamPrefix}}" placeholder="dms-task-" autocomplete="off"></label>
+      </fieldset>
+
+      <fieldset class="stack" data-kind="s3">
+        <legend class="small b">S3 위치</legend>
+        <div class="row2">
+          <label class="field"><span>버킷</span><input class="input mono" name="bucket" value="{{.Location.Bucket}}" placeholder="my-log-bucket" autocomplete="off"></label>
+          <label class="field"><span>접두사 (선택, /로 끝남)</span><input class="input mono" name="prefix" value="{{.Location.Prefix}}" placeholder="mysql/slow/" autocomplete="off"></label>
+        </div>
+        <label class="field"><span>인코딩 (BOM이 없는 파일)</span>
+          <select class="input" name="encoding">
+            <option value=""{{if eq .Encoding ""}} selected{{end}}>utf-8 (기본)</option>
+            <option value="utf-16le"{{if eq .Encoding "utf-16le"}} selected{{end}}>utf-16le</option>
+            <option value="utf-16be"{{if eq .Encoding "utf-16be"}} selected{{end}}>utf-16be</option></select></label>
+      </fieldset>
+
+      <div class="row2">
+        <label class="field"><span>형식</span>
+          <select class="input mono" name="format" required>{{range $.Data.Formats}}<option value="{{.}}"{{if eq . $.Data.Src.Format}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+        <label class="field"><span>서버 이름 규칙 (정규식, (?P&lt;host&gt;…) 필수)</span><input class="input mono" name="host_from" value="{{.HostFrom}}" required placeholder="^dms-task-(?P&lt;host&gt;.+)$" autocomplete="off">
+          <span class="muted small" data-host-help>CloudWatch는 로그 스트림 이름, S3는 객체 키에 적용합니다.</span></label>
+      </div>
+      <div class="row2">
+        <label class="field"><span>담당 수집 agent</span>
+          <select class="input mono" name="collector">{{range $.Data.Collectors}}<option value="{{.Hostname}}"{{if eq .Hostname $.Data.Src.Collector}} selected{{end}}>{{.Hostname}}</option>{{else}}<option value="">없음 (dbactl log collector set 먼저)</option>{{end}}</select></label>
+        <label class="field"><span>읽는 주기 초 (0 = 기본: CloudWatch 30, S3 60)</span><input class="input mono" type="number" name="interval_sec" min="0" max="3600" value="{{.Location.IntervalSec}}"></label>
+      </div>
+      <div class="row2">
+        <label class="field"><span>이 시각보다 오래된 것은 읽지 않음 (선택, UTC RFC 3339)</span><input class="input mono" name="start_at" value="{{$.Data.StartAt}}" placeholder="2026-12-30T00:00:00Z" autocomplete="off"></label>
+        <label class="field"><span>메모</span><input class="input" name="note" value="{{.Note}}" maxlength="500" autocomplete="off"></label>
+      </div>
+      <label class="small"><input type="checkbox" name="skip_managed"{{if .SkipManaged}} checked{{end}}> dba-agent가 같은 로그를 직접 읽는 서버는 건너뜀</label>
+      <label class="small"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> 켬 (저장 전에 읽어 보기가 통과해야 함)</label>
+      </fieldset>
+      {{if $.Data.CanEdit}}
+      <div class="head-row">
+        <button type="button" class="btn" data-log-source-check>읽어 보기</button>
+        <button type="submit" class="btn primary">저장…</button>
+        <button type="button" class="btn sm" data-log-source-iam>필요한 IAM 정책</button>
+        <span class="err small" data-err hidden></span>
+      </div>
+      <p class="small muted">읽어 보기는 담당 수집 agent가 지난 하루치를 조금 읽어 보는 log_source_check 실행입니다. ClickHouse에 보내거나 읽은 위치를 남기지 않습니다. 저장은 {{.Env}}의 admin만 할 수 있고 감사 로그(log.source)에 남습니다.</p>
+      {{end}}
+    </form>
+  </section>
+  <section class="card pad-card" data-iam hidden aria-labelledby="iam-h">
+    <h2 id="iam-h" class="card-h">필요한 IAM 정책 <span class="muted small">controller 서버(수집 agent)의 Instance Role에 더함 · 읽기만</span></h2>
+    <pre data-iam-json></pre>
+    <p class="small muted">웹에서 등록해도 권한은 생기지 않습니다. 이 Role이 허용한 버킷·로그 그룹만 읽을 수 있습니다. &lt;계정ID&gt;는 바꿔 넣으세요.</p>
+  </section>
+  <section class="card pad-card" data-check-out hidden aria-live="polite"></section>
+  {{end}}{{end}}
+</main>
+{{end}}{{end}}

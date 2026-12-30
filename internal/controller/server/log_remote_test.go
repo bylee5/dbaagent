@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +65,78 @@ func TestLogRemoteSources(t *testing.T) {
 	}
 	if l := decode[[]api.LogSource](t, e.as("devop", "GET", "/v1/log-sources", nil)); len(l) != 1 || l[0].Name != "cw-dev" {
 		t.Fatalf("devop sees %+v", l)
+	}
+
+	// the web pages (9 ②): an admin of the env adds and changes S3 and CloudWatch sources on a form;
+	// rds, ec2 and upload stay with dbactl; others only see
+	hd, err := e.s.WebHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookies := map[string]*http.Cookie{}
+	var adminSess store.WebSession
+	for _, u := range []string{"admin", "devop"} {
+		if err := e.st.CreateWebUser(ctx, store.WebUser{User: u, PasswordHash: "x", CreatedAt: e.clock, UpdatedAt: e.clock}); err != nil {
+			t.Fatal(err)
+		}
+		var ss store.WebSession
+		cookies[u], ss = e.s.testSessionFor(t, u, "full")
+		if u == "admin" {
+			adminSess = ss
+		}
+	}
+	page := func(user, path string, code int, want, not []string) {
+		t.Helper()
+		w := call(hd, "GET", path, cookies[user], nil)
+		b := w.Body.String()
+		if w.Code != code {
+			t.Fatalf("%s %s: %d %.300s", user, path, w.Code, b)
+		}
+		for _, x := range want {
+			if !strings.Contains(b, x) {
+				t.Errorf("%s %s: no %q", user, path, x)
+			}
+		}
+		for _, x := range not {
+			if strings.Contains(b, x) {
+				t.Errorf("%s %s: %q shown", user, path, x)
+			}
+		}
+	}
+	page("admin", "/logs/policy", 200, []string{"CloudWatch 출처 추가", `href="/logs/sources/cw-dev"`, `data-log-source-toggle="cw-dev"`},
+		[]string{`data-log-source-toggle="rds-prod"`, `href="/logs/sources/rds-prod"`})
+	page("devop", "/logs/policy", 200, nil, []string{"출처 추가", `data-log-source-toggle=`})
+	page("admin", "/logs/sources/new?kind=s3&env=dev", 200, []string{`data-log-source`, `value="s3" checked`, `<option value="dev" selected>`, "ctl-01"}, nil)
+	page("admin", "/logs/sources/cw-dev", 200, []string{`value="cw-dev"`, "readonly", ">/x</textarea>", "읽어 보기"}, []string{"보기만"})
+	page("devop", "/logs/sources/cw-dev", 200, []string{"보기만 할 수 있습니다"}, []string{"data-log-source-check"})
+	if w := call(hd, "GET", "/logs/sources/rds-prod", cookies["admin"], nil); w.Code != http.StatusFound {
+		t.Fatalf("rds form: %d", w.Code) // changed with dbactl
+	}
+	page("admin", "/logs/sources/nope", 404, []string{"nope"}, nil)
+	// the form saves through the web API, where the handler checks the role
+	webAPI := func(method, path string, body any) int {
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, path, bytes.NewReader(b))
+		r.AddCookie(cookies["admin"])
+		r.Header.Set("Origin", "https://example.com")
+		r.Header.Set("X-CSRF-Token", adminSess.CSRF)
+		w := httptest.NewRecorder()
+		hd.ServeHTTP(w, r)
+		return w.Code
+	}
+	s3 := api.LogSource{Env: api.EnvDev, Kind: api.LogKindS3, Location: api.LogLocation{Region: "r", Bucket: "b", Prefix: "p/"},
+		Format: "mysql_slow", HostFrom: `^p/(?P<host>[^/]+)/`, Collector: "ctl-01"}
+	if c := webAPI("PUT", "/api/v1/log-sources/s3-dev", s3); c != http.StatusOK {
+		t.Fatalf("web save: %d", c)
+	}
+	if c := webAPI("POST", "/api/v1/log-sources/s3-dev/check", s3); c != http.StatusCreated {
+		t.Fatalf("web check: %d", c)
+	}
+	if c := webAPI("PUT", "/api/v1/log-sources/rds-web", rds); c != http.StatusForbidden {
+		t.Fatalf("web rds by an admin of one env: %d", c)
+	}
+	if c := webAPI("DELETE", "/api/v1/log-sources/s3-dev", nil); c != http.StatusNoContent {
+		t.Fatalf("web delete: %d", c)
 	}
 
 	// log_source_check (7.4): the same roles as saving; a job on the collector, never in the generic route
