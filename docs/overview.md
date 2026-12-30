@@ -1,6 +1,6 @@
 # dba-agent 개요
 
-> 상태: 초안 · 설계 문서 v0.5.92 · dba-agent v1.6.0 (2026-12-29) 기준 · 실습 환경(컨테이너 3개, 복제 실습 때만 2대 더)에서 동작 확인, 운영 배포 전
+> 상태: 초안 · 설계 문서 v0.5.97 · dba-agent v1.7.0 (2026-12-30) 기준 · 실습 환경(컨테이너 3개, 복제 실습 때만 2대 더)에서 동작 확인, 운영 배포 전
 >
 > 지난 판(v0.5.82) 이후 바뀐 것: PostgreSQL standby 만들기·전환(v0.5.83), SQL Server 패치(CU·GDR) 적용(v0.5.84, [mssql-patch.md](mssql-patch.md)), SQL Server 설치(v0.5.85, 개발 PC 실제 설치 v0.5.86, [mssql-install.md](mssql-install.md)), 패키지 화면의 DB백업 도구 호환표(v0.5.86), 수동 패키지 변경 알림(v0.5.87), XtraBackup rpm을 rpmbuilder 저장소에 맞춰 물리 DB백업 사용 가능(v0.5.88), 웹 UI 개편(할 일 묶음 메뉴, 첫 화면 확인할 것, 서버 허브 탭, 오른쪽 상세 패널, 확인 창 하나, v0.5.89), 실습 환경을 컨테이너 3개로(v0.5.90), MySQL 테이블 시점 DB복구(v0.5.91), MySQL 수동 승격 뒤 정리(`dbactl replica backfill`, v0.5.92). 지난 것을 가리키는 화면·문서의 말을 "과거"로 통일
 >
