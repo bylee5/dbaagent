@@ -29,6 +29,12 @@ type AlertStore interface {
 	FinishAlertSummary(ctx context.Context, s api.AlertSummary) error
 	// ListAlertSummaries lists the summaries of an alert, oldest first.
 	ListAlertSummaries(ctx context.Context, alertID int64) ([]api.AlertSummary, error)
+	// ListAlertRules lists every alert rule (DESIGN 9.7), by env then kind.
+	ListAlertRules(ctx context.Context) ([]api.AlertRule, error)
+	// PutAlertRule creates or replaces the rule of r.Env and r.Kind.
+	PutAlertRule(ctx context.Context, r api.AlertRule) error
+	// DeleteAlertRule removes a rule; ErrNotFound when there is none.
+	DeleteAlertRule(ctx context.Context, env, kind string) error
 }
 
 // AlertFilter narrows ListAlerts. Zero values mean "any"; BeforeID pages backwards; Text is a

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -139,4 +140,52 @@ func (m *Mem) ListAlertSummaries(_ context.Context, alertID int64) ([]api.AlertS
 		}
 	}
 	return out, nil
+}
+
+// ---------- alert rules (DESIGN 9.7) ----------
+
+func (m *Mem) ListAlertRules(_ context.Context) ([]api.AlertRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.AlertRule{}
+	for _, r := range m.alertRules {
+		if r.RepeatSec != nil {
+			v := *r.RepeatSec
+			r.RepeatSec = &v
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Env != out[j].Env {
+			return out[i].Env < out[j].Env
+		}
+		return out[i].Kind < out[j].Kind
+	})
+	return out, nil
+}
+
+func (m *Mem) PutAlertRule(_ context.Context, r api.AlertRule) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.alertRules == nil {
+		m.alertRules = map[[2]string]api.AlertRule{}
+	}
+	if r.RepeatSec != nil {
+		v := *r.RepeatSec
+		r.RepeatSec = &v
+	}
+	r.UpdatedAt = r.UpdatedAt.UTC()
+	m.alertRules[[2]string{r.Env, r.Kind}] = r
+	return nil
+}
+
+func (m *Mem) DeleteAlertRule(_ context.Context, env, kind string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{env, kind}
+	if _, ok := m.alertRules[k]; !ok {
+		return ErrNotFound
+	}
+	delete(m.alertRules, k)
+	return nil
 }

@@ -141,3 +141,53 @@ func TestContractAlertSummary(t *testing.T) {
 		}
 	})
 }
+
+func TestContractAlertRules(t *testing.T) {
+	forEach(t, func(t *testing.T, s Store) {
+		id, err := s.AddAlert(ctx, api.AlertRecord{At: t0, Env: api.EnvProd, Kind: "agent.offline", Severity: "critical", Text: "x", Status: "muted"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a, err := s.GetAlert(ctx, id); err != nil || a.Kind != "agent.offline" || a.Status != "muted" {
+			t.Fatalf("kind round trip %+v %v", a, err)
+		}
+		if rs, err := s.ListAlertRules(ctx); err != nil || len(rs) != 0 {
+			t.Fatalf("empty %v %v", rs, err)
+		}
+		six := 6 * 3600
+		put := func(r api.AlertRule) {
+			t.Helper()
+			r.UpdatedBy, r.UpdatedAt = "alice", t0
+			if err := s.PutAlertRule(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		put(api.AlertRule{Env: "prod", Kind: "replica.lag", Enabled: true, RepeatSec: &six})
+		put(api.AlertRule{Env: "dev", Kind: "*", Enabled: true, MinSeverity: "warning"})
+		put(api.AlertRule{Env: "global", Kind: "vault.export", Enabled: false})
+		zero := 0
+		put(api.AlertRule{Env: "prod", Kind: "replica.lag", Enabled: false, RepeatSec: &zero}) // replaces
+		rs, err := s.ListAlertRules(ctx)
+		if err != nil || len(rs) != 3 {
+			t.Fatalf("list %+v %v", rs, err)
+		}
+		if rs[0].Env != "dev" || rs[0].Kind != "*" || rs[0].MinSeverity != "warning" || rs[0].RepeatSec != nil || !rs[0].Enabled {
+			t.Fatalf("dev default %+v", rs[0])
+		}
+		if rs[1].Env != "global" || rs[1].Enabled {
+			t.Fatalf("global %+v", rs[1])
+		}
+		if r := rs[2]; r.Env != "prod" || r.Enabled || r.RepeatSec == nil || *r.RepeatSec != 0 || r.UpdatedBy != "alice" || !r.UpdatedAt.Equal(t0) {
+			t.Fatalf("prod %+v", r)
+		}
+		if err := s.DeleteAlertRule(ctx, "prod", "replica.lag"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteAlertRule(ctx, "prod", "replica.lag"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("second delete %v", err)
+		}
+		if rs, _ := s.ListAlertRules(ctx); len(rs) != 2 {
+			t.Fatalf("after delete %+v", rs)
+		}
+	})
+}

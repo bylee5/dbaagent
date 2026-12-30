@@ -39,9 +39,11 @@ type Mem struct {
 	masks    map[string]api.MaskSet // mask sets (memmask.go)
 	alerts   []api.AlertRecord      // the alert log (memalerts.go)
 	sums     []api.AlertSummary
-	lg       *memLog       // log analysis (memlog.go)
-	lr       *memLogRemote // remote log sources (memlogremote.go)
-	le       *memLogExport // event export and auth exceptions (memlogexport.go)
+	// alertRules are the alert rules by env and kind (memalerts.go)
+	alertRules map[[2]string]api.AlertRule
+	lg         *memLog       // log analysis (memlog.go)
+	lr         *memLogRemote // remote log sources (memlogremote.go)
+	le         *memLogExport // event export and auth exceptions (memlogexport.go)
 }
 
 // NewMem returns an empty in-memory store.

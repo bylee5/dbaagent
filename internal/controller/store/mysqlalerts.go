@@ -12,8 +12,8 @@ import (
 // ---------- alert log (DESIGN 9.6) ----------
 
 func (m *MySQL) AddAlert(ctx context.Context, a api.AlertRecord) (int64, error) {
-	res, err := m.db.ExecContext(ctx, `INSERT INTO alert_log (created_at, env, host, severity, text, status, channel, attempts, error, done_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?)`, ut(a.At), string(a.Env), a.Host, a.Severity, alertText(a.Text, 4000), a.Status, a.Channel, a.Attempts,
+	res, err := m.db.ExecContext(ctx, `INSERT INTO alert_log (created_at, env, host, kind, severity, text, status, channel, attempts, error, done_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)`, ut(a.At), string(a.Env), a.Host, a.Kind, a.Severity, alertText(a.Text, 4000), a.Status, a.Channel, a.Attempts,
 		alertText(a.Error, 500), nullTime(a.DoneAt))
 	if err != nil {
 		return 0, mapErr(err)
@@ -89,12 +89,12 @@ func (m *MySQL) ListAlerts(ctx context.Context, f AlertFilter) ([]api.AlertRecor
 	return out, rows.Err()
 }
 
-const alertCols = "id, created_at, env, host, severity, text, status, channel, attempts, error, done_at, slack_channel, slack_ts"
+const alertCols = "id, created_at, env, host, kind, severity, text, status, channel, attempts, error, done_at, slack_channel, slack_ts"
 
 func scanAlert(r interface{ Scan(...any) error }) (api.AlertRecord, error) {
 	var a api.AlertRecord
 	var done sql.NullTime
-	if err := r.Scan(&a.ID, &a.At, &a.Env, &a.Host, &a.Severity, &a.Text, &a.Status, &a.Channel, &a.Attempts, &a.Error, &done,
+	if err := r.Scan(&a.ID, &a.At, &a.Env, &a.Host, &a.Kind, &a.Severity, &a.Text, &a.Status, &a.Channel, &a.Attempts, &a.Error, &done,
 		&a.SlackChannel, &a.SlackTS); err != nil {
 		return a, err
 	}
@@ -187,4 +187,52 @@ func (m *MySQL) PurgeAlerts(ctx context.Context, before time.Time) (int, error) 
 		return int(n), mapErr(err)
 	}
 	return int(n), nil
+}
+
+// ---------- alert rules (DESIGN 9.7) ----------
+
+func (m *MySQL) ListAlertRules(ctx context.Context) ([]api.AlertRule, error) {
+	rows, err := m.db.QueryContext(ctx, "SELECT env, kind, enabled, repeat_sec, min_severity, updated_by, updated_at FROM alert_rule ORDER BY env, kind")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []api.AlertRule{}
+	for rows.Next() {
+		var r api.AlertRule
+		var rep sql.NullInt64
+		if err := rows.Scan(&r.Env, &r.Kind, &r.Enabled, &rep, &r.MinSeverity, &r.UpdatedBy, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if rep.Valid {
+			v := int(rep.Int64)
+			r.RepeatSec = &v
+		}
+		r.UpdatedAt = r.UpdatedAt.UTC()
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (m *MySQL) PutAlertRule(ctx context.Context, r api.AlertRule) error {
+	var rep any
+	if r.RepeatSec != nil {
+		rep = *r.RepeatSec
+	}
+	_, err := m.db.ExecContext(ctx, `INSERT INTO alert_rule (env, kind, enabled, repeat_sec, min_severity, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)
+		ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), repeat_sec=VALUES(repeat_sec), min_severity=VALUES(min_severity),
+		updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)`,
+		r.Env, r.Kind, r.Enabled, rep, r.MinSeverity, r.UpdatedBy, ut(r.UpdatedAt))
+	return mapErr(err)
+}
+
+func (m *MySQL) DeleteAlertRule(ctx context.Context, env, kind string) error {
+	res, err := m.db.ExecContext(ctx, "DELETE FROM alert_rule WHERE env=? AND kind=?", env, kind)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
