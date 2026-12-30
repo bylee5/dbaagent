@@ -393,7 +393,7 @@ func (s *Server) settleChange(ctx context.Context, id string) {
 	s.log.Info("change done", "change", id, "host", c.Hostname, "state", c.State, "canceled", n, "msg", c.Message)
 	s.audit(ctx, "controller", "change."+c.State, c.ID, c.Env, map[string]any{"host": c.Hostname, "message": c.Message, "canceled_jobs": n})
 	if c.State != api.ChangeSucceeded {
-		s.alertHost(c.Env, c.Hostname, notify.Warning, "배포 실패·취소", "배포가 끝나지 못했습니다.\n서버: %s\n배포: %s (결과 %s)\n내용: %s", c.Hostname, c.ID, c.State, c.Message)
+		s.alertHost(c.Env, c.Hostname, notify.Warning, kChangeFailed, "배포가 끝나지 못했습니다.\n서버: %s\n배포: %s (결과 %s)\n내용: %s", c.Hostname, c.ID, c.State, c.Message)
 	}
 	if c.State == api.ChangeFailed && c.CreatedBy == autoUser {
 		s.haltAutoUpgrade(ctx, c)
@@ -454,7 +454,7 @@ func (s *Server) denyChangeStep(ctx context.Context, j api.Job, reason string) {
 		return
 	}
 	s.audit(ctx, "controller", "change.denied", c.ID, c.Env, map[string]any{"host": c.Hostname, "reason": reason})
-	s.alert(c.Env, notify.Warning, "배포 거부", "배포를 거부했습니다.\n서버: %s\n배포: %s\n이유: %s", c.Hostname, c.ID, reason)
+	s.alert(c.Env, notify.Warning, kChangeDenied, "배포를 거부했습니다.\n서버: %s\n배포: %s\n이유: %s", c.Hostname, c.ID, reason)
 	if c.RolloutID != "" {
 		s.settleRollout(ctx, c.RolloutID)
 	}

@@ -45,6 +45,7 @@ type Event struct {
 	Env      api.Env
 	Host     string // the server it is about ("" none): only for the alert log and its summary
 	Severity Severity
+	Kind     string // the alert's kind key (DESIGN 9.7), "" none
 	Title    string // what happened, in a few words ("" none: the title is the header alone)
 	Text     string
 	Body     string

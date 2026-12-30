@@ -38,9 +38,6 @@ func (s *Server) SetConfNotifyWindow(d time.Duration) {
 	s.confBatch.set = true
 }
 
-// confTitle is the Slack title of conf changes by hand.
-const confTitle = "설정 파일 직접 수정"
-
 // confOne starts the alert of one changed file.
 const confOne = "설정 파일을 직접 수정했습니다.\n서버: "
 
@@ -56,7 +53,7 @@ func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line confLine
 	}
 	if window <= 0 {
 		b.mu.Unlock()
-		s.sendAlert(notify.Event{Env: a.Env, Severity: sev, Title: confTitle, Text: confOne + a.Hostname + "\n파일: " + line.text, Body: confOne + notify.Chip(a.Hostname) + "\n파일: " + line.body})
+		s.sendAlert(notify.Event{Env: a.Env, Severity: sev, Kind: kConfHandEdit.Key, Title: kConfHandEdit.Title, Text: confOne + a.Hostname + "\n파일: " + line.text, Body: confOne + notify.Chip(a.Hostname) + "\n파일: " + line.body})
 		return
 	}
 	if b.pending == nil {
@@ -94,5 +91,5 @@ func (s *Server) confFlush(host string) {
 		text = fmt.Sprintf("설정 파일 %d개를 직접 수정했습니다.\n서버: %s\n- %s", len(p.lines), host, strings.Join(texts, "\n- "))
 		body = fmt.Sprintf("설정 파일 %s개를 직접 수정했습니다.\n서버: %s\n- %s", notify.Chip(fmt.Sprint(len(p.lines))), notify.Chip(host), strings.Join(bodies, "\n- "))
 	}
-	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Title: confTitle, Text: text, Body: body})
+	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Kind: kConfHandEdit.Key, Title: kConfHandEdit.Title, Text: text, Body: body})
 }

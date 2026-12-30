@@ -132,7 +132,7 @@ func (s *Server) runRetention(ctx context.Context) {
 		st, err := s.RetentionPass(ctx)
 		if err != nil {
 			s.log.Error("retention", "err", err)
-			s.alert(api.EnvProd, notify.Warning, "DB백업 보존 계산 실패", "DB백업 보존 계산이 실패했습니다.\n원인: %v", err)
+			s.alert(api.EnvProd, notify.Warning, kRetentionFailed, "DB백업 보존 계산이 실패했습니다.\n원인: %v", err)
 		} else if st.Backups+st.BinlogObjects+st.ConfigObjects > 0 {
 			s.log.Info("retention", "backups", st.Backups, "binlog_objects", st.BinlogObjects, "config_objects", st.ConfigObjects)
 		}
@@ -324,7 +324,7 @@ func (s *Server) localCapAlerts(ctx context.Context, all []api.Backup) {
 		now[key] = true
 		env, bytes, maxGB := g.env, g.bytes, pol.LocalMaxGB
 		text[key] = func() {
-			s.alert(env, notify.Warning, "로컬 DB백업 용량 상한 초과", "로컬 DB백업이 용량 상한을 넘었습니다.\n서버: %s (%s)\n사용: %s (%s)\n상한: %s %d\n처리: 최신 전체 DB백업과 그 증분, 수동 DB백업만 남깁니다",
+			s.alert(env, notify.Warning, kBackupLocalCap, "로컬 DB백업이 용량 상한을 넘었습니다.\n서버: %s (%s)\n사용: %s (%s)\n상한: %s %d\n처리: 최신 전체 DB백업과 그 증분, 수동 DB백업만 남깁니다",
 				host, engine, humanBytes(bytes), path, "local_max_gb", maxGB)
 		}
 	}
@@ -432,7 +432,7 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		errs = append(errs, e...)
 		if o != nil {
 			key, env := a.Hostname+" "+pol.LocalPathOf(), a.Env
-			over[key], text[key] = true, func() { s.alert(env, notify.Warning, "로컬 파일백업 용량 상한 초과", confOverFormat, o...) }
+			over[key], text[key] = true, func() { s.alert(env, notify.Warning, kConfLocalCap, confOverFormat, o...) }
 		}
 	}
 	for _, k := range s.ret.overCap(&s.ret.overConf, over) {

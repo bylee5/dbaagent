@@ -61,13 +61,13 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 			}
 			s.log.Warn("agent offline", "agent", a.ID, "host", a.Hostname, "last_seen", a.LastSeen)
 			s.audit(ctx, "monitor", "agent.offline", a.ID, a.Env, map[string]string{"host": a.Hostname})
-			s.alertHost(a.Env, a.Hostname, notify.Warning, "agent 연결 끊김", "agent 연결이 끊겼습니다.\n서버: %s\n끊긴 시간: %s\n마지막 연결: %s",
+			s.alertHost(a.Env, a.Hostname, notify.Warning, kAgentOffline, "agent 연결이 끊겼습니다.\n서버: %s\n끊긴 시간: %s\n마지막 연결: %s",
 				a.Hostname, time.Duration(s.cfg.OfflineAfter), last)
 		}
 		day := now.In(kstZone).Format("2006-01-02")
 		if !a.CertNotAfter.IsZero() && a.CertNotAfter.Sub(now) < certWarnLeft && certWarned[a.ID] != day {
 			certWarned[a.ID] = day
-			s.alert(a.Env, notify.Warning, "agent 인증서 만료 임박", "agent 인증서가 곧 만료되는데 아직 갱신되지 않았습니다.\n서버: %s\n만료: %s\n조치: 만료되면 새 bootstrap token이 필요합니다",
+			s.alert(a.Env, notify.Warning, kAgentCert, "agent 인증서가 곧 만료되는데 아직 갱신되지 않았습니다.\n서버: %s\n만료: %s\n조치: 만료되면 새 bootstrap token이 필요합니다",
 				a.Hostname, kst(a.CertNotAfter))
 		}
 	}
@@ -81,7 +81,7 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 	}
 	for _, j := range expired {
 		s.log.Warn("job expired", "job", j.ID, "host", j.Hostname, "type", j.Type)
-		s.alertHost(j.Env, j.Hostname, notify.Warning, "실행 만료", "실행이 시작되지 못하고 만료됐습니다.\n서버: %s\n실행: %s (%s)\n시작 기한: %s", j.Hostname, j.ID, j.Type, kst(*j.NotAfter))
+		s.alertHost(j.Env, j.Hostname, notify.Warning, kJobExpired, "실행이 시작되지 못하고 만료됐습니다.\n서버: %s\n실행: %s (%s)\n시작 기한: %s", j.Hostname, j.ID, j.Type, kst(*j.NotAfter))
 	}
 	s.settleActiveChanges(ctx)
 	s.settleActiveRollouts(ctx)

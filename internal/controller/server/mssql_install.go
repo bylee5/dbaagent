@@ -125,10 +125,10 @@ func (s *Server) mssqlInstallEnded(ctx context.Context, j api.Job) {
 		return
 	}
 	if r.RebootRequired {
-		s.alertHost(j.Env, j.Hostname, notify.Warning, "SQL Server 설치, 재시작 필요", "SQL Server를 설치했습니다. Windows 재시작이 필요합니다.\n서버: %s\n설치: SQL Server %s %s (%s, TCP %d)\n재시작 이유: %s",
+		s.alertHost(j.Env, j.Hostname, notify.Warning, kMSSQLInstallRestart, "SQL Server를 설치했습니다. Windows 재시작이 필요합니다.\n서버: %s\n설치: SQL Server %s %s (%s, TCP %d)\n재시작 이유: %s",
 			j.Hostname, r.Edition, r.Version, r.Instance, r.Port, strings.Join(r.RebootReasons, ", "))
 	} else {
-		s.alertHost(j.Env, j.Hostname, notify.Info, "SQL Server 설치 완료", "SQL Server를 설치했습니다.\n서버: %s\n설치: SQL Server %s %s (%s, TCP %d)\n실행: %s",
+		s.alertHost(j.Env, j.Hostname, notify.Info, kMSSQLInstalled, "SQL Server를 설치했습니다.\n서버: %s\n설치: SQL Server %s %s (%s, TCP %d)\n실행: %s",
 			j.Hostname, r.Edition, r.Version, r.Instance, r.Port, j.ID)
 	}
 	s.audit(ctx, "controller", "mssql.install.done", j.Hostname, j.Env, map[string]any{"job": j.ID, "instance": r.Instance,

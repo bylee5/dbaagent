@@ -20,6 +20,9 @@ type resultNotifier struct {
 	onResult func(notify.Result)
 }
 
+// kTest is the kind of the alerts the tests send.
+var kTest = alertKind{"test", "시험", "info"}
+
 func (r *resultNotifier) SetOnResult(f func(notify.Result)) {
 	r.mu.Lock()
 	r.onResult = f
@@ -37,9 +40,9 @@ func TestAlertLog(t *testing.T) {
 	n := &resultNotifier{}
 	e.s.SetNotifier(n)
 
-	e.s.alert(api.EnvProd, notify.Warning, "시험", "backup failed on db-prod-01")
-	e.s.alert(api.EnvDev, notify.Info, "시험", "conf file changed on db-dev-01")
-	e.s.alert("", notify.Info, "시험", "retention: 3 deleted")
+	e.s.alert(api.EnvProd, notify.Warning, kTest, "backup failed on db-prod-01")
+	e.s.alert(api.EnvDev, notify.Info, kTest, "conf file changed on db-dev-01")
+	e.s.alert("", notify.Info, kTest, "retention: 3 deleted")
 	evs := n.events()
 	if len(evs) != 3 || evs[0].ID == 0 || evs[1].ID == 0 || evs[2].ID == 0 {
 		t.Fatalf("every event carries its alert log id: %+v", evs)
@@ -141,7 +144,7 @@ func TestAlertLog(t *testing.T) {
 
 	// without Slack the alert is still recorded
 	e.s.SetNotifier(notify.Nop{})
-	e.s.alert(api.EnvDev, notify.Info, "시험", "no slack here")
+	e.s.alert(api.EnvDev, notify.Info, kTest, "no slack here")
 	if l := list("viewer", "?q=no+slack", 0); len(l) != 1 || l[0].Status != notify.StatusOff {
 		t.Fatalf("off: %+v", l)
 	}

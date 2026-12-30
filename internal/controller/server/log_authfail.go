@@ -142,7 +142,7 @@ func (s *Server) authFailPass(ctx context.Context) error {
 			continue
 		}
 		s.authFail.alerted[k] = now
-		s.alertHost(h.env, h.host, sev, "로그인 실패 급증", "최근 %s 동안 로그인 실패가 많습니다.\n서버: %s (%s)\n실패: %s\n많은 접속 주소: %s\n많은 사용자: %s",
+		s.alertHost(h.env, h.host, sev, kLogAuthFail, "최근 %s 동안 로그인 실패가 많습니다.\n서버: %s (%s)\n실패: %s\n많은 접속 주소: %s\n많은 사용자: %s",
 			roundMin(cfg.Window.D()), h.host, h.engine, why, topCounts(h.clients, 5), topCounts(h.users, 5))
 	}
 	return nil

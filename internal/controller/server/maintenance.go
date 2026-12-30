@@ -765,7 +765,7 @@ func (s *Server) haltAutoUpgrade(ctx context.Context, c api.Change) {
 		}
 		for _, e := range allEnvs {
 			s.audit(ctx, "controller", "recommend.halt", it.Program+"/"+repos[it.Program], e, map[string]string{"version": it.Version, "change": c.ID})
-			s.alert(e, notify.Warning, "자동 업그레이드 멈춤", "자동 업그레이드를 모든 서버에서 멈췄습니다.\n대상: %s %s\n이유: %s\n조치: 권장 버전을 다시 정하면 다시 시작합니다(%s)",
+			s.alert(e, notify.Warning, kUpgradeHalted, "자동 업그레이드를 모든 서버에서 멈췄습니다.\n대상: %s %s\n이유: %s\n조치: 권장 버전을 다시 정하면 다시 시작합니다(%s)",
 				it.Program, shortEVR(it.Version), reason, "dbactl recommend set "+it.Program+" "+it.Version)
 		}
 	}

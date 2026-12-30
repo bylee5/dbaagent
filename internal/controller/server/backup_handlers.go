@@ -98,7 +98,7 @@ func (s *Server) handleAgentPutBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	// failed jobs are alerted when the job fails; scheduled backups have no job
 	if b.Status == api.BackupFailed && b.JobID == "" {
-		s.alertHost(a.Env, a.Hostname, notify.Warning, "자동 DB백업 실패", "자동 DB백업이 실패했습니다.\n서버: %s (%s)\nDB백업: %s\n원인: %s", a.Hostname, mf.Engine, b.ID, b.Message)
+		s.alertHost(a.Env, a.Hostname, notify.Warning, kBackupFailed, "자동 DB백업이 실패했습니다.\n서버: %s (%s)\nDB백업: %s\n원인: %s", a.Hostname, mf.Engine, b.ID, b.Message)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
