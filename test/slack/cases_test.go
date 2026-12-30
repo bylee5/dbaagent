@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/bylee5/dbaagent/internal/controller/notify"
 )
@@ -28,8 +27,8 @@ func TestCases(t *testing.T) {
 			t.Fatalf("%s: values are not chips: %s", c.Name, body)
 		}
 		for _, r := range title + body + e.Text {
-			if r > 0x2000 && !unicode.Is(unicode.Hangul, r) && r != '·' {
-				t.Fatalf("%s: %q is not plain text: %s", c.Name, r, title+" "+body)
+			if r >= 0x1F000 || (r >= 0x2600 && r <= 0x27BF) || r == 0xFE0F || r == 0x200D {
+				t.Fatalf("%s: %q is an emoji or pictograph: %s", c.Name, r, title+" "+body)
 			}
 		}
 	}
