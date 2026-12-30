@@ -212,7 +212,7 @@ func alertCmd() *cobra.Command {
 	f := list.Flags()
 	f.StringVar(&q.Env, "env", "", "prod, stg, dev or global")
 	f.StringVar(&q.Severity, "severity", "", "info, warning or critical")
-	f.StringVar(&q.Status, "status", "", "queued, sent, failed, dropped, no_channel or off")
+	f.StringVar(&q.Status, "status", "", "queued, sent, failed, dropped, no_channel, off, muted or grouped")
 	f.StringVar(&q.Text, "q", "", "text contains (case ignored)")
 	f.StringVar(&since, "since", "", "RFC 3339 time or -duration (-24h)")
 	f.StringVar(&until, "until", "", "RFC 3339 time or -duration")
@@ -266,7 +266,171 @@ func alertCmd() *cobra.Command {
 		},
 	}
 	summary.Flags().BoolVar(&prompt, "prompt", false, "also print the input sent to the model")
-	c.AddCommand(list, summary)
+	c.AddCommand(list, summary, alertKindsCmd(), alertRuleCmd())
+	return c
+}
+
+func alertKindsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "kinds",
+		Short: "List the kinds of controller alerts: the keys alert rules name (DESIGN 9.7)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ks, err := cl().AlertKinds(cmd.Context())
+			if err != nil || asJSON {
+				return jsonOr(ks, err)
+			}
+			w := table()
+			fmt.Fprintln(w, "KIND	SEVERITY	TITLE")
+			for _, k := range ks {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", k.Key, k.Severity, k.Title)
+			}
+			return w.Flush()
+		},
+	}
+}
+
+// alertRepeat parses a grouping time: "0" (no grouping), a Go duration (90m, 6h) or days and
+// weeks (2d, 1w).
+func alertRepeat(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	mult := time.Duration(0)
+	switch {
+	case strings.HasSuffix(s, "d"):
+		mult = 24 * time.Hour
+	case strings.HasSuffix(s, "w"):
+		mult = 7 * 24 * time.Hour
+	}
+	if mult > 0 {
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSuffix(s, "d"), "w"))
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("repeat %q: such as 0, 30m, 6h, 1d, 1w", s)
+		}
+		return int((time.Duration(n) * mult).Seconds()), nil
+	}
+	if s == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("repeat %q: such as 0, 30m, 6h, 1d, 1w", s)
+	}
+	return int(d.Seconds()), nil
+}
+
+func repeatText(r *int) string {
+	switch {
+	case r == nil:
+		return "-"
+	case *r == 0:
+		return "off"
+	case *r%(7*86400) == 0:
+		return strconv.Itoa(*r/(7*86400)) + "w"
+	case *r%86400 == 0:
+		return strconv.Itoa(*r/86400) + "d"
+	}
+	return (time.Duration(*r) * time.Second).String()
+}
+
+func alertRuleCmd() *cobra.Command {
+	c := &cobra.Command{Use: "rule", Short: "Alert rules: which kinds go to Slack in an env, the minimum severity and repeat grouping (DESIGN 9.7)"}
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List the rules (kinds without one: on, repeat 30m, or the env's * rule)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			rs, err := cl().AlertRules(cmd.Context())
+			if err != nil || asJSON {
+				return jsonOr(rs, err)
+			}
+			w := table()
+			fmt.Fprintln(w, "ENV	KIND	ENABLED	REPEAT	MIN-SEVERITY	UPDATED-BY	UPDATED")
+			for _, r := range rs {
+				fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\t%s\t%s\n", r.Env, r.Kind, r.Enabled, repeatText(r.RepeatSec), orElse(r.MinSeverity, "-"),
+					r.UpdatedBy, r.UpdatedAt.Local().Format("2006-01-02 15:04"))
+			}
+			return w.Flush()
+		},
+	}
+	var env, kind, repeat, minSev string
+	var on, off bool
+	set := &cobra.Command{
+		Use:   "set",
+		Short: "Change the rule of an env and kind (* is the env's default); unset flags keep their value",
+		Example: "  dbactl alert rule set --env dev --kind '*' --min-severity warning\n" +
+			"  dbactl alert rule set --env prod --kind replica.lag --repeat 6h\n" +
+			"  dbactl alert rule set --env stg --kind config.hand_edit --off\n" +
+			"  dbactl alert rule set --env prod --kind job.failed --repeat 0     # never group\n" +
+			"  dbactl alert rule set --env prod --kind job.failed --repeat default",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if env == "" || kind == "" {
+				return fmt.Errorf("--env and --kind are required")
+			}
+			if on && off {
+				return fmt.Errorf("--on or --off, not both")
+			}
+			rs, err := cl().AlertRules(cmd.Context())
+			if err != nil {
+				return err
+			}
+			r := api.AlertRule{Env: env, Kind: kind, Enabled: true}
+			for _, x := range rs {
+				if x.Env == env && x.Kind == kind {
+					r = x
+				}
+			}
+			switch {
+			case on:
+				r.Enabled = true
+			case off:
+				r.Enabled = false
+			}
+			switch repeat {
+			case "":
+			case "default":
+				r.RepeatSec = nil
+			default:
+				v, err := alertRepeat(repeat)
+				if err != nil {
+					return err
+				}
+				r.RepeatSec = &v
+			}
+			if cmd.Flags().Changed("min-severity") {
+				r.MinSeverity = minSev
+			}
+			out, err := cl().PutAlertRule(cmd.Context(), r)
+			if err != nil || asJSON {
+				return jsonOr(out, err)
+			}
+			fmt.Printf("%s/%s: enabled %v, repeat %s, min severity %s\n", out.Env, out.Kind, out.Enabled, repeatText(out.RepeatSec), orElse(out.MinSeverity, "-"))
+			return nil
+		},
+	}
+	sf := set.Flags()
+	sf.StringVar(&env, "env", "", "prod, stg, dev or global")
+	sf.StringVar(&kind, "kind", "", "a kind (dbactl alert kinds) or * for the env's default")
+	sf.BoolVar(&on, "on", false, "send this kind")
+	sf.BoolVar(&off, "off", false, "do not send this kind (recorded as muted)")
+	sf.StringVar(&repeat, "repeat", "", "group repeats: 0 (never), 30m, 6h, 1d, 1w… or default (follow *)")
+	sf.StringVar(&minSev, "min-severity", "", "with --kind '*': info, warning or critical (empty: info)")
+	var renv, rkind string
+	reset := &cobra.Command{
+		Use:     "reset",
+		Short:   "Remove the rule of an env and kind: it follows the env's default again",
+		Example: "  dbactl alert rule reset --env stg --kind config.hand_edit",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if renv == "" || rkind == "" {
+				return fmt.Errorf("--env and --kind are required")
+			}
+			if err := cl().DeleteAlertRule(cmd.Context(), renv, rkind); err != nil {
+				return err
+			}
+			fmt.Printf("%s/%s: back to the default\n", renv, rkind)
+			return nil
+		},
+	}
+	reset.Flags().StringVar(&renv, "env", "", "prod, stg, dev or global")
+	reset.Flags().StringVar(&rkind, "kind", "", "a kind or *")
+	c.AddCommand(list, set, reset)
 	return c
 }
 

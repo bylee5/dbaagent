@@ -136,7 +136,7 @@ func (s *Server) restoreTested(ctx context.Context, j api.Job) {
 	s.audit(ctx, "agent:"+j.Hostname, "backup.verified", r.BackupID, j.Env,
 		map[string]any{"job": j.ID, "source": r.Source, "seconds": r.Seconds, "rto_target_seconds": r.RTOTarget})
 	if r.RTOExceeded {
-		s.alert(j.Env, notify.Warning, kRestoreTestRTO, "DB복구 검증이 RTO 목표를 넘었습니다.\n시험 서버: %s\n원본: %s (%s, DB백업 %s)\n걸린 시간: %s (목표 %s)\n실행: %s",
+		s.alertAbout(j.Env, j.Hostname, notify.Warning, kRestoreTestRTO, "DB복구 검증이 RTO 목표를 넘었습니다.\n시험 서버: %s\n원본: %s (%s, DB백업 %s)\n걸린 시간: %s (목표 %s)\n실행: %s",
 			j.Hostname, r.Source, r.Engine, r.BackupID, took, target, j.ID)
 	}
 }

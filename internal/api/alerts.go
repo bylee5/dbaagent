@@ -74,6 +74,13 @@ type AlertRule struct {
 	UpdatedAt   time.Time `json:"updated_at,omitempty"`
 }
 
+// AlertKind is one kind of controller alert as the API lists it (DESIGN 9.7).
+type AlertKind struct {
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Severity string `json:"severity"`
+}
+
 // Alert rule limits and defaults.
 const (
 	AlertRuleGlobal       = "global"            // the env of alerts without one

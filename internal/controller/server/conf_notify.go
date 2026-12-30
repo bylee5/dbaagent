@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,8 +42,20 @@ func (s *Server) SetConfNotifyWindow(d time.Duration) {
 // confOne starts the alert of one changed file.
 const confOne = "설정 파일을 직접 수정했습니다.\n서버: "
 
-// confLine is one changed file, plain and with chips (notify.Sprintf).
-type confLine struct{ text, body string }
+// confLine is one changed file: its path, and the line plain and with chips (notify.Sprintf).
+type confLine struct{ path, text, body string }
+
+// confSubject groups repeats of the same files of a server, not of the whole server.
+func confSubject(host string, lines []confLine) string {
+	var paths []string
+	for _, l := range lines {
+		if !slices.Contains(paths, l.path) {
+			paths = append(paths, l.path)
+		}
+	}
+	slices.Sort(paths)
+	return host + " " + strings.Join(paths, " ")
+}
 
 func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line confLine) {
 	b := &s.confBatch
@@ -53,7 +66,7 @@ func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line confLine
 	}
 	if window <= 0 {
 		b.mu.Unlock()
-		s.sendAlert(notify.Event{Env: a.Env, Severity: sev, Kind: kConfHandEdit.Key, Title: kConfHandEdit.Title, Text: confOne + a.Hostname + "\n파일: " + line.text, Body: confOne + notify.Chip(a.Hostname) + "\n파일: " + line.body})
+		s.sendAlert(notify.Event{Env: a.Env, Subject: confSubject(a.Hostname, []confLine{line}), Severity: sev, Kind: kConfHandEdit.Key, Title: kConfHandEdit.Title, Text: confOne + a.Hostname + "\n파일: " + line.text, Body: confOne + notify.Chip(a.Hostname) + "\n파일: " + line.body})
 		return
 	}
 	if b.pending == nil {
@@ -91,5 +104,5 @@ func (s *Server) confFlush(host string) {
 		text = fmt.Sprintf("설정 파일 %d개를 직접 수정했습니다.\n서버: %s\n- %s", len(p.lines), host, strings.Join(texts, "\n- "))
 		body = fmt.Sprintf("설정 파일 %s개를 직접 수정했습니다.\n서버: %s\n- %s", notify.Chip(fmt.Sprint(len(p.lines))), notify.Chip(host), strings.Join(bodies, "\n- "))
 	}
-	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Kind: kConfHandEdit.Key, Title: kConfHandEdit.Title, Text: text, Body: body})
+	s.sendAlert(notify.Event{Env: p.env, Subject: confSubject(host, p.lines), Severity: p.sev, Kind: kConfHandEdit.Key, Title: kConfHandEdit.Title, Text: text, Body: body})
 }

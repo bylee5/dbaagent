@@ -30,6 +30,7 @@ func (s *Server) runMonitor(ctx context.Context) {
 	certWarned := map[string]string{} // agent ID -> day of the last warning
 	for {
 		s.monitorTick(ctx, certWarned)
+		s.flushAlerts(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -67,7 +68,7 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 		day := now.In(kstZone).Format("2006-01-02")
 		if !a.CertNotAfter.IsZero() && a.CertNotAfter.Sub(now) < certWarnLeft && certWarned[a.ID] != day {
 			certWarned[a.ID] = day
-			s.alert(a.Env, notify.Warning, kAgentCert, "agent 인증서가 곧 만료되는데 아직 갱신되지 않았습니다.\n서버: %s\n만료: %s\n조치: 만료되면 새 bootstrap token이 필요합니다",
+			s.alertAbout(a.Env, a.Hostname, notify.Warning, kAgentCert, "agent 인증서가 곧 만료되는데 아직 갱신되지 않았습니다.\n서버: %s\n만료: %s\n조치: 만료되면 새 bootstrap token이 필요합니다",
 				a.Hostname, kst(a.CertNotAfter))
 		}
 	}
@@ -81,7 +82,7 @@ func (s *Server) monitorTick(ctx context.Context, certWarned map[string]string) 
 	}
 	for _, j := range expired {
 		s.log.Warn("job expired", "job", j.ID, "host", j.Hostname, "type", j.Type)
-		s.alertHost(j.Env, j.Hostname, notify.Warning, kJobExpired, "실행이 시작되지 못하고 만료됐습니다.\n서버: %s\n실행: %s (%s)\n시작 기한: %s", j.Hostname, j.ID, j.Type, kst(*j.NotAfter))
+		s.alertHostAbout(j.Env, j.Hostname, j.Hostname+" "+j.Type, notify.Warning, kJobExpired, "실행이 시작되지 못하고 만료됐습니다.\n서버: %s\n실행: %s (%s)\n시작 기한: %s", j.Hostname, j.ID, j.Type, kst(*j.NotAfter))
 	}
 	s.settleActiveChanges(ctx)
 	s.settleActiveRollouts(ctx)

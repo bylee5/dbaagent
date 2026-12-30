@@ -58,6 +58,7 @@ type Server struct {
 	authFail     authFailState  // login-failure surge alerts (log_authfail.go)
 	summary      summaryState   // alert summaries (log_summary.go)
 	system       systemState    // the system status (system.go)
+	gate         alertGate      // alert rules and grouping (alert_rules.go)
 }
 
 // SetPrometheusToken sets the bearer token of the Prometheus listener.
@@ -82,26 +83,57 @@ func (s *Server) alert(env api.Env, sev notify.Severity, k alertKind, format str
 // alertHost is alert about one server: its alert log row names the host, and a warning or
 // critical one is summarized from that host's logs (log_summary.go).
 func (s *Server) alertHost(env api.Env, host string, sev notify.Severity, k alertKind, format string, args ...any) {
+	s.alertHostAbout(env, host, host, sev, k, format, args...)
+}
+
+// alertAbout is alert about one subject (a schedule, a rollout, a log source, a job): the alert
+// rules group repeats per subject (DESIGN 9.7).
+func (s *Server) alertAbout(env api.Env, subject string, sev notify.Severity, k alertKind, format string, args ...any) {
+	s.alertHostAbout(env, "", subject, sev, k, format, args...)
+}
+
+// alertHostAbout is alertHost whose repeats are grouped more finely than per server (an engine,
+// a job type). One-time results take the job's ID, so they are never grouped.
+func (s *Server) alertHostAbout(env api.Env, host, subject string, sev notify.Severity, k alertKind, format string, args ...any) {
 	if env == api.EnvProd && sev == notify.Warning {
 		sev = notify.Critical
 	}
 	text, body := notify.Sprintf(format, args...)
-	s.sendAlert(notify.Event{Env: env, Host: host, Severity: sev, Kind: k.Key, Title: k.Title, Text: text, Body: body})
+	s.sendAlert(notify.Event{Env: env, Host: host, Subject: subject, Severity: sev, Kind: k.Key, Title: k.Title, Text: text, Body: body})
 }
 
-// sendAlert records e in the alert log (DESIGN 9.6) and hands it to the notifier. A record
-// that cannot be written is logged; the event is sent anyway.
+// sendAlert hands e to the notifier unless the alert rules hold it back (DESIGN 9.7: recorded
+// as muted or grouped, not sent, not summarized).
 func (s *Server) sendAlert(e notify.Event) {
-	rec := api.AlertRecord{At: s.now(), Env: e.Env, Host: e.Host, Severity: string(e.Severity), Text: e.Text, Status: notify.StatusQueued}
+	now := s.now()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	held, grouped, since := s.gateAlert(ctx, e, now)
+	if held == "" && grouped > 0 {
+		e = withGrouped(e, grouped, since)
+	}
+	s.deliverAlert(ctx, e, now, held)
+}
+
+// deliverAlert records e in the alert log (DESIGN 9.6) and, unless held names why it is not
+// sent, hands it to the notifier. A record that cannot be written is logged; the event is sent
+// anyway.
+func (s *Server) deliverAlert(ctx context.Context, e notify.Event, now time.Time, held string) {
+	rec := api.AlertRecord{At: now, Env: e.Env, Host: e.Host, Kind: e.Kind, Severity: string(e.Severity), Text: e.Text, Status: notify.StatusQueued}
 	if _, off := s.alerts.(notify.Nop); off {
 		rec.Status = notify.StatusOff
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if held != "" {
+		rec.Status = held
+	}
 	id, err := s.store.AddAlert(ctx, rec)
-	cancel()
 	if err != nil {
 		s.log.Warn("alert log: not recorded", "err", err, "env", e.Env, "text", e.Text)
-	} else {
+	}
+	if held != "" {
+		return
+	}
+	if err == nil {
 		e.ID = id
 		s.queueSummary(e, rec.At)
 	}

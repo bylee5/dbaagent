@@ -64,7 +64,7 @@ func (s *Server) handleSwitchover(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "replica.switchover", pri.Hostname, pri.Env, map[string]any{"new_source": rep.Hostname, "engine": req.Engine,
 		"jobs": []string{jobs[0].ID, jobs[1].ID, jobs[2].ID}})
-	s.alert(pri.Env, notify.Warning, kSwitchoverStarted, "전환을 시작했습니다.\n사용자: %s\n새 원본: %s\n새 replica: %s\n실행: %s", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
+	s.alertAbout(pri.Env, jobs[0].ID, notify.Warning, kSwitchoverStarted, "전환을 시작했습니다.\n사용자: %s\n새 원본: %s\n새 replica: %s\n실행: %s", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
 	pl.Jobs = jobs
 	for i := range pl.Jobs {
 		pl.Jobs[i].Params = nil
@@ -283,7 +283,7 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		engine = api.EngineMySQL
 	}
 	if res.Promoted {
-		s.alertHost(j.Env, j.Hostname, notify.Critical, kSwitchoverCheck, "승격은 됐지만 전환 실행이 끝나지 못했습니다.\n승격한 서버: %s\n실행: %s (결과 %s)\n내용: %s\n조치: 쓰기 전에 두 서버를 확인하세요", j.Hostname, j.ID, j.State, j.Message)
+		s.alertHostAbout(j.Env, j.Hostname, j.ID, notify.Critical, kSwitchoverCheck, "승격은 됐지만 전환 실행이 끝나지 못했습니다.\n승격한 서버: %s\n실행: %s (결과 %s)\n내용: %s\n조치: 쓰기 전에 두 서버를 확인하세요", j.Hostname, j.ID, j.State, j.Message)
 		return
 	}
 	demote, err := s.store.GetJob(ctx, j.After)
@@ -296,7 +296,7 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		if engine == api.EnginePostgreSQL {
 			hand = "PostgreSQL 시작"
 		}
-		s.alertHost(demote.Env, demote.Hostname, notify.Critical, kSwitchoverRevertFailed, "전환이 실패했고, 쓰기를 멈춘 원본을 되돌리지 못했습니다.\n원본: %s\n실행: %s (결과 %s)\n원인: %s\n조치: %s에 쓰기가 들어가지 않는 것을 확인한 뒤 수동으로 %s", demote.Hostname, j.ID, j.State, why, j.Hostname, hand)
+		s.alertHostAbout(demote.Env, demote.Hostname, j.ID, notify.Critical, kSwitchoverRevertFailed, "전환이 실패했고, 쓰기를 멈춘 원본을 되돌리지 못했습니다.\n원본: %s\n실행: %s (결과 %s)\n원인: %s\n조치: %s에 쓰기가 들어가지 않는 것을 확인한 뒤 수동으로 %s", demote.Hostname, j.ID, j.State, why, j.Hostname, hand)
 	}
 	pri, err1 := s.store.GetAgent(ctx, demote.AgentID)
 	rep, err2 := s.store.GetAgent(ctx, j.AgentID)

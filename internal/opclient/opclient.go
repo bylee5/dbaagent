@@ -613,6 +613,29 @@ func (c *Client) ListAlerts(ctx context.Context, q AlertQuery) ([]api.AlertRecor
 	return out, c.do(ctx, http.MethodGet, "/v1/alerts?"+v.Encode(), nil, &out)
 }
 
+// AlertKinds lists the kinds of controller alerts (DESIGN 9.7).
+func (c *Client) AlertKinds(ctx context.Context) ([]api.AlertKind, error) {
+	var out []api.AlertKind
+	return out, c.do(ctx, http.MethodGet, "/v1/alerts/kinds", nil, &out)
+}
+
+// AlertRules lists the alert rules.
+func (c *Client) AlertRules(ctx context.Context) ([]api.AlertRule, error) {
+	var out []api.AlertRule
+	return out, c.do(ctx, http.MethodGet, "/v1/alerts/rules", nil, &out)
+}
+
+// PutAlertRule creates or replaces a rule.
+func (c *Client) PutAlertRule(ctx context.Context, r api.AlertRule) (api.AlertRule, error) {
+	var out api.AlertRule
+	return out, c.do(ctx, http.MethodPut, "/v1/alerts/rules", r, &out)
+}
+
+// DeleteAlertRule removes a rule: the kind follows the env's default again.
+func (c *Client) DeleteAlertRule(ctx context.Context, env, kind string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/alerts/rules?"+url.Values{"env": {env}, "kind": {kind}}.Encode(), nil, nil)
+}
+
 // PlanChange plans a server change without creating it (docs/server-edit.md 5).
 func (c *Client) PlanChange(ctx context.Context, req api.ChangeRequest) (api.ChangePlan, error) {
 	var out api.ChangePlan

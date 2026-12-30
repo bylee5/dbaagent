@@ -149,7 +149,7 @@ func (s *Server) stepDown(w http.ResponseWriter, r *http.Request, o operator, re
 		return
 	}
 	s.audit(ctx, o.User, "replica.switchover", pri.Hostname, pri.Env, map[string]any{"engine": api.EngineMongoDB, "new_primary": target, "job": j.ID})
-	s.alert(pri.Env, notify.Warning, kMongoSwitchoverStarted, "MongoDB 전환을 시작했습니다.\n사용자: %s\nPRIMARY: %s -> %s\n실행: %s", o.User, pri.Hostname, target, j.ID)
+	s.alertAbout(pri.Env, j.ID, notify.Warning, kMongoSwitchoverStarted, "MongoDB 전환을 시작했습니다.\n사용자: %s\nPRIMARY: %s -> %s\n실행: %s", o.User, pri.Hostname, target, j.ID)
 	j.Params = nil
 	pl.Jobs = []api.Job{j}
 	writeJSON(w, http.StatusCreated, pl)
@@ -198,7 +198,7 @@ func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, o.User, "replica.remove", pri.Hostname, pri.Env, map[string]any{"member": req.Member, "job": j.ID})
-	s.alert(pri.Env, notify.Warning, kMongoRemoveStarted, "MongoDB replica set에서 멤버 제거를 시작했습니다.\n사용자: %s\nreplica set: %s\n멤버: %s\n실행: %s", o.User, pri.Hostname, req.Member, j.ID)
+	s.alertAbout(pri.Env, j.ID, notify.Warning, kMongoRemoveStarted, "MongoDB replica set에서 멤버 제거를 시작했습니다.\n사용자: %s\nreplica set: %s\n멤버: %s\n실행: %s", o.User, pri.Hostname, req.Member, j.ID)
 	j.Params = nil
 	pl.Jobs = []api.Job{j}
 	writeJSON(w, http.StatusCreated, pl)

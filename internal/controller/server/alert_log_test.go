@@ -144,7 +144,7 @@ func TestAlertLog(t *testing.T) {
 
 	// without Slack the alert is still recorded
 	e.s.SetNotifier(notify.Nop{})
-	e.s.alert(api.EnvDev, notify.Info, kTest, "no slack here")
+	e.s.alertAbout(api.EnvDev, "off", notify.Info, kTest, "no slack here")
 	if l := list("viewer", "?q=no+slack", 0); len(l) != 1 || l[0].Status != notify.StatusOff {
 		t.Fatalf("off: %+v", l)
 	}

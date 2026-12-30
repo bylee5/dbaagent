@@ -11,7 +11,7 @@ import (
 
 // alertStatuses are the statuses a filter may name.
 var alertStatuses = map[string]bool{notify.StatusQueued: true, notify.StatusSent: true, notify.StatusFailed: true,
-	notify.StatusDropped: true, notify.StatusNoChannel: true, notify.StatusOff: true}
+	notify.StatusDropped: true, notify.StatusNoChannel: true, notify.StatusOff: true, notify.StatusMuted: true, notify.StatusGrouped: true}
 
 // handleListAlerts serves the alert log (DESIGN 9.6): GET /v1/alerts?env=&severity=&status=&q=
 // &since=&until=&before=&limit=. Rows of an env need the viewer role there; rows without an env
@@ -37,7 +37,7 @@ func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.Status != "" && !alertStatuses[f.Status] {
-		writeErr(w, http.StatusBadRequest, "status must be queued, sent, failed, dropped, no_channel or off")
+		writeErr(w, http.StatusBadRequest, "status must be queued, sent, failed, dropped, no_channel, off, muted or grouped")
 		return
 	}
 	if len(f.Text) > 200 {

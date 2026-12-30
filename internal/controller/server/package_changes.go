@@ -134,7 +134,7 @@ func (s *Server) packageAlerts(ctx context.Context, a api.Agent, prev, cur *api.
 	if a.Env == api.EnvProd {
 		sev = notify.Warning
 	}
-	s.sendAlert(notify.Event{Env: a.Env, Host: a.Hostname, Severity: sev, Kind: kPackageManual.Key, Title: kPackageManual.Title,
+	s.sendAlert(notify.Event{Env: a.Env, Host: a.Hostname, Subject: a.Hostname + " " + strings.Join(text, "; "), Severity: sev, Kind: kPackageManual.Key, Title: kPackageManual.Title,
 		Text: fmt.Sprintf("dba-agent 실행 없이 패키지가 바뀌었습니다.\n서버: %s\n패키지: %s", a.Hostname, strings.Join(text, "; ")),
 		Body: fmt.Sprintf("dba-agent 실행 없이 패키지가 바뀌었습니다.\n서버: %s\n패키지: %s", notify.Chip(a.Hostname), strings.Join(chips, "; "))})
 }

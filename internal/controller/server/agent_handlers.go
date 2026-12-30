@@ -192,7 +192,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	if was != nil {
 		s.log.Info("agent back online", "agent", a.ID, "host", a.Hostname, "offline_since", was)
-		s.alert(a.Env, notify.Info, kAgentOnline, "agent가 다시 연결됐습니다.\n서버: %s\n끊긴 시각: %s", a.Hostname, kst(*was))
+		s.alertAbout(a.Env, a.Hostname, notify.Info, kAgentOnline, "agent가 다시 연결됐습니다.\n서버: %s\n끊긴 시각: %s", a.Hostname, kst(*was))
 	}
 	writeJSON(w, http.StatusOK, api.HeartbeatResponse{ServerTime: s.now()})
 }
@@ -298,7 +298,7 @@ func (s *Server) handleJobEvent(w http.ResponseWriter, r *http.Request) {
 				// docs/major-upgrade.md 7: the new major changed the data, only a restore goes back
 				sev = notify.Critical
 			}
-			s.alertHost(j.Env, j.Hostname, sev, kJobFailed, "실행이 실패했습니다.\n서버: %s\n실행: %s (%s)\n원인: %s", j.Hostname, j.ID, j.Type, j.Message)
+			s.alertHostAbout(j.Env, j.Hostname, j.Hostname+" "+j.Type, sev, kJobFailed, "실행이 실패했습니다.\n서버: %s\n실행: %s (%s)\n원인: %s", j.Hostname, j.ID, j.Type, j.Message)
 			if j.RunID != "" {
 				s.haltRun(ctx, j)
 			}
@@ -329,7 +329,7 @@ func (s *Server) haltRun(ctx context.Context, failed api.Job) {
 		if sc, err := s.store.GetSchedule(ctx, failed.ScheduleID); err == nil {
 			name = sc.Name
 		}
-		s.alert(failed.Env, notify.Warning, kScheduleHalted, "예약 실행을 멈췄습니다.\n예약: %s\n실패한 실행: %s (%s)\n취소한 실행: %d개",
+		s.alertAbout(failed.Env, name, notify.Warning, kScheduleHalted, "예약 실행을 멈췄습니다.\n예약: %s\n실패한 실행: %s (%s)\n취소한 실행: %d개",
 			name, failed.ID, failed.Hostname, n)
 		s.log.Info("schedule run halted", "run", failed.RunID, "canceled", n, "failed_job", failed.ID)
 		s.audit(ctx, "scheduler", "run.halt", failed.RunID, failed.Env,
@@ -370,17 +370,17 @@ func (s *Server) replicationAlerts(a api.Agent, prev, cur *api.Inventory) {
 		}
 		switch p, q := was.Problem(), now.Problem(); {
 		case q != "" && q != p:
-			s.alertHost(a.Env, a.Hostname, notify.Warning, kReplicaProblem, "복제에 이상이 있습니다.\n서버: %s (%s)\n내용: %s", a.Hostname, in.Engine, q)
+			s.alertHostAbout(a.Env, a.Hostname, a.Hostname+" "+in.Engine, notify.Warning, kReplicaProblem, "복제에 이상이 있습니다.\n서버: %s (%s)\n내용: %s", a.Hostname, in.Engine, q)
 		case q == "" && p != "":
-			s.alertHost(a.Env, a.Hostname, notify.Info, kReplicaRecovered, "복제가 회복됐습니다.\n서버: %s (%s)\n이전 내용: %s", a.Hostname, in.Engine, p)
+			s.alertHostAbout(a.Env, a.Hostname, a.Hostname+" "+in.Engine, notify.Info, kReplicaRecovered, "복제가 회복됐습니다.\n서버: %s (%s)\n이전 내용: %s", a.Hostname, in.Engine, p)
 		}
 		lagWas, wasLag := was.Lagging()
 		lag, isLag := now.Lagging()
 		switch {
 		case isLag && !wasLag:
-			s.alertHost(a.Env, a.Hostname, notify.Warning, kReplicaLag, "복제가 늦습니다.\n서버: %s (%s)\n지연: %ds (경고 기준 %ds)", a.Hostname, in.Engine, lag, api.ReplLagWarn)
+			s.alertHostAbout(a.Env, a.Hostname, a.Hostname+" "+in.Engine, notify.Warning, kReplicaLag, "복제가 늦습니다.\n서버: %s (%s)\n지연: %ds (경고 기준 %ds)", a.Hostname, in.Engine, lag, api.ReplLagWarn)
 		case !isLag && wasLag:
-			s.alertHost(a.Env, a.Hostname, notify.Info, kReplicaLagRecovered, "복제 지연이 기준 아래로 돌아왔습니다.\n서버: %s (%s)\n기준: %ds (이전 지연 %ds)", a.Hostname, in.Engine, api.ReplLagWarn, lagWas)
+			s.alertHostAbout(a.Env, a.Hostname, a.Hostname+" "+in.Engine, notify.Info, kReplicaLagRecovered, "복제 지연이 기준 아래로 돌아왔습니다.\n서버: %s (%s)\n기준: %ds (이전 지연 %ds)", a.Hostname, in.Engine, api.ReplLagWarn, lagWas)
 		}
 	}
 }

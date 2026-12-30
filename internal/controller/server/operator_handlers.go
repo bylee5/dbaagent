@@ -146,6 +146,10 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/log-collector/{hostname}", s.handleDeleteLogCollector)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
 	mux.HandleFunc("GET /v1/alerts", s.handleListAlerts)
+	mux.HandleFunc("GET /v1/alerts/kinds", s.handleAlertKinds)
+	mux.HandleFunc("GET /v1/alerts/rules", s.handleListAlertRules)
+	mux.HandleFunc("PUT /v1/alerts/rules", s.handlePutAlertRule)
+	mux.HandleFunc("DELETE /v1/alerts/rules", s.handleDeleteAlertRule)
 	mux.HandleFunc("GET /v1/alerts/{id}/summaries", s.handleAlertSummaries)
 	mux.HandleFunc("GET /v1/web/users", s.handleListWebUsers)
 	mux.HandleFunc("POST /v1/web/users", s.handleCreateWebUser)
@@ -368,7 +372,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	s.notify.notify(a.ID)
 	s.audit(ctx, o.User, "job.create", j.ID, a.Env, map[string]any{"type": j.Type, "host": a.Hostname, "params": j.Params})
 	if strings.HasPrefix(need.Reason, "prod data") {
-		s.alert(a.Env, notify.Warning, kJobProdData, "prod 데이터를 다루는 실행이 만들어졌습니다.\n사용자: %s\n서버: %s\n실행: %s (%s)\n이유: %s", o.User, a.Hostname, j.ID, j.Type, need.Reason)
+		s.alertAbout(a.Env, j.ID, notify.Warning, kJobProdData, "prod 데이터를 다루는 실행이 만들어졌습니다.\n사용자: %s\n서버: %s\n실행: %s (%s)\n이유: %s", o.User, a.Hostname, j.ID, j.Type, need.Reason)
 	}
 	writeJSON(w, http.StatusCreated, j)
 }

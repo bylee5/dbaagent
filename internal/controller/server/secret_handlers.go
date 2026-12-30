@@ -183,7 +183,7 @@ func (s *Server) handleReadSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "secret.read", a.Hostname+"/"+sv.Name, a.Env, map[string]int{"version": sv.Version})
 	s.log.Warn("secret read by operator", "user", o.User, "host", a.Hostname, "name", sv.Name, "version", sv.Version)
-	s.alert(a.Env, notify.Warning, kSecretRead, "비밀을 조회했습니다.\n사용자: %s\n비밀: %s/%s (버전 %d)", o.User, a.Hostname, sv.Name, sv.Version)
+	s.alertAbout(a.Env, o.User+" "+a.Hostname+"/"+sv.Name, notify.Warning, kSecretRead, "비밀을 조회했습니다.\n사용자: %s\n비밀: %s/%s (버전 %d)", o.User, a.Hostname, sv.Name, sv.Version)
 	writeJSON(w, http.StatusOK, sv)
 }
 

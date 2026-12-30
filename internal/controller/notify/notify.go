@@ -44,6 +44,7 @@ type Event struct {
 	ID       int64
 	Env      api.Env
 	Host     string // the server it is about ("" none): only for the alert log and its summary
+	Subject  string // what it is about, for grouping repeats (DESIGN 9.7): the host, a job, a schedule…
 	Severity Severity
 	Kind     string // the alert's kind key (DESIGN 9.7), "" none
 	Title    string // what happened, in a few words ("" none: the title is the header alone)
@@ -100,6 +101,8 @@ const (
 	StatusDropped   = "dropped"    // the queue was full
 	StatusNoChannel = "no_channel" // no webhook for the env and no default
 	StatusOff       = "off"        // Slack is not configured: recorded only
+	StatusMuted     = "muted"      // held back: below the env's minimum severity or the kind is off (DESIGN 9.7)
+	StatusGrouped   = "grouped"    // held back: the same alert went out within the grouping time
 )
 
 // Result is how the delivery of an event ended. Channel is the webhook's key (prod, default…),
