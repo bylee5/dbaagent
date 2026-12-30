@@ -98,6 +98,19 @@ func (f *fakeCW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out["nextToken"] = strconv.Itoa(end)
 		}
 		_ = json.NewEncoder(w).Encode(out)
+	case "DescribeLogStreams":
+		last := map[string]int64{}
+		for _, e := range f.groups[str("logGroupName")] {
+			if strings.HasPrefix(e.Stream, str("logStreamNamePrefix")) && e.TS > last[e.Stream] {
+				last[e.Stream] = e.TS
+			}
+		}
+		var ss []map[string]any
+		for n, ts := range last {
+			ss = append(ss, map[string]any{"logStreamName": n, "lastEventTimestamp": ts})
+		}
+		sort.Slice(ss, func(i, j int) bool { return ss[i]["logStreamName"].(string) < ss[j]["logStreamName"].(string) })
+		_ = json.NewEncoder(w).Encode(map[string]any{"logStreams": ss})
 	case "FilterLogEvents":
 		if f.throttle > 0 {
 			f.throttle--
@@ -724,5 +737,51 @@ func TestRemoteSkipsLocalWindows(t *testing.T) {
 	}
 	if s := co.statusOf(t, "ec2:ec2-cw/win-db-02/agent"); s.State == api.LogStateSkipped {
 		t.Errorf("SQLAGENT.OUT is not read locally here: %+v", s)
+	}
+}
+
+// TestLogSourceBrowse: the collector lists log groups, the streams of a group (newest first) and
+// the S3 prefixes and objects under a prefix, reading no log lines (9 ②).
+func TestLogSourceBrowse(t *testing.T) {
+	cw, url := newFakeCW(t)
+	cw.add("dms-prod-01", "dms-task-AAA", t0.Add(-2*time.Hour), "x")
+	cw.add("dms-prod-01", "dms-task-BBB", t0.Add(-time.Hour), "y")
+	cw.add("dms-prod-02", "dms-task-CCC", t0, "z")
+	cw.add("/aws/rds/instance/a/error", "a", t0, "w")
+	s3 := s3test.New(t)
+	s3.Put("bk", "logs/h1/a.log", []byte("a"), t0)
+	s3.Put("bk", "logs/h2/b.log", []byte("b"), t0)
+	s3.Put("bk", "logs/top.log", []byte("top"), t0)
+
+	clock := newClock(t0)
+	deps := remoteDeps{cw: defaultCW, s3: func(ctx context.Context, cfg s3store.Config) (s3API, error) {
+		return s3store.New(ctx, cfg, s3store.WithKeys("test", "test"))
+	}}
+	co := newCollector(t, t.TempDir(), clock, deps, api.LogPlan{Env: api.EnvProd, Hostname: "ctl-01"})
+	ctx := context.Background()
+
+	g := co.m.Browse(ctx, api.LogBrowseRequest{Env: api.EnvProd, Kind: api.LogKindCloudWatch,
+		Location: api.LogLocation{Region: "r", Endpoint: url, GroupPrefix: "dms-"}})
+	if g.Error != "" || len(g.Groups) != 2 || g.Groups[0].Name != "dms-prod-01" || g.Groups[1].Name != "dms-prod-02" {
+		t.Fatalf("groups %+v", g) // two pages of the fake: the browse follows nextToken
+	}
+	st := co.m.Browse(ctx, api.LogBrowseRequest{Env: api.EnvProd, Kind: api.LogKindCloudWatch, Group: "dms-prod-01",
+		Location: api.LogLocation{Region: "r", Endpoint: url, StreamPrefix: "dms-task-"}})
+	if st.Error != "" || len(st.Streams) != 2 || st.Streams[0].Name != "dms-task-BBB" || st.Streams[0].Last == nil {
+		t.Fatalf("streams %+v", st) // newest first even under a prefix
+	}
+	b := co.m.Browse(ctx, api.LogBrowseRequest{Env: api.EnvProd, Kind: api.LogKindS3,
+		Location: api.LogLocation{Region: "us-east-1", Endpoint: s3.URL, Bucket: "bk", Prefix: "logs/"}})
+	if b.Error != "" || len(b.Prefixes) != 2 || b.Prefixes[0] != "logs/h1/" || len(b.Objects) != 1 || b.Objects[0].Name != "logs/top.log" ||
+		b.Objects[0].Bytes != 3 {
+		t.Fatalf("s3 %+v", b)
+	}
+	bad := co.m.Browse(ctx, api.LogBrowseRequest{Env: api.EnvProd, Kind: api.LogKindCloudWatch,
+		Location: api.LogLocation{Region: "r", Endpoint: "http://127.0.0.1:1"}})
+	if bad.Error == "" {
+		t.Errorf("an unreachable endpoint: %+v", bad)
+	}
+	if n := co.c.sink.count(); n != 0 {
+		t.Errorf("browse sent %d rows", n)
 	}
 }

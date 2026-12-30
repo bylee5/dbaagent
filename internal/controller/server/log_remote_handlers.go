@@ -547,6 +547,54 @@ func (s *Server) handleCheckLogSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, j)
 }
 
+// handleBrowseLogSources: POST /v1/log-sources/browse sends a log_source_browse job (9 ②): the
+// collector lists CloudWatch log groups or streams, or S3 prefixes and objects, with its own
+// role, so the web form offers names to pick. The admin of the env, who may save such a source.
+func (s *Server) handleBrowseLogSources(w http.ResponseWriter, r *http.Request) {
+	o := opFrom(r)
+	ctx := r.Context()
+	var req api.LogBrowseRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !o.can(req.Env, api.RoleAdmin) {
+		writeErr(w, http.StatusForbidden, "admin role in "+string(req.Env)+" required")
+		return
+	}
+	id, err := s.resolveCollector(ctx, api.LogSource{Collector: req.Collector, Enabled: true})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a, err := s.store.GetAgent(ctx, id)
+	if err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	req.Collector = ""
+	params, err := json.Marshal(req)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := s.now()
+	nb := now.Add(5 * time.Minute)
+	j := api.Job{ID: newID("j-", now), Type: api.JobLogSourceBrowse, AgentID: a.ID, Hostname: a.Hostname, Env: a.Env,
+		Params: params, State: api.JobPending, CreatedBy: o.User, CreatedAt: now, NotAfter: &nb}
+	if err := s.store.CreateJob(ctx, j); err != nil {
+		s.storeErr(w, err)
+		return
+	}
+	s.notify.notify(a.ID)
+	s.audit(ctx, o.User, "job.create", j.ID, a.Env, map[string]any{"type": j.Type, "host": a.Hostname, "kind": req.Kind,
+		"location": req.Location, "group": req.Group})
+	writeJSON(w, http.StatusCreated, j)
+}
+
 // collectorSink is the sink of a collector (collector_sink, LA33): direct with ingest_collector,
 // a database per row env, or the relay.
 func (s *Server) collectorSink(ctx context.Context) (api.LogSink, error) {

@@ -152,8 +152,9 @@ function logSourceIAM(src) {
     var arn = function (g) { return 'arn:aws:logs:' + (l.region || '<리전>') + ':<계정ID>:log-group:' + g + ':*'; };
     var res = (l.groups || []).map(arn);
     if (l.group_prefix) res.push(arn(l.group_prefix + '*'));
-    st.push({ Effect: 'Allow', Action: ['logs:FilterLogEvents', 'logs:DescribeLogStreams'], Resource: res.length === 1 ? res[0] : res });
-    if (l.group_prefix) st.push({ Effect: 'Allow', Action: 'logs:DescribeLogGroups', Resource: '*' });
+    if (res.length) st.push({ Effect: 'Allow', Action: ['logs:FilterLogEvents', 'logs:DescribeLogStreams'], Resource: res.length === 1 ? res[0] : res });
+    // the group list (찾아보기, a group prefix): names only, account-wide like the other sources (7.4)
+    if (l.group_prefix || !res.length) st.push({ Effect: 'Allow', Action: 'logs:DescribeLogGroups', Resource: '*' });
   }
   return JSON.stringify({ Version: '2012-10-17', Statement: st }, null, 2);
 }
@@ -302,6 +303,132 @@ document.addEventListener('DOMContentLoaded', function () {
         api('DELETE', '/v1/log-sources/' + encodeURIComponent(name)).then(function () { location.reload(); })
           .catch(function (x) { showErr(err, x.message); b.disabled = false; });
       });
+    });
+  });
+});
+
+// ---------- 로그수집: 원격 출처 찾아보기 (log_source_browse, docs/log-collection.md 9 ②) ----------
+// The collector lists CloudWatch log groups (and a group's streams) or the S3 prefixes and objects
+// under a prefix with its own role. A name picked goes into the form; nothing is saved here.
+function runLogBrowse(req) {
+  return api('POST', '/v1/log-sources/browse', req).then(function (j) { return waitJob(j.id, 120); })
+    .then(function (res) { return res || {}; });
+}
+
+function fmtBytes(n) {
+  if (!n) return '';
+  var u = ['B', 'KiB', 'MiB', 'GiB', 'TiB'], i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + ' ' + u[i];
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  var f = $('form[data-log-source]');
+  if (!f) return;
+  var e = f.elements, err = $('[data-err]', f);
+  var base = function (kind) {
+    return { env: e.env.value, kind: kind, collector: e.collector.value,
+      location: { region: e.region.value.trim(), endpoint: e.endpoint.value.trim() || undefined } };
+  };
+  var busy = function (out, text) { clearNode(out); out.hidden = false; out.appendChild(el('p', { class: 'muted small', text: text })); };
+  var failed = function (out, msg, src) {
+    clearNode(out);
+    out.appendChild(el('p', { class: 'err small', text: msg }));
+    if (logCheckDeny(msg)) showLogIAM(src, 'AWS가 목록 읽기를 거부했습니다. controller 서버 Role에 아래 정책을 더하세요.');
+  };
+  var groupsOf = function () { return e.groups.value.split(/\s+/).filter(Boolean); };
+
+  function showStreams(out, li, group) {
+    var box = el('div', { class: 'small muted', text: '스트림을 읽는 중…' });
+    li.after(box);
+    var req = base('cloudwatch');
+    req.group = group;
+    if (e.stream_prefix.value.trim()) req.location.stream_prefix = e.stream_prefix.value.trim();
+    runLogBrowse(req).then(function (res) {
+      clearNode(box);
+      if (res.error) { box.appendChild(el('span', { class: 'err', text: res.error })); return; }
+      var ss = res.streams || [];
+      box.appendChild(el('div', { text: group + '의 스트림 ' + ss.length + '개' + (res.more ? ' 이상' : '') + ' (최근 것부터):' }));
+      var ul = el('ul');
+      ss.slice(0, 20).forEach(function (s) {
+        ul.appendChild(el('li', {}, [el('span', { class: 'mono', text: s.name }), el('span', { text: s.last ? (s.last + '').slice(0, 19).replace('T', ' ') + ' UTC' : '' })]));
+      });
+      box.appendChild(ul);
+    }).catch(function (x) { clearNode(box); box.appendChild(el('span', { class: 'err', text: x.message })); });
+  }
+
+  function drawGroups(out, res) {
+    clearNode(out);
+    var gs = res.groups || [];
+    out.appendChild(el('p', { class: 'small', text: '로그 그룹 ' + gs.length + '개' + (res.more ? ' (200개에서 끊음: 접두어를 좁히세요)' : '') }));
+    var ul = el('ul');
+    gs.forEach(function (g) {
+      var on = groupsOf().indexOf(g.name) >= 0;
+      var pick = el('button', { type: 'button', class: 'pick mono', text: g.name });
+      var li = el('li', { class: on ? 'on' : '' }, [pick, el('span', { class: 'muted', text: fmtBytes(g.bytes) })]);
+      var st = el('button', { type: 'button', class: 'btn sm', text: '스트림' });
+      li.appendChild(st);
+      pick.addEventListener('click', function () {
+        var cur = groupsOf(), i = cur.indexOf(g.name);
+        if (i >= 0) cur.splice(i, 1); else cur.push(g.name);
+        e.groups.value = cur.join('\n');
+        li.classList.toggle('on', i < 0);
+      });
+      st.addEventListener('click', function () { st.disabled = true; showStreams(out, li, g.name); });
+      ul.appendChild(li);
+    });
+    out.appendChild(ul);
+  }
+
+  function browseS3(out, prefix) {
+    var req = base('s3');
+    req.location.bucket = e.bucket.value.trim();
+    if (prefix) req.location.prefix = prefix;
+    busy(out, 's3://' + req.location.bucket + '/' + (prefix || '') + ' 를 읽는 중…');
+    runLogBrowse(req).then(function (res) {
+      if (res.error) { failed(out, res.error, { kind: 's3', location: req.location }); return; }
+      clearNode(out);
+      out.appendChild(el('p', { class: 'small mono', text: 's3://' + req.location.bucket + '/' + (prefix || '') + (res.more ? '  (일부만)' : '') }));
+      var ul = el('ul');
+      if (prefix) {
+        var up = prefix.replace(/[^/]+\/$/, '');
+        var b = el('button', { type: 'button', class: 'pick', text: '↑ 상위로' });
+        b.addEventListener('click', function () { e.prefix.value = up; browseS3(out, up); });
+        ul.appendChild(el('li', {}, [b]));
+      }
+      (res.prefixes || []).forEach(function (p) {
+        var b = el('button', { type: 'button', class: 'pick mono', text: p });
+        b.addEventListener('click', function () { e.prefix.value = p; browseS3(out, p); });
+        ul.appendChild(el('li', {}, [b]));
+      });
+      (res.objects || []).slice(0, 50).forEach(function (o) {
+        ul.appendChild(el('li', {}, [el('span', { class: 'mono', text: o.name.slice((prefix || '').length) }),
+          el('span', { class: 'muted', text: fmtBytes(o.bytes) + (o.last ? ' · ' + (o.last + '').slice(0, 19).replace('T', ' ') + ' UTC' : '') })]));
+      });
+      if (!ul.children.length) ul.appendChild(el('li', { class: 'muted', text: '아무것도 없습니다' }));
+      out.appendChild(ul);
+    }).catch(function (x) { failed(out, x.message, { kind: 's3', location: req.location }); });
+  }
+
+  $$('[data-browse]', f).forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var kind = btn.dataset.browse, out = $('[data-browse-out="' + kind + '"]', f);
+      showErr(err, '');
+      if (!e.region.value.trim()) { showErr(err, '리전을 먼저 넣으세요'); return; }
+      if (kind === 's3') {
+        if (!e.bucket.value.trim()) { showErr(err, '버킷 이름을 넣으세요 (버킷 목록은 읽지 않습니다)'); return; }
+        browseS3(out, e.prefix.value.trim());
+        return;
+      }
+      var req = base('cloudwatch');
+      if (e.group_prefix.value.trim()) req.location.group_prefix = e.group_prefix.value.trim();
+      btn.disabled = true;
+      busy(out, '담당 수집 agent가 로그 그룹을 읽는 중…');
+      runLogBrowse(req).then(function (res) {
+        if (res.error) failed(out, res.error, { kind: 'cloudwatch', location: req.location });
+        else drawGroups(out, res);
+      }).catch(function (x) { failed(out, x.message, { kind: 'cloudwatch', location: req.location }); })
+        .then(function () { btn.disabled = false; });
     });
   });
 });

@@ -36,6 +36,9 @@
           <label class="field"><span>또는 로그 그룹 접두어 (10분마다 새 그룹을 찾음)</span><input class="input mono" name="group_prefix" value="{{.Location.GroupPrefix}}" placeholder="dms-prod-" autocomplete="off"></label>
         </div>
         <label class="field"><span>로그 스트림 접두어 (선택)</span><input class="input mono" name="stream_prefix" value="{{.Location.StreamPrefix}}" placeholder="dms-task-" autocomplete="off"></label>
+        {{if $.Data.CanEdit}}<div class="head-row"><button type="button" class="btn sm" data-browse="cloudwatch">로그 그룹 찾아보기</button>
+          <span class="muted small">그룹 접두어 칸의 값으로 찾습니다(비우면 전체). 이름을 누르면 위 목록에 넣거나 뺍니다.</span></div>
+        <div class="browse-out" data-browse-out="cloudwatch" hidden aria-live="polite"></div>{{end}}
       </fieldset>
 
       <fieldset class="stack" data-kind="s3">
@@ -49,6 +52,9 @@
             <option value=""{{if eq .Encoding ""}} selected{{end}}>utf-8 (기본)</option>
             <option value="utf-16le"{{if eq .Encoding "utf-16le"}} selected{{end}}>utf-16le</option>
             <option value="utf-16be"{{if eq .Encoding "utf-16be"}} selected{{end}}>utf-16be</option></select></label>
+        {{if $.Data.CanEdit}}<div class="head-row"><button type="button" class="btn sm" data-browse="s3">접두사 찾아보기</button>
+          <span class="muted small">버킷의 접두사 아래를 봅니다. 접두사를 누르면 그 안으로 들어가고 접두사 칸에 넣습니다.</span></div>
+        <div class="browse-out" data-browse-out="s3" hidden aria-live="polite"></div>{{end}}
       </fieldset>
 
       <div class="row2">

@@ -139,6 +139,34 @@ func TestLogRemoteSources(t *testing.T) {
 		t.Fatalf("web delete: %d", c)
 	}
 
+	// log_source_browse (9 ②): an admin of the env asks the collector what is at a place; a dev-only
+	// admin reads the result of a job on the prod collector because they sent it
+	_ = e.st.SetUserRole(ctx, api.UserRole{User: "devadmin", Env: api.EnvDev, Role: api.RoleAdmin})
+	br := api.LogBrowseRequest{Env: api.EnvDev, Kind: api.LogKindCloudWatch, Location: api.LogLocation{Region: "r", GroupPrefix: "dms-"}}
+	if w := e.as("devop", "POST", "/v1/log-sources/browse", br); w.Code != http.StatusForbidden {
+		t.Fatalf("browse by an operator: %d", w.Code)
+	}
+	if w := e.as("devadmin", "POST", "/v1/log-sources/browse", api.LogBrowseRequest{Env: api.EnvDev, Kind: api.LogKindS3,
+		Location: api.LogLocation{Region: "r"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("s3 browse without a bucket: %d", w.Code)
+	}
+	bj := decode[api.Job](t, e.as("devadmin", "POST", "/v1/log-sources/browse", br))
+	if bj.Type != api.JobLogSourceBrowse || bj.AgentID != "a-coll" || bj.Env != api.EnvProd {
+		t.Fatalf("browse job %+v", bj)
+	}
+	if c := webAPI("POST", "/api/v1/log-sources/browse", br); c != http.StatusCreated {
+		t.Fatalf("browse through the web: %d", c)
+	}
+	if w := e.as("devadmin", "GET", "/v1/jobs/"+bj.ID, nil); w.Code != http.StatusOK {
+		t.Fatalf("own browse job: %d", w.Code)
+	}
+	if w := e.as("devop", "GET", "/v1/jobs/"+bj.ID, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("someone else's prod job: %d", w.Code)
+	}
+	if w := e.as("root", "POST", "/v1/jobs", api.CreateJobRequest{Hostname: "ctl-01", Type: api.JobLogSourceBrowse, Params: bj.Params}); w.Code != http.StatusBadRequest {
+		t.Fatalf("browse through the generic route: %d", w.Code)
+	}
+
 	// log_source_check (7.4): the same roles as saving; a job on the collector, never in the generic route
 	if w := e.as("admin", "POST", "/v1/log-sources/rds-prod/check", rds); w.Code != http.StatusForbidden {
 		t.Fatalf("check by admin of one env: %d", w.Code)

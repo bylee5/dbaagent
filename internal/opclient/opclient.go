@@ -879,6 +879,12 @@ func (c *Client) CheckLogSource(ctx context.Context, src api.LogSource) (api.Job
 	return out, c.do(ctx, http.MethodPost, "/v1/log-sources/"+url.PathEscape(src.Name)+"/check", src, &out)
 }
 
+// BrowseLogSources sends a log_source_browse job: the collector lists what is at a place (9 ②).
+func (c *Client) BrowseLogSources(ctx context.Context, req api.LogBrowseRequest) (api.Job, error) {
+	var out api.Job
+	return out, c.do(ctx, http.MethodPost, "/v1/log-sources/browse", req, &out)
+}
+
 func (c *Client) DeleteLogSource(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/log-sources/"+url.PathEscape(name), nil, nil)
 }

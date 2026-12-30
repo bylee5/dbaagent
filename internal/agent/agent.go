@@ -444,6 +444,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			logs = nil
 		}
 		runner.Register(api.JobLogSourceCheck, logship.CheckJob{M: logs})
+		runner.Register(api.JobLogSourceBrowse, logship.BrowseJob{M: logs})
 
 		// diagnostic captures (docs/diag.md): bundles go to the controller through their outbox
 		diagDir := filepath.Join(cfg.StateDir, "outbox-diag")
@@ -571,6 +572,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				logs = nil
 			}
 			runner.Register(api.JobLogSourceCheck, logship.CheckJob{M: logs})
+			runner.Register(api.JobLogSourceBrowse, logship.BrowseJob{M: logs})
 		}
 	}
 	if len(backup) > 0 {

@@ -327,3 +327,63 @@ type LogSourceCheckResult struct {
 
 // JobLogSourceCheck is the job type of a source check; only POST /v1/log-sources/check makes it.
 const JobLogSourceCheck = "log_source_check"
+
+// JobLogSourceBrowse is the job type that lists what is at a place before a source is made
+// there (docs/log-collection.md 9 ②); only POST /v1/log-sources/browse makes it.
+const JobLogSourceBrowse = "log_source_browse"
+
+// LogBrowseRequest asks a collector what is at a place: CloudWatch log groups (under
+// location.group_prefix), the log streams of one group, or the S3 "directories" and objects
+// under a prefix. It is also the job's params.
+type LogBrowseRequest struct {
+	Env      Env         `json:"env"`
+	Kind     string      `json:"kind"`     // s3 or cloudwatch
+	Location LogLocation `json:"location"` // region, endpoint; s3 bucket, prefix; cloudwatch group_prefix, stream_prefix
+	// Group: cloudwatch, list this group's streams instead of the groups.
+	Group     string `json:"group,omitempty"`
+	Collector string `json:"collector,omitempty"` // hostname; empty means the only collector
+}
+
+// Validate checks a browse request someone sent.
+func (b LogBrowseRequest) Validate() error {
+	if !b.Env.Valid() {
+		return fmt.Errorf("env %q", b.Env)
+	}
+	l := b.Location
+	if l.Region == "" {
+		return errors.New("region is required")
+	}
+	if l.Endpoint != "" && !strings.HasPrefix(l.Endpoint, "https://") && !loopbackURL(l.Endpoint) {
+		return errors.New("endpoint: https unless loopback")
+	}
+	switch b.Kind {
+	case LogKindS3:
+		if l.Bucket == "" {
+			return errors.New("s3: bucket is required (bucket lists are not read)")
+		}
+		if b.Group != "" {
+			return errors.New("group: cloudwatch only")
+		}
+	case LogKindCloudWatch:
+	default:
+		return fmt.Errorf("kind %q: s3 or cloudwatch", b.Kind)
+	}
+	return nil
+}
+
+// LogBrowseItem is one log group, log stream or S3 object found.
+type LogBrowseItem struct {
+	Name  string     `json:"name"`
+	Bytes int64      `json:"bytes,omitempty"` // stored bytes (group), size (object)
+	Last  *time.Time `json:"last,omitempty"`  // last event (stream), last modified (object)
+}
+
+// LogBrowseResult is what the collector found; More says a list was cut short.
+type LogBrowseResult struct {
+	Groups   []LogBrowseItem `json:"groups,omitempty"`
+	Streams  []LogBrowseItem `json:"streams,omitempty"` // newest first, or by name under a stream prefix
+	Prefixes []string        `json:"prefixes,omitempty"`
+	Objects  []LogBrowseItem `json:"objects,omitempty"`
+	More     bool            `json:"more,omitempty"`
+	Error    string          `json:"error,omitempty"`
+}

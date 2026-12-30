@@ -351,3 +351,8 @@ tr:target>*{background:var(--chip-bg)}
   .job-panel,.side-panel{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
   .job-panel .log,.side-panel .log{max-height:60vh}
 }
+/* log source form: what the collector found (docs/log-collection.md 9 ②) */
+.browse-out{max-height:320px;overflow:auto;border:1px solid var(--line2);border-radius:6px;padding:6px 8px;background:var(--surface)}
+.browse-out ul{list-style:none;margin:4px 0;padding:0}.browse-out li{display:flex;gap:8px;align-items:baseline;padding:1px 0}
+.browse-out li .pick{cursor:pointer;color:var(--link,inherit);text-decoration:underline;background:none;border:0;padding:0;font:inherit}
+.browse-out li.on .pick{font-weight:600}

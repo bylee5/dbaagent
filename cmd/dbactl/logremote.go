@@ -276,6 +276,81 @@ func logSourceCmd() *cobra.Command {
 			return nil
 		},
 	}
+	var bf struct{ env, kind, region, endpoint, bucket, prefix, groupPrefix, group, streamPrefix, collector string }
+	browse := &cobra.Command{
+		Use:   "browse",
+		Short: "List what is at a place before making a source: CloudWatch log groups or a group's streams, S3 prefixes and objects (admin of the env; names only)",
+		Example: `  dbactl log source browse --env prod --kind cloudwatch --region ap-northeast-2 --group-prefix dms-
+  dbactl log source browse --env prod --kind cloudwatch --region ap-northeast-2 --group dms-prod-01 --stream-prefix dms-task-
+  dbactl log source browse --env prod --kind s3 --region ap-northeast-2 --bucket my-log-bucket --prefix mysql/`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			req := api.LogBrowseRequest{Env: api.Env(bf.env), Kind: bf.kind, Group: bf.group, Collector: bf.collector,
+				Location: api.LogLocation{Region: bf.region, Endpoint: bf.endpoint, Bucket: bf.bucket, Prefix: bf.prefix,
+					GroupPrefix: bf.groupPrefix, StreamPrefix: bf.streamPrefix}}
+			if err := req.Validate(); err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
+			defer cancel()
+			j, err := cl().BrowseLogSources(ctx, req)
+			if err != nil {
+				return err
+			}
+			d, err := cl().WaitJob(ctx, j.ID, time.Second)
+			if err != nil {
+				return err
+			}
+			if d.Job.State != api.JobSucceeded {
+				return fmt.Errorf("job %s ended %s: %s", d.Job.ID, d.Job.State, d.Job.Message)
+			}
+			var r api.LogBrowseResult
+			if err := json.Unmarshal(d.Job.Result, &r); err != nil {
+				return fmt.Errorf("job %s result: %w", d.Job.ID, err)
+			}
+			if asJSON {
+				return printJSON(r)
+			}
+			if r.Error != "" {
+				return errors.New(r.Error)
+			}
+			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			at := func(t *time.Time) string {
+				if t == nil {
+					return ""
+				}
+				return t.UTC().Format(time.RFC3339)
+			}
+			for _, g := range r.Groups {
+				fmt.Fprintf(w, "group\t%s\t%d\n", g.Name, g.Bytes)
+			}
+			for _, s := range r.Streams {
+				fmt.Fprintf(w, "stream\t%s\t%s\n", s.Name, at(s.Last))
+			}
+			for _, p := range r.Prefixes {
+				fmt.Fprintf(w, "prefix\t%s\t\n", p)
+			}
+			for _, o := range r.Objects {
+				fmt.Fprintf(w, "object\t%s\t%d\t%s\n", o.Name, o.Bytes, at(o.Last))
+			}
+			_ = w.Flush()
+			if r.More {
+				fmt.Println("(cut short: narrow the prefix)")
+			}
+			return nil
+		},
+	}
+	bfl := browse.Flags()
+	bfl.StringVar(&bf.env, "env", "", "env of the source to make (its admin may browse)")
+	bfl.StringVar(&bf.kind, "kind", "", "cloudwatch or s3")
+	bfl.StringVar(&bf.region, "region", "", "AWS region")
+	bfl.StringVar(&bf.endpoint, "endpoint", "", "S3-compatible or AWS API endpoint (https unless loopback)")
+	bfl.StringVar(&bf.bucket, "bucket", "", "s3: bucket (bucket lists are not read)")
+	bfl.StringVar(&bf.prefix, "prefix", "", "s3: list under this prefix")
+	bfl.StringVar(&bf.groupPrefix, "group-prefix", "", "cloudwatch: list the log groups under this prefix")
+	bfl.StringVar(&bf.group, "group", "", "cloudwatch: list this log group's streams instead")
+	bfl.StringVar(&bf.streamPrefix, "stream-prefix", "", "cloudwatch, with --group: streams under this prefix")
+	bfl.StringVar(&bf.collector, "collector", "", "collector agent hostname (default: the only collector)")
 	del := &cobra.Command{
 		Use:   "delete <name>",
 		Short: "Delete a source and its positions (admin; audited)",
@@ -288,7 +363,7 @@ func logSourceCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.AddCommand(list, get, add, set, del, check)
+	c.AddCommand(list, get, add, set, del, check, browse)
 	return c
 }
 

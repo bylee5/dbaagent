@@ -213,7 +213,7 @@ ID·비밀번호 ──ok──▶ 임시 비밀번호인가? ──예──▶
 | `GET /v1/alerts/{id}/summaries` | ✅ | 알림 요약(6.13). 웹은 응답만 보이고 입력(로그 원문)은 내지 않음 |
 | `GET /v1/logs/search`, `/slow`, `/queries`, `/changes`, `/volume`, `/storage` | ✅ | 로그수집 화면(6.14). prod 원문은 prod operator 이상만(핸들러가 지움) |
 | `GET /v1/log-status`, `GET /v1/log-policies`, `PUT /v1/log-policies/{host}`, `GET /v1/log-sources`, `/log-host-map`, `/log-collector` | ✅ | 수집 현황·수집 정책 탭. EC2 대응·수집기는 보기만(바꾸기는 dbactl) |
-| `GET·PUT·DELETE /v1/log-sources/{name}`, `POST /v1/log-sources/{name}/check` | ✅ | 원격 출처 양식과 목록 단추. 역할은 핸들러가 판단(S3·CloudWatch 그 env admin, 그 밖 종류 모든 env admin) |
+| `GET·PUT·DELETE /v1/log-sources/{name}`, `POST /v1/log-sources/{name}/check`, `POST /v1/log-sources/browse` | ✅ | 원격 출처 양식(읽어 보기·찾아보기)과 목록 단추. 역할은 핸들러가 판단(S3·CloudWatch 그 env admin, 그 밖 종류 모든 env admin) |
 | `GET /v1/compat` | ✅ | 조회만. 패키지 상세(mysql·mongodb)의 DB백업 도구 호환표(6.9) |
 | `GET /v1/system` | ✅ | 시스템 상태(6.15). 모든 운영자가 본다 |
 | `PUT /v1/envs/{env}/auto-upgrade` | ❌ | env 기본값은 dbactl만 |

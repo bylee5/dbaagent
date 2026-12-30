@@ -159,6 +159,7 @@ var webAPI = []string{
 	"PUT /v1/log-sources/{name}",        // the handler checks the role: admin (docs/log-collection.md 9 ②)
 	"DELETE /v1/log-sources/{name}",     // same
 	"POST /v1/log-sources/{name}/check", // same; a log_source_check job, sends nothing
+	"POST /v1/log-sources/browse",       // same; a log_source_browse job, lists names only
 	"GET /v1/log-host-map",
 	"GET /v1/log-collector",
 	"GET /v1/compat",

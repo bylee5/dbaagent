@@ -128,6 +128,7 @@ func (s *Server) operatorMux() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/log-sources/{name}", s.handlePutLogSource)
 	mux.HandleFunc("DELETE /v1/log-sources/{name}", s.handleDeleteLogSource)
 	mux.HandleFunc("POST /v1/log-sources/{name}/check", s.handleCheckLogSource)
+	mux.HandleFunc("POST /v1/log-sources/browse", s.handleBrowseLogSources)
 	mux.HandleFunc("GET /v1/logs/search", s.handleLogSearch)
 	mux.HandleFunc("GET /v1/logs/volume", s.handleLogVolume)
 	mux.HandleFunc("GET /v1/logs/storage", s.handleLogStorage)
@@ -408,7 +409,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err)
 		return
 	}
-	if !o.can(j.Env, api.RoleViewer) {
+	if !o.can(j.Env, api.RoleViewer) && !ownLogJob(o, j) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -422,6 +423,12 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		ev = ev[min(n, len(ev)):]
 	}
 	writeJSON(w, http.StatusOK, api.JobDetail{Job: j, Events: ev})
+}
+
+// ownLogJob: a log_source_check or log_source_browse runs on the collector, whose env (prod) may
+// not be the env of the source; the admin who sent it reads its result (docs/log-collection.md 9 ②).
+func ownLogJob(o operator, j api.Job) bool {
+	return j.CreatedBy == o.User && (j.Type == api.JobLogSourceCheck || j.Type == api.JobLogSourceBrowse)
 }
 
 func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {

@@ -811,6 +811,12 @@ pt-fingerprint(Percona Toolkit 3.7)의 기본 동작과 같게 만든다. pt-que
   - **저장**: 켬이면 먼저 읽어 보기를 하고 통과할 때만 확인 창을 띄운 뒤 `PUT /v1/log-sources/{name}`으로 저장한다(`dbactl log source add|set`이 켜기 전에 확인하는 것과 같음). 끈 채로는 확인 없이 저장할 수 있다.
   - **필요한 IAM 정책**: 양식의 위치로 수집 agent Role에 더할 읽기 정책 JSON을 만든다(S3 `ListBucket`(접두사 조건)·`GetObject`, CloudWatch `FilterLogEvents`·`DescribeLogStreams`(그룹마다), 접두어면 `DescribeLogGroups`). 읽어 보기가 AWS 거부(AccessDenied 등)로 실패하면 저절로 보인다. 웹 등록이 권한을 주지는 않는다. 읽을 수 있는 범위는 Role이 정한다(7.4).
   - **서버 이름**(v0.5.95): 정규식 대신 고른다. CloudWatch는 "로그 그룹 이름 그대로"(`host_by: group`, 규칙 `^(?P<host>.+)$`, DMS 인스턴스처럼 그룹 하나가 서버 하나)와 "로그 스트림 이름에서 접두어를 뺀 나머지"(규칙 `^<스트림 접두어>(?P<host>.+)$`), S3는 "객체 키의 n번째 경로"(접두사 포함, 규칙 `^(?:[^/]+/){n-1}(?P<host>[^/]+)/`). 그 밖은 "정규식 직접 입력". 고른 것은 `host_from`(과 `host_by`)으로 저장하고, 다시 열면 저장된 규칙에서 고른 것을 찾는다. 양식은 만들어지는 규칙을 아래에 보인다.
+  - **찾아보기**(v0.5.96, Job `log_source_browse`, `POST /v1/log-sources/browse`): 이름을 입력하는 대신 고른다. 담당 수집 agent가 자기 Role로 목록을 읽어 온다. 로그 줄은 읽지 않고 이름·크기·시각만 읽는다.
+    - CloudWatch "로그 그룹 찾아보기": 그룹 접두어 칸 값으로(비우면 전체) `DescribeLogGroups`, 200개까지. 이름을 누르면 로그 그룹 목록에 넣거나 뺀다. 그룹마다 "스트림"은 `DescribeLogStreams`로 최근 스트림 20개와 마지막 이벤트 시각을 보인다(스트림 접두어가 있으면 그 아래, CloudWatch가 접두어와 시간 정렬을 함께 못 해 agent가 시간순으로 다시 정렬).
+    - S3 "접두사 찾아보기": 입력한 버킷의 접두사 아래 "디렉터리"(구분자 `/`)와 객체(1,000개 한 쪽에서 바로 아래 것만 50개). 접두사를 누르면 그 안으로 들어가고 접두사 칸에 넣는다. 버킷 목록은 읽지 않는다(`s3:ListAllMyBuckets`를 요구하지 않음).
+    - 권한은 그 env의 admin(그 출처를 저장할 수 있는 사람). 목록 읽기가 AWS에 거부되면 필요한 IAM 정책을 보인다.
+    - `dbactl log source browse --env --kind cloudwatch|s3 --region [--group-prefix | --group --stream-prefix | --bucket --prefix]`도 같다.
+  - 읽어 보기·찾아보기 Job은 수집 agent(env prod)에서 돌므로, prod 권한이 없는 dev·stg admin도 **자기가 보낸** 두 Job의 결과는 읽을 수 있다(`GET /v1/jobs/{id}`, v0.5.96). 그 전에는 dev admin이 dbactl·웹에서 읽어 보기 결과를 받지 못했다.
   - RDS·EC2·업로드 출처는 서버마다 env가 정해지므로 양식에 넣지 않고 dbactl로 바꾼다(목록의 켜기·끄기·삭제는 된다).
 - 권한: 서버 정책은 그 env의 operator 이상. S3·CloudWatch 출처는 그 env의 admin, RDS·EC2·업로드 출처와 담당 지정은 모든 env의 admin이다(수집 agent가 env를 넘나들기 때문, LA21). 웹 API는 허용 목록에 `GET·PUT·DELETE /v1/log-sources/{name}`, `POST …/check`를 더했고 역할 판단은 API가 한다. 바꾼 것은 감사 로그 `log.policy`·`log.source`·`log.source_delete`로 남는다. 비밀이 필요한 출처(MSSQL audit 비밀번호)는 화면에서 받지 않고 `dbactl log secret`으로만 넣는다.
 
@@ -975,6 +981,7 @@ dbactl log source add ec2-s3 --env prod --kind upload --collector dba-controller
 dbactl log source add dms-prod --env prod --kind cloudwatch --region ap-northeast-2 --group dms-prod-01 \
        --stream-prefix dms-task- --format dms_task --host-by group --host-from '^(?P<host>.+)$'   # DMS 태스크 로그(3.6)
 dbactl log source check rds-prod                        # log_source_check: 보내지 않고 읽어 봄(7.5). add·set은 켜기 전에 저절로 함
+dbactl log source browse --env prod --kind cloudwatch --region ap-northeast-2 --group-prefix dms-   # 등록 전에 그룹·스트림·S3 접두사 목록(9 ②)
 dbactl log rds list --source rds-prod                   # 인스턴스·로그 종류마다 상태(ok·absent·waiting)
 dbactl log ec2 map tup1-gamedb-02 --env prod --engine mssql   # env·엔진을 모르는 EC2 서버(3.5.1)
 dbactl log ec2 list --unmapped
