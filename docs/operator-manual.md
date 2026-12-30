@@ -310,6 +310,7 @@ dbactl log status                      # 출처마다 상태·지연·오류
 ```
 
 - 원격 출처(RDS·Aurora, agent 없는 EC2)는 모든 env의 admin이 `dbactl log source add`, `dbactl log ec2 map`으로 등록합니다.
+- dbactl로 S3·CloudWatch 출처를 볼 때: `dbactl log source browse --env prod --kind cloudwatch --group-prefix dms-`(그룹 목록), `--group <그룹>`(스트림 목록), `--kind s3 --bucket <버킷>`(접두사). `--region`을 빼면 `ap-northeast-2`입니다. DMS 태스크 로그는 `--format dms_task --host-by group --host-from '^(?P<host>.+)$'`로 등록하면 로그 그룹 이름(DMS 인스턴스 이름)이 서버 이름이 됩니다.
 - S3 버킷이나 CloudWatch 로그 그룹을 따로 읽는 출처는 그 env의 admin이 웹 로그수집 › 수집 정책의 "출처 추가"로 등록합니다(양식에서 CloudWatch Logs·S3를 고름). 원격 출처 표의 "읽는 주기"는 0이면 기본값(CloudWatch 계열 30초, S3 60초)이며 실시간 수집이 아닙니다. "읽어 보기"로 처음 몇 줄이 어떻게 나뉘는지 확인한 뒤 저장하고, AWS가 거부하면 화면에 나온 IAM 정책을 controller 서버 Role에 더합니다.
 
 ### 8.2 조회

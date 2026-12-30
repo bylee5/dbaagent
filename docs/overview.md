@@ -133,11 +133,13 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | dba-agent가 있는 서버 | MySQL error·slow·general·audit, mongod log, OS journal, binlog·oplog 변경 요약 | 그 서버의 agent |
 | RDS·Aurora (MySQL·PostgreSQL·MSSQL) | CloudWatch로 내보낸 error·slow·general·audit 등 | 수집 agent |
 | dba-agent가 없는 EC2 서버 | CloudWatch 그룹 `/aws/ec2/instance/{hostname}/{type}`, 또는 백업 버킷에 올린 파일 | 수집 agent |
+| 따로 정한 S3 버킷·CloudWatch 로그 그룹 (DMS 태스크 로그 등) | 웹 "출처 추가"에서 고른 버킷·접두사, 로그 그룹 | 수집 agent |
 
 - 데이터베이스는 env마다 따로(`dba_logs_prod`·`_stg`·`_dev`), 로그 수집은 서버마다 정책으로 켭니다(기본 꺼짐).
 - binlog·oplog에서 테이블별 쓰기량과 **보안 사건**(권한 변경, DROP, 계정 추가 등)을 뽑습니다. 비밀번호는 지웁니다.
 - 네 엔진의 로그인 실패를 `FAILED_CONNECT`로 맞춰 저장합니다. 급증 알림은 있으나 C3부터 기본 꺼짐입니다.
 - prod의 쿼리 원문은 prod operator 이상만 봅니다(감사 `log.view`).
+- S3·CloudWatch 출처는 그 env의 admin이 웹 수집 정책의 "출처 추가"로 등록합니다(v1.7.0). 수집 agent가 읽은 로그 그룹 목록에서 검색해 고르고, 저장 전에 "읽어 보기"로 처음 몇 줄이 어떻게 나뉘는지 봅니다. DMS 태스크 로그는 형식 `dms_task`, 서버 이름은 로그 그룹 이름(DMS 인스턴스 이름)에서 따옵니다. 원격 출처는 정해진 주기(CloudWatch 30초, S3 60초 기본)마다 읽으며 실시간이 아닙니다.
 
 | 단계 | 내용 | 상태 |
 | --- | --- | --- |
@@ -148,6 +150,7 @@ DB·OS 로그를 **ClickHouse**에 모아 저장하고 원문을 찾아 봅니�
 | L5 | 얼럿에 AI 요약 답글 | 완료(기본 꺼짐). 실제 Slack·모델 API 확인 남음 |
 | C1~C3 | fingerprint·digest, 웹 4탭, 분석 기능 정리 | 완료. 실습 환경에서 digest 저장과 웹 4탭 확인(2026-12-24) |
 | L6 | Windows 로컬(MSSQL·이벤트 로그) | 완료(v0.5.70). 실제 Windows Server 확인 남음 |
+| 웹 원격 출처 | S3·CloudWatch 출처 양식, 로그 그룹 검색 목록, DMS 태스크 로그 | 완료(v0.5.94~v0.5.97, v1.7.0). 실습 S3로 확인, 실제 CloudWatch·DMS 로그 확인 남음 |
 
 ### 4.7 설정 적용 (서버 상세 › 설정 적용)
 
@@ -243,7 +246,7 @@ DB 엔진 설정을 바꾸고 실행 중인 서버에 반영합니다([config-ap
 | 다른 환경 DB복구 마스킹 | 구현(v0.5.77, MSSQL·규칙 묶음 화면 v0.5.79). prod → stg/dev 복구는 마스킹 규칙 묶음 또는 `no_mask` 필수 |
 | 얼럿로그 | 구현 완료. 수동 패키지 변경 알림(v0.5.87) |
 | 웹 UI 개편 | 구현(v0.5.89, [webui.md](webui.md) v0.4): 할 일 묶음 메뉴, 첫 화면 확인할 것, 서버 허브 탭, 오른쪽 상세 패널, 확인 창 하나, 화면 낱말 표 |
-| 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70) |
+| 로그 수집 | L0~L5 완료. C1~C3(fingerprint·digest, 웹 4탭, 분석 기능 정리) 완료, 실습 환경에서 digest 저장과 웹 4탭(수집 현황·수집 정책·로그 조회·저장소) 확인(2026-12-24). L6(Windows 로컬) 완료(v0.5.70). 웹에서 S3·CloudWatch 출처 등록과 DMS 태스크 로그(v1.7.0) |
 | 클라우드별 아키텍처 | AWS·알리바바 클라우드 각각 컨트롤 서버 1대. 알리바바는 OS 지원, OSS 자격 증명, SLS 읽기 확인·추가 필요 |
 | Windows(MSSQL) | 구현 완료(v0.5.70, [windows-mssql.md](windows-mssql.md)): Windows 서비스·설치 스크립트·자체 업데이트, `mssql_adopt`, 네이티브 DB백업·로그 백업(PITR)·DB복구(rename 포함), windows_exporter·sql_exporter, L6 로그. 이 PC의 SQL Server 컨테이너로 확인. **실제 Windows Server·MSI 설치는 운영 배포 때 확인**. CU·GDR 패치 적용 v0.5.84(실제 적용 확인 전), 엔진 설치 v0.5.85(개발 PC에서 2019 Developer 실제 설치 확인 v0.5.86, 실제 Windows Server 확인 전) |
 | 비밀번호 교체 | 구현 완료(v0.5.71, [credential-rotate.md](credential-rotate.md)): MySQL·MongoDB·MSSQL·PostgreSQL, 수동(웹·dbactl)과 주기 교체(기본 꺼짐). 실습 환경 db-stg-01(MySQL)·db-dev-01(MongoDB)에서 확인(2026-12-25) |

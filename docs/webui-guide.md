@@ -313,4 +313,4 @@ Windows 서버(엔진 `mssql`, 화면에서는 sqlserver로 보입니다)도 같
 | Datadog API 키 | `dbactl datadog key set` |
 | env 기본 자동 마이너 업그레이드 | `dbactl auto-upgrade env` |
 | 로그인 실패 알림 예외 | `dbactl log auth-exception` |
-| 원격 로그 출처, EC2 대응, 수집기 지정 | `dbactl log source`·`log ec2`·`log collector` |
+| RDS·EC2·업로드 원격 로그 출처, EC2 대응, 수집기 지정 (S3·CloudWatch 출처는 웹 "출처 추가") | `dbactl log source`·`log ec2`·`log collector` |
