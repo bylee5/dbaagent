@@ -435,7 +435,7 @@ func (s *Server) settleRollout(ctx context.Context, id string) {
 	for e := range envs {
 		s.audit(ctx, "controller", "rollout."+ro.State, ro.ID, e, map[string]any{"message": ro.Message})
 		if ro.State != api.RolloutSucceeded {
-			s.alert(e, notify.Warning, "롤아웃 실패·멈춤", "rollout %s (%s %s) %s: %s", ro.ID, ro.Program, ro.Action, ro.State, ro.Message)
+			s.alert(e, notify.Warning, "롤아웃 실패·멈춤", "롤아웃 %s(%s %s) 결과 %s: %s", ro.ID, ro.Program, ro.Action, ro.State, ro.Message)
 		}
 	}
 }

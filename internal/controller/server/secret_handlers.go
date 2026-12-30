@@ -183,7 +183,7 @@ func (s *Server) handleReadSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "secret.read", a.Hostname+"/"+sv.Name, a.Env, map[string]int{"version": sv.Version})
 	s.log.Warn("secret read by operator", "user", o.User, "host", a.Hostname, "name", sv.Name, "version", sv.Version)
-	s.alert(a.Env, notify.Warning, "비밀 조회", "%s read secret %s/%s (version %d)", o.User, a.Hostname, sv.Name, sv.Version)
+	s.alert(a.Env, notify.Warning, "비밀 조회", "%s 사용자가 비밀을 조회했습니다: %s/%s(버전 %d)", o.User, a.Hostname, sv.Name, sv.Version)
 	writeJSON(w, http.StatusOK, sv)
 }
 
@@ -227,7 +227,7 @@ func (s *Server) handleRekey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), o.User, "vault.rekey", rk.NewID, "", map[string]int{"rewrapped": n})
-	s.alert("", notify.Warning, "vault 마스터 키 교체", "%s replaced the vault master key (%s, %d secrets); take a new key backup", o.User, rk.NewID, n)
+	s.alert("", notify.Warning, "vault 마스터 키 교체", "%s 사용자가 vault 마스터 키를 바꿨습니다(%s, 비밀 %d개). 새 키 백업을 받으세요", o.User, rk.NewID, n)
 	s.log.Warn("vault master key replaced; take a new key backup (dbactl vault export)", "user", o.User, "key_id", rk.NewID)
 	writeJSON(w, http.StatusOK, api.RekeyResponse{KeyID: rk.NewID, Rewrapped: n})
 }
@@ -264,6 +264,6 @@ func (s *Server) handleExportKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), o.User, "vault.export", "", "", map[string]any{"files": files})
-	s.alert("", notify.Info, "controller 키 백업 내보냄", "%s exported a controller key backup", o.User)
+	s.alert("", notify.Info, "controller 키 백업 내보냄", "%s 사용자가 controller 키 백업을 내보냈습니다", o.User)
 	writeJSON(w, http.StatusOK, api.ExportKeysResponse{Backup: string(b), Files: files})
 }

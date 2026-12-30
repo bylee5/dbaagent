@@ -95,8 +95,8 @@ func (s *Server) pgCredentialsEnded(ctx context.Context, j api.Job) {
 	for _, sb := range standbys {
 		if err := s.pgCopyCredentials(ctx, j, src, sb, accts); err != nil {
 			s.log.Error("credentials to standby", "job", j.ID, "standby", sb.Hostname, "err", err)
-			s.alertHost(sb.Env, sb.Hostname, notify.Warning, "standby에 비밀번호 전달 실패", "credentials: %s changed PostgreSQL passwords on %s (job %s) and they could not be passed to its standby %s (%v): its agent and exporter cannot log in until %s runs with the new values",
-				j.Type, src.Hostname, j.ID, sb.Hostname, err, "dbactl secret restore "+sb.Hostname+" --engine postgresql")
+			s.alertHost(sb.Env, sb.Hostname, notify.Warning, "standby에 비밀번호 전달 실패", "%s에서 %s 실행(%s)으로 PostgreSQL 비밀번호를 바꿨지만 standby %s에 전달하지 못했습니다(%v). 새 값으로 %s 명령을 실행할 때까지 standby의 agent와 exporter가 로그인하지 못합니다",
+				src.Hostname, j.Type, j.ID, sb.Hostname, err, "dbactl secret restore "+sb.Hostname+" --engine postgresql")
 		}
 	}
 }

@@ -200,7 +200,7 @@ func TestVaultSealed(t *testing.T) {
 	if st, err = e.op.VaultSeal(e.ctx, pass, false); err != nil || st.Mode != "sealed" || st.Sealed {
 		t.Fatalf("seal: %+v %v", st, err)
 	}
-	if e.alerts.count("unsealed the controller vault") != 1 {
+	if e.alerts.count("controller vault 봉인을 풀었습니다") != 1 {
 		t.Fatal("no alert for the unseal")
 	}
 }

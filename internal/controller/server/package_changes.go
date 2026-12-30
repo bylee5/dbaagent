@@ -36,9 +36,9 @@ type PackageChange struct {
 func (c PackageChange) String() string {
 	switch {
 	case c.From == "":
-		return c.Package + " installed " + shortEVR(c.To)
+		return c.Package + " 설치 " + shortEVR(c.To)
 	case c.To == "":
-		return c.Package + " removed (was " + shortEVR(c.From) + ")"
+		return c.Package + " 삭제(이전 " + shortEVR(c.From) + ")"
 	}
 	return c.Package + " " + shortEVR(c.From) + " -> " + shortEVR(c.To)
 }
@@ -47,9 +47,9 @@ func (c PackageChange) String() string {
 func (c PackageChange) Chips() string {
 	switch {
 	case c.From == "":
-		return notify.Chip(c.Package) + " installed " + notify.Chip(shortEVR(c.To))
+		return notify.Chip(c.Package) + " 설치 " + notify.Chip(shortEVR(c.To))
 	case c.To == "":
-		return notify.Chip(c.Package) + " removed (was " + notify.Chip(shortEVR(c.From)) + ")"
+		return notify.Chip(c.Package) + " 삭제(이전 " + notify.Chip(shortEVR(c.From)) + ")"
 	}
 	return notify.Chip(c.Package) + " " + notify.Chip(shortEVR(c.From)) + " -> " + notify.Chip(shortEVR(c.To))
 }
@@ -135,6 +135,6 @@ func (s *Server) packageAlerts(ctx context.Context, a api.Agent, prev, cur *api.
 		sev = notify.Warning
 	}
 	s.sendAlert(notify.Event{Env: a.Env, Host: a.Hostname, Severity: sev, Title: "수동 패키지 변경",
-		Text: fmt.Sprintf("%s: packages changed manually (no dba-agent job): %s", a.Hostname, strings.Join(text, "; ")),
-		Body: fmt.Sprintf("%s: packages changed manually (no dba-agent job): %s", notify.Chip(a.Hostname), strings.Join(chips, "; "))})
+		Text: fmt.Sprintf("%s: dba-agent 실행 없이 패키지가 바뀌었습니다: %s", a.Hostname, strings.Join(text, "; ")),
+		Body: fmt.Sprintf("%s: dba-agent 실행 없이 패키지가 바뀌었습니다: %s", notify.Chip(a.Hostname), strings.Join(chips, "; "))})
 }

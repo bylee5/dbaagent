@@ -65,7 +65,7 @@ func (s *Server) handleRollingUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "replica.rolling_upgrade", pri.Hostname, pri.Env, map[string]any{"replica": rep.Hostname, "repo": req.Repo,
 		"version": req.Version, "jobs": ids})
-	s.alert(pri.Env, notify.Warning, "순차 메이저 업그레이드 시작", "%s started a rolling upgrade to %s: %s first, then a switchover, then %s (jobs %s)", o.User, req.Repo, rep.Hostname, pri.Hostname, jobs[0].ID)
+	s.alert(pri.Env, notify.Warning, "순차 메이저 업그레이드 시작", "%s 사용자가 순차 메이저 업그레이드를 시작했습니다. 대상 %s, 순서: %s, 전환, %s(실행 %s)", o.User, req.Repo, rep.Hostname, pri.Hostname, jobs[0].ID)
 	pl.Jobs = jobs
 	for i := range pl.Jobs {
 		pl.Jobs[i].Params = nil

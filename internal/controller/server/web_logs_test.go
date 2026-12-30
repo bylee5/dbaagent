@@ -47,11 +47,11 @@ func TestAuthFailVerdict(t *testing.T) {
 		t.Fatalf("19 failures, 4 users: %s", sev)
 	}
 	h.spray["10.0.0.1"]["e"] = true
-	if sev, why := authFailVerdict(h, 20, 100, 5); sev != notify.Warning || !strings.Contains(why, "10.0.0.1 tried 5 users") {
+	if sev, why := authFailVerdict(h, 20, 100, 5); sev != notify.Warning || !strings.Contains(why, "10.0.0.1에서 사용자 5명 시도") {
 		t.Fatalf("spray: %s %s", sev, why)
 	}
 	h.total = 20
-	if sev, why := authFailVerdict(h, 20, 100, 5); sev != notify.Warning || why != "20 failures" {
+	if sev, why := authFailVerdict(h, 20, 100, 5); sev != notify.Warning || why != "20건" {
 		t.Fatalf("20: %s %s", sev, why)
 	}
 	h.total = 100

@@ -60,7 +60,7 @@ func (s *Server) handleFailoverBackfill(w http.ResponseWriter, r *http.Request) 
 	s.audit(ctx, o.User, "replica.failover_backfill", cur.Hostname, cur.Env, map[string]any{"old_source": old.Hostname,
 		"execute": req.Execute, "include": req.Include, "exclude": req.Exclude, "job": j.ID})
 	if req.Execute {
-		s.alert(cur.Env, notify.Warning, "수동 승격 뒤 정리 적용 시작", "%s started replaying %s's lost transactions on %s (job %s)", o.User, old.Hostname, cur.Hostname, j.ID)
+		s.alert(cur.Env, notify.Warning, "수동 승격 뒤 정리 적용 시작", "%s 사용자가 %s에만 남은 트랜잭션을 %s에 다시 적용하기 시작했습니다(실행 %s)", o.User, old.Hostname, cur.Hostname, j.ID)
 	}
 	j.Params = nil
 	pl.Jobs = []api.Job{j}

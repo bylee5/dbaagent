@@ -87,20 +87,20 @@ func (s *Server) logWatchPass(ctx context.Context) {
 				w.alerted[key] = true
 				why := st.Error
 				if st.State == api.LogStateOK {
-					why = fmt.Sprintf("%.0f min behind", st.LagSec/60)
+					why = fmt.Sprintf("%.0f분 늦음", st.LagSec/60)
 				}
-				s.alert(st.Env, notify.Warning, "로그 출처 이상", "log source %s: %s for %s since %s: %s", where, st.State, roundMin(now.Sub(since)), kst(since), why)
+				s.alert(st.Env, notify.Warning, "로그 출처 이상", "로그 출처 %s: %s 상태가 %s 계속됨(%s부터): %s", where, st.State, roundMin(now.Sub(since)), kst(since), why)
 			}
 		} else if since, ok := w.bad[key]; ok {
 			if w.alerted[key] {
-				s.alert(st.Env, notify.Info, "로그 출처 회복", "log source %s recovered (bad since %s)", where, kst(since))
+				s.alert(st.Env, notify.Info, "로그 출처 회복", "로그 출처 %s 회복(%s부터 이상)", where, kst(since))
 			}
 			delete(w.bad, key)
 			delete(w.alerted, key)
 		}
 
 		if prev, ok := w.gaps[key]; ok && st.Gaps > prev {
-			s.alert(st.Env, notify.Info, "로그 파일 끝까지 못 읽음", "log source %s: %d rotated file(s) not read to the end (gap)", where, st.Gaps-prev)
+			s.alert(st.Env, notify.Info, "로그 파일 끝까지 못 읽음", "로그 출처 %s: 교체된 파일 %d개를 끝까지 읽지 못했습니다(빈 구간)", where, st.Gaps-prev)
 		}
 		w.gaps[key] = st.Gaps
 
@@ -109,7 +109,7 @@ func (s *Server) logWatchPass(ctx context.Context) {
 			day := now.In(kstZone).Format("2006-01-02")
 			if host != "" && w.unmapped[host] != day {
 				w.unmapped[host] = day
-				s.alert(st.Env, notify.Info, "로그를 읽지 못하는 서버", "logs of %s are not read: env and engine unknown (%s)", host, "dbactl log ec2 map "+host+" --env <env> --engine <engine>")
+				s.alert(st.Env, notify.Info, "로그를 읽지 못하는 서버", "%s의 로그를 읽지 않습니다. env와 엔진을 모릅니다(%s)", host, "dbactl log ec2 map "+host+" --env <env> --engine <engine>")
 			}
 		}
 	}

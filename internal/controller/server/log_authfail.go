@@ -142,8 +142,8 @@ func (s *Server) authFailPass(ctx context.Context) error {
 			continue
 		}
 		s.authFail.alerted[k] = now
-		s.alertHost(h.env, h.host, sev, "로그인 실패 급증", "login failures on %s (%s): %s in the last %s. top clients: %s. top users: %s",
-			h.host, h.engine, why, roundMin(cfg.Window.D()), topCounts(h.clients, 5), topCounts(h.users, 5))
+		s.alertHost(h.env, h.host, sev, "로그인 실패 급증", "%s(%s) 최근 %s 로그인 실패 %s. 많은 접속 주소: %s. 많은 사용자: %s",
+			h.host, h.engine, roundMin(cfg.Window.D()), why, topCounts(h.clients, 5), topCounts(h.users, 5))
 	}
 	return nil
 }
@@ -152,14 +152,14 @@ func (s *Server) authFailPass(ctx context.Context) error {
 func authFailVerdict(h *authFailHost, warning, critical, sprayUsers int) (notify.Severity, string) {
 	switch {
 	case h.total >= uint64(critical):
-		return notify.Critical, fmt.Sprintf("%d failures", h.total)
+		return notify.Critical, fmt.Sprintf("%d건", h.total)
 	case h.total >= uint64(warning):
-		return notify.Warning, fmt.Sprintf("%d failures", h.total)
+		return notify.Warning, fmt.Sprintf("%d건", h.total)
 	}
 	var sprayers []string
 	for c, us := range h.spray {
 		if len(us) >= sprayUsers {
-			sprayers = append(sprayers, fmt.Sprintf("%s tried %d users", c, len(us)))
+			sprayers = append(sprayers, fmt.Sprintf("%s에서 사용자 %d명 시도", c, len(us)))
 		}
 	}
 	if len(sprayers) > 0 {

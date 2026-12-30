@@ -126,9 +126,9 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 			summary = d.Lines
 		}
 	}
-	by := "by hand"
+	by := "직접"
 	if ch.JobID != "" {
-		by = "by job " + ch.JobID
+		by = "실행 " + ch.JobID
 	}
 	params := map[string]any{"engine": ch.Engine, "package": ch.Package, "path": ch.Path, "change": ch.Change, "job_id": ch.JobID,
 		"key": ch.NewKey, "old_key": ch.OldKey, "sha256": ch.SHA256, "summary": summary}
@@ -140,7 +140,7 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 	// host or the start of the history is no news (docs/conf-backup-redesign.md 5.1)
 	if sev, ok := s.confNotify(ctx, a, ch); ok {
 		var l confLine
-		l.text, l.body = notify.Sprintf("%s %s %s (%s): %s", ch.Path, ch.Change, by, ch.DetectedAt.UTC().Format(time.RFC3339), summary)
+		l.text, l.body = notify.Sprintf("%s %s(%s, %s): %s", ch.Path, confChangeKo(ch.Change), by, kst(ch.DetectedAt), summary)
 		s.confNotifyLater(a, sev, l)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -632,4 +632,19 @@ func (s *Server) handleConfigDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.diffKeys(ctx, from, to, q.Get("unified") == "1"))
+}
+
+// confChangeKo is a conf change kind in Slack's words.
+func confChangeKo(c string) string {
+	switch c {
+	case api.ConfigInitial:
+		return "첫 사본"
+	case api.ConfigModified:
+		return "수정"
+	case api.ConfigCreated:
+		return "다시 생김"
+	case api.ConfigDeleted:
+		return "삭제"
+	}
+	return c
 }

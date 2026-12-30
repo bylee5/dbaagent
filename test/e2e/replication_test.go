@@ -52,9 +52,9 @@ func TestReplicationWatch(t *testing.T) {
 		}
 	}
 	for text, want := range map[string]int{
-		"db-rep mysql: replication from db-src:3306 stopped: SQL No: Error 1062": 1,
-		"replication recovered": 1,
-		"replication lag 900s":  1,
+		"db-rep mysql 복제: replication from db-src:3306 stopped: SQL No: Error 1062": 1,
+		"복제가 회복됐습니다": 1,
+		"복제 지연 900s": 1,
 	} {
 		if got := alerts(text); got != want {
 			t.Errorf("alerts %q: %d, want %d", text, got, want)

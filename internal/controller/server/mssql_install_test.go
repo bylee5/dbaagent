@@ -128,7 +128,7 @@ func TestMSSQLInstall(t *testing.T) {
 		RebootRequired: true, RebootReasons: []string{"setup exit code 3010"}, SADisabled: true})
 	j.State, j.Result = api.JobSucceeded, res
 	s.mssqlInstallEnded(ctx, j)
-	if ev := rec.events(); len(ev) != 1 || ev[0].Severity == notify.Info || !strings.Contains(ev[0].Text, "needs a restart") {
+	if ev := rec.events(); len(ev) != 1 || ev[0].Severity == notify.Info || !strings.Contains(ev[0].Text, "재시작이 필요합니다") {
 		t.Fatalf("alerts %+v", ev)
 	}
 

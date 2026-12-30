@@ -66,7 +66,7 @@ func TestConfigHistory(t *testing.T) {
 	now = now.Add(5 * time.Minute)
 	write("[mysqld]\nmax_connections = 500\nslow_query_log = ON\n[client]\npassword = topsecret\n")
 	check()
-	ev := e.alerts.wait(t, "modified by hand")
+	ev := e.alerts.wait(t, " 수정(직접, ")
 	if !strings.Contains(ev.Text, "db-c: "+path) || !strings.Contains(ev.Text, "2 options: ~ [mysqld] max_connections=151→500, + [mysqld] slow_query_log=ON") ||
 		ev.Severity != "info" || strings.Contains(ev.Text, "topsecret") {
 		t.Fatalf("%+v", ev)

@@ -49,11 +49,11 @@ func TestLocalCap(t *testing.T) {
 		if _, err := e.srv.RetentionPass(e.ctx); err != nil {
 			t.Fatal(err)
 		}
-		e.alerts.wait(t, "local mysql backups on db-cap take 2.0 GiB in /backup, over local_max_gb 1")
+		e.alerts.wait(t, "db-cap의 로컬 mysql DB백업이 2.0 GiB 사용(/backup), 상한 local_max_gb 1 초과")
 		if _, err := e.srv.RetentionPass(e.ctx); err != nil {
 			t.Fatal(err)
 		}
-		if n := e.alerts.count("over local_max_gb"); n != 1 {
+		if n := e.alerts.count("상한 local_max_gb"); n != 1 {
 			t.Fatalf("%d alerts", n)
 		}
 	})
@@ -113,7 +113,7 @@ func TestLocalCap(t *testing.T) {
 		if len(p.Copies) != 3 || p.Copies[0].Key != keys[0] || p.Copies[2].Key != keys[2] || p.Copies[0].Dir != "/data/conf" {
 			t.Fatalf("params %+v", p)
 		}
-		if e.alerts.count("over local_max_mb") != 0 {
+		if e.alerts.count("상한 local_max_mb") != 0 {
 			t.Fatal("under the cap after the deletes: no alert")
 		}
 
@@ -132,8 +132,8 @@ func TestLocalCap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		e.alerts.wait(t, "local file copies on db-cap take 3.0 MiB in /data/conf, over local_max_mb 1")
-		if n := e.alerts.count("over local_max_mb"); n != 1 {
+		e.alerts.wait(t, "db-cap의 로컬 파일백업 사본이 3.0 MiB 사용(/data/conf), 상한 local_max_mb 1 초과")
+		if n := e.alerts.count("상한 local_max_mb"); n != 1 {
 			t.Fatalf("%d alerts", n)
 		}
 	})

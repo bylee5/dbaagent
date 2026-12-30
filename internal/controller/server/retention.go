@@ -132,7 +132,7 @@ func (s *Server) runRetention(ctx context.Context) {
 		st, err := s.RetentionPass(ctx)
 		if err != nil {
 			s.log.Error("retention", "err", err)
-			s.alert(api.EnvProd, notify.Warning, "DB백업 보존 계산 실패", "backup retention failed: %v", err)
+			s.alert(api.EnvProd, notify.Warning, "DB백업 보존 계산 실패", "DB백업 보존 계산이 실패했습니다: %v", err)
 		} else if st.Backups+st.BinlogObjects+st.ConfigObjects > 0 {
 			s.log.Info("retention", "backups", st.Backups, "binlog_objects", st.BinlogObjects, "config_objects", st.ConfigObjects)
 		}
@@ -324,8 +324,8 @@ func (s *Server) localCapAlerts(ctx context.Context, all []api.Backup) {
 		now[key] = true
 		env, bytes, maxGB := g.env, g.bytes, pol.LocalMaxGB
 		text[key] = func() {
-			s.alert(env, notify.Warning, "로컬 DB백업 용량 상한 초과", "local %s backups on %s take %s in %s, over local_max_gb %d: only the newest full backup with its incrementals and manual backups are left",
-				engine, host, humanBytes(bytes), path, maxGB)
+			s.alert(env, notify.Warning, "로컬 DB백업 용량 상한 초과", "%s의 로컬 %s DB백업이 %s 사용(%s), 상한 %s %d 초과: 최신 전체 DB백업과 그 증분, 수동 DB백업만 남깁니다",
+				host, engine, humanBytes(bytes), path, "local_max_gb", maxGB)
 		}
 	}
 	for _, k := range s.ret.overCap(&s.ret.overBackups, now) {
@@ -430,9 +430,9 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		}
 		e, o := s.confLocalRetention(ctx, a, pol, rows, referenced, special)
 		errs = append(errs, e...)
-		if o != "" {
+		if o != nil {
 			key, env := a.Hostname+" "+pol.LocalPathOf(), a.Env
-			over[key], text[key] = true, func() { s.alert(env, notify.Warning, "로컬 파일백업 용량 상한 초과", "%s", o) }
+			over[key], text[key] = true, func() { s.alert(env, notify.Warning, "로컬 파일백업 용량 상한 초과", confOverFormat, o...) }
 		}
 	}
 	for _, k := range s.ret.overCap(&s.ret.overConf, over) {
@@ -527,8 +527,12 @@ func (s *Server) keepLocalContent(ctx context.Context, b *s3store.Store, keys []
 // newest automatic copies stay), the oldest automatic ones past local_max_mb (never a file's
 // newest one), and the manual or backup ones nothing names any more, by one conf_delete job
 // unless one has not finished yet. The job's result marks them deleted. over is the alert of
+// confOverFormat is the alert of local file copies over their cap; confLocalRetention gives
+// its values.
+const confOverFormat = "%s의 로컬 파일백업 사본이 %s 사용(%s), 상한 %s %d 초과: 파일마다 최신 사본과 수동·DB백업 사본만 남깁니다"
+
 // a directory still over its cap ("" none).
-func (s *Server) confLocalRetention(ctx context.Context, a api.Agent, pol api.ConfPolicy, rows []api.ConfCopy, referenced, special map[string]bool) (errs []string, over string) {
+func (s *Server) confLocalRetention(ctx context.Context, a api.Agent, pol api.ConfPolicy, rows []api.ConfCopy, referenced, special map[string]bool) (errs []string, over []any) {
 	byPath := map[string][]retention.Object{}
 	dir := map[string]string{}
 	var copies []retention.LocalCopy
@@ -559,8 +563,7 @@ func (s *Server) confLocalRetention(ctx context.Context, a api.Agent, pol api.Co
 		refs = append(refs, api.ConfDeleteRef{Key: k, Dir: dir[k]})
 	}
 	if isOver {
-		over = fmt.Sprintf("local file copies on %s take %s in %s, over local_max_mb %d: only each file's newest copy and manual or backup copies are left",
-			a.Hostname, humanBytes(left), pol.LocalPathOf(), pol.LocalMaxMB)
+		over = []any{a.Hostname, humanBytes(left), pol.LocalPathOf(), "local_max_mb", pol.LocalMaxMB}
 	}
 	if len(refs) == 0 {
 		return nil, over

@@ -64,7 +64,7 @@ func (s *Server) handleSwitchover(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "replica.switchover", pri.Hostname, pri.Env, map[string]any{"new_source": rep.Hostname, "engine": req.Engine,
 		"jobs": []string{jobs[0].ID, jobs[1].ID, jobs[2].ID}})
-	s.alert(pri.Env, notify.Warning, "전환 시작", "%s started a switchover: %s becomes the source, %s its replica (jobs %s)", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
+	s.alert(pri.Env, notify.Warning, "전환 시작", "%s 사용자가 전환을 시작했습니다. 새 원본 %s, 새 replica %s(실행 %s)", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
 	pl.Jobs = jobs
 	for i := range pl.Jobs {
 		pl.Jobs[i].Params = nil
@@ -283,7 +283,7 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		engine = api.EngineMySQL
 	}
 	if res.Promoted {
-		s.alertHost(j.Env, j.Hostname, notify.Critical, "전환 뒤 확인 필요", "switchover: %s was promoted but job %s ended %s: %s. Check both servers before writing", j.Hostname, j.ID, j.State, j.Message)
+		s.alertHost(j.Env, j.Hostname, notify.Critical, "전환 뒤 확인 필요", "전환: 승격은 됐지만 실행이 끝나지 못했습니다. 승격한 서버 %s, 실행 %s 결과 %s: %s. 쓰기 전에 두 서버를 확인하세요", j.Hostname, j.ID, j.State, j.Message)
 		return
 	}
 	demote, err := s.store.GetJob(ctx, j.After)
@@ -292,11 +292,11 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 	}
 	fail := func(why string) {
 		s.log.Error("switchover revert", "job", j.ID, "err", why)
-		hand := "set read_only=OFF by hand"
+		hand := "SET GLOBAL read_only=OFF"
 		if engine == api.EnginePostgreSQL {
-			hand = "start PostgreSQL there by hand"
+			hand = "PostgreSQL 시작"
 		}
-		s.alertHost(demote.Env, demote.Hostname, notify.Critical, "전환 되돌리기 실패", "switchover: %s stopped taking writes after job %s ended %s, and the revert could not be made (%s): %s once %s is known not to take writes", demote.Hostname, j.ID, j.State, why, hand, j.Hostname)
+		s.alertHost(demote.Env, demote.Hostname, notify.Critical, "전환 되돌리기 실패", "전환: 실행 %s 결과 %s, 쓰기를 멈춘 원본 %s 되돌리기 실패(%s). %s에 쓰기가 들어가지 않는 것을 확인한 뒤 수동으로: %s", j.ID, j.State, demote.Hostname, why, j.Hostname, hand)
 	}
 	pri, err1 := s.store.GetAgent(ctx, demote.AgentID)
 	rep, err2 := s.store.GetAgent(ctx, j.AgentID)
@@ -329,5 +329,5 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 	}
 	s.notify.notify(pri.ID)
 	s.audit(ctx, "controller", "job.create", rj.ID, rj.Env, map[string]any{"type": rj.Type, "host": rj.Hostname, "after_failed": j.ID})
-	s.alertHost(pri.Env, pri.Hostname, notify.Critical, "전환 취소, 원본 쓰기 재개", "switchover: job %s on %s ended %s before the promote: %s writes again through job %s", j.ID, j.Hostname, j.State, pri.Hostname, rj.ID)
+	s.alertHost(pri.Env, pri.Hostname, notify.Critical, "전환 취소, 원본 쓰기 재개", "전환: 승격 전에 끝났습니다. %s의 실행 %s 결과 %s. 원본 %s에 쓰기를 다시 엽니다(실행 %s)", j.Hostname, j.ID, j.State, pri.Hostname, rj.ID)
 }

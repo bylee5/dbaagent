@@ -28,7 +28,7 @@ func inv(pkgs ...string) *api.Inventory {
 func TestPackageChanges(t *testing.T) {
 	got := packageChanges(inv("mysql", "8.4.3-1.DBA", "mongosh", "2.14.0-1.DBA", "dba-agent", "1.4.1-1.DBA"),
 		inv("mysql", "8.4.4-1.DBA", "dba-agent", "1.4.1-1.DBA", "node-exporter", "1.9.1-1.DBA"))
-	want := []string{"mongosh removed (was 2.14.0)", "mysql 8.4.3 -> 8.4.4", "node-exporter installed 1.9.1"}
+	want := []string{"mongosh 삭제(이전 2.14.0)", "mysql 8.4.3 -> 8.4.4", "node-exporter 설치 1.9.1"}
 	if len(got) != len(want) {
 		t.Fatalf("%v", got)
 	}
@@ -84,10 +84,10 @@ func TestPackageAlerts(t *testing.T) {
 		t.Fatalf("events: %+v", ev)
 	}
 	if ev[0].Severity != notify.Warning || ev[0].Host != "db-prod-01" ||
-		ev[0].Text != "db-prod-01: packages changed manually (no dba-agent job): mysql 8.4.3 -> 8.4.4" {
+		ev[0].Text != "db-prod-01: dba-agent 실행 없이 패키지가 바뀌었습니다: mysql 8.4.3 -> 8.4.4" {
 		t.Errorf("prod: %+v", ev[0])
 	}
-	if ev[1].Severity != notify.Info || !strings.Contains(ev[1].Text, "mongosh removed (was 2.14.0)") {
+	if ev[1].Severity != notify.Info || !strings.Contains(ev[1].Text, "mongosh 삭제(이전 2.14.0)") {
 		t.Errorf("dev: %+v", ev[1])
 	}
 

@@ -88,8 +88,8 @@ func (s *Server) confFlush(host string) {
 		for i, l := range p.lines {
 			texts[i], bodies[i] = l.text, l.body
 		}
-		text = fmt.Sprintf("%s: %d conf files changed by hand\n- %s", host, len(p.lines), strings.Join(texts, "\n- "))
-		body = fmt.Sprintf("%s: %s conf files changed by hand\n- %s", notify.Chip(host), notify.Chip(fmt.Sprint(len(p.lines))), strings.Join(bodies, "\n- "))
+		text = fmt.Sprintf("%s: 설정 파일 %d개 직접 수정\n- %s", host, len(p.lines), strings.Join(texts, "\n- "))
+		body = fmt.Sprintf("%s: 설정 파일 %s개 직접 수정\n- %s", notify.Chip(host), notify.Chip(fmt.Sprint(len(p.lines))), strings.Join(bodies, "\n- "))
 	}
 	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Title: confTitle, Text: text, Body: body})
 }

@@ -105,7 +105,7 @@ func TestRestoreTest(t *testing.T) {
 	if other, _ := e.op.GetBackup(e.ctx, "20261201T030000Z-aaaaaa"); other.VerifiedAt != nil {
 		t.Fatal("only the restored backup is verified")
 	}
-	e.alerts.wait(t, "took 9h0m0s, over the RTO target 8h0m0s")
+	e.alerts.wait(t, "걸린 시간 9h0m0s, 목표 8h0m0s")
 
 	t.Run("a scheduled run without a backup is skipped", func(t *testing.T) {
 		at := time.Now().Add(300 * time.Millisecond)

@@ -141,7 +141,7 @@ func TestMSSQLPatch(t *testing.T) {
 	res, _ := json.Marshal(api.MSSQLPatchResult{KB: "KB5000002", From: "16.0.1000.6", To: "16.0.1140.6", ExitCode: 3010, RebootRequired: true, RebootReasons: []string{"installer exit code 3010"}})
 	s.mssqlPatchEnded(ctx, api.Job{ID: "j-x", Type: policy.JobMSSQLPatch, Hostname: "win-stg-01", Env: api.EnvStg, State: api.JobSucceeded, Result: res})
 	al, _ := st.ListAlerts(ctx, store.AlertFilter{})
-	if len(al) != 1 || al[0].Severity != string(notify.Warning) || !strings.Contains(al[0].Text, "needs a restart") {
+	if len(al) != 1 || al[0].Severity != string(notify.Warning) || !strings.Contains(al[0].Text, "재시작이 필요합니다") {
 		t.Fatalf("alerts %+v", al)
 	}
 
