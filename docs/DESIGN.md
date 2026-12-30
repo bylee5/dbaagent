@@ -7,6 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.98 | **Slack 알림 모양**(9.3, 9.6): 메시지를 등급 색 막대(critical 빨강, warning 주황, info 파랑, Alertmanager 해결은 초록) + 제목 `[등급][env] <무슨 일>` + 본문으로 보낸다. 본문의 값(서버 이름, 일시, 버전, 검사 결과, 명령어, 경로, ID)은 칩(Slack 인라인 코드)으로 보인다. 알림마다 짧은 한글 제목을 붙이고(`notify.Event.Title`), 값은 `notify.Sprintf`가 형식 문자열의 자리마다 칩으로 감싼다. 알림 이력과 알림 미리보기는 칩 없는 글을 그대로 쓴다. 명령어가 든 알림 4곳은 명령어 전체를 칩 하나로. 이모지·아이콘·이미지는 계속 쓰지 않는다. 케이스별 시험 스크립트 `go run ./test/slack`(`-list`, `-dry`, `-channel <ID>`는 bot token, `-webhook`) |
 | v0.5.97 | **로그 그룹 고르기를 검색 목록으로**([log-collection.md](log-collection.md) 9 ②): 출처 양식의 로그 그룹 입력칸을 누르면 수집 agent가 읽은 그룹 목록(1,000개까지)이 펼쳐지고 글자를 넣으면 좁혀지며, 눌러서 여러 개를 고르고 칩으로 보인다(↻ 다시 읽기, 칩마다 스트림 보기). 목록이 끊겼으면 입력한 글자로 CloudWatch 검색(`log_source_browse`의 `pattern` = `logGroupNamePattern`). 리전 기본값 `ap-northeast-2`(웹 새 출처, dbactl add·browse). 추가 버튼은 "출처 추가" 하나, 원격 출처 표에 읽는 주기 칸(0 = 기본값 표시, 기본값은 `api.LogReadInterval` 한 곳) |
 | v0.5.96 | **원격 출처 찾아보기**([log-collection.md](log-collection.md) 9 ②): Job `log_source_browse`(`POST /v1/log-sources/browse`, 그 env admin)로 담당 수집 agent가 자기 Role로 CloudWatch 로그 그룹(접두어, 200개까지)과 한 그룹의 최근 스트림, S3 버킷의 접두사 아래 "디렉터리"·객체 이름을 읽어 온다(로그 줄은 읽지 않음, 버킷 목록은 읽지 않음). 웹 양식의 "로그 그룹 찾아보기"(누르면 그룹 목록에 넣고 빼기, 그룹마다 스트림 보기)와 "접두사 찾아보기"(눌러서 들어가기), `dbactl log source browse`. 읽어 보기·찾아보기 Job은 prod인 수집 agent에서 돌므로 보낸 사람은 prod 권한이 없어도 그 결과를 읽는다(`GET /v1/jobs/{id}`). 목록 읽기 거부면 IAM 정책 안내(그룹 목록은 `DescribeLogGroups`) |
 | v0.5.95 | **DMS 태스크 로그와 서버 이름 고르기**([log-collection.md](log-collection.md) 3.6, 7.4, 9 ②): 형식 `dms_task`(시각 UTC·`:마이크로초`, 구성요소, 수준 E·W·I·D·T, DMS 오류 번호 → `code`, 소스 위치 → `attrs.at`, `engine` = `dms`). `cloudwatch` 출처의 `host_by: group`은 `host_from`을 로그 그룹 이름에 적용해 그룹 하나를 서버 하나로 보고(DMS 복제 인스턴스), 스트림 이름(태스크 ID)을 `attrs.log_stream`에 남긴다(`dbactl log source --host-by group`). 웹 양식의 서버 이름은 정규식 대신 "로그 그룹 이름 그대로"·"스트림 이름에서 접두어를 뺀 나머지"·"객체 키의 n번째 경로"·"정규식 직접 입력"에서 고른다. CloudWatch Role 정책의 대상 그룹은 기본 둘에 따로 등록한 그룹을 하나씩 더한다(LQ25 고침) |
@@ -933,7 +934,7 @@ backup_id = 20261208T030000Z-<short_uuid>
 | `DBAConfigCheckStale` | `dba_config_last_check_timestamp_seconds`가 30분 넘게 갱신 안 됨 | warning |
 
 - Job 실패, agent 오프라인 같은 controller만 아는 사건은 9.6이 보낸다.
-- **Slack 메시지는 글자만 쓴다.** 이모지·아이콘·이미지를 넣지 않는다. 제목은 `[FIRING][PROD] DBAAgentDown (1)`, 해결되면 `[RESOLVED]…`(`deploy/monitoring/alertmanager.yml`).
+- **Slack 메시지는 색 막대 + 제목 + 본문이다.** 이모지·아이콘·이미지를 넣지 않는다. 막대는 critical 빨강·warning 주황·해결 초록, 제목은 `[FIRING][PROD] DBAAgentDown (1)`, 해결되면 `[RESOLVED]…`, 본문은 알림마다 규칙의 summary 한 줄이고 서버 이름·값은 칩(인라인 코드)으로 보인다(`deploy/monitoring/alertmanager.yml`, `rules/dba.yml`).
 - 처음 설계한 "덤프 중 영향"(MySQL history list length 급증, MongoDB oplog 기간 < 덤프 시간) 규칙은 없다. MongoDB는 oplog 기간이 모자라면 mongodump가 실패해 DB백업 실패로 알린다(7.8).
 
 ### 9.4 네트워크
@@ -972,7 +973,8 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 | 진단 수집(트리거). 정책 `notify: info`일 때, 서버마다 10분 묶음 (M8, 8.3) | info |
 | 수동 패키지 변경: 인벤토리의 추적 패키지(`catalog.TrackedPackages`)가 설치·업그레이드·삭제됐는데 그 사이 그 서버에서 패키지 Job(install·update·engine_remove·major_upgrade·restore·exporter·tool·agent_update·mssql_install·mssql_patch)이 돌지 않음. 감사 로그 `package.changed`는 Job이 한 변경까지 모두 남긴다(`by: manual`·`job`, `job_ids`, `changes`). 아무 패키지도 없는 보고는 읽기 실패로 보고 비교하지 않는다 | prod warning (critical로 올리지 않음), 그 밖 info |
 
-- 메시지는 글자만 쓴다(이모지·아이콘·이미지 없음, 9.3과 같음): `[등급][env] 내용`, 예 `[CRITICAL][prod] agent db-prod-01 is offline`. env가 없으면 `global`.
+- 메시지는 색 막대 + 제목 + 본문이다(이모지·아이콘·이미지 없음, 9.3과 같음). 막대는 등급 색(critical `#B42318`, warning `#E0A100`, info `#1F5FBF`), 제목은 `[등급][env] <무슨 일>`(예 `[CRITICAL][prod] agent 연결 끊김`, env가 없으면 `global`), 본문은 문장이고 값은 칩으로 보인다(예 ``agent `db-prod-01` is offline: no heartbeat for `5m0s` (last seen `2026-12-30 14:02:11 KST`)``). Slack attachment 하나(`color`·`title`·`text`, `mrkdwn_in: text`)로 보내고, 알림 미리보기(`fallback`)와 알림 이력·요약 입력은 칩 없는 한 줄 `[등급][env] 제목: 내용`이다. 스레드의 요약 답글은 글자만 쓴다.
+- 케이스별 모양은 `go run ./test/slack -dry`로 보고, `-channel <채널 또는 사용자 ID>`(환경 변수 `DBA_SLACK_BOT_TOKEN`의 bot token)나 `-webhook`(환경 변수 `DBA_SLACK_WEBHOOK`)으로 실제로 보내 본다. 토큰과 URL은 출력하지 않는다.
 - 채널: `slack.webhooks_file`(0600 YAML)에 `default`, `prod`, `stg`, `dev`별 webhook URL을 둔다. env 키가 없으면 default로 보낸다. URL은 비밀이므로 로그에 남기지 않는다.
 - 전송은 큐(1000건)에 넣고 별도 goroutine이 초당 1건씩 보낸다. 실패하면 3회 재시도하고, 큐가 차면 버리고 개수를 로그로 남긴다. Slack 장애가 controller를 느리게 만들지 않는다.
 - 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 다시 연결 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
