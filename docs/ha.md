@@ -43,10 +43,12 @@
 
 | 바뀜 | 등급 | 문구 예 |
 |---|---|---|
-| 이상이 생기거나 내용이 바뀜 | Warning(prod는 Critical) | `db-stg-01 mysql 복제: replication from db-prod-01:3306 stopped: IO No, SQL No` |
-| 이상이 없어짐 | Info | `... 복제가 회복됐습니다(이전: ...)` |
-| 지연이 300초(`api.ReplLagWarn`) 이상이 됨 | Warning(prod는 Critical) | `... 복제 지연 900s(경고 기준 300s)` |
-| 지연이 300초 아래로 | Info | `... 복제 지연이 300s 아래로 돌아왔습니다(이전 900s)` |
+| 이상이 생기거나 내용이 바뀜 | Warning(prod는 Critical) | `복제에 이상이 있습니다. / 서버: db-stg-01 (mysql) / 내용: replication from db-prod-01:3306 stopped: IO No, SQL No` |
+| 이상이 없어짐 | Info | `복제가 회복됐습니다. / 서버: … / 이전 내용: …` |
+| 지연이 300초(`api.ReplLagWarn`) 이상이 됨 | Warning(prod는 Critical) | `복제가 늦습니다. / 서버: … / 지연: 900s (경고 기준 300s)` |
+| 지연이 300초 아래로 | Info | `복제 지연이 기준 아래로 돌아왔습니다. / 서버: … / 기준: 300s (이전 지연 900s)` |
+
+(` / `는 Slack에서 줄이 바뀌는 곳)
 
 이상의 판정(`Replication.Problem`):
 
