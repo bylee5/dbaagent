@@ -42,8 +42,9 @@ func TestWebBrowserLogin(t *testing.T) {
 	ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
+	// path is "" while the page is still loading: its body is empty or only partly there
 	path := func() string {
-		p, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.pathname`))
+		p, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.readyState === 'complete' ? location.pathname : ''`))
 		if err != nil {
 			t.Fatal(err)
 		}

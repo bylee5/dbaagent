@@ -79,7 +79,14 @@ func TestServerChangeWeb(t *testing.T) {
 		}
 		return s
 	}
-	body := func() string { return eval(`document.body.innerText`) }
+	body := func() string {
+		t.Helper()
+		// a page that is loading has no body, or only part of it, yet
+		for i := 0; i < 50 && eval(`document.readyState === 'complete' && document.body ? 'y' : ''`) != "y"; i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+		return eval(`document.body ? document.body.innerText : ''`)
+	}
 	do := func(acts ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
 		if err := chromedp.Do(ctx, acts...); err != nil {
