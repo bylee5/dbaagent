@@ -7,6 +7,7 @@
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.99 | **알림 조절**(9.7): controller 알림마다 고정 종류 키(`agent.offline` 등)를 붙이고, env마다 종류별 켜기·끄기, 최소 등급, 반복 묶기(같은 종류·서버는 정한 시간에 한 번, 30분·6시간·1일·1주일 등, 기본 30분)를 메타DB `alert_rule`에 둔다. 걸러진 알림은 보내지 않고 알림 이력에 `muted`·`grouped`로 남고, 묶기가 끝난 뒤 보내는 알림에 그동안 건수를 적는다. prod critical도 끌 수 있다. 웹 관리 › 시스템 › 알림 설정, `dbactl alert rule`, `/v1/alerts/rules`. Slack Socket Mode(app-level token `slack.app_token`, 나가는 연결만)를 켜면 메시지마다 "반복 묶기" 목록(30분·6시간·1일·1주일·이 종류 끄기)이 붙어 채널의 누구나 바꾸고, 감사로그 `alert_rule.put`(`via: slack`)에 남는다 |
 | v0.5.98 | **Slack 알림 모양**(9.3, 9.6): 메시지를 등급 색 막대(critical 빨강, warning 주황, info 파랑, Alertmanager 해결은 초록) + 제목 `[등급][env] <무슨 일>` + 본문으로 보낸다. 본문의 값(서버 이름, 일시, 버전, 검사 결과, 명령어, 경로, ID)은 칩(Slack 인라인 코드)으로 보인다. 알림마다 짧은 한글 제목을 붙이고(`notify.Event.Title`), 값은 `notify.Sprintf`가 형식 문자열의 자리마다 칩으로 감싼다. 알림 이력과 알림 미리보기는 칩 없는 글을 그대로 쓴다. 명령어가 든 알림 4곳은 명령어 전체를 칩 하나로. 본문도 한글로 바꾸고 줄을 나눴다(첫 줄 한 문장, `항목: 값` 줄, `조치:`). 복제 이상 내용·설정 비교 요약처럼 다른 곳에서 만든 값은 그대로. 이모지·아이콘·이미지는 계속 쓰지 않는다. 케이스별 시험 스크립트 `go run ./test/slack`(`-list`, `-dry`, `-channel <ID>`는 bot token, `-webhook`) |
 | v0.5.97 | **로그 그룹 고르기를 검색 목록으로**([log-collection.md](log-collection.md) 9 ②): 출처 양식의 로그 그룹 입력칸을 누르면 수집 agent가 읽은 그룹 목록(1,000개까지)이 펼쳐지고 글자를 넣으면 좁혀지며, 눌러서 여러 개를 고르고 칩으로 보인다(↻ 다시 읽기, 칩마다 스트림 보기). 목록이 끊겼으면 입력한 글자로 CloudWatch 검색(`log_source_browse`의 `pattern` = `logGroupNamePattern`). 리전 기본값 `ap-northeast-2`(웹 새 출처, dbactl add·browse). 추가 버튼은 "출처 추가" 하나, 원격 출처 표에 읽는 주기 칸(0 = 기본값 표시, 기본값은 `api.LogReadInterval` 한 곳) |
 | v0.5.96 | **원격 출처 찾아보기**([log-collection.md](log-collection.md) 9 ②): Job `log_source_browse`(`POST /v1/log-sources/browse`, 그 env admin)로 담당 수집 agent가 자기 Role로 CloudWatch 로그 그룹(접두어, 200개까지)과 한 그룹의 최근 스트림, S3 버킷의 접두사 아래 "디렉터리"·객체 이름을 읽어 온다(로그 줄은 읽지 않음, 버킷 목록은 읽지 않음). 웹 양식의 "로그 그룹 찾아보기"(누르면 그룹 목록에 넣고 빼기, 그룹마다 스트림 보기)와 "접두사 찾아보기"(눌러서 들어가기), `dbactl log source browse`. 읽어 보기·찾아보기 Job은 prod인 수집 agent에서 돌므로 보낸 사람은 prod 권한이 없어도 그 결과를 읽는다(`GET /v1/jobs/{id}`). 목록 읽기 거부면 IAM 정책 안내(그룹 목록은 `DescribeLogGroups`) |
@@ -989,7 +990,7 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
 - 오프라인 상태는 `agents.offline_since`에 기록한다. 조건부 UPDATE로 표시하므로 controller를 재시작하거나 여러 대 띄워도 알림은 상태가 바뀔 때 한 번만 간다. heartbeat가 오면 지우고 다시 연결 알림을 보낸다. `dbactl agent list`의 STATUS에 보인다.
 - 감시 주기는 `monitor_interval`(기본 30초). 같은 주기로 not_after가 지난 PENDING Job을 EXPIRED로 바꾼다.
 - **알림 이력**: controller가 보내는 알림마다 메타DB `alert_log`에 1행을 남긴다. 큐에 넣기 전에 `queued`로 쓰고, 전송이 끝나면 결과로 바꾼다.
-  - 결과: `sent`(보냄), `failed`(재시도까지 실패), `dropped`(큐가 차서 버림), `no_channel`(그 env의 webhook도 default도 없음), `off`(Slack 설정이 없어 기록만 함). `queued`로 남은 행은 controller가 보내기 전에 멈춘 것이다.
+  - 결과: `sent`(보냄), `failed`(재시도까지 실패), `dropped`(큐가 차서 버림), `no_channel`(그 env의 webhook도 default도 없음), `off`(Slack 설정이 없어 기록만 함), `muted`·`grouped`(알림 조절로 보내지 않음, 9.7). `queued`로 남은 행은 controller가 보내기 전에 멈춘 것이다.
   - 채널은 쓴 webhook 키(`prod`, `default` 등)만 적는다. URL은 적지 않고, 오류 문구에서도 지운다. 4xx 응답(429 제외)은 재시도하지 않는다.
   - controller 로그에도 보낸 알림마다 한 줄(`slack notification sent`), 실패마다 오류 한 줄(`slack notification failed`)을 남긴다. 큐가 차서 버린 것은 개수로 남긴다(`slack queue full`).
   - 보존 주기가 90일 지난 행을 지운다(`api.AlertKeepDays`).
@@ -997,6 +998,34 @@ Prometheus 지표로 알 수 없고 controller만 아는 사건은 controller가
   - 기록을 못 쓰면(메타DB 장애) 경고 로그를 남기고 알림은 그대로 보낸다. Prometheus(Alertmanager) 알림(9.3)은 여기에 없다.
   - 서버가 있는 알림은 `host`를 함께 남긴다. bot token 방식(`slack.bot_channels`)이면 보낸 메시지의 채널 ID·`ts`도 남기고, 그 스레드에 알림 요약을 붙인다([log-collection.md](log-collection.md) 10.1).
 - Prometheus의 "agent 끊김"(9.3, `DBAAgentDown`·`DBAAgentControllerDisconnected`)은 이 알림과 일부 겹치는 중복 경로다. controller 자체가 죽은 경우는 Prometheus가 알린다(`DBAControllerDown`).
+
+### 9.7 알림 조절 (종류별 켜기·끄기, 최소 등급, 반복 묶기)
+알림 종류가 많아 Slack이 시끄러워지지 않도록, controller 알림(9.6)을 보내기 전에 env마다 정한 규칙으로 거른다. Alertmanager 알림(9.3)은 대상이 아니다(Alertmanager의 silence·route로 조절).
+
+- **종류 키**: controller 알림마다 고정 키가 있다(예 `agent.offline`, `replica.lag`, `backup.auto_failed`, `config.hand_edit`). 키와 제목·기본 등급은 코드의 표(`server/alert_kinds.go`)에 있고 `dbactl alert kinds`, `GET /v1/alerts/kinds`로 본다. 알림 이력에도 `kind`를 남긴다.
+- **규칙**: 메타DB `alert_rule`(env, kind, enabled, repeat_sec, min_severity, updated_by, updated_at). env는 `prod`·`stg`·`dev`, env 없는 알림은 `global`. kind `*` 행은 그 env의 기본값(최소 등급, 기본 반복 묶기)이다. 규칙이 없으면 켜짐·최소 등급 info·반복 묶기 30분이다.
+- **거르는 순서** (prod warning → critical로 올린 뒤의 등급으로):
+  1. 등급이 그 env의 최소 등급보다 낮으면 보내지 않는다 → 이력 `muted`.
+  2. 그 env에서 종류가 꺼져 있으면 보내지 않는다 → `muted`. **prod critical도 끌 수 있다**(끈 기록은 감사로그에 남음).
+  3. 반복 묶기: 같은 env·종류·서버(서버 없는 알림은 env·종류)의 알림을 묶기 시간 안에 이미 보냈으면 보내지 않는다 → `grouped`. 묶기 시간이 지난 뒤 처음 보내는 알림의 본문 끝에 `같은 알림: 지난 <시간> 동안 <N>건 더`를 붙인다. 앞서 보낸 것보다 등급이 높은 알림은 묶지 않고 보낸다.
+- 반복 묶기 시간은 0(묶지 않음) 또는 1분~30일. 화면과 Slack은 30분·6시간·1일·1주일을 고르게 하고, `dbactl`은 `90m`·`2d`처럼 아무 값이나 받는다. 종류별 값이 없으면 env 기본값(`*`), 그것도 없으면 30분이다.
+- 묶기 상태(마지막으로 보낸 시각·등급, 그 뒤 건수)는 controller 메모리에 둔다. controller를 다시 시작하면 처음부터 센다(알림이 한 번 더 갈 수 있음).
+- `muted`·`grouped` 알림은 Slack으로 가지 않고 요약(L5)도 하지 않지만 알림 이력에는 남는다. 웹 알림 이력과 `dbactl alert list --status muted|grouped`로 본다.
+- **바꾸는 곳**: 웹 관리 › 시스템 › 알림 설정, `dbactl alert rule list|set|reset`, `GET·PUT /v1/alerts/rules`. 그 env의 operator 이상(global은 아무 env의 operator 이상)이 바꾸고, 바꿀 때마다 감사로그 `alert_rule.put`(이전 값·새 값)이 남는다.
+
+  ```
+  dbactl alert rule set --env dev --kind '*' --min-severity warning   # dev는 warning 이상만
+  dbactl alert rule set --env prod --kind replica.lag --repeat 6h      # 복제 지연은 6시간에 한 번
+  dbactl alert rule set --env stg --kind config.hand_edit --off        # stg 직접 수정 알림 끄기
+  dbactl alert rule reset --env stg --kind config.hand_edit            # 기본값으로
+  ```
+
+- **Slack 메시지에서 바꾸기**: `slack.socket_mode: true`이고 vault에 app-level token(`slack.app_token`, `xapp-…`, scope `connections:write`)이 있으면, 메시지마다 "반복 묶기" 목록(30분 · 6시간 · 1일 · 1주일 · 이 종류 끄기)이 붙는다. 고르면 그 알림의 env·종류 규칙이 바뀐다.
+  - Socket Mode: controller가 `apps.connections.open`으로 받은 wss 주소에 **나가는 연결**을 연다(인바운드 포트 없음, `HTTPS_PROXY`를 따름). Slack이 보내는 봉투마다 3초 안에 `envelope_id`로 응답하고, 끊기면 다시 연결한다. WebSocket은 표준 라이브러리로 구현한다.
+  - 채널의 누구나 바꿀 수 있다(사용자 연결 없음). 감사로그 `alert_rule.put`의 행위자는 `slack:<사용자 ID>`, params에 `via: slack`, Slack 사용자 이름, 알림 ID를 남긴다.
+  - 바꾼 뒤 그 메시지의 스레드에(bot token) 또는 `response_url`로(webhook) "`<이름>`님이 이 종류(`replica.lag`, prod)의 반복 묶기를 `6시간`으로 바꿨습니다."를 글자만으로 남긴다.
+  - 목록이 붙은 메시지는 attachment 안의 blocks(제목·본문 section + 목록)로 보낸다. 색 막대와 미리보기(`fallback`)는 같다. Socket Mode가 꺼져 있으면 목록 없이 9.6 모양 그대로다.
+  - app-level token은 웹·로그에 나오지 않고 `dbactl log secret set slack.app_token`으로만 넣는다.
 
 ---
 
