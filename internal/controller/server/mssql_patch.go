@@ -231,10 +231,10 @@ func (s *Server) mssqlPatchEnded(ctx context.Context, j api.Job) {
 	}
 	switch {
 	case r.RebootRequired:
-		s.alertHost(j.Env, j.Hostname, notify.Warning, "%s: SQL Server %s applied (%s -> %s); Windows needs a restart to finish it (%s)",
+		s.alertHost(j.Env, j.Hostname, notify.Warning, "SQL Server 패치, 재시작 필요", "%s: SQL Server %s applied (%s -> %s); Windows needs a restart to finish it (%s)",
 			j.Hostname, r.KB, r.From, r.To, strings.Join(r.RebootReasons, ", "))
 	case r.Rebooted:
-		s.alertHost(j.Env, j.Hostname, notify.Info, "%s: SQL Server %s applied (%s -> %s), Windows was restarted by job %s", j.Hostname, r.KB, r.From, r.To, j.ID)
+		s.alertHost(j.Env, j.Hostname, notify.Info, "SQL Server 패치 완료", "%s: SQL Server %s applied (%s -> %s), Windows was restarted by job %s", j.Hostname, r.KB, r.From, r.To, j.ID)
 	}
 	s.audit(ctx, "controller", "mssql.patch.done", j.Hostname, j.Env, map[string]any{"job": j.ID, "kb": r.KB, "from": r.From, "to": r.To,
 		"reboot_required": r.RebootRequired, "rebooted": r.Rebooted})
@@ -262,6 +262,6 @@ func (s *Server) mssqlPatchTick(ctx context.Context, now time.Time) {
 			}
 			continue
 		}
-		s.alertHost(j.Env, j.Hostname, notify.Critical, "job %s (mssql_patch) failed on %s: %s", j.ID, j.Hostname, msg)
+		s.alertHost(j.Env, j.Hostname, notify.Critical, "SQL Server 패치 실패", "job %s (mssql_patch) failed on %s: %s", j.ID, j.Hostname, msg)
 	}
 }

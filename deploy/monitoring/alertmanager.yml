@@ -2,7 +2,9 @@
 # Slack webhook URLs stay out of this file: one file per channel, 0640 root:alertmanager.
 #   /etc/alertmanager/slack-prod.url     #dba-alert-prod (critical, prod)
 #   /etc/alertmanager/slack-default.url  #dba-alert (everything else)
-# Messages are plain text: no emoji, icons or images (DESIGN 9.3), e.g. "[FIRING][PROD] MySQLDown (1)".
+# Messages are a color bar (red critical, amber warning, green resolved), a title such as
+# "[FIRING][PROD] MySQLDown (1)" and one line per alert whose values are `chips` (the rules'
+# summaries); no emoji, icons or images (DESIGN 9.3).
 route:
   receiver: slack-default
   group_by: [alertname, env]
@@ -32,10 +34,12 @@ receivers:
       - api_url_file: /etc/alertmanager/slack-prod.url
         send_resolved: true
         title: '[{{ .Status | toUpper }}][{{ .CommonLabels.env | toUpper }}] {{ .CommonLabels.alertname }} ({{ len .Alerts }})'
-        text: '{{ range .Alerts }}• {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+        color: '{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}#B42318{{ else }}#E0A100{{ end }}{{ else }}#1E7A46{{ end }}'
+        text: '{{ range .Alerts }}- {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
   - name: slack-default
     slack_configs:
       - api_url_file: /etc/alertmanager/slack-default.url
         send_resolved: true
         title: '[{{ .Status | toUpper }}][{{ .CommonLabels.env | toUpper }}] {{ .CommonLabels.alertname }} ({{ len .Alerts }})'
-        text: '{{ range .Alerts }}• {{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+        color: '{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}#B42318{{ else }}#E0A100{{ end }}{{ else }}#1E7A46{{ end }}'
+        text: '{{ range .Alerts }}- {{ .Annotations.summary }}{{ "\n" }}{{ end }}'

@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -34,13 +36,60 @@ const (
 
 // Event is one notification. Env "" goes to the default channel. ID is the alert log row
 // (0: not recorded); the result of its delivery is reported with it.
+//
+// In Slack it is a colored bar (by severity), a title "[CRITICAL][prod] <Title>" and the body:
+// Body when set, else Text. Body is Slack mrkdwn whose values are `chips` (Sprintf makes both);
+// Text is the same sentence in plain text, for the alert log and the notification preview.
 type Event struct {
 	ID       int64
 	Env      api.Env
 	Host     string // the server it is about ("" none): only for the alert log and its summary
 	Severity Severity
+	Title    string // what happened, in a few words ("" none: the title is the header alone)
 	Text     string
+	Body     string
 }
+
+// verb is a fmt verb, with a unit written right after it (%ds, %dGiB) kept in the same chip.
+var verb = regexp.MustCompile(`%[-+# 0]*[0-9]*(?:\.[0-9]+)?[a-zA-Z](?:ms|s|GiB|MiB|GB|MB)?`)
+
+// Sprintf formats an alert twice: text is plain, body puts every value in a chip (Slack inline
+// code: dates, versions, results, commands, paths…). A backtick in a value becomes ' so it cannot
+// end its chip early; an empty value has no chip. A format that is only "%s" is a sentence made
+// elsewhere and is left as it is.
+func Sprintf(format string, args ...any) (text, body string) {
+	text = fmt.Sprintf(format, args...)
+	if format == "%s" {
+		return text, text
+	}
+	clean := make([]any, len(args))
+	for i, a := range args {
+		clean[i] = a
+		switch v := a.(type) {
+		case error:
+			clean[i] = noTick(v.Error())
+		case fmt.Stringer:
+			clean[i] = noTick(v.String())
+		default:
+			if a != nil && reflect.TypeOf(a).Kind() == reflect.String {
+				clean[i] = noTick(reflect.ValueOf(a).String())
+			}
+		}
+	}
+	chipped := verb.ReplaceAllStringFunc(format, func(m string) string { return "`" + m + "`" })
+	body = strings.ReplaceAll(fmt.Sprintf(chipped, clean...), "``", "")
+	return text, body
+}
+
+// Chip is one value as a Slack chip ("" none).
+func Chip(v string) string {
+	if v = noTick(v); v == "" {
+		return ""
+	}
+	return "`" + v + "`"
+}
+
+func noTick(s string) string { return strings.ReplaceAll(s, "`", "'") }
 
 // Delivery results of an event (the alert log's status, DESIGN 9.6).
 const (
@@ -262,14 +311,46 @@ func (s *Slack) hook(env api.Env) (key, u string) {
 	return "", ""
 }
 
-// Format renders an event as Slack text: plain text only, no emoji or images
-// (DESIGN 9.6), e.g. "[CRITICAL][prod] agent db-prod-01 is offline".
-func Format(e Event) string {
+// Header is "[CRITICAL][prod]" ("global" when the event has no env).
+func Header(e Event) string {
 	env := "global"
 	if e.Env != "" {
 		env = string(e.Env)
 	}
-	return fmt.Sprintf("[%s][%s] %s", strings.ToUpper(string(e.Severity)), env, e.Text)
+	return fmt.Sprintf("[%s][%s]", strings.ToUpper(string(e.Severity)), env)
+}
+
+// Format renders an event as one plain line, no emoji or images (DESIGN 9.6), e.g.
+// "[CRITICAL][prod] agent offline: agent db-prod-01 is offline". It is the notification
+// preview of the Slack message and what the alert summary reads.
+func Format(e Event) string {
+	if e.Title != "" {
+		return Header(e) + " " + e.Title + ": " + e.Text
+	}
+	return Header(e) + " " + e.Text
+}
+
+// Colors of the Slack bar by severity (the web UI's red, amber and blue).
+var Colors = map[Severity]string{Critical: "#B42318", Warning: "#E0A100", Info: "#1F5FBF"}
+
+// Payload is the Slack message of an event: one attachment with the severity's color bar, the
+// title and the body (mrkdwn, so chips show as inline code). Still no emoji, icons or images.
+func Payload(e Event) map[string]any {
+	title := Header(e)
+	if e.Title != "" {
+		title += " " + e.Title
+	}
+	body := e.Body
+	if body == "" {
+		body = e.Text
+	}
+	color := Colors[e.Severity]
+	if color == "" {
+		color = Colors[Info]
+	}
+	return map[string]any{"attachments": []map[string]any{{
+		"color": color, "fallback": Format(e), "title": title, "text": body, "mrkdwn_in": []string{"text"},
+	}}}
 }
 
 // posted locates a message posted with the bot token.
@@ -285,7 +366,7 @@ func (s *Slack) Reply(ctx context.Context, channel, ts, text string) error {
 		return errors.New("replies need bot token delivery (slack.bot_channels)")
 	}
 	_, err := s.retry(ctx, func() (posted, bool, error) {
-		return s.botPost(ctx, map[string]string{"channel": channel, "thread_ts": ts, "text": text})
+		return s.botPost(ctx, map[string]any{"channel": channel, "thread_ts": ts, "text": text})
 	})
 	return err
 }
@@ -310,7 +391,7 @@ func (s *Slack) retry(ctx context.Context, f func() (posted, bool, error)) (atte
 }
 
 // botPost calls chat.postMessage once: the message, whether a failure may pass on retry.
-func (s *Slack) botPost(ctx context.Context, msg map[string]string) (posted, bool, error) {
+func (s *Slack) botPost(ctx context.Context, msg map[string]any) (posted, bool, error) {
 	tok, err := s.bot.Token(ctx)
 	if err != nil {
 		return posted{}, false, fmt.Errorf("bot token: %w", err)
@@ -361,13 +442,15 @@ func (s *Slack) post(ctx context.Context, e Event) (channel string, attempts int
 	}
 	if s.bot != nil {
 		attempts, err = s.retry(ctx, func() (posted, bool, error) {
-			p, again, err := s.botPost(ctx, map[string]string{"channel": u, "text": Format(e)})
+			m := Payload(e)
+			m["channel"] = u
+			p, again, err := s.botPost(ctx, m)
 			msg = p
 			return p, again, err
 		})
 		return key, attempts, msg, err
 	}
-	body, _ := json.Marshal(map[string]string{"text": Format(e)})
+	body, _ := json.Marshal(Payload(e))
 	for attempt := 0; attempt <= s.Retries; attempt++ {
 		if attempt > 0 {
 			select {

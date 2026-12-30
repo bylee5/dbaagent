@@ -43,6 +43,17 @@ func (c PackageChange) String() string {
 	return c.Package + " " + shortEVR(c.From) + " -> " + shortEVR(c.To)
 }
 
+// Chips is String with the package and its versions as Slack chips.
+func (c PackageChange) Chips() string {
+	switch {
+	case c.From == "":
+		return notify.Chip(c.Package) + " installed " + notify.Chip(shortEVR(c.To))
+	case c.To == "":
+		return notify.Chip(c.Package) + " removed (was " + notify.Chip(shortEVR(c.From)) + ")"
+	}
+	return notify.Chip(c.Package) + " " + notify.Chip(shortEVR(c.From)) + " -> " + notify.Chip(shortEVR(c.To))
+}
+
 // packageChanges compares the tracked packages of two inventories, by package name.
 func packageChanges(prev, cur *api.Inventory) []PackageChange {
 	// no package at all is a failed read (the agent's own package is always there), not a removal
@@ -115,14 +126,15 @@ func (s *Server) packageAlerts(ctx context.Context, a api.Agent, prev, cur *api.
 	if by != "manual" {
 		return
 	}
-	text := make([]string, len(changes))
+	text, chips := make([]string, len(changes)), make([]string, len(changes))
 	for i, c := range changes {
-		text[i] = c.String()
+		text[i], chips[i] = c.String(), c.Chips()
 	}
 	sev := notify.Info
 	if a.Env == api.EnvProd {
 		sev = notify.Warning
 	}
-	s.sendAlert(notify.Event{Env: a.Env, Host: a.Hostname, Severity: sev,
-		Text: fmt.Sprintf("%s: packages changed manually (no dba-agent job): %s", a.Hostname, strings.Join(text, "; "))})
+	s.sendAlert(notify.Event{Env: a.Env, Host: a.Hostname, Severity: sev, Title: "수동 패키지 변경",
+		Text: fmt.Sprintf("%s: packages changed manually (no dba-agent job): %s", a.Hostname, strings.Join(text, "; ")),
+		Body: fmt.Sprintf("%s: packages changed manually (no dba-agent job): %s", notify.Chip(a.Hostname), strings.Join(chips, "; "))})
 }

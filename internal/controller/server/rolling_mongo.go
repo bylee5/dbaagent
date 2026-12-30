@@ -163,7 +163,7 @@ func (s *Server) mongoRollingUpgrade(w http.ResponseWriter, r *http.Request, o o
 	}
 	s.audit(ctx, o.User, "replica.rolling_upgrade", pri.Hostname, pri.Env, map[string]any{"engine": api.EngineMongoDB, "new_primary": target,
 		"repo": req.Repo, "version": req.Version, "jobs": ids})
-	s.alert(pri.Env, notify.Warning, "%s started a MongoDB rolling upgrade to %s: %d secondaries first, then a switchover to %s, then %s (jobs %s)",
+	s.alert(pri.Env, notify.Warning, "MongoDB 순차 메이저 업그레이드 시작", "%s started a MongoDB rolling upgrade to %s: %d secondaries first, then a switchover to %s, then %s (jobs %s)",
 		o.User, req.Repo, len(order)-1, target, pri.Hostname, jobs[0].ID)
 	pl.Jobs = jobs
 	for i := range pl.Jobs {

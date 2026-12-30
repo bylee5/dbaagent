@@ -59,9 +59,9 @@ func (s *Server) handleVaultSeal(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), o.User, action, s.vault.ID(), "", nil)
 	if req.Disable {
-		s.alert("", notify.Warning, "%s turned vault sealed mode off: the master key is in a file again", o.User)
+		s.alert("", notify.Warning, "vault 봉인 모드 끔", "%s turned vault sealed mode off: the master key is in a file again", o.User)
 	} else {
-		s.alert("", notify.Warning, "%s turned vault sealed mode on: after a restart the controller waits for dbactl vault unseal", o.User)
+		s.alert("", notify.Warning, "vault 봉인 모드 켬", "%s turned vault sealed mode on: after a restart the controller waits for %s", o.User, "dbactl vault unseal")
 	}
 	writeJSON(w, http.StatusOK, s.vaultStatus())
 }
@@ -87,6 +87,6 @@ func (s *Server) handleVaultUnseal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), o.User, "vault.unseal", s.vault.ID(), "", nil)
-	s.alert("", notify.Info, "%s unsealed the controller vault", o.User)
+	s.alert("", notify.Info, "vault 봉인 해제", "%s unsealed the controller vault", o.User)
 	writeJSON(w, http.StatusOK, s.vaultStatus())
 }

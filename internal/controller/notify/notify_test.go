@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -29,12 +30,25 @@ func (s *sink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 		return
 	}
-	var m map[string]string
 	b, _ := io.ReadAll(r.Body)
-	_ = json.Unmarshal(b, &m)
 	s.mu.Lock()
-	s.got[r.URL.Path] = append(s.got[r.URL.Path], m["text"])
+	s.got[r.URL.Path] = append(s.got[r.URL.Path], fallback(b))
 	s.mu.Unlock()
+}
+
+// fallback is the plain line of a posted message: its attachment's fallback, or its text.
+func fallback(b []byte) string {
+	var m struct {
+		Text        string `json:"text"`
+		Attachments []struct {
+			Fallback string `json:"fallback"`
+		} `json:"attachments"`
+	}
+	_ = json.Unmarshal(b, &m)
+	if len(m.Attachments) > 0 {
+		return m.Attachments[0].Fallback
+	}
+	return m.Text
 }
 
 func (s *sink) texts(path string) []string {
@@ -156,5 +170,32 @@ func TestSlackResults(t *testing.T) {
 	}
 	if dropped.Load() != 1 {
 		t.Errorf("dropped %d", dropped.Load())
+	}
+}
+
+func TestPayloadAndChips(t *testing.T) {
+	text, body := Sprintf("agent %s is offline: no heartbeat for %s (last seen %s); lag %ds, %d job(s) canceled, run %s, note %s",
+		"db-prod-01", "10m", "2026-12-30 13:00 KST", 42, 3, "dbactl agent list", "")
+	if text != "agent db-prod-01 is offline: no heartbeat for 10m (last seen 2026-12-30 13:00 KST); lag 42s, 3 job(s) canceled, run dbactl agent list, note " {
+		t.Fatalf("text %q", text)
+	}
+	if body != "agent `db-prod-01` is offline: no heartbeat for `10m` (last seen `2026-12-30 13:00 KST`); lag `42s`, `3` job(s) canceled, run `dbactl agent list`, note " {
+		t.Fatalf("body %q", body)
+	}
+	if _, b := Sprintf("path %s failed: %v", api.Env("a`b"), errors.New("x`y")); b != "path `a'b` failed: `x'y`" {
+		t.Fatalf("backticks in values: %q", b)
+	}
+	if _, b := Sprintf("%s", "made `elsewhere`"); b != "made `elsewhere`" {
+		t.Fatalf("whole sentence: %q", b)
+	}
+	e := Event{Env: api.EnvProd, Severity: Critical, Title: "agent 연결 끊김", Text: text, Body: body}
+	m := Payload(e)
+	att := m["attachments"].([]map[string]any)[0]
+	if att["color"] != "#B42318" || att["title"] != "[CRITICAL][prod] agent 연결 끊김" || att["text"] != body ||
+		att["fallback"] != "[CRITICAL][prod] agent 연결 끊김: "+text || m["text"] != nil {
+		t.Fatalf("payload %+v", m)
+	}
+	if att := Payload(Event{Severity: Info, Text: "plain"})["attachments"].([]map[string]any)[0]; att["title"] != "[INFO][global]" || att["text"] != "plain" || att["color"] != "#1F5FBF" {
+		t.Fatalf("no title: %+v", att)
 	}
 }

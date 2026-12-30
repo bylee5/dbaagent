@@ -132,7 +132,7 @@ func (s *Server) runRetention(ctx context.Context) {
 		st, err := s.RetentionPass(ctx)
 		if err != nil {
 			s.log.Error("retention", "err", err)
-			s.alert(api.EnvProd, notify.Warning, "backup retention failed: %v", err)
+			s.alert(api.EnvProd, notify.Warning, "DB백업 보존 계산 실패", "backup retention failed: %v", err)
 		} else if st.Backups+st.BinlogObjects+st.ConfigObjects > 0 {
 			s.log.Info("retention", "backups", st.Backups, "binlog_objects", st.BinlogObjects, "config_objects", st.ConfigObjects)
 		}
@@ -324,7 +324,7 @@ func (s *Server) localCapAlerts(ctx context.Context, all []api.Backup) {
 		now[key] = true
 		env, bytes, maxGB := g.env, g.bytes, pol.LocalMaxGB
 		text[key] = func() {
-			s.alert(env, notify.Warning, "local %s backups on %s take %s in %s, over local_max_gb %d: only the newest full backup with its incrementals and manual backups are left",
+			s.alert(env, notify.Warning, "로컬 DB백업 용량 상한 초과", "local %s backups on %s take %s in %s, over local_max_gb %d: only the newest full backup with its incrementals and manual backups are left",
 				engine, host, humanBytes(bytes), path, maxGB)
 		}
 	}
@@ -432,7 +432,7 @@ func (s *Server) configRetention(ctx context.Context, bucket *s3store.Store, bac
 		errs = append(errs, e...)
 		if o != "" {
 			key, env := a.Hostname+" "+pol.LocalPathOf(), a.Env
-			over[key], text[key] = true, func() { s.alert(env, notify.Warning, "%s", o) }
+			over[key], text[key] = true, func() { s.alert(env, notify.Warning, "로컬 파일백업 용량 상한 초과", "%s", o) }
 		}
 	}
 	for _, k := range s.ret.overCap(&s.ret.overConf, over) {

@@ -72,18 +72,20 @@ func (s *Server) SetNotifier(n notify.Notifier) {
 	}
 }
 
-// alert sends an event; failures and offline agents are critical in prod.
-func (s *Server) alert(env api.Env, sev notify.Severity, format string, args ...any) {
-	s.alertHost(env, "", sev, format, args...)
+// alert sends an event; failures and offline agents are critical in prod. Title says what
+// happened in a few words; in Slack every formatted value is a chip (notify.Sprintf).
+func (s *Server) alert(env api.Env, sev notify.Severity, title, format string, args ...any) {
+	s.alertHost(env, "", sev, title, format, args...)
 }
 
 // alertHost is alert about one server: its alert log row names the host, and a warning or
 // critical one is summarized from that host's logs (log_summary.go).
-func (s *Server) alertHost(env api.Env, host string, sev notify.Severity, format string, args ...any) {
+func (s *Server) alertHost(env api.Env, host string, sev notify.Severity, title, format string, args ...any) {
 	if env == api.EnvProd && sev == notify.Warning {
 		sev = notify.Critical
 	}
-	s.sendAlert(notify.Event{Env: env, Host: host, Severity: sev, Text: fmt.Sprintf(format, args...)})
+	text, body := notify.Sprintf(format, args...)
+	s.sendAlert(notify.Event{Env: env, Host: host, Severity: sev, Title: title, Text: text, Body: body})
 }
 
 // sendAlert records e in the alert log (DESIGN 9.6) and hands it to the notifier. A record

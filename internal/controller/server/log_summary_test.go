@@ -115,7 +115,7 @@ func TestAlertSummary(t *testing.T) {
 	e.insert("dba_logs_prod", "events", e.row(api.EnvProd, 5*time.Minute, 10, map[string]any{"source": "controller",
 		"kind": "job", "ref": "j-77", "actor": "alice", "action": "backup", "state": "running", "text": "job j-77 (backup) on " + e.host}))
 
-	e.s.alertHost(api.EnvProd, e.host, notify.Warning, "agent %s is offline", e.host)
+	e.s.alertHost(api.EnvProd, e.host, notify.Warning, "시험", "agent %s is offline", e.host)
 	var j summaryJob
 	select {
 	case j = <-e.s.summary.queue:
@@ -123,9 +123,9 @@ func TestAlertSummary(t *testing.T) {
 		t.Fatal("no summary queued")
 	}
 	// one per server per 10 minutes; info alerts and alerts without a server are not summarized
-	e.s.alertHost(api.EnvProd, e.host, notify.Warning, "again")
-	e.s.alertHost(api.EnvDev, "other-"+e.host, notify.Info, "back online")
-	e.s.alert(api.EnvProd, notify.Critical, "backup retention failed")
+	e.s.alertHost(api.EnvProd, e.host, notify.Warning, "시험", "again")
+	e.s.alertHost(api.EnvDev, "other-"+e.host, notify.Info, "시험", "back online")
+	e.s.alert(api.EnvProd, notify.Critical, "시험", "backup retention failed")
 	if len(e.s.summary.queue) != 0 {
 		t.Fatalf("queued %d more", len(e.s.summary.queue))
 	}

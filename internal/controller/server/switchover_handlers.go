@@ -64,7 +64,7 @@ func (s *Server) handleSwitchover(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, o.User, "replica.switchover", pri.Hostname, pri.Env, map[string]any{"new_source": rep.Hostname, "engine": req.Engine,
 		"jobs": []string{jobs[0].ID, jobs[1].ID, jobs[2].ID}})
-	s.alert(pri.Env, notify.Warning, "%s started a switchover: %s becomes the source, %s its replica (jobs %s)", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
+	s.alert(pri.Env, notify.Warning, "전환 시작", "%s started a switchover: %s becomes the source, %s its replica (jobs %s)", o.User, rep.Hostname, pri.Hostname, jobs[0].ID)
 	pl.Jobs = jobs
 	for i := range pl.Jobs {
 		pl.Jobs[i].Params = nil
@@ -283,7 +283,7 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		engine = api.EngineMySQL
 	}
 	if res.Promoted {
-		s.alertHost(j.Env, j.Hostname, notify.Critical, "switchover: %s was promoted but job %s ended %s: %s. Check both servers before writing", j.Hostname, j.ID, j.State, j.Message)
+		s.alertHost(j.Env, j.Hostname, notify.Critical, "전환 뒤 확인 필요", "switchover: %s was promoted but job %s ended %s: %s. Check both servers before writing", j.Hostname, j.ID, j.State, j.Message)
 		return
 	}
 	demote, err := s.store.GetJob(ctx, j.After)
@@ -296,7 +296,7 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 		if engine == api.EnginePostgreSQL {
 			hand = "start PostgreSQL there by hand"
 		}
-		s.alertHost(demote.Env, demote.Hostname, notify.Critical, "switchover: %s stopped taking writes after job %s ended %s, and the revert could not be made (%s): %s once %s is known not to take writes", demote.Hostname, j.ID, j.State, why, hand, j.Hostname)
+		s.alertHost(demote.Env, demote.Hostname, notify.Critical, "전환 되돌리기 실패", "switchover: %s stopped taking writes after job %s ended %s, and the revert could not be made (%s): %s once %s is known not to take writes", demote.Hostname, j.ID, j.State, why, hand, j.Hostname)
 	}
 	pri, err1 := s.store.GetAgent(ctx, demote.AgentID)
 	rep, err2 := s.store.GetAgent(ctx, j.AgentID)
@@ -329,5 +329,5 @@ func (s *Server) switchoverEnded(ctx context.Context, j api.Job) {
 	}
 	s.notify.notify(pri.ID)
 	s.audit(ctx, "controller", "job.create", rj.ID, rj.Env, map[string]any{"type": rj.Type, "host": rj.Hostname, "after_failed": j.ID})
-	s.alertHost(pri.Env, pri.Hostname, notify.Critical, "switchover: job %s on %s ended %s before the promote: %s writes again through job %s", j.ID, j.Hostname, j.State, pri.Hostname, rj.ID)
+	s.alertHost(pri.Env, pri.Hostname, notify.Critical, "전환 취소, 원본 쓰기 재개", "switchover: job %s on %s ended %s before the promote: %s writes again through job %s", j.ID, j.Hostname, j.State, pri.Hostname, rj.ID)
 }

@@ -23,7 +23,7 @@ type confBatch struct {
 type confPending struct {
 	env   api.Env
 	sev   notify.Severity
-	lines []string
+	lines []confLine
 }
 
 // confWindowDefault is how long a server's changes are gathered.
@@ -38,7 +38,13 @@ func (s *Server) SetConfNotifyWindow(d time.Duration) {
 	s.confBatch.set = true
 }
 
-func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line string) {
+// confTitle is the Slack title of conf changes by hand.
+const confTitle = "설정 파일 직접 수정"
+
+// confLine is one changed file, plain and with chips (notify.Sprintf).
+type confLine struct{ text, body string }
+
+func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line confLine) {
 	b := &s.confBatch
 	b.mu.Lock()
 	window := b.window
@@ -47,7 +53,7 @@ func (s *Server) confNotifyLater(a api.Agent, sev notify.Severity, line string) 
 	}
 	if window <= 0 {
 		b.mu.Unlock()
-		s.sendAlert(notify.Event{Env: a.Env, Severity: sev, Text: a.Hostname + ": " + line})
+		s.sendAlert(notify.Event{Env: a.Env, Severity: sev, Title: confTitle, Text: a.Hostname + ": " + line.text, Body: notify.Chip(a.Hostname) + ": " + line.body})
 		return
 	}
 	if b.pending == nil {
@@ -76,9 +82,14 @@ func (s *Server) confFlush(host string) {
 	if p == nil || len(p.lines) == 0 {
 		return
 	}
-	text := host + ": " + p.lines[0]
+	text, body := host+": "+p.lines[0].text, notify.Chip(host)+": "+p.lines[0].body
 	if len(p.lines) > 1 {
-		text = fmt.Sprintf("%s: %d conf files changed by hand\n- %s", host, len(p.lines), strings.Join(p.lines, "\n- "))
+		texts, bodies := make([]string, len(p.lines)), make([]string, len(p.lines))
+		for i, l := range p.lines {
+			texts[i], bodies[i] = l.text, l.body
+		}
+		text = fmt.Sprintf("%s: %d conf files changed by hand\n- %s", host, len(p.lines), strings.Join(texts, "\n- "))
+		body = fmt.Sprintf("%s: %s conf files changed by hand\n- %s", notify.Chip(host), notify.Chip(fmt.Sprint(len(p.lines))), strings.Join(bodies, "\n- "))
 	}
-	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Text: text})
+	s.sendAlert(notify.Event{Env: p.env, Severity: p.sev, Title: confTitle, Text: text, Body: body})
 }

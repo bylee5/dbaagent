@@ -385,7 +385,7 @@ func TestLogExport(t *testing.T) {
 	_ = e.st.AppendJobEvent(ctx, jobID, api.JobEvent{State: api.JobSucceeded, Message: "done", Time: e.clock.Add(time.Second)})
 	_ = e.st.AppendAudit(ctx, store.AuditEntry{Time: e.clock, Actor: "alice", Action: "job.create", Target: e.host, Env: api.EnvProd})
 	e.s.log = slog.New(controllerLogHandler{Handler: e.s.log.Handler(), s: e.s})
-	e.s.alert("", notify.Info, "global note %s", e.host)
+	e.s.alert("", notify.Info, "시험", "global note %s", e.host)
 	e.s.log.Warn("export test warning", "host", e.host)
 
 	if err := e.s.logExportPass(ctx); err != nil {

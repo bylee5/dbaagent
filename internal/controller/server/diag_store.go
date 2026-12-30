@@ -47,8 +47,9 @@ type diagState struct {
 }
 
 type diagPending struct {
-	env   api.Env
-	lines []string
+	env    api.Env
+	lines  []string
+	bodies []string // the lines with chips (notify.Sprintf)
 }
 
 // Limits of the controller's side (docs/diag.md 6.2, 7.3, 7.5).
@@ -117,9 +118,9 @@ func (s *Server) diagEnforceTotal(ctx context.Context) {
 	day := s.now().Format("2006-01-02")
 	if deleted > 0 && s.diag.warnedDay != day {
 		s.diag.warnedDay = day
-		s.sendAlert(notify.Event{Env: api.EnvProd, Severity: notify.Warning, Text: fmt.Sprintf(
-			"진단 수집이 전체 상한 %dGiB를 넘어 오래된 수집 %d건을 지웠습니다(오늘 처음 알림). 수집 정책이나 diag.max_total_gib를 확인하세요.",
-			s.cfg.Diag.MaxTotalGiB, deleted)})
+		text, body := notify.Sprintf("진단 수집이 전체 상한 %dGiB를 넘어 오래된 수집 %d건을 지웠습니다(오늘 처음 알림). 수집 정책이나 %s를 확인하세요.",
+			s.cfg.Diag.MaxTotalGiB, deleted, "diag.max_total_gib")
+		s.sendAlert(notify.Event{Env: api.EnvProd, Severity: notify.Warning, Title: "서버진단 전체 상한 초과", Text: text, Body: body})
 	}
 }
 
@@ -148,11 +149,10 @@ func (s *Server) diagNotify(ctx context.Context, a api.Agent, d api.DiagCapture)
 	if err != nil || p.Notify != api.DiagNotifyInfo {
 		return
 	}
-	line := fmt.Sprintf("%s %s", d.Engine, d.Trigger)
+	line, body := notify.Sprintf("%s %s (%s)", d.Engine, d.Trigger, d.ID)
 	if v, ok := d.Values[d.Trigger]; ok {
-		line += " " + fmtNum(v)
+		line, body = notify.Sprintf("%s %s %s (%s)", d.Engine, d.Trigger, fmtNum(v), d.ID)
 	}
-	line += " (" + d.ID + ")"
 	b := &s.diag
 	b.batchMu.Lock()
 	defer b.batchMu.Unlock()
@@ -171,6 +171,7 @@ func (s *Server) diagNotify(ctx context.Context, a api.Agent, d api.DiagCapture)
 		time.AfterFunc(window, func() { s.diagFlush(host) })
 	}
 	pd.lines = append(pd.lines, line)
+	pd.bodies = append(pd.bodies, body)
 }
 
 func fmtNum(v float64) string {
@@ -193,8 +194,9 @@ func (s *Server) diagFlush(host string) {
 	if pd.env == api.EnvProd {
 		sev = notify.Warning
 	}
-	text := fmt.Sprintf("%s 진단 수집 %d건: %s", host, len(pd.lines), strings.Join(pd.lines, ", "))
-	s.sendAlert(notify.Event{Env: pd.env, Host: host, Severity: sev, Text: text})
+	text, body := notify.Sprintf("%s 진단 수집 %d건: ", host, len(pd.lines))
+	s.sendAlert(notify.Event{Env: pd.env, Host: host, Severity: sev, Title: "서버진단 수집",
+		Text: text + strings.Join(pd.lines, ", "), Body: body + strings.Join(pd.bodies, ", ")})
 }
 
 // ---------- cache (docs/diag.md 7.3) ----------

@@ -19,7 +19,7 @@ import (
 // fakeSlackAPI answers chat.postMessage like the Web API.
 type fakeSlackAPI struct {
 	mu      sync.Mutex
-	posts   []map[string]string
+	posts   []map[string]any
 	answers []string // queued "ok" or an error code, then "ok"
 	n       int
 }
@@ -29,7 +29,7 @@ func (f *fakeSlackAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	var m map[string]string
+	var m map[string]any
 	b, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(b, &m)
 	f.mu.Lock()
@@ -85,7 +85,7 @@ func TestBotDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	api0.mu.Lock()
-	if len(api0.posts) != 2 || api0.posts[0]["text"] != "[CRITICAL][prod] agent db-prod-01 is offline" ||
+	if len(api0.posts) != 2 || fallback(mustJSON(api0.posts[0])) != "[CRITICAL][prod] agent db-prod-01 is offline" ||
 		api0.posts[1]["thread_ts"] != r.TS || api0.posts[1]["channel"] != "C0PROD" || api0.posts[1]["text"] != "요약: 디스크가 찼다" {
 		t.Fatalf("posts %+v", api0.posts)
 	}
@@ -129,4 +129,12 @@ func TestBotDelivery(t *testing.T) {
 	if err := noTok.Reply(context.Background(), "C0DEF", "1", "x"); err == nil || !strings.Contains(err.Error(), "bot token") {
 		t.Fatalf("no token: %v", err)
 	}
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }

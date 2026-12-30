@@ -139,7 +139,9 @@ func (s *Server) handleAgentConfigChange(w http.ResponseWriter, r *http.Request)
 	// Slack for a change by hand only: a job's change is in its job and the audit log, and a new
 	// host or the start of the history is no news (docs/conf-backup-redesign.md 5.1)
 	if sev, ok := s.confNotify(ctx, a, ch); ok {
-		s.confNotifyLater(a, sev, fmt.Sprintf("%s %s %s (%s): %s", ch.Path, ch.Change, by, ch.DetectedAt.UTC().Format(time.RFC3339), summary))
+		var l confLine
+		l.text, l.body = notify.Sprintf("%s %s %s (%s): %s", ch.Path, ch.Change, by, ch.DetectedAt.UTC().Format(time.RFC3339), summary)
+		s.confNotifyLater(a, sev, l)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
