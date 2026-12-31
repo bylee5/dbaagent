@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: 설계 문서 v0.5.98 · dba-agent v1.7.0 (2026-12-30)
+> 대상: DBA 운영자 · 기준: 설계 문서 v0.5.99 · dba-agent v1.7.0 (2026-12-31)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
@@ -438,6 +438,7 @@ dbactl audit list --before <id>          # 더 오래된 쪽으로
 | 서버 수정·롤아웃 | `change.create`, `rollout.create`, `rollout.failed` |
 | 설정 파일 변경 | `config.changed` |
 | 패키지 설치·업그레이드·삭제 (Job이 한 것과 수동 변경 모두. `by: manual`이면 수동) | `package.changed` |
+| 얼럿설정 변경 (Slack에서 바꾼 것은 행위자가 `slack:<사용자 ID>`) | `alert_rule.put`, `alert_rule.delete` |
 | 원문 조회 | `diag.view`, `log.view` |
 | MySQL 수동 승격 뒤 정리 | `replica.failover_backfill` |
 | SQL Server 패치·설치 | `mssql.patch`, `mssql.install` |
