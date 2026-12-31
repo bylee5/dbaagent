@@ -56,7 +56,7 @@ MySQL·MongoDB 서버의 설치, 업데이트, DB백업·DB복구, 설정 파일
 
 ```
 [dbactl] ─unix socket─▶ [dba-controller] ◀─mTLS long-poll─ [dba-agent] ─▶ dnf (DBA rpm 저장소)
-  [웹 브라우저] ─https─▶   │ 메타DB MySQL 8.4                  │        ─▶ S3 DB백업 버킷
+  [웹 브라우저] ─https─▶   │ 메타DB MySQL 9.7                  │        ─▶ S3 DB백업 버킷
                           │ 비밀 보관소, 내부 CA, Slack 알림     │        ─▶ 로컬 비밀 파일 (0600)
                           └─ http_sd ◀── [Prometheus · Alertmanager · Grafana]
 ```

@@ -8,7 +8,7 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 |---|---|---|
 | dba-controller (agent API, scheduler, CA, vault, Slack 알림) | `dba-controller` (저장소 `dba-controller1`) | systemd `dba-controller.service` |
 | dbactl (운영자 CLI) | 같은 rpm | 이 서버에서만 쓴다. 로컬 unix socket으로만 controller에 붙는다 |
-| 메타DB MySQL 8.4 | `mysql` (저장소 `mysql84`) | 같은 EC2. systemd `mysqld.service` |
+| 메타DB MySQL 9.7 | `mysql` (저장소 `mysql97`) | 같은 EC2. systemd `mysqld.service` |
 | dba-agent | `dba-agent` (저장소 `dba-agent1`) | 메타DB의 install·update·DB백업도 다른 서버와 똑같이 관리한다 |
 
 ## 1. EC2와 네트워크
@@ -34,7 +34,7 @@ controller EC2를 처음 구축하거나 다시 만들 때 쓰는 절차다. 설
 
 ```bash
 BASE=https://dba-repo.s3.ap-northeast-2.amazonaws.com
-for r in mysql84 dba-controller1 dba-agent1; do
+for r in mysql97 dba-controller1 dba-agent1; do
   curl -sfo /etc/yum.repos.d/$r.repo $BASE/repos/$r.repo
 done
 dnf install -y mysql dba-controller dba-agent
@@ -47,7 +47,7 @@ dnf install -y mysql dba-controller dba-agent
 - `/etc/dba-controller/controller.yaml`(root:dba-controller 0640, 업데이트해도 보존), `secrets/`·`keys/`(dba-controller 0700)를 만든다.
 - 서비스는 **켜지 않는다**. 아래 설정을 마친 뒤 직접 켠다.
 
-## 3. 메타DB (MySQL 8.4)
+## 3. 메타DB (MySQL 9.7)
 
 `mysql` 패키지 기본 설정으로 `mysqld`를 띄운 뒤 root로 접속해서:
 
@@ -58,6 +58,7 @@ GRANT ALL ON dba_controller.* TO 'dba_controller'@'localhost';
 ```
 
 - 스키마는 controller가 기동할 때 직접 마이그레이션한다(테이블을 미리 만들 필요 없다).
+- 8.4로 만든 메타DB는 그대로 동작한다. 9.7로 올리려면 DB백업을 받고 `systemctl stop dba-controller` 뒤 서버에서 직접 메이저 업그레이드하고 controller를 다시 켠다.
 - 접속 파일 `/etc/dba-controller/secrets/mysql.cnf`:
 
 ```ini

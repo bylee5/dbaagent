@@ -25,7 +25,7 @@ state_dir: /var/lib/dba-controller  # 기본: /var/lib/dba-controller — CA(ca.
 # 이 키가 없으면 보관된 DB 비밀번호를 복호화할 수 없습니다.
 master_key_file: /etc/dba-controller/keys/master.key  # 기본: /etc/dba-controller/keys/master.key
 
-# ── 메타데이터 DB (이 서버의 MySQL 8.4) ─────────────────────────────────────────
+# ── 메타데이터 DB (이 서버의 MySQL 9.7) ─────────────────────────────────────────
 # cnf 파일은 [client] 옵션 파일이며 0600, 소유자 dba-controller. 예:
 #   [client]
 #   user=dba_controller

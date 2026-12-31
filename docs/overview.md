@@ -1,8 +1,8 @@
 # dba-agent 개요
 
-> 상태: 초안 · 설계 문서 v0.5.99 · dba-agent v1.8.0 (2026-12-31) 기준 · 실습 환경(컨테이너 3개, 복제 실습 때만 2대 더)에서 동작 확인, 운영 배포 전
+> 상태: 초안 · 설계 문서 v0.5.100 · dba-agent v1.8.0 (2026-12-31) 기준 · 실습 환경(컨테이너 3개, 복제 실습 때만 2대 더)에서 동작 확인, 운영 배포 전
 >
-> 지난 판(v0.5.92) 이후 바뀐 것: 웹에서 S3·CloudWatch 로그 출처 등록·수정(로그수집 › 수집 정책의 "출처 추가", 저장 전 "읽어 보기", v0.5.94), DMS 태스크 로그 형식 `dms_task`와 로그 그룹 이름을 서버 이름으로(v0.5.95), 등록 전에 로그 그룹·스트림·S3 접두사 찾아보기(v0.5.96), 로그 그룹을 검색 목록에서 고르기·리전 기본값 `ap-northeast-2`·원격 출처 표의 읽는 주기(v0.5.97). dba-agent v1.7.0. 그 뒤 Slack 알림을 등급 색 막대 + 제목 + 줄을 나눈 한글 본문(값은 칩)으로 바꾸고(v0.5.98), 얼럿을 종류별로 켜고 끄기·env별 최소 등급·반복 묶기를 웹 얼럿설정과 Slack 메시지에서 정하게 함(v0.5.99). dba-agent v1.8.0
+> 지난 판(v0.5.92) 이후 바뀐 것: 웹에서 S3·CloudWatch 로그 출처 등록·수정(로그수집 › 수집 정책의 "출처 추가", 저장 전 "읽어 보기", v0.5.94), DMS 태스크 로그 형식 `dms_task`와 로그 그룹 이름을 서버 이름으로(v0.5.95), 등록 전에 로그 그룹·스트림·S3 접두사 찾아보기(v0.5.96), 로그 그룹을 검색 목록에서 고르기·리전 기본값 `ap-northeast-2`·원격 출처 표의 읽는 주기(v0.5.97). dba-agent v1.7.0. 그 뒤 Slack 알림을 등급 색 막대 + 제목 + 줄을 나눈 한글 본문(값은 칩)으로 바꾸고(v0.5.98), 얼럿을 종류별로 켜고 끄기·env별 최소 등급·반복 묶기를 웹 얼럿설정과 Slack 메시지에서 정하게 함(v0.5.99). dba-agent v1.8.0. 그 뒤 메타DB를 MySQL 9.7로 정하고, AWS CLI와 CloudWatch agent를 패키지에 추가(v0.5.100, 다음 릴리즈에 포함)
 >
 > 그 전 판(v0.5.82) 이후 바뀐 것: PostgreSQL standby 만들기·전환(v0.5.83), SQL Server 패치(CU·GDR) 적용(v0.5.84, [mssql-patch.md](mssql-patch.md)), SQL Server 설치(v0.5.85, 개발 PC 실제 설치 v0.5.86, [mssql-install.md](mssql-install.md)), 패키지 화면의 DB백업 도구 호환표(v0.5.86), 수동 패키지 변경 알림(v0.5.87), XtraBackup rpm을 rpmbuilder 저장소에 맞춰 물리 DB백업 사용 가능(v0.5.88), 웹 UI 개편(할 일 묶음 메뉴, 첫 화면 확인할 것, 서버 허브 탭, 오른쪽 상세 패널, 확인 창 하나, v0.5.89), 실습 환경을 컨테이너 3개로(v0.5.90), MySQL 테이블 시점 DB복구(v0.5.91), MySQL 수동 승격 뒤 정리(`dbactl replica backfill`, v0.5.92). 지난 것을 가리키는 화면·문서의 말을 "과거"로 통일
 >
@@ -27,7 +27,7 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 | --- | --- |
 | **dba-agent** | DB 서버마다 1개(systemd). 인벤토리 보고, 작업(실행) 수행, 자동 DB백업, binlog·oplog 수집, exporter 관리, 설정 파일 사본, 진단 수집, 로그 읽기. 컨트롤 서버에도 하나를 두어 RDS·Aurora·EC2 업로드 로그(CloudWatch·S3)를 모든 env에서 읽음(4.6의 수집 agent) |
 | **dba-controller** | API, 예약, 실행 큐, DB백업 목록·보존 계산, 비밀 보관(암호화), 내부 CA, 알림, 로그 중계. controller 1대가 prod·stg·dev를 모두 관리 |
-| **메타DB · ClickHouse** | 메타DB(MySQL 8.4): 서버·작업·정책·감사로그. ClickHouse: DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 둘 다 컨트롤 서버에 둠 |
+| **메타DB · ClickHouse** | 메타DB(MySQL 9.7): 서버·작업·정책·감사로그. ClickHouse: DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 둘 다 컨트롤 서버에 둠 |
 | **dbactl / 웹 UI** | 운영자용, 폐쇄망 VDI에서만 씀. dbactl은 컨트롤 서버에 SSH로 접속해서 사용. 웹은 자체 계정(ID·비밀번호 + OTP) |
 | **분석 서버** (새로 만들 시스템) | ClickHouse를 읽기만 해서 로그분석·이상탐지·진단분석. Anthropic API를 부르는 곳은 이 서버뿐 |
 
@@ -45,7 +45,7 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 | 구성 | 하는 일 |
 | --- | --- |
 | **폐쇄망 VDI 영역** | 브라우저로 관리 웹 UI(HTTPS :8444, ID·비밀번호 + OTP)와 분석 웹 UI에 접속 |
-| **(EC2) 컨트롤 서버** | dba-controller: DB 엔진·툴 설치·업그레이드, 백업, 설정 적용 Job, 롤아웃·예약·실행 큐·승인, API·비밀 보관·내부 CA·로그 중계. dbactl(운영자 CLI), 메타DB(MySQL 8.4), 관리 웹 UI :8444(설치·백업·로그수집·서버OS메트릭수집). Slack으로 얼럿(색 막대·제목·본문, 이모지 없음)<br>dba-agent: S3 로그 버킷에서 수집, CloudWatch Logs에서 로그 수집. 읽은 로그를 ClickHouse에 INSERT<br>로그/쿼리 저장(ClickHouse): DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 원문 + 지문(fingerprint)·digest, env별 데이터베이스, 보존 TTL. dba-controller(로그 중계·진단 행)와 dba-agent(S3·CloudWatch 로그)가 INSERT |
+| **(EC2) 컨트롤 서버** | dba-controller: DB 엔진·툴 설치·업그레이드, 백업, 설정 적용 Job, 롤아웃·예약·실행 큐·승인, API·비밀 보관·내부 CA·로그 중계. dbactl(운영자 CLI), 메타DB(MySQL 9.7), 관리 웹 UI :8444(설치·백업·로그수집·서버OS메트릭수집). Slack으로 얼럿(색 막대·제목·본문, 이모지 없음)<br>dba-agent: S3 로그 버킷에서 수집, CloudWatch Logs에서 로그 수집. 읽은 로그를 ClickHouse에 INSERT<br>로그/쿼리 저장(ClickHouse): DB 로그·슬로우·감사 쿼리·메시지·서버진단 저장. 원문 + 지문(fingerprint)·digest, env별 데이터베이스, 보존 TTL. dba-controller(로그 중계·진단 행)와 dba-agent(S3·CloudWatch 로그)가 INSERT |
 | **(EC2) DB 서버 × N** | dba-agent: 설치·업그레이드·백업·설정 적용·수집(쿼리, 메시지). DB 엔진·관련 툴(MySQL, MongoDB, exporter 등). 로그는 agent → 중계, CloudWatch agent → CloudWatch Logs |
 | **S3** | rpm/msi 레포지토리 버킷(yum · mysql · mongodb 등), DB백업 버킷(SSE-S3 기본, KMS 선택. agent는 PutObject만, 삭제 권한 없음), 로그 버킷(EC2·RDS가 올린 로그. 컨트롤 서버의 dba-agent가 읽음) |
 | **CloudWatch Logs** | `/aws/ec2/instance/{host}/{type}`, RDS·Aurora 로그, DMS 태스크 로그(로그 그룹 = DMS 인스턴스 이름). 컨트롤 서버의 dba-agent가 읽어 ClickHouse에 INSERT |
@@ -57,7 +57,7 @@ AL2023 EC2의 **MySQL·MongoDB 서버를 설치·업그레이드·DB백업·DB�
 
 ### 4.1 서버·패키지 (메뉴: 서버, 패키지)
 
-- 서버 한 대의 프로그램(MySQL, MongoDB, exporter, 도구, datadog-agent)마다 **설치 · 업그레이드 · 삭제 · 중지 · 시작**을 골라 **배포** 하나로 실행합니다.
+- 서버 한 대의 프로그램(MySQL, MongoDB, exporter, 도구, AWS CLI, datadog-agent, CloudWatch agent)마다 **설치 · 업그레이드 · 삭제 · 중지 · 시작**을 골라 **배포** 하나로 실행합니다.
     - 시점: **즉시** 또는 그 서버의 **유지관리 시간**(기본 매일 03:00–06:00 KST).
     - 단계별로 하나씩 실행하고, 한 단계가 실패하면 남은 단계는 취소됩니다.
     - **변경 전 파일백업**(기본 켬): 배포의 1단계로 그 서버의 설정 파일을 사본으로 남깁니다.
