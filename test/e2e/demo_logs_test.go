@@ -196,10 +196,10 @@ func seedDemoLogs(t *testing.T, e *env, raw string) {
 func seedDemoAlerts(t *testing.T, e *env) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
-	add := func(ago time.Duration, env api.Env, host, sev, text, status, errText string, attempts int) int64 {
+	add := func(ago time.Duration, env api.Env, host, kind, sev, text, status, errText string, attempts int) int64 {
 		t.Helper()
 		at := now.Add(-ago)
-		id, err := e.store.AddAlert(e.ctx, api.AlertRecord{At: at, Env: env, Host: host, Severity: sev, Text: text, Status: "queued"})
+		id, err := e.store.AddAlert(e.ctx, api.AlertRecord{At: at, Env: env, Host: host, Kind: kind, Severity: sev, Text: text, Status: "queued"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,11 +212,17 @@ func seedDemoAlerts(t *testing.T, e *env) {
 		}
 		return id
 	}
-	add(3*time.Hour, api.EnvDev, "db-dev-01", "info", "[INFO][dev] db-dev-01: change c-20261224-0102 succeeded (node_exporter update 1.8.2 -> 1.9.1)", "sent", "", 1)
-	add(2*time.Hour, "", "", "warning", "[WARNING] retention: 3 backups deleted, 1 skipped (still referenced by a restore test)", "sent", "", 1)
-	add(95*time.Minute, api.EnvStg, "db-stg-01", "warning", "[WARNING][stg] db-stg-01: replication error MY-001146 (Table 'shop.coupons' doesn't exist)", "failed", "slack: 404 no_service", 3)
-	id1 := add(10*time.Minute, api.EnvProd, "db-prod-01", "critical", "[CRITICAL][prod] db-prod-01: 18 failed logins in 10m from 10.0.9.9 (root, admin, mysql, test)", "sent", "", 1)
-	id2 := add(6*time.Minute, api.EnvProd, "db-prod-02", "warning", "[WARNING][prod] db-prod-02: mongod replica set heartbeat failed", "sent", "", 2)
+	add(3*time.Hour, api.EnvDev, "db-dev-01", "change.failed", "warning",
+		"배포가 끝나지 못했습니다.\n서버: db-dev-01\n배포: c-0102 (결과 failed)\n내용: step 2 update mysql: 디스크 여유 부족", "sent", "", 1)
+	add(2*time.Hour, "", "", "vault.export", "info", "controller 키 백업을 내보냈습니다.\n실행한 사람: alice", "sent", "", 1)
+	add(95*time.Minute, api.EnvStg, "db-stg-01", "replica.problem", "warning",
+		"복제가 멈췄습니다.\n서버: db-stg-01 (mysql)\n내용: MY-001146 Table 'shop.coupons' doesn't exist", "failed", "slack: 404 no_service", 3)
+	add(80*time.Minute, api.EnvStg, "db-stg-01", "replica.problem", "warning",
+		"복제가 멈췄습니다.\n서버: db-stg-01 (mysql)\n내용: MY-001146 Table 'shop.coupons' doesn't exist", "grouped", "", 0)
+	id1 := add(10*time.Minute, api.EnvProd, "db-prod-01", "log.auth_fail", "critical",
+		"최근 10m 동안 로그인 실패가 많습니다.\n서버: db-prod-01 (mysql)\n실패: 18건\n많은 접속 주소: 10.0.9.9 18\n많은 사용자: root 5, admin 5, mysql 4, test 4", "sent", "", 1)
+	id2 := add(6*time.Minute, api.EnvProd, "db-prod-02", "replica.problem", "critical",
+		"복제에 이상이 있습니다.\n서버: db-prod-02 (mongodb)\n내용: heartbeat 실패(HostUnreachable)", "sent", "", 2)
 
 	sum := func(alert int64, host, model, resp string) {
 		t.Helper()

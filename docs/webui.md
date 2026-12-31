@@ -632,6 +632,7 @@ web_sessions(id_hash PK /* sha256(cookie) */, user_id, stage[partial|full],
 | 스크린샷 | DESIGN 3.3의 방식(chromedp, `go test ./test/e2e/ -run Screenshots`)이다. 이 문서 6장의 화면을 역할별로 찍고, 주요 상태도 찍는다: Job 실행 중·실패, DB백업 없음, 오프라인 agent, 확인 창. 결과는 `test/e2e/out/screenshots/index.html` 갤러리로 본다. 픽셀 비교는 하지 않는다 |
 | 폐쇄망 | 스크린샷 테스트에서 브라우저 네트워크 요청을 기록해, controller 밖으로 나간 요청이 하나라도 있으면 실패시킨다 |
 | 데모 | `DBA_DEMO_OUT=<폴더> go test ./test/e2e/ -run '^TestDemo$'`가 스크린샷 테스트의 시안 데이터로 화면을 떠서, 링크·필터·확인 창이 동작하는 정적 사본을 만든다. 아무것도 실행하지 않는다 |
+| 가이드 그림 | `DBA_GUIDE_OUT=docs/webui/screens/guide DBA_DEMO_CLICKHOUSE_URL=<시험용 ClickHouse> go test ./test/e2e/ -run '^TestGuideShots$'`가 같은 시안 데이터로 [webui-guide.md](webui-guide.md)의 그림을 모두 다시 찍는다. 화면을 바꾸면 다시 찍어 눈으로 보고 커밋한다 |
 | 실습 환경 | `sh test/linux/lab.sh up`이 docker에 실제 rpm 환경을 만든다(아래). 웹 UI로 업그레이드를 직접 해 본다 |
 
 ### 11.1 실습 환경 (`test/linux/lab.sh`)
