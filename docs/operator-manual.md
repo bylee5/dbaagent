@@ -1,6 +1,6 @@
 # dba-agent 운영자 매뉴얼
 
-> 대상: DBA 운영자 · 기준: 설계 문서 v0.5.99 · dba-agent v1.7.0 (2026-12-31)
+> 대상: DBA 운영자 · 기준: 설계 문서 v0.5.99 · dba-agent v1.8.0 (2026-12-31)
 >
 > 화면으로 하는 방법은 [웹 UI 사용 가이드](webui-guide.md)에 있습니다. 이 문서는 컨트롤 서버의 `dbactl` 명령과 운영 절차를 다룹니다. 더 자세한 절차는 [operations.md](operations.md)에 있습니다.
 
