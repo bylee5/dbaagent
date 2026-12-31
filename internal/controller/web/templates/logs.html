@@ -1,15 +1,15 @@
 {{define "title"}}로그수집{{end}}
 {{define "content"}}{{with .Data}}
-<div class="head-row">
-  <h1>로그수집</h1>
-  <span class="head-actions"><span class="muted small">ClickHouse에 모은 DB·OS 로그 · 시각은 KST · 분석은 별도 시스템</span></span>
-</div>
-<nav class="seg logs-tabs" aria-label="로그수집 메뉴">
+{{if eq .Tab "search"}}<div class="main logs-top">{{else}}<main class="main">{{end}}
+<div class="head-row with-tabs"><h1>로그수집</h1>
+<nav class="seg" aria-label="로그수집 메뉴">
   <a href="/logs{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "status"}} primary{{end}}"{{if eq .Tab "status"}} aria-current="page"{{end}}>수집 현황</a>
   <a href="/logs/policy{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "policy"}} primary{{end}}"{{if eq .Tab "policy"}} aria-current="page"{{end}}>수집 정책</a>
   <a href="/logs/search{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "search"}} primary{{end}}"{{if eq .Tab "search"}} aria-current="page"{{end}}>로그 조회</a>
   <a href="/logs/storage{{if .Env}}?env={{.Env}}{{end}}" class="btn sm{{if eq .Tab "storage"}} primary{{end}}"{{if eq .Tab "storage"}} aria-current="page"{{end}}>저장소</a>
 </nav>
+  <span class="head-actions"><span class="muted small">ClickHouse에 모은 DB·OS 로그 · 시각은 KST · 분석은 별도 시스템</span></span>
+</div>
 {{if .Off}}<p class="muted">로그 수집이 꺼져 있습니다(controller.yaml의 log.clickhouse_url).</p>{{end}}
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 
@@ -69,7 +69,7 @@
           {{range $.Data.AllSources}}<td><input type="checkbox" name="src" value="{{.}}" aria-label="{{$p.Hostname}} {{.}}"{{if index $p.On .}} checked{{end}}{{if not $p.CanEdit}} disabled{{end}}></td>{{end}}
           <td><input class="input sm-input num" type="number" name="backfill_hours" min="0" max="168" value="{{.BackfillHours}}" aria-label="처음 읽을 시간"{{if not .CanEdit}} disabled{{end}}></td>
           <td><input class="input sm-input num" type="number" name="max_lines_per_sec" min="0" max="100000" value="{{.MaxLinesPerSec}}" aria-label="초당 줄"{{if not .CanEdit}} disabled{{end}}></td>
-          <td class="small">{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{end}}</td>
+          <td class="small nowrap">{{if .Builtin}}<span class="muted">기본값</span>{{else}}{{.UpdatedBy}} · <span title="{{utc .UpdatedAt}}">{{at .UpdatedAt}}</span>{{end}}</td>
           <td>{{if .CanEdit}}<button type="button" class="btn sm" data-log-policy-save>저장</button> <span class="err small" data-err hidden></span>{{end}}</td></tr>
       {{else}}
         <tr><td colspan="20" class="empty">등록된 서버가 없습니다.</td></tr>
@@ -108,6 +108,7 @@
 {{end}}
 
 {{else if eq .Tab "search"}}
+</div>
 <div class="split">
   <aside class="facets" aria-label="필터">
     <form method="get" action="/logs/search" data-autosubmit id="filters">
@@ -255,6 +256,7 @@
   </table>
 </div>
 {{end}}{{end}}
+{{if ne .Tab "search"}}</main>{{end}}
 {{end}}{{end}}
 
 {{define "lognorm"}}{{$v := index . 0}}{{$n := index . 1}}{{if or $n.Fingerprint $n.Digest}}<details class="log-norm small"><summary class="muted">지문{{if $n.Digest}} · <span class="mono">0x{{short $n.Digest 8}}</span>{{end}}</summary>

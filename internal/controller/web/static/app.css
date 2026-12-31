@@ -289,6 +289,7 @@ tr:target>*{background:var(--chip-bg)}
 .stat-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 @media (max-width: 900px) { .stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .stat-v { font-size: 22px; font-weight: 600; margin: 4px 0; }
+.spark rect { fill: currentColor; }
 .spark { width: 120px; height: 24px; vertical-align: middle; color: var(--accent, #2563eb); }
 .chip.off { opacity: .55; }
 /* conf backup (docs/conf-backup-redesign.md 10) */
@@ -335,7 +336,10 @@ tr:target>*{background:var(--chip-bg)}
 .chart.tall{height:220px}
 .chart .tick{font-size:11px;fill:var(--muted)}
 .chart circle{fill:none;stroke-width:3}
-.logs-tabs{margin:0 0 10px}
+.logs-top{flex:none;padding-bottom:0}
+.t caption{text-align:left;padding:6px 8px}
+.filter-row .field{flex-direction:row;align-items:center;gap:8px}
+.filter-row .sm-input{width:auto}
 .log-msg{max-width:780px}
 .alert-sum { margin-top: 6px; }
 .alert-sum > summary { cursor: pointer; }
