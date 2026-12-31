@@ -52,6 +52,7 @@ var ConfFiles = []ConfFile{
 	{Package: "node-exporter", Path: "/etc/node-exporter/node-exporter.env", Format: FormatEnv},
 	{Package: "datadog-agent", Path: DatadogConfig, Format: FormatYAML, Secrets: datadogSecrets},
 	{Package: "datadog-agent", Path: "/etc/datadog-agent/conf.d/**/*.yaml", Format: FormatYAML, Secrets: datadogSecrets},
+	{Package: "amazon-cloudwatch-agent", Path: CloudWatchConfig, Format: FormatText},
 	{Package: "dba-agent", Path: "/etc/dba-agent/agent.yaml", Format: FormatYAML, Secrets: []string{"bootstrap_token", "password", "secret"}},
 	{Package: "prometheus", Path: "/etc/prometheus/prometheus.yml", Format: FormatYAML, Secrets: promSecrets},
 	{Package: "prometheus", Path: "/etc/prometheus/prometheus.env", Format: FormatEnv, Secrets: promSecrets},

@@ -45,6 +45,7 @@
 | mongodb-exporter | `/etc/mongodb-exporter/mongodb-exporter.env` | env | 기본 규칙 + URI의 userinfo 비밀번호(`mongodb://exporter:***@...`) |
 | node-exporter | `/etc/node-exporter/node-exporter.env` | env | 기본 규칙 |
 | datadog-agent | `/etc/datadog-agent/datadog.yaml`, `/etc/datadog-agent/conf.d/**/*.yaml` | yaml | `api_key`, `app_key`, `password`, `pass`, `token` |
+| amazon-cloudwatch-agent | `/etc/cwagent/config.json` | text | 기본 |
 | dba-agent | `/etc/dba-agent/agent.yaml` | yaml | `bootstrap_token`, `password`, `secret` |
 | prometheus (모니터링 서버) | `/etc/prometheus/prometheus.yml`, `/etc/prometheus/prometheus.env`, `/etc/prometheus/rules/*.yml` | yaml·env | `password`, `bearer_token`, `credentials` |
 | alertmanager (모니터링 서버) | `/etc/alertmanager/alertmanager.yml`, `/etc/alertmanager/alertmanager.env` | yaml·env | `api_url`, `password`, `token`, `*_key` |

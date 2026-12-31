@@ -41,7 +41,7 @@ const (
 	KindAgent    = "agent"
 	KindTool     = "tool"
 	KindExporter = "exporter"
-	// KindMonitor is a monitoring agent (datadog-agent): planned and run like an exporter.
+	// KindMonitor is a monitoring agent (datadog-agent, amazon-cloudwatch-agent): planned and run like an exporter.
 	KindMonitor = "monitor"
 )
 
@@ -211,7 +211,7 @@ func Programs(a api.Agent) []Program {
 	}
 	out = append(out, ag)
 	for _, t := range catalog.Tools {
-		if !t.ForOS(goos) || !st.installed(t.Engine) {
+		if !t.ForOS(goos) || (t.Engine != "" && !st.installed(t.Engine)) {
 			continue
 		}
 		p := Program{Name: t.Package, Kind: KindTool, Engine: t.Engine, Repo: t.Repo}
@@ -536,6 +536,8 @@ func step(p Program, it api.ChangeItem, h Host, st state) (api.PlanStep, error) 
 	return s, nil
 }
 
+const cloudWatchProgram = "amazon-cloudwatch-agent"
+
 func impact(p Program, it api.ChangeItem) string {
 	switch p.Kind {
 	case KindEngine:
@@ -565,6 +567,19 @@ func impact(p Program, it api.ChangeItem) string {
 		}
 		return "DB는 영향 없음"
 	case KindMonitor:
+		if p.Name == cloudWatchProgram {
+			switch it.Action {
+			case api.ActionStop:
+				return "CloudWatch 지표·로그 수집 멈춤(알림 없음)"
+			case api.ActionRemove:
+				return "CloudWatch 수집 멈춤, 패키지 삭제. 설정은 남음"
+			case api.ActionInstall:
+				return catalog.CloudWatchConfig + "이 있으면 적용하고 시작, 없으면 설치만 하고 시작하지 않음"
+			case api.ActionStart:
+				return "적용한 설정이 없으면 " + catalog.CloudWatchConfig + "을 적용하고 시작"
+			}
+			return "다시 시작하고 상태 확인. 적용한 설정은 그대로"
+		}
 		switch it.Action {
 		case api.ActionStop:
 			return "Datadog 수집 멈춤(알림 없음)"

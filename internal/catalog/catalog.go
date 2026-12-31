@@ -40,6 +40,8 @@ var packages = map[string]string{
 	"mongodb-exporter":  "mongodb-exporter",
 	"dba-agent":         "dba-agent",
 	"datadog-agent":     "datadog-agent",
+	"aws-cli":           "aws-cli-v2", // not aws-cli: AL2023's awscli-2 obsoletes that name
+	"cloudwatch-agent":  "amazon-cloudwatch-agent",
 	"prometheus":        "prometheus",
 	"grafana":           "grafana",
 	"alertmanager":      "alertmanager",
@@ -63,9 +65,9 @@ type Exporter struct {
 	NeedsDB bool
 	// Engine is the database the exporter watches; "" for the host's own (node_exporter).
 	Engine string
-	// Monitor marks a monitoring agent (datadog-agent) managed like an exporter: no port and
+	// Monitor marks a monitoring agent (datadog-agent, amazon-cloudwatch-agent) managed like an exporter: no port and
 	// no Prometheus target; its own health command is checked instead, and it needs a
-	// configuration file the package does not ship (docs/package-view.md 2.2).
+	// configuration file the package does not ship (docs/package-view.md 2.2, 2.3).
 	Monitor bool
 	// OS is "windows" for the Windows exporters (docs/windows-mssql.md 4.1); "" is Linux.
 	OS string
@@ -104,6 +106,13 @@ func RestartUnit(pkg string) string {
 // DatadogConfig is where datadog-agent reads its configuration.
 const DatadogConfig = "/etc/datadog-agent/datadog.yaml"
 
+// CloudWatchConfig is the operator's amazon-cloudwatch-agent configuration. dba-agent applies
+// it when the server has none applied yet (docs/package-view.md 2.3).
+const CloudWatchConfig = "/etc/cwagent/config.json"
+
+// CloudWatchDir is where the amazon-cloudwatch-agent package is installed.
+const CloudWatchDir = "/opt/aws/amazon-cloudwatch-agent"
+
 // Exporters known to the agent.
 var Exporters = []Exporter{
 	{Name: "node_exporter", Repo: "node-exporter1", Package: "node-exporter", Unit: "node_exporter.service", Port: 9100},
@@ -111,6 +120,7 @@ var Exporters = []Exporter{
 	{Name: "mongodb_exporter", Repo: "mongodb-exporter0", Package: "mongodb-exporter", Unit: "mongodb_exporter.service", Port: 9216, NeedsDB: true, Engine: "mongodb"},
 	{Name: "postgres_exporter", Repo: "postgres-exporter0", Package: "postgres-exporter", Unit: "postgres_exporter.service", Port: 9187, NeedsDB: true, Engine: "postgresql"},
 	{Name: "datadog-agent", Repo: "datadog-agent7", Package: "datadog-agent", Unit: "datadog-agent.service", Monitor: true},
+	{Name: "amazon-cloudwatch-agent", Repo: "cloudwatch-agent1", Package: "amazon-cloudwatch-agent", Unit: "amazon-cloudwatch-agent.service", Monitor: true},
 	// Windows: the unit is the Windows service name
 	{Name: "windows_exporter", Repo: "windows-exporter0", Package: "windows-exporter", Unit: "windows_exporter", Port: 9182, OS: "windows"},
 	{Name: "sql_exporter", Repo: "sql-exporter0", Package: "sql-exporter", Unit: "sql_exporter", Port: 9399, NeedsDB: true, Engine: "mssql", OS: "windows"},
@@ -130,7 +140,9 @@ func ExporterByName(name string) (Exporter, bool) {
 type Tool struct {
 	Package string // mysql-shell
 	Repo    string // its repository: mysqlsh
-	Engine  string // the engine it comes with: mysql
+	// Engine is the engine it comes with: mysql. "" is a tool of its own, for any host
+	// (aws-cli-v2): installed and removed only when asked.
+	Engine string
 	// Backup tools must stay new enough for the installed server (D15); the controller's
 	// pkg_compat rule for the server, when there is one, names their repository and minimum.
 	Backup bool
@@ -162,6 +174,8 @@ var Tools = []Tool{
 	{Package: "mongodbtop", Repo: "mongodbtop0", Engine: "mongodb"},
 	{Package: "postgresqltop", Repo: "postgresqltop0", Engine: "postgresql"},
 	{Package: "mssqltop", Repo: "mssqltop0", Engine: "mssql", OS: "windows"},
+	// AWS CLI v2 (dba-repo aws-cli2): /usr/local/bin/aws, next to AL2023's own awscli-2
+	{Package: "aws-cli-v2", Repo: "aws-cli2"},
 }
 
 // ForOS reports whether the tool runs on goos (runtime.GOOS).
@@ -207,6 +221,7 @@ func ToolByPackage(name string) (Tool, bool) {
 var TrackedPackages = []string{
 	"dba-agent", "mysql", "mysql-shell", "percona-xtrabackup", "pt-binlog-backfill", "mongodb", "mongodb-tools", "mongosh", "mysqltop", "mongodbtop",
 	"node-exporter", "mysqld-exporter", "mongodb-exporter", "datadog-agent",
+	"aws-cli-v2", "amazon-cloudwatch-agent",
 	"postgresql", "postgres-exporter", "postgresqltop", // docs/postgresql.md
 	"prometheus", "alertmanager", "grafana", "dba-controller",
 	"windows-exporter", "sql-exporter", "mssqltop", // Windows

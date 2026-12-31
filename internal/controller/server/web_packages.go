@@ -37,7 +37,7 @@ type pkgColumn struct {
 }
 
 // packageColumns are the columns in order: each engine (a host may run both), the agent,
-// each engine's tools, the exporters.
+// each engine's tools and those of no engine, the exporters.
 // pageEngines are the engines the package pages show: the ones server changes install, and
 // mssql, which the mssql patch and install cards handle (docs/mssql-patch.md, mssql-install.md).
 var pageEngines = append(append([]string(nil), change.Engines...), api.EngineMSSQL)
@@ -48,7 +48,7 @@ func packageColumns() []pkgColumn {
 		cols = append(cols, pkgColumn{Key: e, Label: e, Group: "엔진"})
 	}
 	cols = append(cols, pkgColumn{Key: catalog.AgentPackage, Label: "agent", Group: "agent"})
-	for _, e := range pageEngines {
+	for _, e := range append(append([]string(nil), pageEngines...), "") { // "": the tools of no engine (aws-cli-v2)
 		for _, t := range catalog.Tools {
 			if t.Engine == e {
 				cols = append(cols, pkgColumn{Key: t.Package, Label: pkgName(t.Package, ""), Group: "도구"})

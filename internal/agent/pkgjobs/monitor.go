@@ -20,7 +20,8 @@ import (
 // command instead of /metrics (docs/package-view.md 2.2).
 type Monitor interface {
 	// Configure writes the configuration file for job j when there is none; it reports
-	// "written" or "kept" (an existing file is never replaced).
+	// "written" or "kept" (an existing file is never replaced); a Configurable one also
+	// "applied" or "none".
 	Configure(ctx context.Context, j api.Job) (string, error)
 	// Health checks the running agent.
 	Health(ctx context.Context) error

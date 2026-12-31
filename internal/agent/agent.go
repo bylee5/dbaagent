@@ -157,7 +157,9 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 	if opt.DatadogConfig != "" {
 		dd.Path, dd.Owner = opt.DatadogConfig, ""
 	}
-	monitors := map[string]pkgjobs.Monitor{"datadog-agent": dd}
+	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
+	monitors := map[string]pkgjobs.Monitor{"datadog-agent": dd,
+		"amazon-cloudwatch-agent": pkgjobs.CloudWatch{Dir: catalog.CloudWatchDir, Source: catalog.CloudWatchConfig, Run: run}}
 	if goos == "windows" {
 		runner.Register("agent_update", winupdate.Update{RepoBaseURL: cfg.RepoBaseURL, StateDir: cfg.StateDir, Running: version,
 			Exit: exitForRestart})
@@ -168,8 +170,8 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 			runner.Register("agent_update", pkgjobs.AgentUpdate{Pkg: pkg, Cmd: cmd, Sys: sys, Running: version})
 		}
 		if sys != nil {
-			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe, Monitors: monitors})
-			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe, Monitors: monitors})
+			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe, Monitors: monitors, Stopped: stopped})
+			runner.Register("exporter_update", pkgjobs.Exporter{Update: true, Pkg: pkg, Sys: sys, Probe: opt.Probe, Monitors: monitors, Stopped: stopped})
 		}
 	}
 	m := metrics.New(version, func() time.Time { return c.Certificate().NotAfter })
@@ -242,7 +244,6 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		units = sys
 	}
 	runner.Register("conf_restore", confRestoreJob{w: watch, sys: units})
-	stopped := pkgjobs.NewStopped(cfg.StateDir) // services stopped on purpose (docs/server-edit.md 4.4)
 	// the jobs that hold an instance, by engine: Linux engines and SQL Server fill them
 	backup, restore := engine.ByEngine{}, engine.ByEngine{}
 	maskers := map[string]masking.Masker{} // docs/masking.md 4
@@ -374,6 +375,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 				"mysqltop":      {"/usr/local/bin/mysqltop", "--version"},
 				"mongodbtop":    {"/usr/local/bin/mongodbtop", "--version"},
 				"postgresqltop": {"/usr/local/bin/postgresqltop", "--version"},
+				"aws-cli-v2":    {"/usr/local/bin/aws", "--version"},
 			}}
 		runner.Register("tool_update", tools)
 		tools.Install = true
@@ -382,7 +384,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		// server changes (docs/server-edit.md 6): exporters that need a DB account are pointed
 		// at the server by their engine; stops are recorded so they raise no alert
 		runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe,
-			DB: map[string]pkgjobs.DBExporter{api.EngineMySQL: my, api.EngineMongoDB: mg, api.EnginePostgreSQL: pg}, Monitors: monitors})
+			DB: map[string]pkgjobs.DBExporter{api.EngineMySQL: my, api.EngineMongoDB: mg, api.EnginePostgreSQL: pg}, Monitors: monitors, Stopped: stopped})
 		runner.Register("service", pkgjobs.Service{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks, Probe: opt.Probe,
 			Monitors: monitors, Alive: map[string]func(context.Context) error{api.EngineMySQL: my.Ping, api.EngineMongoDB: mg.Ping}})
 		runner.Register("tool_remove", pkgjobs.Remove{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: locks})
@@ -508,7 +510,7 @@ func RunWith(ctx context.Context, cfg config.Config, log *slog.Logger, opt Optio
 		if pkg != nil && sys != nil { // the Windows packages (docs/windows-mssql.md 4)
 			msLocks := map[string]*sync.Mutex{api.EngineMSSQL: ms.Lock}
 			runner.Register("exporter_install", pkgjobs.Exporter{Pkg: pkg, Sys: sys, Probe: opt.Probe,
-				DB: map[string]pkgjobs.DBExporter{api.EngineMSSQL: mssqleng.Exporter{Engine: ms, Sys: sys}}, Monitors: monitors})
+				DB: map[string]pkgjobs.DBExporter{api.EngineMSSQL: mssqleng.Exporter{Engine: ms, Sys: sys}}, Monitors: monitors, Stopped: stopped})
 			runner.Register("service", pkgjobs.Service{Pkg: pkg, Sys: sys, Stopped: stopped, Locks: msLocks, Probe: opt.Probe,
 				Monitors: monitors})
 			runner.Register("exporter_remove", pkgjobs.Remove{Exporter: true, Pkg: pkg, Sys: sys, Stopped: stopped, Locks: msLocks})

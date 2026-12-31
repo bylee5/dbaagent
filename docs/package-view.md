@@ -26,9 +26,11 @@
 | node_exporter | exporter | 모든 서버 |
 | mysqld_exporter | exporter | MySQL 서버 |
 | mongodb_exporter | exporter | MongoDB 서버 |
+| aws-cli-v2 | 도구 | 모든 Linux 서버 (2.3) |
 | datadog-agent | 모니터링 agent | 모든 서버 (2.2) |
+| amazon-cloudwatch-agent | 모니터링 agent | 모든 Linux 서버 (2.3) |
 
-- 열 순서는 위 표와 같고(`packageColumns`), 묶음 머리는 엔진·agent·도구·exporter·모니터링이다. 엔진은 mysql·mongodb 열을 따로 둔다(한 서버에 둘 다 있을 수 있다). 도구와 엔진의 exporter는 그 엔진이 설치된 서버에서만 칸이 생긴다.
+- 열 순서는 위 표와 같고(`packageColumns`), 묶음 머리는 엔진·agent·도구·exporter·모니터링이다. 엔진은 mysql·mongodb 열을 따로 둔다(한 서버에 둘 다 있을 수 있다). 도구와 엔진의 exporter는 그 엔진이 설치된 서버에서만 칸이 생긴다. 엔진이 없는 도구(aws-cli-v2)는 모든 Linux 서버에 칸이 있다.
 - 그 밖에 rpmbuilder에 있는 것(postgresql, clickhouse, prometheus, grafana 등)은 이 서버들(1차 MySQL·MongoDB DB 서버)에 설치하지 않으므로 넣지 않는다.
 
 ### 2.1 mysqltop, mongodbtop (도구)
@@ -64,6 +66,29 @@ catalog에서는 `Monitor: true`인 exporter이고, 계획 종류는 `monitor`�
 - MySQL·MongoDB 수집 설정(`conf.d/mysql.d` 등)은 다루지 않는다(12장 결정 10).
 
 인벤토리: 패키지 버전, 서비스 상태, 의도한 중지를 exporter와 같은 방식으로 보낸다. 포트 응답 대신 `datadog-agent health` 결과를 쓴다. Prometheus http_sd 대상은 아니다.
+
+### 2.3 aws-cli-v2, amazon-cloudwatch-agent (AWS 도구)
+
+dba-repo(과거 이름 rpmbuilder)의 `aws-cli2`·`cloudwatch-agent1` 저장소. AL2023용이고 알리바바 저장소에는 없다(그 서버에서 설치를 고르면 "builds 없음"으로 사전 점검에서 실패한다). Windows는 dba-repo의 `install-aws-msi.ps1`로 직접 설치한다.
+
+**aws-cli-v2**: 엔진이 없는 도구다(`Tool.Engine`이 빈 값). `/opt/aws-cli`에 두고 `/usr/local/bin/aws`로 연결하며 OS의 `awscli-2`와 함께 둘 수 있다. 작업은 설치·업그레이드·삭제이고, 설치 뒤 `aws --version`으로 확인한다. 엔진을 지워도 남는다.
+
+**amazon-cloudwatch-agent**: datadog-agent처럼 `Monitor: true`인 exporter다. 무엇을 수집할지는 운영자가 정하므로 dba-agent는 설정을 만들지 않는다.
+
+| 작업 | 동작 |
+|---|---|
+| 설치 | NEVRA 고정 설치 → 적용된 설정이 있으면 그대로(`kept`), 없고 `/etc/cwagent/config.json`이 있으면 `amazon-cloudwatch-agent-ctl -a fetch-config -m auto`로 검증·적용(`applied`) → `systemctl enable --now` → 상태 확인. 둘 다 없으면(`none`) 설치만 하고 켜지 않으며, 의도한 중지로 기록해 알림이 없다 |
+| 업그레이드 | 설치와 같은 순서. 적용된 설정은 건드리지 않는다 |
+| 시작 | 적용된 설정이 없으면 `/etc/cwagent/config.json`을 적용한다. 파일이 없거나 검증에 걸리면 켜지 않고 실패하며 ctl의 오류를 보여 준다 |
+| 중지·삭제 | exporter와 같다. 적용된 설정(`/opt/aws/amazon-cloudwatch-agent/etc/`)은 남는다 |
+
+- "적용된 설정"은 `etc/amazon-cloudwatch-agent.d/`의 `.tmp`가 아닌 파일(또는 `etc/amazon-cloudwatch-agent.json`)이다. 변환 결과(`.toml`)는 검증에 걸려도 남아서 기준으로 쓰지 않는다.
+- 상태 확인: `-a status`가 `running`이고 시작한 지 5초가 지났는지 본다.
+- 설정을 바꾸려면 파일을 고친 뒤 서버에서 `amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/etc/cwagent/config.json`을 실행한다.
+- EC2 인스턴스 역할에 `CloudWatchAgentServerPolicy`가 필요하다. AWS 밖의 서버는 `common-config.toml`에 자격 증명 프로파일이 있어야 적용된다.
+- 파일백업 대상에 `/etc/cwagent/config.json`이 들어간다.
+- 서버에서 직접 켠 서비스는 의도한 중지 기록이 있어도 `중지됨`으로 보이지 않는다.
+- 새 agent가 필요하다. 과거 agent는 두 이름을 몰라 Job을 거부하므로 dba-agent를 먼저 올린다.
 
 ## 3. 서버 화면: 패키지 보기
 

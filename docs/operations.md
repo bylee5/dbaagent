@@ -358,6 +358,11 @@ dbactl datadog status                                  # 키가 있는지(값은
 - 설치·시작 뒤 `datadog-agent health`가 2분 안에 통과해야 성공이다. `unhealthy forwarder`면 키가 틀렸거나 Datadog에 닿지 않는 것이다(`journalctl -u datadog-agent`에 403).
 - MySQL·MongoDB 수집 설정(`conf.d`)은 관리하지 않는다.
 
+### AWS CLI, CloudWatch agent
+
+- `aws-cli-v2`: 엔진과 상관없이 설치·업그레이드·삭제한다(`--item aws-cli-v2:install`). 명령은 `/usr/local/bin/aws`.
+- `amazon-cloudwatch-agent`: `/etc/cwagent/config.json`을 서버에 두고 설치하면 적용하고 시작한다. 설정 없이 설치하면 꺼진 채 `중지됨`으로 남고, 파일을 둔 뒤 `시작`하면 적용한다. 이미 적용한 설정은 바꾸지 않는다. 로그는 `/opt/aws/amazon-cloudwatch-agent/logs/`. 자세한 것은 [package-view.md](package-view.md) 2.3.
+
 ### 진단 수집 (웹 메뉴 "진단", `/diag`)
 
 설계와 파일 읽는 법은 [diag.md](diag.md)(분석 순서는 9.6). 정책은 서버·엔진별이고 기본 꺼짐이다. 꺼져 있어도 수동 수집은 된다.

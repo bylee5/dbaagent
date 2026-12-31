@@ -100,6 +100,8 @@ dbactl change apply --host db-stg-01 --at maintenance \
 | 그 밖의 도구 (percona-xtrabackup, mysqltop, mongosh, mongodbtop) | 설치 (`tool_install`) | 업그레이드 (`tool_update`), 삭제 (`tool_remove`) | 그 엔진이 있는 서버에만 |
 | node_exporter | 설치 (`exporter_install`) | 업그레이드 (`exporter_update`), 중지·시작 (`service`), 삭제 (`exporter_remove`) | 모든 서버 |
 | mysqld_exporter, mongodb_exporter | 설치 (`exporter_install`) | node_exporter와 같음 | 그 엔진이 있는 서버에만. 설치할 때 agent가 exporter용 DB 계정을 만든다(이미 있으면 escrow 비밀번호로 맞춤) |
+| aws-cli-v2 | 설치 (`tool_install`) | 업그레이드 (`tool_update`), 삭제 (`tool_remove`) | 모든 Linux 서버(엔진과 상관없음). [package-view.md](package-view.md) 2.3 |
+| amazon-cloudwatch-agent | 설치 (`exporter_install`) | node_exporter와 같음 | 모든 Linux 서버. 설정은 운영자가 `/etc/cwagent/config.json`에 둔다. 없으면 설치만 한다. 2.3 |
 | datadog-agent | 설치 (`exporter_install`) | node_exporter와 같음 | 모든 서버. 설정 파일과 API 키는 [package-view.md](package-view.md) 2.2 |
 
 - 도구·exporter도 저장소 ID 끝에 메이저가 있으면(`mongosh2`, `node-exporter1`) 메이저 업그레이드를 고를 수 있다. 갈 저장소는 `@저장소`로 붙인다([major-upgrade.md](major-upgrade.md) 6).

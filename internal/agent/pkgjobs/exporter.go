@@ -31,6 +31,9 @@ type Exporter struct {
 	DB map[string]DBExporter
 	// Monitors set up and check the monitoring agents (datadog-agent) by name.
 	Monitors map[string]Monitor
+	// Stopped records a monitoring agent installed without a configuration as stopped on
+	// purpose, and forgets a stop once the unit is enabled again.
+	Stopped *Stopped
 }
 
 // DBExporter is an engine that sets up its exporter's DB access.
@@ -145,10 +148,19 @@ func (h Exporter) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (
 		}
 		res.Config = state
 		prog(e.Name+" configuration "+state, 0.65)
+		if state == configNone { // the operator writes it, then starts the service
+			if err := h.Stopped.Set(e.Name); err != nil {
+				return nil, fmt.Errorf("recording the stop: %w", err)
+			}
+			return json.Marshal(res)
+		}
 	}
 	// the package does not enable its unit; an update restarts it only if it was running
 	prog("enabling "+e.Unit, 0.7)
 	if err := h.Sys.EnableNow(ctx, e.Unit); err != nil {
+		return nil, err
+	}
+	if err := h.Stopped.Clear(e.Name); err != nil {
 		return nil, err
 	}
 	return json.Marshal(res)
@@ -175,6 +187,10 @@ func (h Exporter) Postcheck(ctx context.Context, j api.Job, prog jobrunner.Progr
 	}
 	ok := fmt.Sprintf("%s answers on :%d/metrics", e.Name, e.Port)
 	if m := h.Monitors[e.Name]; e.Monitor && m != nil {
+		if c, ok := m.(Configurable); ok && !c.Configured() {
+			prog(e.Name+" installed without a configuration: not started", 1)
+			return nil
+		}
 		probe = func(ctx context.Context, _ int) error { return m.Health(ctx) }
 		ok = e.Name + " health OK"
 		if h.ProbeFor <= 0 {

@@ -17,7 +17,7 @@ import (
 )
 
 // ToolUpdate moves the command-line tools that come with an engine (mysql-shell; mongodb-tools,
-// mongosh) to another build of their repository. Nothing restarts. A backup tool never goes
+// mongosh) or stand alone (aws-cli-v2) to another build of their repository. Nothing restarts. A backup tool never goes
 // below what the installed server needs (D15), and it is changed while holding the engine's
 // instance lock, so a running backup or restore keeps its tool until it ends.
 type ToolUpdate struct {
@@ -57,7 +57,7 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 	if p.Tool != "" {
 		t, ok := catalog.ToolByPackage(p.Tool)
 		if !ok {
-			return nil, fmt.Errorf("unknown tool %q (tools: mysql-shell, mongodb-tools, mongosh, percona-xtrabackup, mysqltop, mongodbtop)", p.Tool)
+			return nil, fmt.Errorf("unknown tool %q (tools: %s)", p.Tool, strings.Join(toolNames(), ", "))
 		}
 		tools = []catalog.Tool{t}
 	} else {
@@ -78,14 +78,19 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 			if inst != nil {
 				return nil, fmt.Errorf("%s %s is already installed; use tool_update", t.Package, inst.EVR())
 			}
-			srv, err := h.Pkg.Installed(ctx, serverPackage(t.Engine))
-			if err != nil {
-				return nil, err
-			}
-			if srv == nil {
-				return nil, fmt.Errorf("%s comes with %s, which is not installed", t.Package, t.Engine)
+			if t.Engine != "" {
+				srv, err := h.Pkg.Installed(ctx, serverPackage(t.Engine))
+				if err != nil {
+					return nil, err
+				}
+				if srv == nil {
+					return nil, fmt.Errorf("%s comes with %s, which is not installed", t.Package, t.Engine)
+				}
 			}
 		} else if inst == nil {
+			if p.Tool != "" && t.Engine == "" {
+				return nil, fmt.Errorf("%s is not installed; use tool_install", t.Package)
+			}
 			if p.Tool != "" {
 				return nil, fmt.Errorf("%s is not installed; the %s install job installs it", t.Package, t.Engine)
 			}
@@ -166,9 +171,17 @@ func (h ToolUpdate) plan(ctx context.Context, j api.Job) ([]toolPlan, error) {
 		out = append(out, pl)
 	}
 	if installed == 0 {
-		return nil, errors.New("no tool installed (mysql-shell, mongodb-tools, mongosh)")
+		return nil, errors.New("no tool installed (" + strings.Join(toolNames(), ", ") + ")")
 	}
 	return out, nil
+}
+
+func toolNames() []string {
+	var out []string
+	for _, t := range catalog.Tools {
+		out = append(out, t.Package)
+	}
+	return out
 }
 
 // serverPackage is the server package of an engine; the names are the same in rpmbuilder.

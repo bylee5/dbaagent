@@ -1,12 +1,13 @@
 # dba-agent 설계 문서 (M0)
 
-- 상태: 초안 v0.5.86 (2026-12-28)
+- 상태: 초안 v0.5.100 (2026-12-31)
 - 범위: 1차 = AL2023(x86_64) 위 MySQL·MongoDB, 웹 UI(M7), 진단 수집(M8, [diag.md](diag.md)). 2차 = 로그 수집·저장, Windows(MSSQL), PostgreSQL, 메이저 업그레이드 2차(새 서버로 전환, 1차 in-place는 [major-upgrade.md](major-upgrade.md)), 이중화 연동 등(11.2).
 
 ### 변경 이력
 
 | 버전 | 변경 |
 |---|---|
+| v0.5.100 | **AWS CLI와 CloudWatch agent**([package-view.md](package-view.md) 2.3): dba-repo의 `aws-cli2`(aws-cli-v2)를 엔진이 없는 도구로, `cloudwatch-agent1`(amazon-cloudwatch-agent)을 모니터링 agent로 넣었다. CloudWatch 설정은 운영자가 `/etc/cwagent/config.json`에 두고 dba-agent는 처음 한 번 적용만 한다. 설정이 없으면 설치만 하고 켜지 않는다. **메타DB는 MySQL 9.7**(D13, 저장소 `mysql97`). 스키마 마이그레이션과 저장소 시험을 9.7.4에서 통과했다. 로그수집 화면의 여백과 막대 색을 다른 화면과 맞추고, 가이드 그림을 `TestGuideShots`로 다시 찍었다. rpmbuilder 저장소의 이름이 dba-repo로 바뀌었다(이 문서의 rpmbuilder는 같은 저장소) |
 | v0.5.99 | **알림 조절**(9.7): controller 알림마다 고정 종류 키(`agent.offline` 등)를 붙이고, env마다 종류별 켜기·끄기, 최소 등급, 반복 묶기(같은 종류·서버는 정한 시간에 한 번, 30분·6시간·1일·1주일 등, 기본 30분)를 메타DB `alert_rule`에 둔다. 걸러진 알림은 보내지 않고 알림 이력에 `muted`·`grouped`로 남고, 묶기가 끝난 뒤 보내는 알림에 그동안 건수를 적는다. prod critical도 끌 수 있다. 웹 관리 › 얼럿설정(`/alerts/rules`), `dbactl alert rule`, `/v1/alerts/rules`. Slack Socket Mode(app-level token `slack.app_token`, 나가는 연결만)를 켜면 메시지마다 "반복 묶기" 목록(30분·6시간·1일·1주일·이 종류 끄기)이 붙어 채널의 누구나 바꾸고, 감사로그 `alert_rule.put`(`via: slack`)에 남는다 |
 | v0.5.98 | **Slack 알림 모양**(9.3, 9.6): 메시지를 등급 색 막대(critical 빨강, warning 주황, info 파랑, Alertmanager 해결은 초록) + 제목 `[등급][env] <무슨 일>` + 본문으로 보낸다. 본문의 값(서버 이름, 일시, 버전, 검사 결과, 명령어, 경로, ID)은 칩(Slack 인라인 코드)으로 보인다. 알림마다 짧은 한글 제목을 붙이고(`notify.Event.Title`), 값은 `notify.Sprintf`가 형식 문자열의 자리마다 칩으로 감싼다. 알림 이력과 알림 미리보기는 칩 없는 글을 그대로 쓴다. 명령어가 든 알림 4곳은 명령어 전체를 칩 하나로. 본문도 한글로 바꾸고 줄을 나눴다(첫 줄 한 문장, `항목: 값` 줄, `조치:`). 복제 이상 내용·설정 비교 요약처럼 다른 곳에서 만든 값은 그대로. 이모지·아이콘·이미지는 계속 쓰지 않는다. 케이스별 시험 스크립트 `go run ./test/slack`(`-list`, `-dry`, `-channel <ID>`는 bot token, `-webhook`) |
 | v0.5.97 | **로그 그룹 고르기를 검색 목록으로**([log-collection.md](log-collection.md) 9 ②): 출처 양식의 로그 그룹 입력칸을 누르면 수집 agent가 읽은 그룹 목록(1,000개까지)이 펼쳐지고 글자를 넣으면 좁혀지며, 눌러서 여러 개를 고르고 칩으로 보인다(↻ 다시 읽기, 칩마다 스트림 보기). 목록이 끊겼으면 입력한 글자로 CloudWatch 검색(`log_source_browse`의 `pattern` = `logGroupNamePattern`). 리전 기본값 `ap-northeast-2`(웹 새 출처, dbactl add·browse). 추가 버튼은 "출처 추가" 하나, 원격 출처 표에 읽는 주기 칸(0 = 기본값 표시, 기본값은 `api.LogReadInterval` 한 곳) |
@@ -130,7 +131,7 @@
 | D10 | 메트릭은 **Prometheus 직접 운영(EC2)** + exporter. **exporter 수명주기는 agent가 관리**한다. Datadog은 같은 지표를 별도로 수집 | |
 | D11 | CPU는 x86_64만 | |
 | D12 | MSSQL은 **Windows 전용** | SQL Server for Linux는 AL2023 미지원 |
-| D13 | controller와 메타DB(MySQL 8.4)는 **EC2**에 둔다. 메타DB도 dba-agent가 관리한다(자체 적용) | |
+| D13 | controller와 메타DB(MySQL 9.7)는 **EC2**에 둔다. 메타DB도 dba-agent가 관리한다(자체 적용) | |
 | D14 | agent ↔ controller 인증은 **mTLS**(내부 CA)로 한다. 공유 keyfile 방식은 쓰지 않는다 | 서버별 차단, 탈취 범위 제한 |
 | D15 | **설치된 DB백업 도구는 서버 버전을 따라간다.** DB백업 도구(mysqlsh, mongodb-tools)가 설치된 서버에서는 호환되는 도구가 저장소에 없으면 update, major_upgrade를 사전 확인 단계에서 거부하고, 낮은 도구는 함께 올린다. 엔진 설치는 도구를 설치하지 않는다(v0.5.27): 도구는 서버 수정에서 따로 설치하고, 도구가 없으면 DB백업·DB복구 Job과 자동 DB백업 켜기를 거부한다. 물리 DB백업은 서버 MySQL 메이저와 같은 XtraBackup(`percona-xtrabackup`, 저장소 `xtrabackup84`·`xtrabackup97`)이 있어야 한다(v0.5.28, v0.5.88). MySQL 메이저 업그레이드는 XtraBackup도 다음 메이저 저장소로 옮긴다 | DB백업 없는 운영 서버 방지 |
 | D16 | RPO/RTO 기본 목표는 8.1의 표를 따른다 | |
@@ -149,7 +150,7 @@
 
 ```
 [dbactl] ─unix socket─▶ [dba-controller (EC2)] ◀─mTLS long-poll─ [dba-agent] ─▶ dnf (S3 저장소, VPC endpoint)
-                          │  메타DB MySQL 8.4 (EC2)               │        ─▶ S3 DB백업 버킷 (Instance Role)
+                          │  메타DB MySQL 9.7 (EC2)               │        ─▶ S3 DB백업 버킷 (Instance Role)
                           │  비밀 보관소 (암호화, 메타DB 안)        │        ─▶ 로컬 비밀 파일 (0600)
                           │  Slack 알림, 웹 UI(HTTPS)              │
                           └─ /sd (http_sd) ◀── [Prometheus·Alertmanager·Grafana (모니터링 EC2)]
@@ -178,7 +179,7 @@
 | 항목 | 1차 구성 |
 |---|---|
 | 인스턴스 | AL2023 EC2 1대. `dba-controller` rpm + systemd. 환경마다 하나씩 두지 않고 **controller 1대가 prod/stg/dev를 모두 관리**한다(환경은 라벨로 구분) |
-| 메타DB | 같은 EC2의 MySQL 8.4(`mysql84`). **이 서버에도 dba-agent를 설치**해서 install, update, DB백업을 똑같이 적용한다. 규모가 커지면 별도 EC2로 분리 |
+| 메타DB | 같은 EC2의 MySQL 9.7(`mysql97`). **이 서버에도 dba-agent를 설치**해서 install, update, DB백업을 똑같이 적용한다. 규모가 커지면 별도 EC2로 분리 |
 | 접속 주소 | Route 53 private zone 레코드(예: `dba-controller.<내부도메인>`). mTLS는 controller가 직접 처리한다 |
 | 보안 그룹 | 8443: agent 서브넷 대역. 9443(`/sd`): Prometheus EC2만. 웹 UI(예 8444, `web.listen`): 운영자 대역. 22(SSH): 운영자 대역. **운영자 API 포트는 열지 않는다**(3.3) |
 | 고가용성 | 1차에는 단일 인스턴스. controller가 멈춰도 **agent의 반복 DB백업은 계속 돈다**(D5). 1회성 Job과 보존 주기 삭제만 지연된다. 여러 대 동시 운영(클러스터)은 추후 작업(11.3) |
@@ -572,6 +573,7 @@ PENDING/ACCEPTED ─(dbactl cancel)→ CANCELED
 | `mysqltop0`, `mongodbtop0` | mysqltop, mongodbtop | 운영자용 도구(서비스 없음, [package-view.md](package-view.md) 2.1) |
 | `node-exporter1`, `mysqld-exporter0`, `mongodb-exporter0` | node-exporter, mysqld-exporter, mongodb-exporter | done. 서비스 `node_exporter`(9100), `mysqld_exporter`(9104), `mongodb_exporter`(9216) |
 | `datadog-agent7` | datadog-agent | 모니터링 agent([package-view.md](package-view.md) 2.2) |
+| `aws-cli2`, `cloudwatch-agent1` | aws-cli-v2, amazon-cloudwatch-agent | AWS CLI와 모니터링 agent([package-view.md](package-view.md) 2.3). AL2023만 |
 | `prometheus313`, `alertmanager0`, `grafana13` | prometheus, alertmanager, grafana | done (모니터링 EC2, `docs/deploy-monitoring.md`) |
 | `windows/windows-exporter0`, `windows/sql-exporter0` | | done (2차) |
 

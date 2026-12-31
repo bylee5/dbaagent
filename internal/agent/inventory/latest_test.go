@@ -87,30 +87,30 @@ func TestLatestCachesAndRetries(t *testing.T) {
 			t.Fatalf("mysql versions = %v at %v, want oldest first", p.Versions, p.VersionsAt)
 		}
 	}
-	if f.calls != 9 {
-		t.Fatalf("calls = %d, want 9 (mysql, dba-agent, mysql-shell, percona-xtrabackup, pt-binlog-backfill, mysqltop, node-exporter, mysqld-exporter, datadog-agent)", f.calls)
+	if f.calls != 11 {
+		t.Fatalf("calls = %d, want 11 (mysql, dba-agent, mysql-shell, percona-xtrabackup, pt-binlog-backfill, mysqltop, node-exporter, mysqld-exporter, datadog-agent, aws-cli-v2, amazon-cloudwatch-agent)", f.calls)
 	}
 
 	// within 6 hours: from memory, even when the repository is gone
 	f.fail = true
 	now = now.Add(5 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 9 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 11 {
 		t.Fatalf("cached: latest = %v, calls = %d", got, f.calls)
 	}
 	// after 6 hours it asks again; a failure keeps the old answer and retries in 30 minutes
 	now = now.Add(2 * time.Hour)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 18 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.10-1.DBA" || f.calls != 22 {
 		t.Fatalf("failed refresh: latest = %v, calls = %d", got, f.calls)
 	}
 	now = now.Add(10 * time.Minute)
 	c.Collect(context.Background())
-	if f.calls != 18 {
+	if f.calls != 22 {
 		t.Fatalf("asked again before the retry: calls = %d", f.calls)
 	}
 	f.fail = false
 	f.versions["mysql84"] = append(f.versions["mysql84"], nevra("mysql", "8.4.11"))
 	now = now.Add(25 * time.Minute)
-	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 27 {
+	if got := latest(c.Collect(context.Background())); got["mysql"] != "2:8.4.11-1.DBA" || f.calls != 33 {
 		t.Fatalf("after retry: latest = %v, calls = %d", got, f.calls)
 	}
 }

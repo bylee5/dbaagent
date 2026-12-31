@@ -136,7 +136,7 @@ func names(ps []Program) string {
 
 func TestPrograms(t *testing.T) {
 	got := names(Programs(mysqlHost().Agent))
-	want := "mysql[update,major,stop,remove,config] mongodb[install] postgresql[install] dba-agent[update,major] mysql-shell[update] percona-xtrabackup[install] pt-binlog-backfill[install] mysqltop[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install]"
+	want := "mysql[update,major,stop,remove,config] mongodb[install] postgresql[install] dba-agent[update,major] mysql-shell[update] percona-xtrabackup[install] pt-binlog-backfill[install] mysqltop[install] aws-cli-v2[install] node_exporter[install] mysqld_exporter[update,major,stop,remove] datadog-agent[install] amazon-cloudwatch-agent[install]"
 	if got != want {
 		t.Errorf("mysql host:\n got %s\nwant %s", got, want)
 	}
@@ -151,7 +151,7 @@ func TestPrograms(t *testing.T) {
 		}
 	}
 	empty := names(Programs(api.Agent{AgentVersion: "0.1.0", Inventory: &api.Inventory{}}))
-	if want := "mysql[install] mongodb[install] postgresql[install] dba-agent[update,major] node_exporter[install] datadog-agent[install]"; empty != want {
+	if want := "mysql[install] mongodb[install] postgresql[install] dba-agent[update,major] aws-cli-v2[install] node_exporter[install] datadog-agent[install] amazon-cloudwatch-agent[install]"; empty != want {
 		t.Errorf("empty host:\n got %s\nwant %s", empty, want)
 	}
 	for _, p := range Programs(mysqlHost().Agent) {

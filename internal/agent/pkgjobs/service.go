@@ -109,6 +109,16 @@ func (h Service) Run(ctx context.Context, j api.Job, prog jobrunner.Progress) (j
 			return nil, err
 		}
 	} else {
+		if c, ok := t.monitor.(Configurable); ok {
+			state, err := t.monitor.Configure(ctx, j)
+			if err != nil {
+				return nil, err
+			}
+			if state == configNone {
+				return nil, fmt.Errorf("%s has no configuration: write %s first (docs/package-view.md 2.3)", t.program, c.SourcePath())
+			}
+			prog(t.program+" configuration "+state, 0.3)
+		}
 		prog("systemctl enable --now "+t.unit, 0.5)
 		if err := h.Sys.EnableNow(ctx, t.unit); err != nil {
 			return nil, err

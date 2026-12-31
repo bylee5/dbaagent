@@ -12,10 +12,11 @@
 #                                 바이너리 버전은 VERSION, 없으면 마지막 릴리즈 태그. 묶음은 .lab-dist/에 (dist/는 그대로)
 #   sh test/linux/lab.sh agent-rpm [버전]   릴리즈 태그(기본 마지막 태그) 소스로 dba-agent rpm 을 빌드해 저장소에 넣고
 #                                 agent 를 재시작(저장소 다시 조회): 웹 UI 의 agent 업데이트로 설치
+#   sh test/linux/lab.sh aws      dba-repo 의 AWS CLI(aws-cli2)와 CloudWatch agent(cloudwatch-agent1) rpm 을 저장소에 넣음
 #   sh test/linux/lab.sh datadog  rpmbuilder 의 datadog-agent7 rpm 을 저장소에 넣고 Datadog API 키(시험용)를 둠
-#                                 (DD_RPMS, 기본 ../rpmbuilder/dist/al2023/datadog-agent7; DD_API_KEY)
+#                                 (DD_RPMS, 기본 ../dba-repo/dist/al2023/datadog-agent7; DD_API_KEY)
 #   sh test/linux/lab.sh majors   rpmbuilder 의 다음 메이저 rpm(mysql97, mysql2610, mongodb90 의 가장 새 빌드)을
-#                                 저장소에 넣음: 메이저 업그레이드 실습 (MAJOR_RPMS, 기본 ../rpmbuilder/dist/al2023)
+#                                 저장소에 넣음: 메이저 업그레이드 실습 (MAJOR_RPMS, 기본 ../dba-repo/dist/al2023)
 #   sh test/linux/lab.sh extra up    복제·replica set 실습용 서버 2대(db3 db-prod-02, db4 db-prod-03, 엔진 없음)를 더해 등록
 #   sh test/linux/lab.sh extra stop|start   그 2대를 멈춤·다시 켬 (평소에는 멈춰 둔다)
 #   sh test/linux/lab.sh extra down  그 2대의 컨테이너를 지움. 서버 목록에는 연결 끊김으로 남고, 다음 extra up 이 같은 이름으로 다시 등록
@@ -33,7 +34,7 @@
 #   db2   db-stg-01   stg   MySQL 8.4.13 + PostgreSQL 19 (rpmbuilder postgresql19 rpm)
 #   엔진은 작은 메모리로 설치한다(MySQL 버퍼 풀·redo 256M, MongoDB 캐시 0.25GB, PostgreSQL shared_buffers 128MB).
 #   컨테이너 메모리 상한: ctl 3g, DB 서버 2g (LAB_CTL_MEM, LAB_DB_MEM).
-#   rpmbuilder 결과(../rpmbuilder/dist/al2023, RB_DIST)에서 복사만 한다: clickhouse268, postgresql19,
+#   dba-repo(과거 이름 rpmbuilder) 결과(../dba-repo/dist/al2023, RB_DIST)에서 복사만 한다: clickhouse268, postgresql19,
 #   postgres-exporter0, postgresqltop0, xtrabackup84, xtrabackup97, pt-binlog-backfill0 (없으면 그 부분만 빠진다). rpmbuilder 빌드는 돌리지 않는다.
 #   SLACK_CHANNEL 을 주면 controller.yaml 에 slack.bot_channels.default 로 넣는다. 토큰은 만든 뒤 직접:
 #     read -rs T && printf %s "$T" | dbactl log secret set slack.bot_token
@@ -58,7 +59,7 @@ WEB_PORT="${WEB_PORT:-8444}"
 DBS="db1:db-prod-01:prod db2:db-stg-01:stg"
 EXTRA="db3:db-prod-02:prod db4:db-prod-03:prod"   # lab.sh extra up
 CACHE="$ROOT/bin/linux-test/cache"
-RB_DIST="${RB_DIST:-$ROOT/../rpmbuilder/dist/al2023}"
+RB_DIST="${RB_DIST:-$ROOT/../dba-repo/dist/al2023}"
 CTL_MEM="${LAB_CTL_MEM:-3g}" DB_MEM="${LAB_DB_MEM:-2g}"
 S3_ENDPOINT="http://minio:9100"
 
@@ -102,7 +103,7 @@ fetch() { # fetch <url> : 캐시에 받아 ctl 의 SOURCES 에 넣음
 }
 
 datadog() { # rpm 이 크다(250MB): 공식 rpm 을 받아 다시 빌드하지 않고 rpmbuilder 가 만든 것을 쓴다
-  local dir="${DD_RPMS:-$ROOT/../rpmbuilder/dist/al2023/datadog-agent7}" ddir f
+  local dir="${DD_RPMS:-$RB_DIST/datadog-agent7}" ddir f
   if ! ls "$dir"/datadog-agent-*.rpm >/dev/null 2>&1; then
     echo "no datadog-agent rpm in $dir (rpmbuilder: ./build-rpm.sh datadog-agent7)"; exit 1
   fi
@@ -117,8 +118,19 @@ datadog() { # rpm 이 크다(250MB): 공식 rpm 을 받아 다시 빌드하지 �
   alice "dbactl datadog status"
 }
 
+aws() { # AWS CLI v2 와 CloudWatch agent (docs/package-view.md 2.3)
+  local id dbase; dbase="$(cd "$RB_DIST" && (pwd -W 2>/dev/null || pwd))"
+  for id in aws-cli2 cloudwatch-agent1; do
+    if ! ls "$RB_DIST/$id"/*.rpm >/dev/null 2>&1; then echo "no $id rpm in $RB_DIST/$id (dba-repo: ./build-rpm.sh $id)"; exit 1; fi
+    docker exec "$CTL" rm -rf "/root/aws/$id"
+    docker exec "$CTL" mkdir -p "/root/aws"
+    docker cp "$dbase/$id" "$CTL:/root/aws/$id"
+    docker exec "$CTL" bash -c "repo.sh add $id /root/aws/$id/*.rpm && rm -rf /root/aws/$id"
+  done
+}
+
 majors() { # 메이저 업그레이드 실습 (docs/major-upgrade.md 8): 공식 배포본으로 다시 빌드하지 않고 rpmbuilder 결과를 쓴다
-  local base="${MAJOR_RPMS:-$ROOT/../rpmbuilder/dist/al2023}" id pat f dbase
+  local base="${MAJOR_RPMS:-$RB_DIST}" id pat f dbase
   dbase="$(cd "$base" && (pwd -W 2>/dev/null || pwd))"
   for id in mysql97 mysql2610 mongodb90; do
     case $id in mongodb*) pat='mongodb-[0-9]*.rpm' ;; *) pat='mysql-[0-9]*.rpm' ;; esac
@@ -336,6 +348,7 @@ case "${1:-}" in
   agent-rpm) agentrpm "${2:-}" ;;
   deploy) deploy "${2:-}" ;;
   datadog) datadog ;;
+  aws) aws ;;
   majors) majors ;;
   finish) finish ;;
   info) info ;;

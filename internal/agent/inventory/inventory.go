@@ -84,11 +84,11 @@ func (c Collector) Collect(ctx context.Context) api.Inventory {
 			continue
 		}
 		st := api.ExporterStatus{Name: e.Name, Port: e.Port, EVR: n.EVR()}
-		if c.Stopped != nil {
-			st.Stopped = c.Stopped(e.Name)
-		}
 		if c.Units != nil {
 			st.Active, st.Enabled = c.Units.UnitStatus(ctx, e.Unit)
+		}
+		if c.Stopped != nil { // one started on the host by hand is not stopped any more
+			st.Stopped = c.Stopped(e.Name) && !st.Active
 		}
 		inv.Exporters = append(inv.Exporters, st)
 	}
